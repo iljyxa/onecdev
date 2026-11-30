@@ -242,6 +242,10 @@ async function runRepositoryDesigner(
 }
 /* c8 ignore stop */
 
+export function formatRepositoryBusyMessage(title: string, heldBy: string): string {
+  return `${title}: уже выполняется операция "${heldBy}". Дождитесь её завершения.`;
+}
+
 /**
  * Обёртка с UI-реакцией для подключения, создания, отключения, пользователей,
  * выгрузки версии, отчёта и метки. Конфигуратор здесь работает с той же базой, что
@@ -268,7 +272,7 @@ export async function runRepositoryCliCommand(
   const report = options.reportFailure;
   if (!exclusive.acquired) {
     services.outputChannel.appendLine(`[repository][busy] ${options.progressTitle}: пропущено, выполняется "${exclusive.heldBy}"`);
-    (report ?? notifyBusy)(`${options.progressTitle}: уже выполняется операция "${exclusive.heldBy}". Дождитесь её завершения.`);
+    (report ?? notifyBusy)(formatRepositoryBusyMessage(options.progressTitle, exclusive.heldBy));
     return false;
   }
   const result = exclusive.value;

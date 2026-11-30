@@ -33,6 +33,7 @@ import { dumpConfigurationToTemp } from '../ext/ConfigurationDumpRunner';
 import { notifyConfigurationOperationBusy } from '../ext/configurationOperationBusy';
 import {
   executeRepositoryCli,
+  formatRepositoryBusyMessage,
   resolveRepositoryTarget,
   type RepositoryCliRequest,
   type RepositoryCliResult,
@@ -152,7 +153,7 @@ function reportRepositoryBusy(
   heldBy: string
 ): void {
   services.outputChannel.appendLine(`[repository][file-sync][busy] ${label}: пропущено, выполняется "${heldBy}"`);
-  deps.notifyBusy(`${label}: уже выполняется операция "${heldBy}". Дождитесь её завершения.`);
+  deps.notifyBusy(formatRepositoryBusyMessage(label, heldBy));
 }
 
 /**
