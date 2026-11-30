@@ -7,7 +7,7 @@ import { findConfigurations } from '../../infra/fs/ConfigLocator';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { formatRepositoryLockTitle } from '../../ui/tree/repositoryLockTitle';
 import type { MetadataNode } from '../../ui/tree/TreeNode';
-import { REPOSITORY_FOREIGN_LOCK_ICON, UniversalPanelViewProvider } from '../../ui/views/universal/UniversalPanelViewProvider';
+import { REPOSITORY_FOREIGN_LOCK_ICON, buildStateIcons } from '../../ui/views/universal/nodeStateIcons';
 import { createLockWorkspace, lockFixturePath, must, type LockWorkspace } from './support/repositoryLockFixtures';
 
 /**
@@ -183,26 +183,16 @@ suite('UniversalPanelViewProvider — иконки захвата по реал�
   });
   teardown(() => harness.dispose());
 
-  interface StateIcons { buildStateIcons(node: MetadataNode): { title: string; icon: unknown }[] }
-  function panel(): StateIcons {
-    const services = {
-      state: { get: () => undefined, update: () => Promise.resolve(), keys: () => [] },
-      treeProvider: harness.treeProvider,
-      setTreeMessage: () => undefined,
-      isProjectInitialized: () => true,
-      refreshActionsView: () => undefined,
-    } as unknown as ConstructorParameters<typeof UniversalPanelViewProvider>[1];
-    const instance = new UniversalPanelViewProvider(vscode.Uri.file(EXTENSION_ROOT), services) as unknown as StateIcons & { view: unknown };
-    instance.view = { webview: { asWebviewUri: (uri: vscode.Uri) => uri } };
-    return instance;
-  }
-
   function svg(theme: 'light' | 'dark'): string {
     return vscode.Uri.joinPath(vscode.Uri.file(EXTENSION_ROOT), 'src', 'icons', theme, `${REPOSITORY_FOREIGN_LOCK_ICON}.svg`).toString();
   }
 
   function icons(...labels: string[]): { title: string; icon: unknown }[] {
-    return panel().buildStateIcons(decorate(harness.treeProvider, findPath(harness.treeProvider, ...labels)));
+    const node = decorate(harness.treeProvider, findPath(harness.treeProvider, ...labels));
+    return buildStateIcons(node, {
+      extensionUri: vscode.Uri.file(EXTENSION_ROOT),
+      webview: { asWebviewUri: (uri) => uri },
+    });
   }
 
   test('чужой захват (Банки) — одна иконка «замок с человеком» обеих тем и подсказка держателя', () => {

@@ -1,58 +1,14 @@
 import * as vscode from 'vscode';
-import type {
-  GitMetadataStatusService,
-  MetadataGitDecorationStatus,
-  MetadataGitDecorationTarget,
-} from '../../../infra/git/GitMetadataStatusService';
+import type { GitMetadataStatusService } from '../../../infra/git/GitMetadataStatusService';
 import type { StandaloneServerStatus } from '../../../infra/standalone';
-import { buildNodeMenu, type NodeMenuItemDto } from './nodeContextMenu';
-import { getIconUris } from '../../tree/presentation/icon';
+import { buildNodeDto, buildNodeKey } from './nodeDtoBuilder';
+import type { TreeNodeDto } from './_types';
 import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
 import { resolveWebviewLocalResourceRoots } from '../webview/webviewResourceRoots';
 import { isWebviewCommandAllowed } from '../webview/webviewCommandGuard';
 import type { MetadataTreeProvider } from '../../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../tree/TreeNode';
-import { supportIndicatorOf, supportModeDtoOf, type SupportModeDto } from '../../support/supportLockReason';
-import { formatRepositoryLockTitle } from '../../tree/repositoryLockTitle';
-import type { RepositoryLockInfo } from '../../../infra/repository/RepositoryLockState';
 import type { WorkingSetFilterController, WorkingSetFilterStatus } from '../../tree/WorkingSetFilterController';
-
-/** Пара SVG `src/icons/{light,dark}/<имя>.svg`: замок с человеком — объект захвачен другим. */
-export const REPOSITORY_FOREIGN_LOCK_ICON = 'repo-locked-foreign';
-
-// ── DTO-типы (зеркалят src-ui/shared/types) ──
-
-interface IconDto {
-  readonly kind: 'codicon' | 'metadata' | 'asset' | 'none';
-  readonly name?: string;
-  readonly lightUri?: string;
-  readonly darkUri?: string;
-}
-
-type TreeNodeActionDto = NodeMenuItemDto;
-
-interface TreeNodeStateIconDto {
-  readonly title: string;
-  readonly icon: IconDto;
-}
-
-interface TreeNodeDto {
-  readonly id: string;
-  readonly key: string;
-  readonly label: string;
-  readonly description?: string;
-  readonly icon?: IconDto;
-  readonly kind?: string;
-  readonly ownership?: 'own' | 'borrowed' | 'unknown';
-  readonly supportMode?: SupportModeDto;
-  readonly hasChildren: boolean;
-  readonly loaded: boolean;
-  readonly children?: TreeNodeDto[];
-  readonly actions: TreeNodeActionDto[];
-  readonly inlineActions?: TreeNodeActionDto[];
-  readonly stateIcons?: TreeNodeStateIconDto[];
-  readonly gitStatus?: 'added' | 'modified' | 'deleted';
-}
 
 interface UniversalPanelState {
   readonly initialized: boolean;
@@ -103,15 +59,6 @@ interface WebviewMessage {
   readonly name?: string;
   readonly payload?: unknown;
 }
-
-// ── Встроенные (inline) действия узла ──
-
-interface TreeAction {
-  readonly command: string;
-  readonly title: string;
-  readonly icon: IconDto;
-}
-
 
 const FALLBACK_HTML =
   '<!DOCTYPE html><html lang="ru"><body style="font-family:var(--vscode-font-family);padding:12px">' +
@@ -422,7 +369,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
     return roots.flatMap((node, i) => {
       try {
-        return [this.toDto(node, 0, `n${String(i)}`, '')];
+        return [this.buildTreeNode(node, `n${String(i)}`, '')];
       } catch (error) {
         // Сбой одного корня не должен ронять весь resolveWebviewView (иначе VS Code
         // показывает плейсхолдер «Ошибка при восстановлении представления»).
@@ -437,14 +384,14 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.services.log?.(`[universal] ${message}: ${detail}`);
   }
 
-  private toDto(node: MetadataNode, depth: number, id: string, parentKey: string): TreeNodeDto {
+  private buildTreeNode(node: MetadataNode, id: string, parentKey: string): TreeNodeDto {
     this.services.treeProvider.getTreeItem(node);
-    const nodeKey = this.buildNodeKey(node, parentKey);
+    const nodeKey = buildNodeKey(node, parentKey);
     this.nodeById.set(id, node);
     this.nodeKeyById.set(id, nodeKey);
 
     const hasChildren = Boolean(node.childrenLoader);
-    const ctxValue = node.contextValue ?? '';
+    const contextValue = node.contextValue;
     const open = this.openNodeKeys.has(nodeKey) || this.isSelectedAncestor(nodeKey);
     const selected = this.selectedNodeKey === nodeKey;
     if (open) {
@@ -465,7 +412,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (open && hasChildren) {
       try {
         const raw = this.services.treeProvider.getChildren(node);
-        children = raw.map((child, i) => this.toDto(child, depth + 1, `${id}_${String(i)}`, nodeKey));
+        children = raw.map((child, i) => this.buildTreeNode(child, `${id}_${String(i)}`, nodeKey));
         loaded = true;
       } catch (error) {
         this.logError(`Не удалось загрузить дочерние узлы: ${node.textLabel}`, error);
@@ -474,134 +421,12 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       }
     }
 
-    return {
-      id,
-      key: nodeKey,
-      label: node.textLabel,
-      description: this.nodeDescription(node),
-      icon: this.buildIcon(node),
-      kind: node.nodeKind,
-      ownership: this.ownership(node),
-      supportMode: supportModeDtoOf(ctxValue),
-      hasChildren,
-      loaded,
-      children,
-      actions: this.buildActions(node),
-      inlineActions: this.buildInlineActions(node),
-      stateIcons: this.buildStateIcons(node),
-      gitStatus: this.resolveGitStatus(node),
-    };
-  }
-
-  private nodeDescription(node: MetadataNode): string | undefined {
-    if (node.ownershipTag) {
-      return undefined;
-    }
-    return typeof node.description === 'string' ? node.description : undefined;
-  }
-
-  private buildIcon(node: MetadataNode): IconDto {
-    try {
-      const iconUris = getIconUris(node.nodeKind, node.ownershipTag, this.extensionUri);
-      const lightUri = this.view?.webview.asWebviewUri(iconUris.light).toString();
-      const darkUri = this.view?.webview.asWebviewUri(iconUris.dark).toString();
-      if (!lightUri || !darkUri) {
-        return { kind: 'none' };
-      }
-      return { kind: 'asset', lightUri, darkUri };
-    } catch {
-      return { kind: 'none' };
-    }
-  }
-
-  private ownership(node: MetadataNode): 'own' | 'borrowed' | 'unknown' {
-    if (node.ownershipTag === 'OWN') {return 'own';}
-    if (node.ownershipTag === 'BORROWED') {return 'borrowed';}
-    return 'unknown';
-  }
-
-  /** Меню узла с группами и подменю — раскладка в `nodeContextMenu.ts` (#187). */
-  private buildActions(node: MetadataNode): TreeNodeActionDto[] {
-    return buildNodeMenu(node, { getEntries: () => this.services.treeProvider.getEntries() });
-  }
-
-  private buildInlineActions(node: MetadataNode): TreeNodeActionDto[] {
-    const contextValue = node.contextValue ?? '';
-    const actions: TreeAction[] = [];
-    if (contextValue.startsWith('extensions-root')) {
-      actions.push({ command: 'onecdev.connectExtension', title: 'Подключить расширение', icon: codicon('plug') });
-    }
-    if (node.addMetadataTarget) {
-      actions.push({ command: 'onecdev.addMetadata', title: 'Добавить', icon: codicon('add') });
-    }
-    return actions.map((action) => ({
-      id: action.command,
-      label: action.title,
-      command: action.command,
-      icon: action.icon,
-    }));
-  }
-
-  private buildStateIcons(node: MetadataNode): TreeNodeStateIconDto[] {
-    const contextValue = node.contextValue ?? '';
-    const result: TreeNodeStateIconDto[] = [];
-    const supportIndicator = supportIndicatorOf(contextValue);
-    if (supportIndicator) {
-      result.push(this.themeStateIcon(supportIndicator.icon, supportIndicator.title));
-    }
-
-    // Замок отвечает на вопрос «могу ли я править здесь»: открыт только при своём захвате.
-    // Запрет правки (`-repoEditRestricted`) отдельной иконкой не дублируется — его и
-    // обозначает закрытый замок; суффикс нужен только меню (заимствование, перехватчик).
-    const lock = node.repositoryLock;
-    if (lock) {
-      result.push(this.repositoryLockStateIcon(lock));
-    } else if (contextValue.includes('-repoConnected') && (node.nodeKind === 'configuration' || node.nodeKind === 'extension')) {
-      result.push({ title: 'Подключено к хранилищу', icon: codicon('database') });
-    }
-
-    return result;
-  }
-
-  private repositoryLockStateIcon(lock: RepositoryLockInfo): TreeNodeStateIconDto {
-    const title = formatRepositoryLockTitle(lock);
-    switch (lock.state) {
-      case 'own':
-        return { title, icon: codicon('unlock') };
-      case 'foreign':
-        // В codicon нет замка с человеком: «захвачено другим» — своя пара SVG по темам.
-        return this.themeStateIcon(REPOSITORY_FOREIGN_LOCK_ICON, title);
-      case 'free':
-      case 'own-elsewhere':
-        return { title, icon: codicon('lock') };
-    }
-  }
-
-  private themeStateIcon(name: string, title: string): TreeNodeStateIconDto {
-    const lightUri = this.view?.webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'src', 'icons', 'light', `${name}.svg`)
-    ).toString();
-    const darkUri = this.view?.webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'src', 'icons', 'dark', `${name}.svg`)
-    ).toString();
-    if (!lightUri || !darkUri) {
-      return { title, icon: { kind: 'none' } };
-    }
-    return { title, icon: { kind: 'asset', lightUri, darkUri } };
-  }
-
-  private buildNodeKey(node: MetadataNode, parentKey: string): string {
-    const ctx = node.metaContext;
-    const segment = [
-      node.nodeKind,
-      node.textLabel,
-      node.xmlPath ?? '',
-      node.model.decorationPath ?? '',
-      ctx?.ownerObjectXmlPath ?? '',
-      ctx?.tabularSectionName ?? '',
-      node.ownershipTag ?? '',
-    ].map((p) => encodeURIComponent(p)).join('~');
-    return parentKey ? `${parentKey}/${segment}` : segment;
+    return buildNodeDto(node, { id, key: nodeKey, hasChildren, loaded, children, contextValue }, {
+      extensionUri: this.extensionUri,
+      webview: this.view?.webview,
+      getEntries: () => this.services.treeProvider.getEntries(),
+      gitMetadataStatusService: this.services.gitMetadataStatusService,
+    });
   }
 
   // ── Загрузка детей (ленивая — если не загружены при начальном рендере) ──
@@ -612,7 +437,6 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
 
     this.rememberNodeState(nodeId, true);
     const raw = this.services.treeProvider.getChildren(node);
-    const depth = this.nodeDepth(nodeId);
     const parentKey = this.nodeKeyById.get(nodeId) ?? '';
     if (raw.length === 0) {
       await this.view.webview.postMessage({
@@ -628,7 +452,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     for (let offset = 0; offset < raw.length; offset += CHILDREN_CHUNK_SIZE) {
       const chunk = raw
         .slice(offset, offset + CHILDREN_CHUNK_SIZE)
-        .map((child, index) => this.toDto(child, depth + 1, `${nodeId}_${String(offset + index)}`, parentKey));
+        .map((child, index) => this.buildTreeNode(child, `${nodeId}_${String(offset + index)}`, parentKey));
       await this.view.webview.postMessage({
         type: 'childrenLoaded',
         nodeId,
@@ -735,10 +559,6 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     return Boolean(this.selectedNodeKey?.startsWith(`${nodeKey}/`));
   }
 
-  private nodeDepth(nodeId: string): number {
-    return nodeId.split('_').length - 1;
-  }
-
   // ── Поиск ──
 
   private applySearch(value: string): void {
@@ -761,31 +581,4 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       name: status.settings.name,
     };
   }
-
-  private resolveGitStatus(node: MetadataNode): MetadataGitDecorationStatus | undefined {
-    const target = this.resolveGitTarget(node);
-    return target ? this.services.gitMetadataStatusService.getStatus(target) : undefined;
-  }
-
-  private resolveGitTarget(node: MetadataNode): MetadataGitDecorationTarget | undefined {
-    if (node.model.gitDecorationTarget) {
-      return node.model.gitDecorationTarget;
-    }
-
-    const resourcePath = node.model.decorationPath ?? node.xmlPath;
-    if (!resourcePath) {
-      return undefined;
-    }
-
-    return {
-      kind: 'paths',
-      ownerXmlPath: resourcePath,
-      childKind: node.nodeKind,
-      paths: [resourcePath],
-    };
-  }
-}
-
-function codicon(name: string): IconDto {
-  return { kind: 'codicon', name };
 }

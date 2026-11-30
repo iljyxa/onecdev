@@ -1,6 +1,6 @@
 /**
  * Issue #22: `MetadataTreeProvider.applySupportDecoration` и
- * `UniversalPanelViewProvider.buildStateIcons` обязаны различать ПРИЧИНУ
+ * `buildStateIcons` обязаны различать ПРИЧИНУ
  * `SupportMode.Locked` — реальный запрет поддержки объекта (`-support2`) от
  * запрета изменений всей конфигурации флагом настроек поддержки
  * (`SupportInfoService.hasChangesForbidden`, дополнительный маркер
@@ -25,11 +25,12 @@ import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStora
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { MetadataNode } from '../../ui/tree/TreeNode';
-import { UniversalPanelViewProvider } from '../../ui/views/universal/UniversalPanelViewProvider';
+import { buildStateIcons } from '../../ui/views/universal/nodeStateIcons';
 import { CHANGES_FORBIDDEN_TITLE, SUPPORT_CHANGES_FORBIDDEN_SUFFIX } from '../../ui/support/supportLockReason';
 import { buildSupportFixtureRoot, EXAMPLE_CF_ROOTS, type SupportFixtureRoot } from './support/realConfigFixtures';
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
+const extensionUri = vscode.Uri.file(EXTENSION_ROOT);
 
 class TestLogger implements Logger {
   readonly messages: string[] = [];
@@ -66,32 +67,6 @@ function makeCatalogNode(label: string, xmlPath: string): MetadataNode {
 
 function makeDocumentNode(label: string, xmlPath: string): MetadataNode {
   return new MetadataNode({ label, nodeKind: 'Document', xmlPath }, vscode.TreeItemCollapsibleState.None);
-}
-
-/** Минимальные сервисы UniversalPanelViewProvider — нужен только приватный buildStateIcons. */
-type UniversalServices = ConstructorParameters<typeof UniversalPanelViewProvider>[1];
-
-function createUniversalPanelProvider(treeProvider: MetadataTreeProvider): UniversalPanelViewProvider {
-  const services = {
-    state: { get: () => undefined, update: () => Promise.resolve(), keys: () => [] },
-    treeProvider,
-    setTreeMessage: () => undefined,
-    isProjectInitialized: () => true,
-    getStandaloneServerStatus: () => ({ configured: false, state: 'stopped' }),
-    refreshStandaloneServerStatus: () => Promise.resolve({ configured: false, state: 'stopped' }),
-    getProcessingState: () => ({ active: false }),
-    gitMetadataStatusService: {},
-    refreshActionsView: () => undefined,
-  } as unknown as UniversalServices;
-  return new UniversalPanelViewProvider(vscode.Uri.file(EXTENSION_ROOT), services);
-}
-
-interface StateIconApi {
-  buildStateIcons(node: MetadataNode): readonly { title: string; icon: { kind: string } }[];
-}
-
-function asStateIconApi(provider: UniversalPanelViewProvider): StateIconApi {
-  return provider as unknown as StateIconApi;
 }
 
 /** Считает количество непересекающихся вхождений суффикса `-support<цифра>` в строке. */
@@ -166,17 +141,12 @@ suite('MetadataTreeProvider — applySupportDecoration различает зап
           assert.strictEqual(countSupportModeSuffixes(item.contextValue), 1, 'ровно один суффикс режима поддержки');
           assert.strictEqual(countForbiddenMarkers(item.contextValue), 1, 'ровно один маркер запрета изменений');
 
-          const provider = createUniversalPanelProvider(treeProvider);
-          try {
-            const icons = asStateIconApi(provider).buildStateIcons(node);
-            const supportIcon = icons.find((icon) => icon.title === CHANGES_FORBIDDEN_TITLE);
-            assert.ok(
-              supportIcon,
-              `UniversalPanelViewProvider должен показать подсказку «${CHANGES_FORBIDDEN_TITLE}»: ${JSON.stringify(icons)}`
-            );
-          } finally {
-            provider.dispose();
-          }
+          const icons = buildStateIcons(node, { extensionUri });
+          const supportIcon = icons.find((icon) => icon.title === CHANGES_FORBIDDEN_TITLE);
+          assert.ok(
+            supportIcon,
+            `UniversalPanelViewProvider должен показать подсказку «${CHANGES_FORBIDDEN_TITLE}»: ${JSON.stringify(icons)}`
+          );
         } finally {
           treeProvider.dispose();
         }

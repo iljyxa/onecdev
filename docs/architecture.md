@@ -686,15 +686,15 @@ uuid); `b` — смысл не установлен, парсер и `SupportInf
 (`SUPPORT_CHANGES_FORBIDDEN_SUFFIX`, `SUPPORT_SUFFIX_RE`, `supportModeSuffix`,
 `CHANGES_FORBIDDEN_REASON`, `SUPPORT_REMOVED_TITLE`, `CHANGES_FORBIDDEN_TITLE`, `supportIndicatorOf`,
 `supportModeDtoOf`, `supportLockedReasonOf`) — его читают и дерево
-(запись суффикса через `supportModeSuffix`), и `UniversalPanelViewProvider` (разбор суффикса в
-подсказку и в `SupportModeDto` узла для webview), и сервисы отказа
+(запись суффикса через `supportModeSuffix`), и модули универсальной панели `nodeStateIcons.ts`
+(индикатор с подсказкой) и `nodeDtoBuilder.ts` (`SupportModeDto` узла для webview), и сервисы отказа
 (`MetadataMutationService`, `McpMutationGate`, UI-удаление `RemoveMetadataCommand`/
 `FormToolsCommands` через `supportLockedReasonOf`, панель свойств через `readonlyReason:
 'supportChangesForbidden'`), чтобы формулировка причины не разошлась между ними.
 
 Значения `SupportMode` (`None=0`, `Editable=1`, `Locked=2`, `Removed=3`) заморожены — они вшиты в
 суффикс `contextValue` вида `-support<n>` (запись — `supportModeSuffix` в `MetadataTreeProvider`,
-разбор — там же в `UniversalPanelViewProvider`); менять числа нельзя, только состав таблицы
+разбор — в `supportLockReason.ts`); менять числа нельзя, только состав таблицы
 `BIN_CODE_TO_MODE` и добавлять новые значения следующим свободным числом (`Removed=3` добавлен так
 же). `None` теперь означает ровно два неразличимых для UI случая — «объекта нет в поставке» и
 «данных поддержки по конфигурации вовсе нет» (нет `.bin`, формат не распознан, флаг заголовка вне

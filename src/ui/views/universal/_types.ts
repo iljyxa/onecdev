@@ -5,6 +5,7 @@
  */
 
 import type { SupportModeDto } from '../../support/supportLockReason';
+import type { NodeMenuItemDto } from './nodeContextMenu';
 
 /** Признак принадлежности объекта к основной конфигурации или расширению */
 export type OwnershipKind = 'own' | 'borrowed' | 'unknown';
@@ -18,11 +19,9 @@ export interface IconDto {
   readonly ariaLabel?: string;
 }
 
-/** Действие контекстного меню узла */
-export interface TreeNodeActionDto {
-  readonly id: string;
-  readonly label: string;
-  readonly command: string;
+export interface TreeNodeStateIconDto {
+  readonly title: string;
+  readonly icon: IconDto;
 }
 
 /** DTO узла дерева метаданных для Vue-webview */
@@ -39,5 +38,8 @@ export interface TreeNodeDto {
   readonly hasChildren: boolean;
   readonly loaded: boolean;
   readonly children?: TreeNodeDto[];
-  readonly actions: TreeNodeActionDto[];
+  readonly actions: NodeMenuItemDto[];
+  readonly inlineActions?: NodeMenuItemDto[];
+  readonly stateIcons?: TreeNodeStateIconDto[];
+  readonly gitStatus?: 'added' | 'modified' | 'deleted';
 }

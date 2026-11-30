@@ -2,11 +2,10 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import type { NodeKind } from '../../ui/tree/TreeNodeModel';
 import type { RepositoryLockInfo } from '../../infra/repository/RepositoryLockState';
-import { REPOSITORY_FOREIGN_LOCK_ICON, UniversalPanelViewProvider } from '../../ui/views/universal/UniversalPanelViewProvider';
+import { REPOSITORY_FOREIGN_LOCK_ICON, buildStateIcons } from '../../ui/views/universal/nodeStateIcons';
 import { collectNodeActions } from '../../ui/views/universal/nodeContextMenu';
 
 /**
@@ -18,23 +17,11 @@ import { collectNodeActions } from '../../ui/views/universal/nodeContextMenu';
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
 const CATALOG_XML = path.join(EXTENSION_ROOT, 'example', '2.21', 'src', 'cf', 'Catalogs', 'Контрагенты.xml');
 
-type UniversalServices = ConstructorParameters<typeof UniversalPanelViewProvider>[1];
+const extensionUri = vscode.Uri.file(EXTENSION_ROOT);
 
 /** Пункты меню узла плоским списком — условия появления не зависят от раскладки по подменю. */
 function commandsOf(node: MetadataNode): string[] {
   return collectNodeActions(node, { getEntries: () => [] }).map((action) => action.command);
-}
-
-function createProvider(): UniversalPanelViewProvider {
-  const services = {
-    state: { get: () => undefined, update: () => Promise.resolve(), keys: () => [] },
-    // Настоящий провайдер без конфигураций: меню спрашивает у него, есть ли расширения.
-    treeProvider: new MetadataTreeProvider([], vscode.Uri.file(EXTENSION_ROOT), EXTENSION_ROOT),
-    setTreeMessage: () => undefined,
-    isProjectInitialized: () => true,
-    refreshActionsView: () => undefined,
-  } as unknown as UniversalServices;
-  return new UniversalPanelViewProvider(vscode.Uri.file(EXTENSION_ROOT), services);
 }
 
 function catalogNode(contextValue: string): MetadataNode {
@@ -59,10 +46,6 @@ suite('UniversalPanelViewProvider — команда «Получить верс
     assert.ok(!commands.includes('onecdev.repository.updateToVersion'), commands.join(', '));
   });
 });
-
-interface StateIconsApi {
-  buildStateIcons(node: MetadataNode): readonly { title: string; icon: unknown }[];
-}
 
 function rootNode(kind: 'configuration' | 'extension', contextValue: string): MetadataNode {
   const node = new MetadataNode({ label: 'ТорговыйУчет', nodeKind: kind, xmlPath: CATALOG_XML }, vscode.TreeItemCollapsibleState.None);
@@ -100,13 +83,8 @@ suite('UniversalPanelViewProvider — статусы захватов (issue #6)
  * Issue #186: на узле одна иконка хранилища — замок отвечает «могу ли я править здесь»:
  * закрыт без своего захвата, открыт при своём, у чужого захвата — свой SVG «замок с человеком».
  */
-suite('UniversalPanelViewProvider — иконка захвата в хранилище (issue #186)', () => {
-  /** Webview с тождественным asWebviewUri — чтобы увидеть, какую пару SVG выбрал провайдер. */
-  function provider(): StateIconsApi {
-    const instance = createProvider() as unknown as StateIconsApi & { view: unknown };
-    instance.view = { webview: { asWebviewUri: (uri: vscode.Uri) => uri } };
-    return instance;
-  }
+suite('Иконка захвата в хранилище (issue #186)', () => {
+  const iconContext = { extensionUri, webview: { asWebviewUri: (uri: vscode.Uri) => uri } };
 
   function svg(theme: 'light' | 'dark'): string {
     return vscode.Uri.joinPath(vscode.Uri.file(EXTENSION_ROOT), 'src', 'icons', theme, `${REPOSITORY_FOREIGN_LOCK_ICON}.svg`).toString();
@@ -136,7 +114,7 @@ suite('UniversalPanelViewProvider — иконка захвата в храни�
         node.contextValue = `${String(node.contextValue)}-repoConnected${suffix}`;
         node.repositoryLock = lock;
         const expected = icon === 'foreign' ? { kind: 'asset', lightUri: svg('light'), darkUri: svg('dark') } : icon;
-        assert.deepStrictEqual(provider().buildStateIcons(node), [{ title, icon: expected }]);
+        assert.deepStrictEqual(buildStateIcons(node, iconContext), [{ title, icon: expected }]);
       });
     }
   }
@@ -150,7 +128,7 @@ suite('UniversalPanelViewProvider — иконка захвата в храни�
   test('без webview SVG «захвачено другим» не строится — иконка без изображения, подсказка остаётся', () => {
     const node = catalogNode('Catalog-hasXml-repoConnected-repoEditRestricted-repoUnlocked-repoForeignLocked');
     node.repositoryLock = { state: 'foreign', user: 'Petrov' };
-    assert.deepStrictEqual((createProvider() as unknown as StateIconsApi).buildStateIcons(node), [{ title: 'Захвачено: Petrov', icon: { kind: 'none' } }]);
+    assert.deepStrictEqual(buildStateIcons(node, { extensionUri }), [{ title: 'Захвачено: Petrov', icon: { kind: 'none' } }]);
   });
 
   const withoutLock: readonly [string, () => MetadataNode, string][] = [
@@ -165,14 +143,14 @@ suite('UniversalPanelViewProvider — иконка захвата в храни�
     test(`${name}: иконки хранилища нет`, () => {
       const node = make();
       node.contextValue = contextValue;
-      assert.deepStrictEqual(provider().buildStateIcons(node), []);
+      assert.deepStrictEqual(buildStateIcons(node, iconContext), []);
     });
   }
 
   test('корень подключён, состояния захвата нет — «Подключено к хранилищу»; без подключения — ничего', () => {
-    assert.deepStrictEqual(provider().buildStateIcons(rootNode('configuration', 'configuration-hasXml-repoConnected')),
+    assert.deepStrictEqual(buildStateIcons(rootNode('configuration', 'configuration-hasXml-repoConnected'), iconContext),
       [{ title: 'Подключено к хранилищу', icon: { kind: 'codicon', name: 'database' } }]);
-    assert.deepStrictEqual(provider().buildStateIcons(rootNode('extension', 'extension-hasXml-repoDisconnected')), []);
+    assert.deepStrictEqual(buildStateIcons(rootNode('extension', 'extension-hasXml-repoDisconnected'), iconContext), []);
   });
 
   // Отображение сменилось, меню — нет: перехватчик (как и заимствование) скрыт по -repoEditRestricted,

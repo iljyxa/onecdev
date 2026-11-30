@@ -1,7 +1,6 @@
 /**
  * Обвязка для тестов контекстного меню `UniversalPanelViewProvider`
- * (меню узла собирается приватно, поэтому оно снимается через единственный
- * публичный путь: `resolveWebviewView` встраивает начальное состояние дерева
+ * (`resolveWebviewView` встраивает начальное состояние дерева
  * (`rootNodes[].actions`) в HTML, а дочерние узлы приходят сообщением
  * `childrenLoaded` — то же самое, что делает `universalPanelCfFileMenu.test.ts`).
  *
@@ -47,6 +46,7 @@ export interface TreeNodeDtoLike {
   readonly kind?: string;
   readonly label: string;
   readonly actions: readonly ActionDto[];
+  readonly inlineActions?: readonly ActionDto[];
 }
 
 interface InitialStateLike {
