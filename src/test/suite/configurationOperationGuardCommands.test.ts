@@ -1257,6 +1257,29 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
     });
 
+    test('repository.disconnect: успешное отключение удаляет привязку и обновляет UI после освобождения guard', async () => {
+      const xmlPath = path.join(workspaceRoot, 'src', 'cf', 'Configuration.xml');
+      const target = repositoryService.resolveTargetByXmlPath(xmlPath);
+      assert.ok(target);
+      assert.ok(await repositoryService.loadBinding(target));
+      pickAnswers = [false];
+      const guard = servicesBox.current.configurationOperationGuard;
+      const clearBinding = repositoryService.clearBinding.bind(repositoryService);
+      repositoryService.clearBinding = (removedTarget) => {
+        assert.deepStrictEqual(removedTarget, target);
+        assert.strictEqual(guard.isBusy, false);
+        assert.deepStrictEqual(cliRequests.map(({ command }) => command), ['repository-unbind']);
+        assert.strictEqual(treeRefreshes + actionsRefreshes, 0);
+        return clearBinding(removedTarget);
+      };
+
+      await vscode.commands.executeCommand('onecdev.repository.disconnect', { ...CF_NODE, xmlPath });
+
+      assert.strictEqual(await repositoryService.loadBinding(target), null);
+      assert.strictEqual(treeRefreshes, 1);
+      assert.strictEqual(actionsRefreshes, 1);
+    });
+
     test('repository.lock: узел без активного подключения останавливается до диалогов', async () => {
       repositoryService.isConnected = () => false;
 
@@ -2540,12 +2563,17 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     const adminOptions = [
       { command: 'addUser', required: 2, args: ['-User', 'значение', '-Pwd', 'значение', '-Rights', 'Administration'] },
       { command: 'copyUsers', required: 3, args: ['-Path', 'значение', '-User', 'значение', '-Pwd', 'значение'] },
-      { command: 'dump', required: 0, args: ['-File', defaultOutput] },
-      { command: 'report', required: 0, args: ['-File', defaultOutput, '-ReportFormat', 'mxl', '-GroupByObject'] },
+      { command: 'dump', required: 0, args: ['-File', defaultOutput], suggestedName: 'Имя_хранилища_.cf' },
+      {
+        command: 'report',
+        required: 0,
+        args: ['-File', defaultOutput, '-ReportFormat', 'mxl', '-GroupByObject'],
+        suggestedName: 'repository-report-Имя_хранилища_.mxl',
+      },
       { command: 'setLabel', required: 1, args: ['-LabelName', 'значение'] },
     ];
 
-    for (const { command, required, args } of adminOptions) {
+    for (const { command, required, args, suggestedName } of adminOptions) {
       test(`repository.${command}: пустые необязательные поля и выбранные параметры формируют аргументы CLI`, async () => {
         const requests: RepositoryCliRequest[] = [];
         repositoryDepsBox.current = {
@@ -2555,6 +2583,18 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
             return Promise.resolve({ status: 'failed', message: 'хранилище недоступно' });
           },
         };
+        let suggestedPath: string | undefined;
+        if (suggestedName) {
+          servicesBox.current.repositoryService.resolveTargetByXmlPath = () => ({
+            ...target,
+            displayName: 'Имя/хранилища?',
+          });
+          const showSaveDialog = stubsRef.showSaveDialog;
+          stubsRef.showSaveDialog = (options) => {
+            suggestedPath = options?.defaultUri?.fsPath;
+            return showSaveDialog(options);
+          };
+        }
         let inputIndex = 0;
         stubsRef.showInputBox = async (options) => {
           if (inputIndex++ >= required) {
@@ -2574,34 +2614,11 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         await vscode.commands.executeCommand(`onecdev.repository.${command}`, CF_NODE);
 
         assert.deepStrictEqual(requests.map(({ extraArgs }) => extraArgs), [args]);
+        if (suggestedName) {
+          assert.strictEqual(suggestedPath, path.join(EXAMPLE_CF, '.onecdev', suggestedName));
+        }
       });
     }
-
-
-    test('repository.disconnect: успешное отключение очищает привязку и обновляет UI после освобождения guard', async () => {
-      const guard = servicesBox.current.configurationOperationGuard;
-      const actions: string[] = [];
-      servicesBox.current.repositoryService.clearBinding = (removedTarget) => {
-        assert.strictEqual(removedTarget, target);
-        assert.strictEqual(guard.isBusy, false);
-        actions.push('привязка');
-        return Promise.resolve();
-      };
-      servicesBox.current.treeProvider.refresh = () => { actions.push('дерево'); };
-      servicesBox.current.refreshActionsView = () => { actions.push('панель действий'); };
-      repositoryDepsBox.current = {
-        ...repositoryDepsBox.current,
-        runRepositoryCli: (request) => {
-          assert.strictEqual(request.command, 'repository-unbind');
-          actions.push('Конфигуратор');
-          return Promise.resolve({ status: 'done' });
-        },
-      };
-
-      await vscode.commands.executeCommand('onecdev.repository.disconnect', CF_NODE);
-
-      assert.deepStrictEqual(actions, ['Конфигуратор', 'привязка', 'дерево', 'панель действий']);
-    });
 
     /** Issue #61: первым пунктом стоит штатное отключение, «-Force» — только явным выбором. */
     [

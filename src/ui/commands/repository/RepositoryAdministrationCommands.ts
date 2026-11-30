@@ -1,5 +1,9 @@
-import * as path from 'path';
 import * as vscode from 'vscode';
+import {
+  resolveRepositoryDumpPath,
+  resolveRepositoryReportPath,
+  type RepositoryReportFormat,
+} from '../../../infra/repository/RepositoryExportPaths';
 import type { CommandServices, NodeArg } from '../_shared';
 import { pickBoolean, promptOptionalText, promptRequiredText } from './RepositoryCommandDialogs';
 import { requireFreeRootTarget, toCliServices } from './RepositoryCommandContext';
@@ -126,11 +130,7 @@ export function registerRepositoryAdministrationCommands(
 
       const fileUri = await vscode.window.showSaveDialog({
         title: 'Выгрузка версии из хранилища',
-        defaultUri: vscode.Uri.file(path.join(
-          services.workspaceFolder.uri.fsPath,
-          '.onecdev',
-          `${sanitizeFileName(target.displayName)}.cf`
-        )),
+        defaultUri: vscode.Uri.file(resolveRepositoryDumpPath(services.workspaceFolder.uri.fsPath, target.displayName)),
         filters: {
           'Файл конфигурации 1С': ['cf'],
           'Все файлы': ['*'],
@@ -176,16 +176,13 @@ export function registerRepositoryAdministrationCommands(
       if (!format) {
         return;
       }
-      const defaultExtension = format === 'mxl' ? 'mxl' : 'txt';
       const fileUri = await vscode.window.showSaveDialog({
         title: 'Отчёт по хранилищу',
-        defaultUri: vscode.Uri.file(path.join(
-          services.workspaceFolder.uri.fsPath,
-          '.onecdev',
-          `repository-report-${sanitizeFileName(target.displayName)}.${defaultExtension}`
-        )),
+        defaultUri: vscode.Uri.file(
+          resolveRepositoryReportPath(services.workspaceFolder.uri.fsPath, target.displayName, format)
+        ),
         filters: {
-          'Файлы отчёта': [defaultExtension],
+          'Файлы отчёта': [format],
           'Все файлы': ['*'],
         },
       });
@@ -312,7 +309,7 @@ async function pickRights(): Promise<RightsPickItem['value'] | undefined> {
   return picked?.value;
 }
 
-async function pickReportFormat(): Promise<'txt' | 'mxl' | undefined> {
+async function pickReportFormat(): Promise<RepositoryReportFormat | undefined> {
   const picked = await vscode.window.showQuickPick([
     { label: 'txt', description: 'Текстовый отчёт' },
     { label: 'mxl', description: 'Табличный документ 1С' },
@@ -364,8 +361,4 @@ async function pickReportFlags(): Promise<ReportFlagItem['flag'][] | undefined> 
     ignoreFocusOut: true,
   });
   return picked?.map((item) => item.flag);
-}
-
-function sanitizeFileName(value: string): string {
-  return value.replace(/[\\/:*?"<>|]/g, '_');
 }
