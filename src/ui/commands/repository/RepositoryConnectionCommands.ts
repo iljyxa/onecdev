@@ -1,3 +1,4 @@
+import * as vscode from 'vscode';
 import {
   buildRepositoryBindArgs,
   buildRepositoryCreateArgs,
@@ -9,7 +10,7 @@ import type {
   RepositoryConnectionFormData,
   RepositoryConnectionSubmitOutcome,
 } from '../../views/RepositoryConnectionViewProvider';
-import type { CommandServices } from '../_shared';
+import type { CommandServices, NodeArg } from '../_shared';
 import {
   completeRepositoryBind,
   describeBindFailureHint,
@@ -17,9 +18,57 @@ import {
   resolveConnectionInitialBinding,
   validateBindingForm,
 } from './RepositoryBindFlow';
+import { pickDisconnectForce } from './RepositoryCommandDialogs';
+import { requireFreeRootTarget, toCliServices } from './RepositoryCommandContext';
 import { runRepositoryCliCommand } from './RepositoryCommandRunner';
 import { refreshRepositoryUi } from './RepositoryDatabaseSync';
 import type { RepositoryFileSyncDeps } from './RepositoryFileSyncShared';
+
+export function registerRepositoryConnectionCommands(
+  context: vscode.ExtensionContext,
+  services: CommandServices,
+  deps: RepositoryFileSyncDeps,
+  bindDeps: RepositoryBindDeps
+): void {
+  context.subscriptions.push(
+    ...(['connect', 'create'] as const).map((mode) =>
+      vscode.commands.registerCommand(`onecdev.repository.${mode}`, async (node: NodeArg) => {
+        const resolved = requireFreeRootTarget(services, deps, node,
+          mode === 'connect' ? 'Подключение к хранилищу' : 'Создание хранилища', false);
+        if (resolved) {
+          await runRepositoryConnectionCommand(mode, resolved, services, deps, bindDeps);
+        }
+      })),
+
+    vscode.commands.registerCommand('onecdev.repository.disconnect', async (node: NodeArg) => {
+      const resolved = requireFreeRootTarget(services, deps, node, 'Отключение от хранилища', true);
+      if (!resolved) {
+        return;
+      }
+      const { target, title } = resolved;
+
+      const force = await pickDisconnectForce(target.displayName);
+      if (force === undefined) {
+        return;
+      }
+
+      await runRepositoryCliCommand({
+        command: 'repository-unbind',
+        target,
+        extraArgs: force ? ['-Force'] : [],
+        progressTitle: title,
+        progressStartMessage: 'Отключаю конфигурацию от хранилища...',
+        successMessage: `Конфигурация "${target.displayName}" отключена от хранилища.`,
+        errorTitle: `Ошибка отключения "${target.displayName}" от хранилища.`,
+        failureOperation: 'отключении от хранилища',
+        afterSuccess: async () => {
+          await services.repositoryService.clearBinding(target);
+          refreshRepositoryUi(services);
+        },
+      }, toCliServices(services), deps.runRepositoryCli, deps.notifyBusy);
+    })
+  );
+}
 
 /**
  * Команды «Подключить к хранилищу» и «Создать хранилище» (issues #184, #185). Форма остаётся
@@ -68,7 +117,7 @@ const MODES: Record<RepositoryConnectionMode, ModeSpec> = {
   },
 };
 
-export async function runRepositoryConnectionCommand(
+async function runRepositoryConnectionCommand(
   mode: RepositoryConnectionMode,
   request: { target: RepositoryTarget; title: string },
   services: CommandServices,

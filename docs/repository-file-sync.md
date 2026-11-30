@@ -79,7 +79,7 @@ ChildObjects/ConfigDumpInfo, путь выгрузки) переводятся �
 
 Остальные команды хранилища — `connect`/`create`/`disconnect`/`addUser`/`copyUsers`/`dump`/`report`/`setLabel`
 (issue #40) — тоже запускают Конфигуратор на базе проекта и сериализуются тем же guard'ом:
-`requireFreeRootTarget` (`RepositoryCommands.ts`) проверяет занятость до форм и диалогов, а
+`requireFreeRootTarget` (`RepositoryCommandContext.ts`) проверяет занятость до форм и диалогов, а
 `runRepositoryCliCommand` запускает процесс под арендой с заголовком `progressTitle` (например,
 «Отчёт по хранилищу: <имя>»). Сообщения об исходе и `afterSuccess` — после `release()`; синхронизация с базой
 после подключения (`runPostRepositorySync`) берёт guard отдельной арендой.
@@ -435,7 +435,7 @@ VRS `bad-request` → protocol).
 которые пользователь хранилища уже держит захваченными (в Конфигураторе или в другой базе), в
 пустом проекте не видны, пока не прошла синхронизация с базой. `completeRepositoryBind`
 (`ui/commands/repository/RepositoryBindFlow.ts`) вызывается из `repository.connect`/`repository.create`
-(без `-NoBind`, `RepositoryCommands.ts`) после успешного `bind`: сначала `runPostRepositorySync` (с
+(без `-NoBind`, `RepositoryConnectionCommands.ts`) после успешного `bind`: сначала `runPostRepositorySync` (с
 ожиданием — конфигурация должна успеть выгрузиться) применяет и выгружает конфигурацию в пустую базу,
 затем цель разрешается заново через `repositoryService.resolveTargetByConfigRoot` — у пустого проекта
 после импорта меняется `displayName`, старая цель из запроса больше не годится для опроса. Дальше —

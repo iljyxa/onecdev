@@ -1085,7 +1085,13 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
     });
 
-    ['onecdev.repository.update', 'onecdev.repository.updateToVersion'].forEach((command) => {
+    [
+      'onecdev.repository.lock',
+      'onecdev.repository.unlock',
+      'onecdev.repository.commit',
+      'onecdev.repository.update',
+      'onecdev.repository.updateToVersion',
+    ].forEach((command) => {
       test(`${command}: узел без XML — предупреждение, ни диалогов, ни аренды guard'а`, async () => {
         const guard = new ConfigurationOperationGuard();
         servicesBox.current = createServices({ configurationOperationGuard: guard });
@@ -1249,6 +1255,56 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         assert.strictEqual(treeRefreshes, 0);
         assert.strictEqual(actionsRefreshes, 0);
       });
+    });
+
+    test('repository.lock: узел без активного подключения останавливается до диалогов', async () => {
+      repositoryService.isConnected = () => false;
+
+      await vscode.commands.executeCommand('onecdev.repository.lock', catalogNode(true));
+
+      assert.strictEqual(bridgeWarningMessages.length, 1);
+      assert.strictEqual(quickPickCalls, 0);
+      assert.deepStrictEqual(cliRequests, []);
+    });
+
+    test('repository.commit: удалённая перед повторной проверкой выгрузка останавливает помещение', async () => {
+      servicesBox.current.repositoryCommitViewProvider.show = notCalled('repositoryCommitViewProvider.show');
+      const resolveTarget = repositoryService.resolveTargetByXmlPath.bind(repositoryService);
+      let targetReads = 0;
+      repositoryService.resolveTargetByXmlPath = (xmlPath) => {
+        if (++targetReads === 2) {
+          fs.unlinkSync(path.join(workspaceRoot, 'src', 'cf', 'Configuration.xml'));
+        }
+        return resolveTarget(xmlPath);
+      };
+
+      await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+
+      assert.strictEqual(targetReads, 2);
+      assert.deepStrictEqual(cliRequests, []);
+    });
+
+    test('repository.commit: пустой комментарий вызывает предупреждение до запуска Конфигуратора', async () => {
+      servicesBox.current.repositoryCommitViewProvider.show = () =>
+        Promise.resolve({ comment: ' ', recursive: false, keepLocked: false, force: false });
+
+      await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+
+      assert.deepStrictEqual(bridgeWarningMessages, ['Для помещения требуется комментарий.']);
+      assert.deepStrictEqual(cliRequests, []);
+    });
+
+    test('repository.commit: отмена предварительного обновления оставляет форму помещения закрытой', async () => {
+      const rootPath = path.join(workspaceRoot, 'src', 'cf');
+      servicesBox.current.getChangedConfigurations = () => [
+        { kind: 'cf', rootPath, name: CF_NAME, changedFilesCount: 1 },
+      ];
+      servicesBox.current.repositoryCommitViewProvider.show = notCalled('repositoryCommitViewProvider.show');
+
+      await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+
+      assert.strictEqual(quickPickCalls, 1);
+      assert.deepStrictEqual(cliRequests, []);
     });
 
     /**
@@ -2437,6 +2493,114 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         assert.deepStrictEqual(cliCalls.map((call) => call.command), ran ? [cli] : []);
         assert.strictEqual(bridgeWarningMessages.length, ran ? 0 : 1);
       });
+    });
+
+    const adminDialogs = [
+      { command: 'addUser', dialogs: ['showInputBox', 'showInputBox', 'showQuickPick', 'showQuickPick'] },
+      { command: 'copyUsers', dialogs: ['showInputBox', 'showInputBox', 'showInputBox', 'showQuickPick'] },
+      { command: 'dump', dialogs: ['showSaveDialog', 'showInputBox'] },
+      {
+        command: 'report',
+        dialogs: [
+          'showQuickPick', 'showSaveDialog', 'showInputBox', 'showInputBox',
+          'showInputBox', 'showInputBox', 'showInputBox', 'showQuickPick',
+        ],
+      },
+      { command: 'setLabel', dialogs: ['showInputBox', 'showInputBox', 'showInputBox'] },
+      { command: 'disconnect', dialogs: ['showQuickPick'] },
+    ];
+
+    for (const { command, dialogs } of adminDialogs) {
+      dialogs.forEach((cancelledDialog, index) => {
+        test(`repository.${command}: отмена диалога ${String(index + 1)} останавливает команду`, async () => {
+          const cancel = () => {
+            dialogCalls.push(cancelledDialog);
+            return Promise.resolve(undefined);
+          };
+          const showInputBox = stubsRef.showInputBox;
+          const showQuickPick = stubsRef.showQuickPick;
+          const showSaveDialog = stubsRef.showSaveDialog;
+          stubsRef.showInputBox = (options) =>
+            dialogCalls.length === index ? cancel() : showInputBox(options);
+          stubsRef.showQuickPick = ((items: readonly vscode.QuickPickItem[], options?: vscode.QuickPickOptions) =>
+            dialogCalls.length === index ? cancel() : showQuickPick(items, options)) as unknown as typeof vscode.window.showQuickPick;
+          stubsRef.showSaveDialog = (options) =>
+            dialogCalls.length === index ? cancel() : showSaveDialog(options);
+
+          await vscode.commands.executeCommand(`onecdev.repository.${command}`, CF_NODE);
+
+          assert.deepStrictEqual(dialogCalls, dialogs.slice(0, index + 1));
+          assert.deepStrictEqual(cliCalls, []);
+          assert.strictEqual(servicesBox.current.configurationOperationGuard.isBusy, false);
+        });
+      });
+    }
+
+    const defaultOutput = path.join(os.tmpdir(), 'onecdev-repo-dump.cf');
+    const adminOptions = [
+      { command: 'addUser', required: 2, args: ['-User', 'значение', '-Pwd', 'значение', '-Rights', 'Administration'] },
+      { command: 'copyUsers', required: 3, args: ['-Path', 'значение', '-User', 'значение', '-Pwd', 'значение'] },
+      { command: 'dump', required: 0, args: ['-File', defaultOutput] },
+      { command: 'report', required: 0, args: ['-File', defaultOutput, '-ReportFormat', 'mxl', '-GroupByObject'] },
+      { command: 'setLabel', required: 1, args: ['-LabelName', 'значение'] },
+    ];
+
+    for (const { command, required, args } of adminOptions) {
+      test(`repository.${command}: пустые необязательные поля и выбранные параметры формируют аргументы CLI`, async () => {
+        const requests: RepositoryCliRequest[] = [];
+        repositoryDepsBox.current = {
+          ...repositoryDepsBox.current,
+          runRepositoryCli: (request) => {
+            requests.push(request);
+            return Promise.resolve({ status: 'failed', message: 'хранилище недоступно' });
+          },
+        };
+        let inputIndex = 0;
+        stubsRef.showInputBox = async (options) => {
+          if (inputIndex++ >= required) {
+            return ' ';
+          }
+          assert.strictEqual(await options?.validateInput?.(' '), 'Значение обязательно');
+          assert.strictEqual(await options?.validateInput?.('значение'), undefined);
+          return ' значение ';
+        };
+        stubsRef.showQuickPick = ((items: readonly vscode.QuickPickItem[], options?: vscode.QuickPickOptions) => {
+          if (options?.canPickMany) {
+            return Promise.resolve(items.filter(({ label }) => label === 'Группировать по объектам'));
+          }
+          return Promise.resolve(items.find(({ label }) => label === 'mxl' || label === 'Нет') ?? items[0]);
+        }) as unknown as typeof vscode.window.showQuickPick;
+
+        await vscode.commands.executeCommand(`onecdev.repository.${command}`, CF_NODE);
+
+        assert.deepStrictEqual(requests.map(({ extraArgs }) => extraArgs), [args]);
+      });
+    }
+
+
+    test('repository.disconnect: успешное отключение очищает привязку и обновляет UI после освобождения guard', async () => {
+      const guard = servicesBox.current.configurationOperationGuard;
+      const actions: string[] = [];
+      servicesBox.current.repositoryService.clearBinding = (removedTarget) => {
+        assert.strictEqual(removedTarget, target);
+        assert.strictEqual(guard.isBusy, false);
+        actions.push('привязка');
+        return Promise.resolve();
+      };
+      servicesBox.current.treeProvider.refresh = () => { actions.push('дерево'); };
+      servicesBox.current.refreshActionsView = () => { actions.push('панель действий'); };
+      repositoryDepsBox.current = {
+        ...repositoryDepsBox.current,
+        runRepositoryCli: (request) => {
+          assert.strictEqual(request.command, 'repository-unbind');
+          actions.push('Конфигуратор');
+          return Promise.resolve({ status: 'done' });
+        },
+      };
+
+      await vscode.commands.executeCommand('onecdev.repository.disconnect', CF_NODE);
+
+      assert.deepStrictEqual(actions, ['Конфигуратор', 'привязка', 'дерево', 'панель действий']);
     });
 
     /** Issue #61: первым пунктом стоит штатное отключение, «-Force» — только явным выбором. */
