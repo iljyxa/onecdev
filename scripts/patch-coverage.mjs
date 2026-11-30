@@ -76,10 +76,10 @@ function git(args) {
 //     Конфигуратора 1С; в CI в процесс не загружается (только через тот же спавн
 //     бинарника), поэтому lcov-записи нет вовсе. Вся тестируемая логика (разбор
 //     вывода) вынесена в infra/environment/ExtensionListParser.ts (100%).
-//   • src/ui/commands/ext/ExtensionCommands.ts — регистрация vscode-команд,
-//     исполняется только в Extension Host при активации (как Container/extension);
-//     решающая логика выбора вынесена в planExtensionChoices (100%). Ср.:
-//     инструментируется лишь ExtensionCommandRunner.ts (извлечённая логика).
+//   • src/ui/commands/ext/ExtensionCommands.ts — регистратор и команды, которые
+//     запускают Конфигуратор 1С. Сценарии регистрации проверяются в Extension Host,
+//     выбор целей, подключение и общая обёртка операции покрываются в вынесенных
+//     модулях src/ui/commands/ext/.
 //   • scripts/patch-coverage.mjs — сам оркестратор гейта. В процесс тестов он не
 //     загружается вовсе (это ОН их и запускает), поэтому lcov-записи по нему нет
 //     физически — как у Container.ts в Extension Host. Непокрытым остаётся именно

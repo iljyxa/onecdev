@@ -34,17 +34,18 @@ import {
 //    дочерний процесс; не юнит-тестируется по той же причине (внешний
 //    процесс, не детерминируемый в CI).
 //
-// 3. `src/ui/commands/ext/ExtensionCommands.ts` — тело команды
+// 3. `src/ui/commands/ext/connectExtension.ts` — тело команды
 //    `onecdev.connectExtension` проверяется интеграционно в
 //    `configurationOperationGuardCommands.test.ts` (suite issue #38): запрос
-//    списка расширений и декомпиляция внедряются через `ExtensionCommandsDeps`,
+//    списка расширений и декомпиляция внедряются через `ConnectExtensionDeps`
+//    в составе `ExtensionCommandsDeps`,
 //    QuickPick подменяется, поэтому там проверяется судьба каталога
 //    `src/cfe/<имя>` и захват общего guard'а без процесса Конфигуратора.
 //
 //    Ветвящаяся логика выбора («какие расширения показать в QuickPick, какие
 //    уже подключены») вынесена из UI в чистую функцию `planExtensionChoices`
 //    (ниже, suite `planExtensionChoices`) и юнит-тестируется полностью без
-//    vscode/диалогов/процессов; в `ExtensionCommands.ts` остаётся тонкая
+//    vscode/диалогов/процессов; в `connectExtension.ts` остаётся
 //    склейка: вызов списка расширений, `planExtensionChoices` и показ диалога.
 //
 //    Вся ветвящаяся логика, которую МОЖНО проверить детерминированно и без
