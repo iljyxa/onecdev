@@ -591,10 +591,12 @@ outputChannel) и в `bootstrap()` подписывается на `onDidChangeB
 или, наоборот, оказаться занятым другой операцией.
 
 Пользователи:
-- `ui/commands/ext/ExtensionCommands.ts` — `importConfigurations` (ранняя проверка `isBusy` до QuickPick,
-  затем `tryAcquireOrHeldBy` после него — защита от TOCTOU, пока пользователь выбирал конфигурации; отказ
-  в обеих точках возвращает `{ status: 'busy', heldBy }`), `updateChangedConfigurations`,
-  `runExclusiveConfigurationOperation`. Занятость сообщается
+- `ui/commands/ext/ExtensionCommands.ts` регистрирует команды через `registerExtensionCommands` и
+  оркестрирует пакетный импорт и обновление. Обе пакетные команды проверяют `heldBy` до выбора целей
+  и вызывают `tryAcquireOrHeldBy` после выбора. Отказ в обеих точках возвращает `{ status: 'busy', heldBy }`.
+  В `configurationCommandTargets.ts` собраны цели импорта и определение цели по корневому узлу, в
+  `configurationTargetPickers.ts` — диалоги выбора. `configurationOperation.ts` содержит обёртку
+  эксклюзивной операции и общие функции прогресса и остановки автономного сервера. Занятость сообщается
   `notifyConfigurationOperationBusy` (`ui/commands/ext/configurationOperationBusy.ts`) **без `await`**
   (запрет №18 в `CLAUDE.md`): раньше нотификация await'илась внутри критической секции, и любой
   параллельный вызывающий (`DbCommands`, MCP-мост) висел до закрытия сообщения пользователем, хотя
@@ -607,16 +609,16 @@ outputChannel) и в `bootstrap()` подписывается на `onDidChangeB
   обновления и повторно через `runExclusive` после него, т.к. пока диалог был открыт, guard мог занять
   другой путь). Внешние точки (runner'ы Конфигуратора, сам QuickPick) внедряются через
   `RepositoryDatabaseSyncDeps` — логика захвата тестируется без реального процесса 1С.
-- `ui/commands/ext/ExtensionCommands.ts`, `connectExtension` — ранняя проверка `isBusy` до запроса списка
-  расширений из базы (сам запрос — отдельный запуск Конфигуратора), каталог `src/cfe/<имя>` создаётся
-  только внутри захваченной операции: при отказе в захвате `afterFailure` не вызывается, и созданный
-  заранее пустой каталог заблокировал бы повторное подключение того же расширения (issue #38). Запрос
-  списка и декомпиляция внедряются через `ExtensionCommandsDeps` (переименован из `ConnectExtensionDeps`
-  при issue #39 — тот же deps-объект стал общим для `connectExtension`, `importConfigurations` и
-  `updateChangedConfigurations`: поля `decompileExtension`/`decompileMainConfiguration`/
-  `updateMainConfiguration`/`updateExtension`/`pickImportTargets`/`pickChangedConfigurations`,
-  значение по умолчанию — `DEFAULT_EXTENSION_COMMANDS_DEPS`; необязательный параметр `deps` у
-  `registerExtensionCommands`).
+- `ui/commands/ext/connectExtension.ts` проверяет `heldBy` до запроса списка расширений из базы
+  и захватывает аренду после выбора через `runExclusiveConfigurationOperation`. Каталог
+  `src/cfe/<имя>` создаётся под арендой, иначе при отказе в захвате пустой каталог помешал бы
+  повторному подключению (issue #38). Команда возвращает `ConfigurationCommandOutcome`
+  (issue #41). При занятости в обеих точках возвращаются `busy` и `heldBy`, при пустом или
+  исчерпанном списке — `no-targets`, при закрытии диалога без выбора — `cancelled`, при ошибке
+  запроса, недопустимом пути или сбое выгрузки — `failed`, при успехе — `done` с именем
+  расширения в `completed`. Запрос списка и декомпиляция внедряются через `ConnectExtensionDeps`
+  в составе `ExtensionCommandsDeps`. Необязательный параметр `deps` у `registerExtensionCommands`
+  по умолчанию равен `DEFAULT_EXTENSION_COMMANDS_DEPS`.
 - `ui/commands/repository/RepositoryObjectCommands.ts` регистрирует `repository.lock`/
   `update`/`updateToVersion`/`unlock`/`commit` и `fullUpdate`. Для операций над объектами занятость проверяется
   `ensureRepositoryGuardFree` до первого QuickPick. Затем потоки из `RepositoryLockSync.ts`/`RepositoryUnlockSync.ts`

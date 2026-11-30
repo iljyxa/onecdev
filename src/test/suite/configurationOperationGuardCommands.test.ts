@@ -29,10 +29,8 @@
  * Конфигуратора (`decompileMainConfiguration`/`updateMainConfiguration`/
  * `updateExtension`/`decompileExtension`) и модальный выбор конфигураций
  * (`pickImportTargets`/`pickChangedConfigurations`) вынесены из тела команды
- * в `ExtensionCommandsDeps` (переименован из `ConnectExtensionDeps` — общая
- * точка внедрения для всех запусков Конфигуратора и модальных диалогов этой
- * команды), поэтому обе ветки успеха/провала/отмены/гонки с guard'ом
- * проверяются без реального процесса 1С и без реального QuickPick UI.
+ * в `ExtensionCommandsDeps` (включает `ConnectExtensionDeps`). Исходы команд
+ * и гонки с guard'ом проверяются без процесса 1С и участия пользователя.
  * `registerDbCommands`/`registerConfigLifecycleTools` (MCP-мост
  * `onecdev_execute_command`) добавлены в тот же harness: обе точки идут
  * через `vscode.commands.executeCommand`, поэтому используют ОДНИ и те же
@@ -45,8 +43,10 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { type ExtensionCommandsDeps, registerExtensionCommands } from '../../ui/commands/ext/ExtensionCommands';
+import { DEFAULT_EXTENSION_COMMANDS_DEPS, type ExtensionCommandsDeps, registerExtensionCommands } from '../../ui/commands/ext/ExtensionCommands';
 import { disposeCachedAgentOperationServices } from '../../ui/commands/ext/ExtensionCommandRunner';
+import { collectImportTargets, extractRootConfigurationTarget } from '../../ui/commands/ext/configurationCommandTargets';
+import { createProgressHooks, runExclusiveConfigurationOperation } from '../../ui/commands/ext/configurationOperation';
 import { CONFIGURATION_OPERATION_BUSY_MESSAGE } from '../../ui/commands/ext/configurationOperationBusy';
 import { registerRepositoryCommands } from '../../ui/commands/repository/RepositoryCommands';
 import { registerDbCommands } from '../../ui/commands/db/DbCommands';
@@ -618,6 +618,308 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     const result = await vscode.commands.executeCommand('onecdev.importConfigurations');
 
     assert.deepStrictEqual(result, { status: 'failed', completed: [], error: 'Конфигуратор упал' });
+  });
+
+  for (const imported of [true, false]) {
+    test(`импорт при запущенном автономном сервере: результат ${String(imported)} определяет перезапуск`, async () => {
+      const guard = new ConfigurationOperationGuard();
+      const events: string[] = [];
+      servicesBox.current = createServices({
+        configurationOperationGuard: guard,
+        treeProvider: { getEntries: () => [{ kind: 'cf', rootPath: EXAMPLE_CF }] } as unknown as CommandServices['treeProvider'],
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: true, state: 'running' }),
+          stop: () => { events.push('stop'); return Promise.resolve(); },
+          start: () => { events.push('start'); return Promise.resolve({ state: 'running' }); },
+        } as unknown as CommandServices['standaloneServerService'],
+        refreshActionsView: () => { events.push('refresh'); },
+        setTreeProcessingState: (state) => { events.push(state.active ? state.message ?? '' : 'inactive'); },
+        suppressConfigurationReloadForFiles: (files) => { events.push(...files); },
+        reloadEntries: () => { events.push('reload'); return Promise.resolve(); },
+        markConfigurationsClean: (roots) => {
+          assert.strictEqual(guard.heldBy, undefined);
+          assert.deepStrictEqual(roots, imported ? [EXAMPLE_CF] : []);
+          events.push('clean');
+        },
+      });
+      depsBox.current = createDeps({
+        decompileMainConfiguration: (_name, _root, _workspace, _output, hooks) => {
+          assert.strictEqual(guard.heldBy, 'Импорт конфигураций');
+          hooks?.onProgressMessage?.('выгрузка');
+          hooks?.beforeProjectFilesChanged?.(['Configuration.xml']);
+          return Promise.resolve(imported);
+        },
+      });
+
+      const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
+
+      assert.deepStrictEqual(result, imported
+        ? { status: 'done', completed: [CF_NAME] }
+        : { status: 'failed', completed: [], stoppedAt: CF_NAME });
+      assert.deepStrictEqual(events, [
+        'подготовка', 'остановка автономного сервера', 'stop', 'refresh',
+        `1/1: ${CF_NAME}`, `1/1: ${CF_NAME}: выгрузка`, 'Configuration.xml',
+        ...(imported
+          ? ['обновление дерева метаданных', 'reload', 'inactive', 'запуск автономного сервера', 'start', 'inactive']
+          : ['inactive', 'inactive']),
+        'refresh', 'clean', 'inactive',
+      ]);
+    });
+  }
+
+  for (const restart of ['stopped', 'error'] as const) {
+    test(`импорт выполнен, автономный сервер после операции: ${restart}`, async () => {
+      const guard = new ConfigurationOperationGuard();
+      const events: string[] = [];
+      servicesBox.current = createServices({
+        configurationOperationGuard: guard,
+        treeProvider: { getEntries: () => [{ kind: 'cf', rootPath: EXAMPLE_CF }] } as unknown as CommandServices['treeProvider'],
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: true, state: 'unresponsive', pid: 123 }),
+          stop: () => Promise.resolve(),
+          start: () => restart === 'error'
+            ? Promise.reject(new Error('Сбой запуска'))
+            : Promise.resolve({ state: 'stopped', message: 'Сервер остановлен', pid: 123, url: 'http://localhost' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        refreshActionsView: () => { events.push('refresh'); },
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+        reloadEntries: () => Promise.resolve(),
+      });
+      depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
+
+      const outcome = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
+
+      assert.deepStrictEqual(outcome, { status: 'done', completed: [CF_NAME] });
+      assert.deepStrictEqual(events, ['refresh', 'refresh']);
+      assert.strictEqual(guard.heldBy, undefined);
+      assert.strictEqual(bridgeWarningMessages.length, restart === 'stopped' ? 1 : 0);
+      assert.strictEqual(bridgeErrorMessages.length, restart === 'error' ? 1 : 0);
+    });
+  }
+
+  test('импорт собирает начальную cf из src/cf и использует имя каталога, если XML отсутствует или имя пустое', async () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-import-targets-'));
+    try {
+      const cfRoot = path.join(workspaceRoot, 'src', 'cf');
+      const cfeRoot = path.join(workspaceRoot, 'src', 'cfe', 'Повреждено');
+      const missingXmlRoot = path.join(workspaceRoot, 'src', 'cfe', 'БезXML');
+      fs.mkdirSync(cfRoot, { recursive: true });
+      fs.mkdirSync(cfeRoot, { recursive: true });
+      fs.mkdirSync(missingXmlRoot);
+      fs.writeFileSync(path.join(cfeRoot, 'Configuration.xml'), '<Configuration/>');
+      servicesBox.current = createServices({
+        workspaceFolder: { uri: vscode.Uri.file(workspaceRoot), name: 'fixture', index: 0 },
+        treeProvider: {
+          getEntries: () => [
+            { kind: 'cfe', rootPath: missingXmlRoot },
+            { kind: 'cfe', rootPath: cfeRoot },
+          ],
+        } as unknown as CommandServices['treeProvider'],
+      });
+      depsBox.current = createDeps({
+        pickImportTargets: (targets) => {
+          assert.deepStrictEqual(targets, [
+            { kind: 'cf', name: 'Основная конфигурация', rootPath: cfRoot },
+            { kind: 'cfe', name: 'БезXML', rootPath: missingXmlRoot },
+            { kind: 'cfe', name: 'Повреждено', rootPath: cfeRoot },
+          ]);
+          return Promise.resolve(undefined);
+        },
+      });
+
+      assert.deepStrictEqual(await vscode.commands.executeCommand('onecdev.importConfigurations'), { status: 'cancelled' });
+      assert.strictEqual(servicesBox.current.configurationOperationGuard.heldBy, undefined);
+    } finally {
+      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('существующая основная конфигурация в src/cf участвует в импорте один раз', () => {
+    const workspaceRoot = path.resolve(EXAMPLE_CF, '../..');
+    assert.deepStrictEqual(collectImportTargets([{ kind: 'cf', rootPath: EXAMPLE_CF }], workspaceRoot), [
+      { kind: 'cf', name: CF_NAME, rootPath: EXAMPLE_CF },
+    ]);
+  });
+
+  test('цель можно определить только по корню с XML и именем расширения', () => {
+    assert.strictEqual(extractRootConfigurationTarget({ nodeKind: 'configuration' }), null);
+    assert.strictEqual(extractRootConfigurationTarget({ ...CF_NODE, nodeKind: 'object' }), null);
+    assert.strictEqual(extractRootConfigurationTarget({ ...CFE_NODE, label: undefined }), null);
+    assert.deepStrictEqual(extractRootConfigurationTarget({ ...CF_NODE, label: undefined }), {
+      kind: 'cf', name: 'Основная конфигурация', rootPath: EXAMPLE_CF,
+    });
+    const configurationNode = { ...CF_NODE, label: { label: CF_NAME } } as NodeArg;
+    assert.deepStrictEqual(extractRootConfigurationTarget(configurationNode), {
+      kind: 'cf', name: CF_NAME, rootPath: EXAMPLE_CF,
+    });
+    const extensionNode = { ...CFE_NODE, label: { label: CFE_NAME } } as NodeArg;
+    assert.deepStrictEqual(extractRootConfigurationTarget(extensionNode), {
+      kind: 'cfe', name: CFE_NAME, rootPath: EXAMPLE_CFE_EVOLC,
+    });
+  });
+
+  for (const operationFails of [false, true]) {
+    test(`сбой очистки при исключении=${String(operationFails)} оставляет один вызов и освобождает аренду`, async () => {
+      const guard = new ConfigurationOperationGuard();
+      let cleanupCalls = 0;
+      let logOpened = false;
+      const services = createServices({
+        configurationOperationGuard: guard,
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        outputChannel: {
+          appendLine: () => undefined,
+          show: () => { logOpened = true; },
+        } as unknown as vscode.OutputChannel,
+      });
+      const showErrorMessage = windowRef.showErrorMessage;
+      windowRef.showErrorMessage = () => Promise.resolve('Открыть журнал');
+      try {
+        const result = await runExclusiveConfigurationOperation({
+          title: 'Подключение расширения',
+          startMessage: 'подготовка',
+          services,
+          afterFailure: () => {
+            cleanupCalls += 1;
+            throw new Error('Ошибка очистки');
+          },
+        }, () => operationFails ? Promise.reject(new Error('Ошибка выгрузки')) : Promise.resolve(false));
+
+        assert.deepStrictEqual(result, {
+          status: 'failed', completed: [], error: operationFails ? 'Ошибка выгрузки' : 'Ошибка очистки',
+        });
+        assert.strictEqual(guard.heldBy, undefined);
+        assert.strictEqual(cleanupCalls, 1);
+        assert.strictEqual(logOpened, true);
+      } finally {
+        windowRef.showErrorMessage = showErrorMessage;
+      }
+    });
+  }
+
+  test('эксклюзивная операция обновляет дерево и помечает корень чистым до освобождения аренды', async () => {
+    const guard = new ConfigurationOperationGuard();
+    const events: string[] = [];
+    const title = 'Импорт конфигурации';
+    const services = createServices({
+      configurationOperationGuard: guard,
+      standaloneServerService: {
+        refreshHealth: () => Promise.resolve({ configured: true, state: 'stopped' }),
+      } as unknown as CommandServices['standaloneServerService'],
+      setTreeProcessingState: (state) => { events.push(state.active ? state.message ?? '' : 'inactive'); },
+      reloadEntries: () => {
+        assert.strictEqual(guard.heldBy, title);
+        events.push('reload');
+        return Promise.resolve();
+      },
+      markConfigurationsClean: (roots) => {
+        assert.strictEqual(guard.heldBy, title);
+        assert.deepStrictEqual(roots, [EXAMPLE_CF]);
+        events.push('clean');
+      },
+    });
+
+    const outcome = await runExclusiveConfigurationOperation({
+      title, startMessage: 'подготовка', cleanRootPath: EXAMPLE_CF, reloadEntriesAfterSuccess: true, services,
+    }, () => {
+      createProgressHooks(services, title).onProgressMessage?.('выгрузка');
+      return Promise.resolve(true);
+    });
+
+    assert.deepStrictEqual(outcome, { status: 'done' });
+    assert.deepStrictEqual(events, ['подготовка', 'выгрузка', 'обновление дерева метаданных', 'reload', 'clean', 'inactive', 'inactive']);
+    assert.strictEqual(guard.heldBy, undefined);
+  });
+
+  suite('интерактивный выбор целей конфигурации', () => {
+    for (const mode of ['import-single', 'import-all', 'update-partial', 'update-cancel'] as const) {
+      test(`QuickPick ${mode} передаёт выбранные цели в команду`, async () => {
+        const importing = mode.startsWith('import');
+        const single = mode === 'import-single';
+        const changed = [
+          { kind: 'cf' as const, rootPath: EXAMPLE_CF, name: CF_NAME, changedFilesCount: 3 },
+          { kind: 'cfe' as const, rootPath: EXAMPLE_CFE_EVOLC, name: CFE_NAME, changedFilesCount: 2 },
+        ];
+        servicesBox.current = createServices({
+          treeProvider: { getEntries: () => single ? changed.slice(0, 1) : changed } as unknown as CommandServices['treeProvider'],
+          getChangedConfigurations: () => changed,
+          standaloneServerService: {
+            refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+          } as unknown as CommandServices['standaloneServerService'],
+          setTreeProcessingState: () => undefined,
+          markConfigurationsClean: () => undefined,
+          reloadEntries: () => Promise.resolve(),
+        });
+        depsBox.current = createDeps({
+          pickImportTargets: DEFAULT_EXTENSION_COMMANDS_DEPS.pickImportTargets,
+          pickChangedConfigurations: DEFAULT_EXTENSION_COMMANDS_DEPS.pickChangedConfigurations,
+          decompileMainConfiguration: () => Promise.resolve(true),
+          decompileExtension: () => Promise.resolve(true),
+          updateExtension: () => Promise.resolve(true),
+        });
+
+        const selection = new vscode.EventEmitter<readonly vscode.QuickPickItem[]>();
+        const accept = new vscode.EventEmitter<void>();
+        const hide = new vscode.EventEmitter<void>();
+        const pickerWindow: Pick<typeof vscode.window, 'createQuickPick'> = vscode.window;
+        const original = pickerWindow.createQuickPick;
+        let selectedItems: readonly vscode.QuickPickItem[] = [];
+        let disposed = false;
+        const picker = {
+          items: [] as readonly vscode.QuickPickItem[],
+          get selectedItems() { return selectedItems; },
+          set selectedItems(items: readonly vscode.QuickPickItem[]) {
+            selectedItems = items;
+            selection.fire(items);
+          },
+          onDidChangeSelection: selection.event,
+          onDidAccept: accept.event,
+          onDidHide: hide.event,
+          hide: () => { hide.fire(); },
+          dispose: () => { disposed = true; },
+          show() {
+            const [all, cf, cfe] = this.items;
+            assert.strictEqual(cf.detail, importing ? EXAMPLE_CF : '3 изменённых файлов');
+            assert.deepStrictEqual(this.selectedItems, single ? [cf] : []);
+            if (mode === 'update-cancel') {
+              this.hide();
+              return;
+            }
+            if (!single) {
+              this.selectedItems = [all];
+              assert.deepStrictEqual(this.selectedItems, [all, cf, cfe]);
+              this.selectedItems = [];
+              this.selectedItems = [all];
+              assert.deepStrictEqual(this.selectedItems, [all, cf, cfe]);
+              this.selectedItems = [all, cfe];
+              assert.deepStrictEqual(this.selectedItems, [cfe]);
+              if (mode === 'import-all') {
+                this.selectedItems = [cf, cfe];
+                assert.deepStrictEqual(this.selectedItems, [all, cf, cfe]);
+              }
+            }
+            accept.fire();
+          },
+        };
+        pickerWindow.createQuickPick = (() => picker) as typeof vscode.window.createQuickPick;
+        try {
+          const command = importing ? 'onecdev.importConfigurations' : 'onecdev.updateChangedConfigurations';
+          const outcome = await vscode.commands.executeCommand(command);
+          assert.deepStrictEqual(outcome, mode === 'update-cancel'
+            ? { status: 'cancelled' }
+            : { status: 'done', completed: mode === 'import-all' ? [CF_NAME, CFE_NAME] : [single ? CF_NAME : CFE_NAME] });
+          assert.strictEqual(disposed, true);
+        } finally {
+          pickerWindow.createQuickPick = original;
+          selection.dispose();
+          accept.dispose();
+          hide.dispose();
+        }
+      });
+    }
   });
 
   /**
@@ -1641,6 +1943,69 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       fs.rmSync(workspaceRoot, { recursive: true, force: true });
     });
 
+    for (const names of [['..'], ['.'], ['EVOLC']]) {
+      test(`подключение отклоняет недопустимый или занятый путь для ${JSON.stringify(names)}`, async () => {
+        if (names.includes('EVOLC')) {
+          fs.mkdirSync(path.dirname(extensionRoot), { recursive: true });
+          fs.writeFileSync(extensionRoot, 'существующий файл');
+        }
+        const select = windowStubsRef.showQuickPick;
+        windowStubsRef.showQuickPick = ((choices: readonly string[]) =>
+          select(choices).then(() => choices[0])) as WindowStubs['showQuickPick'];
+        servicesBox.current = createWorkspaceServices({});
+        depsBox.current = createDeps({ listDatabaseExtensions: () => Promise.resolve(names) });
+
+        const result = await vscode.commands.executeCommand('onecdev.connectExtension');
+
+        const error = names.includes('EVOLC')
+          ? `Каталог расширения уже существует: ${extensionRoot}`
+          : 'Имя расширения приводит к пути вне src/cfe.';
+        assert.deepStrictEqual(result, { status: 'failed', completed: [], error });
+        assert.deepStrictEqual(errorMessages, [error]);
+        assert.strictEqual(servicesBox.current.configurationOperationGuard.heldBy, undefined);
+      });
+    }
+
+    for (const { names, status, expectedPicks } of [
+      { names: undefined, status: 'failed', expectedPicks: 0 },
+      { names: [], status: 'no-targets', expectedPicks: 0 },
+      { names: ['EVOLC'], status: 'no-targets', expectedPicks: 0 },
+      { names: ['Другой'], status: 'cancelled', expectedPicks: 1 },
+    ]) {
+      test(`список базы ${JSON.stringify(names)}, ожидается ${status} после ${String(expectedPicks)} диалогов выбора`, async () => {
+        if (names?.[0] === 'EVOLC') {
+          fs.mkdirSync(extensionRoot, { recursive: true });
+          const cfeDirectory = path.dirname(extensionRoot);
+          fs.writeFileSync(path.join(cfeDirectory, 'README.txt'), '');
+          fs.symlinkSync(path.join(workspaceRoot, 'отсутствует'), path.join(cfeDirectory, 'Недоступно'), 'junction');
+        }
+        const guard = new ConfigurationOperationGuard();
+        servicesBox.current = createWorkspaceServices({ configurationOperationGuard: guard });
+        depsBox.current = createDeps({ listDatabaseExtensions: () => Promise.resolve(names) });
+
+        const outcome = await vscode.commands.executeCommand<{ status: string }>('onecdev.connectExtension');
+
+        assert.strictEqual(outcome.status, status);
+        assert.strictEqual(quickPickCalls, expectedPicks);
+        assert.strictEqual(guard.heldBy, undefined);
+        assert.strictEqual(errorMessages.length, status === 'failed' ? 1 : 0);
+        assert.strictEqual(informationMessages.length, status === 'no-targets' ? 1 : 0);
+      });
+    }
+
+    test('исключение при чтении списка расширений возвращает failed до захвата аренды', async () => {
+      const guard = new ConfigurationOperationGuard();
+      servicesBox.current = createWorkspaceServices({ configurationOperationGuard: guard });
+      depsBox.current = createDeps({ listDatabaseExtensions: () => Promise.reject(new Error('Ошибка чтения списка')) });
+
+      const outcome = await vscode.commands.executeCommand('onecdev.connectExtension');
+
+      assert.deepStrictEqual(outcome, { status: 'failed', completed: [], error: 'Ошибка чтения списка' });
+      assert.strictEqual(errorMessages.length, 1);
+      assert.strictEqual(quickPickCalls, 0);
+      assert.strictEqual(guard.heldBy, undefined);
+    });
+
     test('guard занят до команды — список расширений из базы не запрашивается, каталог не создаётся', async () => {
       const guard = new ConfigurationOperationGuard();
       const lease = guard.tryAcquire('Импорт конфигураций');
@@ -1650,7 +2015,8 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         listDatabaseExtensions: () => { listCalls += 1; return Promise.resolve(['EVOLC']); },
       });
 
-      await vscode.commands.executeCommand('onecdev.connectExtension');
+      const outcome = await vscode.commands.executeCommand('onecdev.connectExtension');
+      assert.deepStrictEqual(outcome, { status: 'busy', heldBy: 'Импорт конфигураций' });
 
       assert.strictEqual(listCalls, 0);
       assert.strictEqual(quickPickCalls, 0);
@@ -1669,7 +2035,8 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
       onQuickPick = () => { foreignLease = guard.tryAcquire('Синхронизация с хранилищем: Основная конфигурация'); };
 
-      await vscode.commands.executeCommand('onecdev.connectExtension');
+      const outcome = await vscode.commands.executeCommand('onecdev.connectExtension');
+      assert.deepStrictEqual(outcome, { status: 'busy', heldBy: 'Синхронизация с хранилищем: Основная конфигурация' });
 
       assert.strictEqual(quickPickCalls, 1);
       assert.deepStrictEqual(informationMessages, ['Операция с конфигурацией уже выполняется. Дождитесь её завершения.']);
@@ -1693,7 +2060,8 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         reloadEntries: () => Promise.resolve(),
       });
 
-      await vscode.commands.executeCommand('onecdev.connectExtension');
+      const retryOutcome = await vscode.commands.executeCommand('onecdev.connectExtension');
+      assert.deepStrictEqual(retryOutcome, { status: 'failed', completed: [] });
 
       assert.strictEqual(quickPickCalls, 2);
       assert.deepStrictEqual(errorMessages, []);
@@ -1728,7 +2096,8 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         },
       });
 
-      await vscode.commands.executeCommand('onecdev.connectExtension');
+      const outcome = await vscode.commands.executeCommand('onecdev.connectExtension');
+      assert.deepStrictEqual(outcome, { status: 'done', completed: ['EVOLC'] });
 
       assert.deepStrictEqual(observedDuringDecompile, { dirExists: true, heldBy: 'Подключение расширения EVOLC' });
       assert.strictEqual(fs.existsSync(path.join(extensionRoot, 'Configuration.xml')), true);

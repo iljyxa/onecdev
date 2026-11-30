@@ -1,9 +1,7 @@
 /**
- * Явный исход команд импорта/обновления конфигураций. Раньше команды
- * возвращали `boolean`/`undefined`, и MCP-мост не отличал «занято другой
- * операцией» от «отменено пользователем» или «сбой»: агент не мог решить,
- * повторять ли вызов. Модуль без `vscode` — решающая логика тестируется
- * отдельно от команд.
+ * Исход импорта, обновления или подключения расширения. Так вызывающий код
+ * может различить занятость, отмену и сбой. MCP-мост использует эти исходы
+ * для импорта и обновления конфигураций.
  */
 
 /**
@@ -51,14 +49,17 @@ export function isConfigurationCommandSucceeded(outcome: ConfigurationCommandOut
   return outcome.status === 'done' || outcome.status === 'no-changes';
 }
 
+export function configurationErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function failedOutcome(
   completed: readonly string[],
   cause: { readonly stoppedAt: string } | { readonly error: unknown }
-): ConfigurationCommandOutcome {
+): Extract<ConfigurationCommandOutcome, { status: 'failed' }> {
   if ('stoppedAt' in cause) {
     return { status: 'failed', completed, stoppedAt: cause.stoppedAt };
   }
   // Исход уходит в JSON-ответ MCP: объект Error сериализуется в `{}`.
-  const error = cause.error instanceof Error ? cause.error.message : String(cause.error);
-  return { status: 'failed', completed, error };
+  return { status: 'failed', completed, error: configurationErrorMessage(cause.error) };
 }
