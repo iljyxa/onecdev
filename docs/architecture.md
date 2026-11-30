@@ -619,17 +619,19 @@ outputChannel) и в `bootstrap()` подписывается на `onDidChangeB
   расширения в `completed`. Запрос списка и декомпиляция внедряются через `ConnectExtensionDeps`
   в составе `ExtensionCommandsDeps`. Необязательный параметр `deps` у `registerExtensionCommands`
   по умолчанию равен `DEFAULT_EXTENSION_COMMANDS_DEPS`.
-- `ui/commands/repository/RepositoryLockSync.ts`/`RepositoryUnlockSync.ts` (issue #1) — `repository.lock`/
-  `update`/`updateToVersion`/`unlock`/`commit`: занятость проверяется `ensureRepositoryGuardFree` до первого
-  QuickPick, затем ОДНА аренда `runExclusive` на CLI хранилища, изменение состояния захватов и выгрузку во
+- `ui/commands/repository/RepositoryObjectCommands.ts` регистрирует `repository.lock`/
+  `update`/`updateToVersion`/`unlock`/`commit` и `fullUpdate`. Для операций над объектами занятость проверяется
+  `ensureRepositoryGuardFree` до первого QuickPick. Затем потоки из `RepositoryLockSync.ts`/`RepositoryUnlockSync.ts`
+  берут одну аренду `runExclusive` на CLI хранилища, изменение состояния захватов и выгрузку во
   временный каталог (все раунды); слияние с проектом, модальные диалоги конфликтов/отката и диффы — строго
   после аренды. Процесс 1С, выгрузка и диалоги внедряются через `RepositoryFileSyncDeps`; диалоги вопросов
   о рекурсии/`-force`/номере версии — `ui/commands/repository/RepositoryCommandDialogs.ts` (issue #61),
   рекурсия спрашивается только когда `RepositoryService.canApplyRecursively(node)` возвращает `true`.
   Подробно — [repository-file-sync.md](./repository-file-sync.md).
-- `ui/commands/repository/RepositoryCommands.ts`/`RepositoryCommandRunner.ts` (issue #40) — `repository.connect`/
-  `create`/`disconnect`/`addUser`/`copyUsers`/`dump`/`report`/`setLabel`: занятость проверяется
-  `requireFreeRootTarget` до форм и диалогов, `runRepositoryCliCommand` держит аренду только на процесс
+- `RepositoryCommands.ts` делегирует регистрацию `repository.connect`/`create`/`disconnect` модулю
+  `RepositoryConnectionCommands.ts`, а `repository.addUser`/`copyUsers`/`dump`/`report`/`setLabel` —
+  модулю `RepositoryAdministrationCommands.ts`. Занятость до форм и диалогов проверяет
+  `requireFreeRootTarget` из `RepositoryCommandContext.ts`. `runRepositoryCliCommand` держит аренду только на процесс
   Конфигуратора, модальные сообщения об исходе — после неё.
 
 Известные ограничения:

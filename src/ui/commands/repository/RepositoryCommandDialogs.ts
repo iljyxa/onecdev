@@ -83,3 +83,34 @@ async function pickRepositoryChoice<T>(
   const picked = await vscode.window.showQuickPick(items, { title, placeHolder, ignoreFocusOut: true });
   return picked?.value;
 }
+
+export function pickBoolean(
+  title: string,
+  placeHolder: string,
+  trueLabel: string,
+  falseLabel: string
+): Promise<boolean | undefined> {
+  return pickRepositoryChoice(title, placeHolder, [
+    { label: trueLabel, value: true },
+    { label: falseLabel, value: false },
+  ]);
+}
+
+export async function promptRequiredText(title: string, prompt: string, password = false): Promise<string | undefined> {
+  const value = await vscode.window.showInputBox({
+    title,
+    prompt,
+    password,
+    ignoreFocusOut: true,
+    validateInput: (input) => (input.trim() ? undefined : 'Значение обязательно'),
+  });
+  return value?.trim();
+}
+
+export async function promptOptionalText(title: string, prompt: string): Promise<string | undefined> {
+  return vscode.window.showInputBox({
+    title,
+    prompt,
+    ignoreFocusOut: true,
+  });
+}
