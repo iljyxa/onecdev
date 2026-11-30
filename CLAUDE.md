@@ -145,7 +145,8 @@ Streamable HTTP. Бизнес-логика — в общих сервисах: U
 11. Не вешать синхронный I/O на getters, tooltip, decoration и hot path дерева.
 12. Не терять формат XML: BOM и EOL исходного файла (`writeTextFilePreservingBomAndEol`, эталон стиля — текст
     ДО замены).
-13. Справочники свойств — в `infra/xml/PropertySchema.ts` (или спец-реестре infra), не в UI.
+13. Справочники свойств — в `infra/xml/PropertySchema.ts` или профильном реестре infra.
+    Порядок ключей корневого объекта в панели задаёт `ui/views/properties/propertyKeyOrder.ts`.
 14. Команды контекстного меню не хардкодятся в `UniversalPanelViewProvider` — `MODULE_SLOT_ACTIONS`.
 15. Нативный TreeView — не основной UI; не дублировать меню в `package.json`.
 16. MCP-инструменты принимают только канон путей.

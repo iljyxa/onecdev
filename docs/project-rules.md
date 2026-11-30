@@ -126,7 +126,7 @@ export interface MetaTypeDef {
   groupOrder: number;
   childTags?: readonly ChildTag[]; // ['Attribute','TabularSection','Form','Command','Template']
   modules?: readonly ModuleSlot[]; // ['Object','Manager']
-  propertySchema?: string;         // ключ в PROPERTY_SCHEMAS
+  propertySchema?: string;         // 'typedField' включает вид в роли правил типизированного поля
   singleClickCommand?: OpenModuleCommandId;
   pathSegment?: string;            // канонический сегмент пути для MCP
   englishKind?: string;            // англ. имя типа (по умолчанию = kind)

@@ -275,12 +275,10 @@ resolveOwnerXml` (поиск владельца для режима поддер
 ## Панель свойств: где живёт порядок ключей и секция «Формы»
 
 Порядок и состав ключей свойств корневого объекта в панели задаёт `ui/views/properties/propertyKeyOrder.ts`
-(`getRootPropertyKeyOrder(rootMetaKind)`), а не реестр `PROPERTY_SCHEMAS` из `infra/xml/PropertySchema.ts`:
-последний ничем не читается (кроме собственного определения и `export *`), правка его наборов
-(`COMMON_ROOT_KEYS`/`ENUM_ROOT_KEYS`) поведения не меняет. Его судьба (удалить или оживить) — открытый пункт
-бэклога; до решения не править его «чтобы появилось свойство». Действующие источники в `PropertySchema.ts` —
-`PROPERTY_TITLE_RU` (подписи), `ENUM_OPTIONS`, множества boolean/localized-тегов и
-`FORM_PROPERTY_KEYS_BY_KIND`.
+(`getRootPropertyKeyOrder(rootMetaKind)`). В `infra/xml/PropertySchema.ts` хранятся подписи
+(`PROPERTY_TITLE_RU`), варианты выбора (`ENUM_OPTIONS`), классификация тегов по типу значения
+и ключи свойств выбора форм (`FORM_PROPERTY_KEYS_BY_KIND`).
+Состав свойств стандартного реквизита берётся из шаблонов ruleset через `standardAttributePropertyKeys`.
 
 Секция «Формы» (контрол выбора формы `PropertyFormsSection.vue`) показывается у всех видов, у которых по
 эталону есть свойства форм: справочник, план видов характеристик, документ, обработка, отчёт, регистры (сведений, накопления,
