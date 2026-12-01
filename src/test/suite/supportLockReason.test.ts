@@ -3,7 +3,7 @@
  * поддержки/подсказку вынесен в чистый модуль `ui/support/supportLockReason.ts`
  * (без vscode), чтобы одна и та же логика применялась и в
  * `MetadataTreeProvider.applySupportDecoration` (суффикс), и в
- * `UniversalPanelViewProvider.buildStateIcons` (иконка + подсказка) — вместо
+ * `buildStateIcons` (иконка + подсказка) — вместо
  * двух независимых наборов `contextValue.includes('-support2')`.
  *
  * Issue #21 добавляет четвёртый режим (`SupportMode.Removed` → `-support3`,
@@ -175,7 +175,7 @@ suite('supportLockReason — SUPPORT_SUFFIX_RE снимает ВСЕ вхожд�
 
 /**
  * Issue #21: `supportIndicatorOf` не может отдать иконку, которой нет на
- * диске — `UniversalPanelViewProvider.themeStateIcon` резолвит `<name>.svg` в
+ * диске — `nodeStateIcons.ts` резолвит `<name>.svg` в
  * `src/icons/{light,dark}` (см. `src/ui/tree/presentation/icon.ts` для того же
  * приёма с `getIconUris`) без проверки существования файла, поэтому
  * отсутствующая иконка тихо превращается в пустую картинку в UI. Список

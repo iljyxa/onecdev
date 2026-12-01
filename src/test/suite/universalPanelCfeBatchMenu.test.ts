@@ -2,8 +2,8 @@
  * Пункты меню пакетной выгрузки/загрузки ВСЕХ расширений в CFE-файлы должны
  * быть в контекстном меню узла-контейнера расширений (`extensions-root`), и
  * ТОЛЬКО там. Контекстное меню формируется в
- * `nodeContextMenu.ts` (через `UniversalPanelViewProvider.buildActions`) (запрет №14 CLAUDE.md — не
- * через `package.json → menus`), приватный метод достижим лишь через
+ * `nodeContextMenu.ts` (запрет №14 CLAUDE.md — не
+ * через `package.json → menus`), интеграция проверяется через
  * начальное состояние и `childrenLoaded` (см. `support/universalPanelHarness.ts`).
  *
  * Отрицательные проверки так же важны, как положительная: пакетная операция
@@ -56,6 +56,11 @@ suite('UniversalPanelViewProvider — пункты меню пакетной в�
     const extensionsRoot = fixture.rootNodes.find((node) => node.kind === 'extensions-root');
     assert.ok(extensionsRoot, `в корнях дерева не найден контейнер расширений: ${JSON.stringify(fixture.rootNodes.map((n) => n.kind))}`);
 
+    assert.deepStrictEqual(extensionsRoot.inlineActions, [{
+      id: 'onecdev.connectExtension', label: 'Подключить расширение', command: 'onecdev.connectExtension',
+      icon: { kind: 'codicon', name: 'plug' },
+    }]);
+
     for (const commandId of [DUMP_ALL_COMMAND_ID, LOAD_ALL_COMMAND_ID]) {
       const action = flattenMenu(extensionsRoot.actions).find((item) => item.command === commandId);
       assert.ok(action, `у extensions-root нет пункта ${commandId}, реально: ${JSON.stringify(commandsOf(extensionsRoot))}`);
@@ -101,6 +106,10 @@ suite('UniversalPanelViewProvider — пункты меню пакетной в�
     const level1 = await fixture.loadChildren(configRoot.id);
     const catalogsGroup = level1.find((node) => node.label === 'Справочники');
     assert.ok(catalogsGroup, `в детях корня конфигурации нет группы "Справочники": ${JSON.stringify(level1.map((n) => n.label))}`);
+    assert.deepStrictEqual(catalogsGroup.inlineActions, [{
+      id: 'onecdev.addMetadata', label: 'Добавить', command: 'onecdev.addMetadata',
+      icon: { kind: 'codicon', name: 'add' },
+    }]);
     const level2 = await fixture.loadChildren(catalogsGroup.id);
     assert.ok(level2.length > 0, 'в example/2.20/src/cf должен быть хотя бы один справочник');
     const catalog = level2[0];

@@ -16,6 +16,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { GitMetadataStatusService } from '../../infra/git/GitMetadataStatusService';
+import { buildNodeDto, buildNodeKey } from '../../ui/views/universal/nodeDtoBuilder';
 import { SupportInfoService } from '../../infra/support/SupportInfoService';
 import type { Logger } from '../../infra/support/Logger';
 import { RepositoryService } from '../../infra/repository/RepositoryService';
@@ -23,11 +25,12 @@ import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStora
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { MetadataNode } from '../../ui/tree/TreeNode';
-import { UniversalPanelViewProvider } from '../../ui/views/universal/UniversalPanelViewProvider';
+import { buildStateIcons } from '../../ui/views/universal/nodeStateIcons';
 import { CHANGES_FORBIDDEN_TITLE, SUPPORT_REMOVED_TITLE } from '../../ui/support/supportLockReason';
 import { buildSupportFixtureRoot, type SupportFixtureRoot } from './support/realConfigFixtures';
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
+const extensionUri = vscode.Uri.file(EXTENSION_ROOT);
 
 class TestLogger implements Logger {
   readonly messages: string[] = [];
@@ -62,40 +65,19 @@ function makeNode(nodeKind: 'Catalog' | 'Document', label: string, xmlPath: stri
   return new MetadataNode({ label, nodeKind, xmlPath }, vscode.TreeItemCollapsibleState.None);
 }
 
-/** Минимальные сервисы UniversalPanelViewProvider — нужны только приватные buildStateIcons/toDto. */
-type UniversalServices = ConstructorParameters<typeof UniversalPanelViewProvider>[1];
-
-function createUniversalPanelProvider(treeProvider: MetadataTreeProvider): UniversalPanelViewProvider {
-  const services = {
-    state: { get: () => undefined, update: () => Promise.resolve(), keys: () => [] },
-    treeProvider,
-    setTreeMessage: () => undefined,
-    isProjectInitialized: () => true,
-    getStandaloneServerStatus: () => ({ configured: false, state: 'stopped' }),
-    refreshStandaloneServerStatus: () => Promise.resolve({ configured: false, state: 'stopped' }),
-    getProcessingState: () => ({ active: false }),
-    // toDto резолвит git-статус через resolveGitStatus → gitMetadataStatusService.getStatus;
-    // в этих тестах git-декорации не проверяются — стаб всегда «нет статуса».
-    gitMetadataStatusService: { getStatus: () => undefined },
-    refreshActionsView: () => undefined,
-  } as unknown as UniversalServices;
-  return new UniversalPanelViewProvider(vscode.Uri.file(EXTENSION_ROOT), services);
-}
-
-interface StateIconApi {
-  buildStateIcons(node: MetadataNode): readonly { title: string; icon: { kind: string } }[];
-}
-
-function asStateIconApi(provider: UniversalPanelViewProvider): StateIconApi {
-  return provider as unknown as StateIconApi;
-}
-
-interface DtoApi {
-  toDto(node: MetadataNode, depth: number, id: string, parentKey: string): { supportMode?: string };
-}
-
-function asDtoApi(provider: UniversalPanelViewProvider): DtoApi {
-  return provider as unknown as DtoApi;
+function buildDto(treeProvider: MetadataTreeProvider, node: MetadataNode) {
+  treeProvider.getTreeItem(node);
+  return buildNodeDto(node, {
+    id: 'n0',
+    key: buildNodeKey(node, ''),
+    hasChildren: Boolean(node.childrenLoader),
+    loaded: false,
+    contextValue: node.contextValue,
+  }, {
+    extensionUri,
+    getEntries: () => treeProvider.getEntries(),
+    gitMetadataStatusService: new GitMetadataStatusService(EXTENSION_ROOT),
+  });
 }
 
 /** Считает количество непересекающихся вхождений суффикса `-support<цифра>` в строке. */
@@ -189,17 +171,12 @@ suite('MetadataTreeProvider/UniversalPanelViewProvider — режим Removed (i
           const node = makeNode(removedCase.nodeKind, removedCase.label, removedCase.xmlPathOf(fixture));
           treeProvider.getTreeItem(node);
 
-          const provider = createUniversalPanelProvider(treeProvider);
-          try {
-            const icons = asStateIconApi(provider).buildStateIcons(node);
-            const supportIcon = icons.find((icon) => icon.title === removedCase.normalHintTitle);
-            assert.ok(
-              supportIcon,
-              `Ожидалась подсказка «${removedCase.normalHintTitle}»: ${JSON.stringify(icons)}`
-            );
-          } finally {
-            provider.dispose();
-          }
+          const icons = buildStateIcons(node, { extensionUri });
+          const supportIcon = icons.find((icon) => icon.title === removedCase.normalHintTitle);
+          assert.ok(
+            supportIcon,
+            `Ожидалась подсказка «${removedCase.normalHintTitle}»: ${JSON.stringify(icons)}`
+          );
         } finally {
           treeProvider.dispose();
         }
@@ -218,13 +195,8 @@ suite('MetadataTreeProvider/UniversalPanelViewProvider — режим Removed (i
         const treeProvider = new MetadataTreeProvider([], vscode.Uri.file(EXTENSION_ROOT), cacheRoot, undefined, supportService);
         try {
           const node = makeNode(removedCase.nodeKind, removedCase.label, removedCase.xmlPathOf(fixture));
-          const provider = createUniversalPanelProvider(treeProvider);
-          try {
-            const dto = asDtoApi(provider).toDto(node, 0, 'n0', '');
-            assert.strictEqual(dto.supportMode, removedCase.normalSupportModeDto);
-          } finally {
-            provider.dispose();
-          }
+          const dto = buildDto(treeProvider, node);
+          assert.strictEqual(dto.supportMode, removedCase.normalSupportModeDto);
         } finally {
           treeProvider.dispose();
         }
@@ -252,17 +224,12 @@ suite('MetadataTreeProvider/UniversalPanelViewProvider — режим Removed (i
           assert.strictEqual(countSupportModeSuffixes(item.contextValue), 1, 'ровно один суффикс режима поддержки');
           assert.ok((item.contextValue ?? '').includes('supportChangesForbidden'), 'ожидался маркер запрета изменений');
 
-          const provider = createUniversalPanelProvider(treeProvider);
-          try {
-            const icons = asStateIconApi(provider).buildStateIcons(node);
-            const supportIcon = icons.find((icon) => icon.title === CHANGES_FORBIDDEN_TITLE);
-            assert.ok(supportIcon, `Ожидалась подсказка «${CHANGES_FORBIDDEN_TITLE}»: ${JSON.stringify(icons)}`);
+          const icons = buildStateIcons(node, { extensionUri });
+          const supportIcon = icons.find((icon) => icon.title === CHANGES_FORBIDDEN_TITLE);
+          assert.ok(supportIcon, `Ожидалась подсказка «${CHANGES_FORBIDDEN_TITLE}»: ${JSON.stringify(icons)}`);
 
-            const dto = asDtoApi(provider).toDto(node, 0, 'n0', '');
-            assert.strictEqual(dto.supportMode, 'locked');
-          } finally {
-            provider.dispose();
-          }
+          const dto = buildDto(treeProvider, node);
+          assert.strictEqual(dto.supportMode, 'locked');
         } finally {
           treeProvider.dispose();
         }

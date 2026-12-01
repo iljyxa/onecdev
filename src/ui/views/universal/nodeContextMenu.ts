@@ -319,6 +319,19 @@ function isInside(filePath: string, rootPath: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+export function buildInlineNodeActions(node: MetadataNode): NodeMenuItemDto[] {
+  const actions: NodeMenuItemDto[] = [];
+  if ((node.contextValue ?? '').startsWith('extensions-root')) {
+    const command = 'onecdev.connectExtension';
+    actions.push({ id: command, label: 'Подключить расширение', command, icon: codicon('plug') });
+  }
+  if (node.addMetadataTarget) {
+    const command = 'onecdev.addMetadata';
+    actions.push({ id: command, label: 'Добавить', command, icon: codicon('add') });
+  }
+  return actions;
+}
+
 function codicon(name: string): MenuIconDto {
   return { kind: 'codicon', name };
 }
