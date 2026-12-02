@@ -35,11 +35,13 @@ export type NodeMenuSection =
   | 'edit'
   | 'db'
   | 'file'
+  | 'repo.primary'
   | 'repo.work'
   | 'repo.admin'
   | 'repo.users'
   | 'repo.connection'
-  | 'check';
+  | 'check'
+  | 'properties';
 
 export interface NodeMenuAction {
   readonly command: string;
@@ -60,7 +62,7 @@ interface MenuGroupLayout {
 
 interface MenuSubmenuLayout {
   readonly group: string;
-  readonly submenu: { readonly key: string; readonly label: string; readonly icon: string; readonly sections: readonly NodeMenuSection[] };
+  readonly submenu: { readonly key: string; readonly label: string; readonly objectLabel?: string; readonly icon: string; readonly sections: readonly NodeMenuSection[] };
 }
 
 /**
@@ -72,29 +74,32 @@ export const NODE_MENU_LAYOUT: readonly (MenuGroupLayout | MenuSubmenuLayout)[] 
   { group: 'edit', section: 'edit' },
   { group: 'more', submenu: { key: 'db', label: 'База', icon: 'database', sections: ['db'] } },
   { group: 'more', submenu: { key: 'file', label: 'Файлы', icon: 'file-binary', sections: ['file'] } },
+  { group: 'more', section: 'repo.primary' },
   {
     group: 'more',
     submenu: {
       key: 'repository',
       label: 'Хранилище',
+      objectLabel: 'Другие операции хранилища',
       icon: 'repo',
       sections: ['repo.work', 'repo.admin', 'repo.users', 'repo.connection'],
     },
   },
   { group: 'more', submenu: { key: 'check', label: 'Проверка', icon: 'checklist', sections: ['check'] } },
+  { group: 'properties', section: 'properties' },
 ];
 
 export const MODULE_SLOT_ACTIONS: Partial<Record<string, { command: string; title: string; icon: MenuIconDto }>> = {
-  Object:       { command: 'onecdev.openObjectModule',    title: 'Открыть модуль объекта',   icon: codicon('code') },
-  Manager:      { command: 'onecdev.openManagerModule',   title: 'Открыть модуль менеджера', icon: codicon('code') },
-  ValueManager: { command: 'onecdev.openConstantModule',  title: 'Открыть модуль константы', icon: codicon('code') },
-  RecordSet:    { command: 'onecdev.openRecordSetModule', title: 'Открыть модуль записи',    icon: codicon('code') },
-  Service:      { command: 'onecdev.openServiceModule',   title: 'Открыть модуль сервиса',   icon: codicon('code') },
-  CommonModule: { command: 'onecdev.openCommonModuleCode', title: 'Открыть модуль',          icon: codicon('code') },
-  CommonCommand:{ command: 'onecdev.openCommandModule',   title: 'Открыть модуль команды',   icon: codicon('code') },
-  CommonForm:   { command: 'onecdev.openFormModule',      title: 'Открыть модуль формы',     icon: codicon('code') },
-  ChildForm:    { command: 'onecdev.openFormModule',      title: 'Открыть модуль формы',     icon: codicon('code') },
-  ChildCommand: { command: 'onecdev.openCommandModule',   title: 'Открыть модуль команды',   icon: codicon('code') },
+  Object:       { command: 'onecdev.openObjectModule',    title: 'Модуль объекта',   icon: codicon('code') },
+  Manager:      { command: 'onecdev.openManagerModule',   title: 'Модуль менеджера', icon: codicon('code') },
+  ValueManager: { command: 'onecdev.openConstantModule',  title: 'Модуль константы', icon: codicon('code') },
+  RecordSet:    { command: 'onecdev.openRecordSetModule', title: 'Модуль записи',    icon: codicon('code') },
+  Service:      { command: 'onecdev.openServiceModule',   title: 'Модуль сервиса',   icon: codicon('code') },
+  CommonModule: { command: 'onecdev.openCommonModuleCode', title: 'Модуль',          icon: codicon('code') },
+  CommonCommand:{ command: 'onecdev.openCommandModule',   title: 'Модуль команды',   icon: codicon('code') },
+  CommonForm:   { command: 'onecdev.openFormModule',      title: 'Модуль формы',     icon: codicon('code') },
+  ChildForm:    { command: 'onecdev.openFormModule',      title: 'Модуль формы',     icon: codicon('code') },
+  ChildCommand: { command: 'onecdev.openCommandModule',   title: 'Модуль команды',   icon: codicon('code') },
 };
 
 const ROOT_WITH_XML = /^(configuration|extension)-hasXml/;
@@ -142,19 +147,31 @@ export function buildNodeMenu(node: MetadataNode, ctx: NodeMenuContext): NodeMen
       .filter((action) => action.section === section)
       .map((action) => ({ id: action.command, label: action.title, command: action.command, icon: action.icon, group }));
 
+  const metadataObject = isMetadataObject(node);
   const menu: NodeMenuItemDto[] = [];
   for (const entry of NODE_MENU_LAYOUT) {
     if ('section' in entry) {
       menu.push(...itemsOf(entry.section, entry.group));
       continue;
     }
-    const { key, label, icon, sections } = entry.submenu;
+    const { key, label, objectLabel, icon, sections } = entry.submenu;
     const children = sections.flatMap((section) => itemsOf(section, section));
     if (children.length > 0) {
-      menu.push({ id: `submenu:${key}`, label, command: '', icon: codicon(icon), group: entry.group, children });
+      menu.push({
+        id: `submenu:${key}`,
+        label: metadataObject && objectLabel ? objectLabel : label,
+        command: '',
+        icon: codicon(icon),
+        group: entry.group,
+        children,
+      });
     }
   }
   return menu;
+}
+
+function isMetadataObject(node: MetadataNode): boolean {
+  return Boolean(node.xmlPath) && node.nodeKind !== 'configuration' && node.nodeKind !== 'extension';
 }
 
 function addOpenActions(node: MetadataNode, isRoot: boolean, add: AddAction): void {
@@ -173,7 +190,7 @@ function addOpenActions(node: MetadataNode, isRoot: boolean, add: AddAction): vo
   }
 }
 
-function addPropertiesAction(node: MetadataNode, section: 'open' | 'check', add: AddAction): void {
+function addPropertiesAction(node: MetadataNode, section: 'open' | 'check' | 'properties', add: AddAction): void {
   if (!node.hidePropertiesCommand) {
     add(section, 'onecdev.showProperties', 'Свойства', codicon('list-unordered'));
   }
@@ -210,15 +227,27 @@ function addEditActions(node: MetadataNode, ctxValue: string, ctx: NodeMenuConte
 }
 
 function addRepositoryActions(node: MetadataNode, ctxValue: string, isRoot: boolean, add: AddAction): void {
-  if (ctxValue.includes('-repoUnlocked')) {
-    add('repo.work', 'onecdev.repository.lock', 'Захватить', codicon('lock'));
-  }
-  if (ctxValue.includes('-repoLocked')) {
-    add('repo.work', 'onecdev.repository.unlock', 'Освободить', codicon('unlock'));
-  }
+  const metadataObject = isMetadataObject(node);
+  const primarySection = metadataObject ? 'repo.primary' : 'repo.work';
+  const suffix = metadataObject ? ' в хранилище' : '';
+  const unlocked = ctxValue.includes('-repoUnlocked');
+  const locked = ctxValue.includes('-repoLocked');
   const connected = ctxValue.includes('-repoConnected');
-  if (connected && !/^(extensions-root|group-common|group-type)/.test(ctxValue)) {
-    add('repo.work', 'onecdev.repository.commit', 'Поместить', codicon('cloud-upload'));
+  const canRetrieve = connected && !/^(extensions-root|group-common|group-type)/.test(ctxValue);
+
+  if (unlocked) {
+    add(primarySection, 'onecdev.repository.lock', `Захватить${suffix}`, codicon('lock'));
+  }
+  if (locked && !metadataObject) {
+    add(primarySection, 'onecdev.repository.unlock', 'Освободить', codicon('unlock'));
+  }
+  if (canRetrieve) {
+    add(primarySection, 'onecdev.repository.commit', `Поместить${suffix}`, codicon('cloud-upload'));
+  }
+  if (locked && metadataObject) {
+    add(primarySection, 'onecdev.repository.unlock', `Освободить${suffix}`, codicon('unlock'));
+  }
+  if (canRetrieve) {
     add('repo.work', 'onecdev.repository.update', 'Получить', codicon('cloud-download'));
     add('repo.work', 'onecdev.repository.updateToVersion', 'Получить версию…', codicon('history'));
     if (!/^(configuration|extension)-/.test(ctxValue) && canShowRepositoryHistory(node)) {
@@ -276,7 +305,7 @@ function addCheckActions(node: MetadataNode, ctxValue: string, isRoot: boolean, 
     add('check', 'onecdev.form.info', 'Форма: структура', codicon('symbol-structure'));
     add('check', 'onecdev.form.validate', 'Форма: валидировать', codicon('verified'));
   }
-  if (!isRoot) {addPropertiesAction(node, 'check', add);}
+  if (!isRoot) {addPropertiesAction(node, isMetadataObject(node) ? 'properties' : 'check', add);}
 }
 
 function canAddHelp(node: MetadataNode): boolean {

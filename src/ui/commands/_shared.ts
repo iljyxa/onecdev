@@ -39,7 +39,7 @@ import type { ProjectEnvironmentViewProvider } from '../views/environment/Projec
 import type { AiMcpViewProvider } from '../views/ai/AiMcpViewProvider';
 import type { StandaloneServerViewProvider } from '../views/standalone/StandaloneServerViewProvider';
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
-import type { UniversalPanelProcessingState } from '../views/universal/UniversalPanelViewProvider';
+import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 
 export type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
 
@@ -78,6 +78,7 @@ export interface CommandServices {
   bslAnalyzerConfigService: BslAnalyzerConfigService;
   projectEnvironmentViewProvider: ProjectEnvironmentViewProvider;
   aiMcpViewProvider?: AiMcpViewProvider;
+  universalPanelViewProvider?: UniversalPanelViewProvider;
   standaloneServerService: StandaloneServerService;
   standaloneServerViewProvider: StandaloneServerViewProvider;
   aiSkillsInstaller: AiSkillsInstaller;

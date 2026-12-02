@@ -45,6 +45,7 @@ export interface TreeNodeDto {
   readonly loaded: boolean;
   readonly children?: TreeNodeDto[];
   readonly actions: TreeNodeActionDto[];
+  readonly nativeMenuContext?: Readonly<Record<string, string | boolean>>;
   readonly inlineActions?: TreeNodeActionDto[];
   readonly stateIcons?: TreeNodeStateIconDto[];
   readonly gitStatus?: 'added' | 'modified' | 'deleted';

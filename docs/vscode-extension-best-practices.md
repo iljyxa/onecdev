@@ -144,9 +144,10 @@ LSP-клиентом (`vscode-languageclient`) и локальным MCP-сер�
 - **Каждая команда из `contributes.commands` должна быть реально зарегистрирована.**
   **[совпадает с CLAUDE.md: запрет №3 + `CommandRegistry`]**
 
-> Примечание для onecdev: основной UI — webview `UniversalPanelViewProvider`, контекстное меню узлов
-> формируется в коде (`nodeContextMenu.ts`: `collectNodeActions`/`NODE_MENU_LAYOUT`/`MODULE_SLOT_ACTIONS`), а не через `contributes.menus`. См.
-> `CLAUDE.md` (раздел про основной UI). Правила выше про `contributes` применяются к нативному TreeView.
+> Примечание для onecdev: основной UI — webview `UniversalPanelViewProvider`. Доступность
+> команд и раскладку меню узлов задают `collectNodeActions`, `NODE_MENU_LAYOUT` и `MODULE_SLOT_ACTIONS`
+> в `nodeContextMenu.ts`. Для форм `contributes.menus.webview/context` объявляет нативное представление,
+> а атрибут `data-vscode-context` передаёт доступность пунктов и адрес узла.
 
 ---
 
