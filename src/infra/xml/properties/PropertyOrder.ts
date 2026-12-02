@@ -70,13 +70,13 @@ export const ROOT_PROPERTY_ORDER: Partial<Record<MetaKind, readonly string[]>> =
   // 999 файлов корпуса, корень <Constant>
   Constant: ['Name', 'Synonym', 'Comment', 'Type', 'UseStandardCommands', 'DefaultForm', 'ExtendedPresentation', 'Explanation', 'PasswordMode', 'Format', 'EditFormat', 'ToolTip', 'MarkNegatives', 'Mask', 'MultiLine', 'ExtendedEdit', 'MinValue', 'MaxValue', 'FillChecking', 'ChoiceFoldersAndItems', 'ChoiceParameterLinks', 'ChoiceParameters', 'QuickChoice', 'ChoiceForm', 'LinkByType', 'ChoiceHistoryOnInput', 'DataLockControlMode', 'DataHistory', 'UpdateDataHistoryImmediatelyAfterWrite', 'ExecuteAfterWriteDataHistoryVersionProcessing'],
   // 357 файлов корпуса, корень <DataProcessor>
-  DataProcessor: ['Name', 'Synonym', 'Comment', 'UseStandardCommands', 'DefaultForm', 'AuxiliaryForm', 'IncludeHelpInContents', 'ExtendedPresentation', 'Explanation'],
+  DataProcessor: ['ObjectBelonging', 'Name', 'Synonym', 'Comment', 'ExtendedConfigurationObject', 'UseStandardCommands', 'DefaultForm', 'AuxiliaryForm', 'IncludeHelpInContents', 'ExtendedPresentation', 'Explanation'],
   // 622 файла корпуса, корень <DefinedType>
   DefinedType: ['Name', 'Synonym', 'Comment', 'Type'],
   // 356 файлов корпуса, корень <Document>
   Document: ['Name', 'Synonym', 'Comment', 'UseStandardCommands', 'Numerator', 'NumberType', 'NumberLength', 'NumberAllowedLength', 'NumberPeriodicity', 'CheckUnique', 'Autonumbering', 'StandardAttributes', 'Characteristics', 'BasedOn', 'InputByString', 'CreateOnInput', 'SearchStringModeOnInputByString', 'FullTextSearchOnInputByString', 'ChoiceDataGetModeOnInputByString', 'DefaultObjectForm', 'DefaultListForm', 'DefaultChoiceForm', 'AuxiliaryObjectForm', 'AuxiliaryListForm', 'AuxiliaryChoiceForm', 'Posting', 'RealTimePosting', 'RegisterRecordsDeletion', 'RegisterRecordsWritingOnPost', 'SequenceFilling', 'RegisterRecords', 'PostInPrivilegedMode', 'UnpostInPrivilegedMode', 'IncludeHelpInContents', 'DataLockFields', 'DataLockControlMode', 'FullTextSearch', 'ObjectPresentation', 'ExtendedObjectPresentation', 'ListPresentation', 'ExtendedListPresentation', 'Explanation', 'ChoiceHistoryOnInput', 'DataHistory', 'UpdateDataHistoryImmediatelyAfterWrite', 'ExecuteAfterWriteDataHistoryVersionProcessing'],
   // 51 файл корпуса, корень <DocumentJournal>
-  DocumentJournal: ['Name', 'Synonym', 'Comment', 'DefaultForm', 'AuxiliaryForm', 'UseStandardCommands', 'RegisteredDocuments', 'IncludeHelpInContents', 'StandardAttributes', 'ListPresentation', 'ExtendedListPresentation', 'Explanation'],
+  DocumentJournal: ['ObjectBelonging', 'Name', 'Synonym', 'Comment', 'ExtendedConfigurationObject', 'DefaultForm', 'AuxiliaryForm', 'UseStandardCommands', 'RegisteredDocuments', 'IncludeHelpInContents', 'StandardAttributes', 'ListPresentation', 'ExtendedListPresentation', 'Explanation'],
   // 2 файла корпуса, корень <DocumentNumerator>
   DocumentNumerator: ['Name', 'Synonym', 'Comment', 'NumberType', 'NumberLength', 'NumberAllowedLength', 'NumberPeriodicity', 'CheckUnique'],
   // 1146 файлов корпуса, корень <Enum>
@@ -106,7 +106,7 @@ export const ROOT_PROPERTY_ORDER: Partial<Record<MetaKind, readonly string[]>> =
   // 129 файлов корпуса, корень <PaletteColor>
   PaletteColor: ['Name', 'Synonym', 'Comment', 'Color'],
   // 362 файла корпуса, корень <Report>
-  Report: ['Name', 'Synonym', 'Comment', 'UseStandardCommands', 'DefaultForm', 'AuxiliaryForm', 'MainDataCompositionSchema', 'DefaultSettingsForm', 'AuxiliarySettingsForm', 'DefaultVariantForm', 'AuxiliaryVariantForm', 'VariantsStorage', 'SettingsStorage', 'IncludeHelpInContents', 'ExtendedPresentation', 'Explanation'],
+  Report: ['ObjectBelonging', 'Name', 'Synonym', 'Comment', 'ExtendedConfigurationObject', 'UseStandardCommands', 'DefaultForm', 'AuxiliaryForm', 'MainDataCompositionSchema', 'DefaultSettingsForm', 'AuxiliarySettingsForm', 'DefaultVariantForm', 'AuxiliaryVariantForm', 'VariantsStorage', 'SettingsStorage', 'IncludeHelpInContents', 'ExtendedPresentation', 'Explanation'],
   // 1038 файлов корпуса, корень <Role>
   Role: ['Name', 'Synonym', 'Comment'],
   // 178 файлов корпуса, корень <ScheduledJob>
@@ -124,7 +124,7 @@ export const ROOT_PROPERTY_ORDER: Partial<Record<MetaKind, readonly string[]>> =
   // 2 файла корпуса, корень <Task>
   Task: ['Name', 'Synonym', 'Comment', 'UseStandardCommands', 'NumberType', 'NumberLength', 'NumberAllowedLength', 'CheckUnique', 'Autonumbering', 'TaskNumberAutoPrefix', 'DescriptionLength', 'Addressing', 'MainAddressingAttribute', 'CurrentPerformer', 'BasedOn', 'StandardAttributes', 'Characteristics', 'DefaultPresentation', 'EditType', 'InputByString', 'SearchStringModeOnInputByString', 'FullTextSearchOnInputByString', 'ChoiceDataGetModeOnInputByString', 'CreateOnInput', 'DefaultObjectForm', 'DefaultListForm', 'DefaultChoiceForm', 'AuxiliaryObjectForm', 'AuxiliaryListForm', 'AuxiliaryChoiceForm', 'ChoiceHistoryOnInput', 'IncludeHelpInContents', 'DataLockFields', 'DataLockControlMode', 'FullTextSearch', 'ObjectPresentation', 'ExtendedObjectPresentation', 'ListPresentation', 'ExtendedListPresentation', 'Explanation', 'DataHistory', 'UpdateDataHistoryImmediatelyAfterWrite', 'ExecuteAfterWriteDataHistoryVersionProcessing'],
   // 4797 файлов корпуса, корень <Template>
-  Template: ['Name', 'Synonym', 'Comment', 'TemplateType'],
+  Template: ['ObjectBelonging', 'Name', 'Synonym', 'Comment', 'ExtendedConfigurationObject', 'TemplateType'],
   // 19 файлов корпуса, корень <WebService>
   WebService: ['Name', 'Synonym', 'Comment', 'Namespace', 'XDTOPackages', 'DescriptorFileName', 'ReuseSessions', 'SessionMaxAge'],
   // 2 файла корпуса форка, корень <WebSocketClient>

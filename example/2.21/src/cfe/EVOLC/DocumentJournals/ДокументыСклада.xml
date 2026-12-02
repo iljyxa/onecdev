@@ -1,0 +1,37 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:cmi="http://v8.1c.ru/8.2/managed-application/cmi" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xen="http://v8.1c.ru/8.3/xcf/enums" xmlns:xpr="http://v8.1c.ru/8.3/xcf/predef" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">
+	<DocumentJournal uuid="825086f4-5c6b-41b4-990b-3e15e7ff602b">
+		<InternalInfo>
+			<xr:GeneratedType name="DocumentJournalSelection.ДокументыСклада" category="Selection">
+				<xr:TypeId>1390e9ce-a867-4f4d-910e-4e0c7fbeff4a</xr:TypeId>
+				<xr:ValueId>1d2b4fd8-2180-4fb6-9b89-1a15152cd787</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="DocumentJournalList.ДокументыСклада" category="List">
+				<xr:TypeId>240104f5-f085-4524-9de4-e3dab43be31c</xr:TypeId>
+				<xr:ValueId>2feef316-39c5-4384-a59a-7bb1789d1a6c</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="DocumentJournalManager.ДокументыСклада" category="Manager">
+				<xr:TypeId>f89f459e-5452-41e3-b72a-0214de2b98be</xr:TypeId>
+				<xr:ValueId>7b0502b4-db48-4fba-b7a6-21a8e177d3e4</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<ObjectBelonging>Adopted</ObjectBelonging>
+			<Name>ДокументыСклада</Name>
+			<Comment/>
+			<ExtendedConfigurationObject>deef0098-8734-451d-94ee-74c7f41cb0bc</ExtendedConfigurationObject>
+		</Properties>
+		<ChildObjects>
+			<Column uuid="89b153fc-d733-4965-8e85-b04fb1f6e922">
+				<InternalInfo/>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>Склад</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>316235eb-e831-43d3-a243-fec343ccfcd5</ExtendedConfigurationObject>
+				</Properties>
+			</Column>
+			<Form>ФормаСписка</Form>
+		</ChildObjects>
+	</DocumentJournal>
+</MetaDataObject>

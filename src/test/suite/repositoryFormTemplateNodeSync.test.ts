@@ -40,6 +40,7 @@ function notCalled(name: string): (...args: unknown[]) => never {
 }
 
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_EVOLC = path.resolve(EXAMPLE_CF, '../cfe/EVOLC');
 
 interface Harness {
   workspaceRoot: string;
@@ -58,14 +59,18 @@ function cleanupHarnesses(): void {
   createdWorkspaceRoots.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
-function createHarness(): Harness {
+function createHarness(configKind: RepositoryTarget['configKind'] = 'cf'): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-repo-form-node-'));
   createdWorkspaceRoots.push(workspaceRoot);
-  const configRoot = path.join(workspaceRoot, 'src', 'cf');
-  fs.cpSync(EXAMPLE_CF, configRoot, { recursive: true });
+  const configRoot = configKind === 'cfe'
+    ? path.join(workspaceRoot, 'src', 'cfe', 'EVOLC')
+    : path.join(workspaceRoot, 'src', 'cf');
+  fs.cpSync(configKind === 'cfe' ? EXAMPLE_EVOLC : EXAMPLE_CF, configRoot, { recursive: true });
 
   const repositoryService = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot));
-  const target: RepositoryTarget = { configRoot, configKind: 'cf', displayName: 'ТорговыйУчет' };
+  const target: RepositoryTarget = configKind === 'cfe'
+    ? { configRoot, configKind, displayName: 'EVOLC', extensionName: 'EVOLC' }
+    : { configRoot, configKind, displayName: 'ТорговыйУчет' };
   const guard = new ConfigurationOperationGuard();
   const outputLines: string[] = [];
   let reloadCallsCount = 0;
@@ -352,4 +357,68 @@ suite('Помещение узла Form напрямую — runRepositoryCommit
       'у владельца снимка быть не должно — recursive:false, subject.members ограничен самой формой.'
     );
   });
+});
+
+suite('Единицы хранилища EVOLC (issue #52)', () => {
+  teardown(cleanupHarnesses);
+
+  const units = [
+    { buildNode: formNode, label: 'ев_ФормаЭлемента', fullName: 'Справочник.Склады.Форма.ев_ФормаЭлемента' },
+    { buildNode: templateNode, label: 'ев_Макет', fullName: 'Справочник.Склады.Макет.ев_Макет' },
+  ];
+
+  for (const { buildNode, label, fullName } of units) {
+    for (const recursive of [false, true]) {
+      test(`${fullName}: Objects.xml и захват (recursive=${String(recursive)}), отмена и помещение`, async () => {
+        const harness = createHarness('cfe');
+        const node = buildNode(harness, 'Склады', label);
+        const ownerName = 'Справочник.Склады';
+        assert.strictEqual(harness.repositoryService.resolveFullName(node), fullName);
+
+        const commands: string[] = [];
+        const fixture = createPartialDumpFixture(EXAMPLE_EVOLC, harness.target.displayName);
+        try {
+          const deps = baseDeps(fixture, {
+            runRepositoryCli: (request) => {
+              assert.deepStrictEqual(request.target, harness.target);
+              const objectsPathIndex = request.extraArgs.indexOf('-ObjectsFile') + 1;
+              assert.ok(objectsPathIndex > 0);
+              const xml = fs.readFileSync(request.extraArgs[objectsPathIndex], 'utf-8');
+              const objects = xml.match(/<Object fullName="[^"]+" includeChildObjects="[^"]+">/g);
+              const includeChildren = request.command === 'repository-lock' && recursive;
+              assert.deepStrictEqual(objects, [`<Object fullName="${fullName}" includeChildObjects="${String(includeChildren)}">`]);
+              commands.push(request.command);
+              return Promise.resolve({ status: 'done' });
+            },
+          });
+
+          assert.strictEqual(await runRepositoryLockFlow(node, recursive, harness.services, deps), 'done');
+          assert.strictEqual(harness.repositoryService.isLocked(harness.target, fullName), true);
+          assert.strictEqual(harness.repositoryService.isLocked(harness.target, ownerName), false);
+          assert.deepStrictEqual(fixture.calls.map((call) => call.names), [[fullName]]);
+
+          assert.strictEqual(
+            await runRepositoryUnlockFlow(node, { recursive: false, force: false }, harness.services, deps),
+            'done'
+          );
+          assert.strictEqual(harness.repositoryService.isLocked(harness.target, fullName), false);
+          assert.strictEqual(harness.repositoryService.isLocked(harness.target, ownerName), false);
+
+          assert.strictEqual(await runRepositoryLockFlow(node, recursive, harness.services, deps), 'done');
+          assert.strictEqual(
+            await runRepositoryCommitFlow(
+              node, { recursive: false, comment: 'Помещение единицы EVOLC', keepLocked: false, force: false },
+              harness.services, deps
+            ),
+            'done'
+          );
+          assert.strictEqual(harness.repositoryService.isLocked(harness.target, fullName), false);
+          assert.strictEqual(harness.repositoryService.isLocked(harness.target, ownerName), false);
+          assert.deepStrictEqual(commands, ['repository-lock', 'repository-unlock', 'repository-lock', 'repository-commit']);
+        } finally {
+          fixture.disposeAll();
+        }
+      });
+    }
+  }
 });

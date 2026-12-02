@@ -157,13 +157,11 @@ suite('Контракт узла формы на корпусе example/ (T1, cf
     }
   });
 
-  // Корпус форка мал (у автора 2.21/cf весил 4 ГБ и исключался), поэтому покрыты обе
-  // генерации cf и расширение EVOLC. В EVOLC форка форм нет — для него пустая выборка
-  // означает «нечего проверять» (skip), а не регресс: `formsOptional`.
-  const scopes: readonly { readonly label: string; readonly root: string; readonly kind: 'cf' | 'cfe'; readonly formsOptional?: boolean }[] = [
+  // EVOLC содержит формы объектов. Эталонов общих форм в нём пока нет.
+  const scopes: readonly { readonly label: string; readonly root: string; readonly kind: 'cf' | 'cfe'; readonly commonFormsOptional?: boolean }[] = [
     { label: '2.20 cf', root: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf'), kind: 'cf' },
     { label: '2.21 cf', root: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf'), kind: 'cf' },
-    { label: '2.21 cfe EVOLC', root: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC'), kind: 'cfe', formsOptional: true },
+    { label: '2.21 cfe EVOLC', root: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC'), kind: 'cfe', commonFormsOptional: true },
   ];
 
   for (const scope of scopes) {
@@ -174,9 +172,6 @@ suite('Контракт узла формы на корпусе example/ (T1, cf
       }
       const snapshot = buildMetadataCacheSnapshot(`form-corpus-${scope.label}`, { rootPath: scope.root, kind: scope.kind });
       const forms = collectCache(snapshot.root, (n) => n.type === 'Form');
-      if (forms.length === 0 && scope.formsOptional) {
-        this.skip();
-      }
       assert.ok(forms.length > 0, 'в корпусе должны быть формы объектов');
       const violations: string[] = [];
       for (const form of forms) {
@@ -200,7 +195,7 @@ suite('Контракт узла формы на корпусе example/ (T1, cf
       }
       const snapshot = buildMetadataCacheSnapshot(`form-corpus-common-${scope.label}`, { rootPath: scope.root, kind: scope.kind });
       const commonForms = collectCacheCommonForms(snapshot.root);
-      if (commonForms.length === 0 && scope.formsOptional) {
+      if (commonForms.length === 0 && scope.commonFormsOptional) {
         this.skip();
       }
       assert.ok(commonForms.length > 0, 'в корпусе должны быть общие формы');

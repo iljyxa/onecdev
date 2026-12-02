@@ -1,14 +1,37 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
 <ConfigDumpInfo xmlns="http://v8.1c.ru/8.3/xcf/dumpinfo" xmlns:xen="http://v8.1c.ru/8.3/xcf/enums" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" format="Hierarchical" version="2.21">
 	<ConfigVersions>
-		<Metadata name="Catalog.Контрагенты" id="fabba67b-9e02-41f8-9f89-98ddc517333d" configVersion="47d663148923196572eaf4aa94cb8209e26fc289">
+		<Metadata name="Catalog.Контрагенты" id="fabba67b-9e02-41f8-9f89-98ddc517333d" configVersion="765c182ed8840d3a96ed7aa761ea83b8479b4108">
 			<Metadata name="Catalog.Контрагенты.Attribute.КПП" id="a35fc3d7-db7a-4bc3-b662-a94b776f5ec8"/>
 		</Metadata>
 		<Metadata name="Catalog.Номенклатура" id="e22c711b-d5d3-493a-9a2c-a5cb9bd1c204" configVersion="562d3d0fa5961c7efbffe8f7d037bbb561e129a6"/>
+		<Metadata name="Catalog.Организации" id="9606b5b3-2f53-4771-9f24-e8bbc5b2f5ab" configVersion="04f58916aaf7896ce64a54327b02e9f57e3ea9e0"/>
+		<Metadata name="Catalog.Пользователи" id="4ca2fe30-4763-42e2-905d-0ab6ac242d33" configVersion="7dc23065a42656b50d474c6ee1833bd7ee0b1918"/>
+		<Metadata name="Catalog.Склады" id="23ca6e6f-8b45-411d-b96b-a2ac98c98dcb" configVersion="9a705175bff481b9348e323604ea8c1df494d270">
+			<Metadata name="Catalog.Склады.Attribute.ев_Адрес" id="d30492dc-1427-4eb2-bb5c-47c73fac6295"/>
+		</Metadata>
+		<Metadata name="Catalog.Склады.Form.ев_ФормаЭлемента" id="d9b800d2-8c32-4c37-8588-4a3a3fd0c281" configVersion="964a248f5c728a48f67053ed166a7fe52001872b"/>
+		<Metadata name="Catalog.Склады.Form.ев_ФормаЭлемента.Form" id="d9b800d2-8c32-4c37-8588-4a3a3fd0c281.0" configVersion="0fc9a43e34ee5ad2f6cd9d45ce2e6f0cd233fb53"/>
+		<Metadata name="Catalog.Склады.Template.ев_Макет" id="a006b1c7-887a-4493-8e9d-d425829fbd3a" configVersion="97eee6d8d248981652d192f6cbd78fa3157008c8"/>
+		<Metadata name="Catalog.Склады.Template.ев_Макет.Template" id="a006b1c7-887a-4493-8e9d-d425829fbd3a.0" configVersion="f4512520885415bd992628a40385c91020f730a9"/>
 		<Metadata name="Catalog.ев_РабочийПроцесс" id="721b0f27-ccf2-477f-8c22-9b6e4be5c2dc" configVersion="d0b55ee1523f61d9e47f45f0144f4317a1ae59af"/>
-		<Metadata name="Catalog.ев_РабочийПроцесс.ObjectModule" id="721b0f27-ccf2-477f-8c22-9b6e4be5c2dc.0" configVersion="f81167b48aad87943e518ffa8bb5bf9fef65b050"/>
-		<Metadata name="Configuration.EVOLC" id="7a7bf1b9-1eed-4ad9-900d-dcf993f26869" configVersion="280193fe57dd703aff873ea89d10d9aa491c58b3"/>
+		<Metadata name="Catalog.ев_РабочийПроцесс.ObjectModule" id="721b0f27-ccf2-477f-8c22-9b6e4be5c2dc.0" configVersion="0314a2ba75641e93224f782c526f0342fb5da703"/>
+		<Metadata name="Configuration.EVOLC" id="7a7bf1b9-1eed-4ad9-900d-dcf993f26869" configVersion="ed28cb010d684859d3e73dac8268c62c88bfb64b"/>
+		<Metadata name="DataProcessor.УправлениеПользователями" id="8c08121d-9a49-4e6d-9eb8-a2c70a46a42b" configVersion="a411cf26645a76e326a306f3e1b6a821d20a597e">
+			<Metadata name="DataProcessor.УправлениеПользователями.TabularSection.Пользователи" id="3a796676-f707-41e7-bf29-208c6a8ff8e1"/>
+			<Metadata name="DataProcessor.УправлениеПользователями.TabularSection.Пользователи.Attribute.Пользователь" id="c6e8845a-c5ab-46ee-b123-8419ed3eeb2e"/>
+		</Metadata>
+		<Metadata name="DocumentJournal.ДокументыСклада" id="825086f4-5c6b-41b4-990b-3e15e7ff602b" configVersion="f66900dfb9f1fcfe0c9e008d8b74cbade7400183">
+			<Metadata name="DocumentJournal.ДокументыСклада.Column.Склад" id="89b153fc-d733-4965-8e85-b04fb1f6e922"/>
+		</Metadata>
+		<Metadata name="DocumentJournal.ДокументыСклада.Form.ФормаСписка" id="498634c6-7286-4882-9878-849268d45d4b" configVersion="387686d69e688489639d5dc7bec1caa51e533700"/>
+		<Metadata name="DocumentJournal.ДокументыСклада.Form.ФормаСписка.Form" id="498634c6-7286-4882-9878-849268d45d4b.0" configVersion="4b68a85c2c774f2b8cc7a6112d44404cf79db8bd"/>
 		<Metadata name="Language.Русский" id="4207b87d-c258-41e6-aa0f-d99e151a9784" configVersion="9aca3021ae344ec2bf19d222c3a3c3f876ce84c0"/>
+		<Metadata name="Report.Запасы" id="9b291986-1f21-4b37-85e8-35a8ffbe3578" configVersion="9610787171c6d7d5fe3f503ddea3cfb92be591ed"/>
+		<Metadata name="Report.Запасы.Form.ФормаОтчета" id="cc48d35c-5486-43d8-a145-f6b8a49f12a5" configVersion="b91d5b965f4648755a53e20f35370417da0721ba"/>
+		<Metadata name="Report.Запасы.Form.ФормаОтчета.Form" id="cc48d35c-5486-43d8-a145-f6b8a49f12a5.0" configVersion="d76c9d1016abb7692112250c165ddb6bc62f1d53"/>
+		<Metadata name="Report.Запасы.Template.ОсновнаяСхемаКомпоновкиДанных" id="74faae2f-5b74-46ca-b111-10c50d006302" configVersion="897bb001c2aed426249a6fc0c2a701dddd805777"/>
+		<Metadata name="Report.Запасы.Template.ОсновнаяСхемаКомпоновкиДанных.Template" id="74faae2f-5b74-46ca-b111-10c50d006302.0" configVersion="88ea131103389ac3d3954c9f22f5d97d50f8d437"/>
 		<Metadata name="Role.ев_ОсновнаяРоль" id="5c474f40-3d78-4082-9f14-3ae22e51ea2b" configVersion="a723f3a7cb0e3186281331e92bf9c5319902582e"/>
 	</ConfigVersions>
 </ConfigDumpInfo>

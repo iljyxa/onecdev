@@ -51,7 +51,7 @@
 				<xr:Item xsi:type="xr:MDObjectRef">Role.Администратор</xr:Item>
 			</DefaultRoles>
 			<Vendor>Example</Vendor>
-			<Version>0.0.0.1</Version>
+			<Version>0.0.0.2</Version>
 			<UpdateCatalogAddress/>
 			<IncludeHelpInContents>false</IncludeHelpInContents>
 			<UseManagedFormInOrdinaryApplication>false</UseManagedFormInOrdinaryApplication>
@@ -332,7 +332,7 @@
 			<Report>Запасы</Report>
 			<Report>Пользователи</Report>
 			<Report>ПраваДоступа</Report>
-			<DataProcessor>Обработка1</DataProcessor>
+			<DataProcessor>УправлениеПользователями</DataProcessor>
 			<InformationRegister>КонтактнаяИнформация</InformationRegister>
 			<InformationRegister>КурсыВалют</InformationRegister>
 			<InformationRegister>ПараметрыФункциональныхОпций</InformationRegister>

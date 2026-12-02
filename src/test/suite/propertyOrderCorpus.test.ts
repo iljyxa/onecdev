@@ -42,7 +42,7 @@ const EXPECTED_FILES_BY_XML_ROOT: Readonly<Record<string, number>> = {
   Bot: 2,
   BusinessProcess: 2,
   CalculationRegister: 2,
-  Catalog: 35,
+  Catalog: 38,
   ChartOfAccounts: 2,
   ChartOfCalculationTypes: 2,
   ChartOfCharacteristicTypes: 2,
@@ -56,17 +56,17 @@ const EXPECTED_FILES_BY_XML_ROOT: Readonly<Record<string, number>> = {
   Configuration: 3,
   Constant: 2,
   Cube: 2,
-  DataProcessor: 2,
+  DataProcessor: 3,
   DefinedType: 2,
   DimensionTable: 4,
   Document: 10,
-  DocumentJournal: 2,
+  DocumentJournal: 3,
   Enum: 2,
   EventSubscription: 2,
   ExchangePlan: 2,
   ExternalDataSource: 2,
   FilterCriterion: 2,
-  Form: 10,
+  Form: 15,
   FunctionalOption: 2,
   FunctionalOptionsParameter: 2,
   HTTPService: 6,
@@ -74,7 +74,7 @@ const EXPECTED_FILES_BY_XML_ROOT: Readonly<Record<string, number>> = {
   IntegrationService: 2,
   Language: 3,
   Recalculation: 2,
-  Report: 6,
+  Report: 7,
   Role: 7,
   ScheduledJob: 2,
   SessionParameter: 6,
@@ -84,7 +84,7 @@ const EXPECTED_FILES_BY_XML_ROOT: Readonly<Record<string, number>> = {
   Subsystem: 10,
   Table: 2,
   Task: 2,
-  Template: 22,
+  Template: 23,
   WebService: 4,
   WebSocketClient: 2,
   XDTOPackage: 2,
@@ -123,9 +123,6 @@ const UNCONFIRMED_BY_FORK_CORPUS: readonly string[] = [
   'Enum.ExtendedConfigurationObject',
   'Enum.StandardAttributes',
   'ExchangePlan.StandardAttributes',
-  'Form.ObjectBelonging',
-  'Form.ExtendedConfigurationObject',
-  'Form.ExtendedPresentation',
   'InformationRegister.StandardAttributes',
   'PaletteColor.Name',
   'PaletteColor.Synonym',
@@ -142,11 +139,16 @@ const UNCONFIRMED_BY_FORK_CORPUS: readonly string[] = [
 
 /**
  * Носители `ExtendedConfigurationObject` (только заимствованные объекты
- * расширения): вид → число файлов. Итого 3.
+ * расширения): вид → число файлов. Итого 12.
  */
 const EXTENDED_CONFIGURATION_OBJECT_CARRIERS: Readonly<Record<string, number>> = {
-  Catalog: 2,
+  Catalog: 5,
+  DataProcessor: 1,
+  DocumentJournal: 1,
+  Form: 2,
   Language: 1,
+  Report: 1,
+  Template: 1,
 };
 
 suite('Порядок свойств корня — гейты по эталону example/', () => {
@@ -284,7 +286,7 @@ suite('Порядок свойств корня — гейты по эталон
     assert.strictEqual(Object.keys(actual).length, 51, 'замер снят по 51 корню');
   });
 
-  test('ExtendedConfigurationObject стоит непосредственно после Comment во всех 3 носителях; ObjectBelonging — первым', function () {
+  test('ExtendedConfigurationObject стоит непосредственно после Comment во всех заимствованных объектах; ObjectBelonging — первым', function () {
     this.timeout(300_000);
     const carriers = new Map<string, number>();
     let carrierTotal = 0;
@@ -309,10 +311,10 @@ suite('Порядок свойств корня — гейты по эталон
         );
       }
     }
-    assert.strictEqual(carrierTotal, 3);
+    assert.strictEqual(carrierTotal, 12);
     assert.deepStrictEqual(Object.fromEntries([...carriers].sort()), EXTENDED_CONFIGURATION_OBJECT_CARRIERS);
-    // 3 заимствованных объекта + корень самого расширения (Configuration с ObjectBelonging).
-    assert.strictEqual(objectBelongingTotal, 4);
+    // Заимствованные объекты и корень расширения.
+    assert.strictEqual(objectBelongingTotal, 13);
   });
 
   test('таблица кладёт ExtendedConfigurationObject сразу за Comment и ObjectBelonging первым во всех строках, где они есть', function () {

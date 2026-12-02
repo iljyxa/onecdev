@@ -16,7 +16,7 @@ import type { SecretStore } from '../../infra/ai/AiSecretStorage';
  * через владельца — у них нет собственного XML верхнего уровня в ConfigDumpInfo/
  * хранилище (см. `RepositoryObjectNames.REPOSITORY_SUBORDINATE_LAYOUT`).
  *
- * Все фикстуры — реальная `example/2.21/src/cf` (см. CLAUDE.md TDD п.3): состав
+ * Фикстуры — реальные выгрузки из каталога `example/` (см. CLAUDE.md TDD п.3): состав
  * форм/макетов/реквизитов снят вручную (см. отчёт test-writer), не выдуман.
  */
 
@@ -39,10 +39,10 @@ interface Harness {
 }
 
 /** Изолированная РЕАЛЬНАЯ копия example/2.21/src/cf — createObjectsFileForNode пишет файлы под workspaceRoot. */
-function createHarness(): Harness {
+function createHarness(sourceRoot = EXAMPLE_CF_21): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-repo-units-'));
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
-  fs.cpSync(EXAMPLE_CF_21, configRoot, { recursive: true });
+  fs.cpSync(sourceRoot, configRoot, { recursive: true });
   const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot));
   return { workspaceRoot, configRoot, service, dispose: () => fs.rmSync(workspaceRoot, { recursive: true, force: true }) };
 }
@@ -93,17 +93,17 @@ suite('RepositoryService.resolveFullName — единицы Form/Template (issue
     });
   }
 
-  const templateCases: readonly { readonly folder: string; readonly owner: string; readonly rootMetaKind: string; readonly template: string; readonly expected: string }[] = [
+  const templateCases: readonly { readonly folder: string; readonly owner: string; readonly rootMetaKind: string; readonly template: string; readonly expected: string; readonly sourceRoot?: string }[] = [
     { folder: 'Catalogs', owner: 'Контрагенты', rootMetaKind: 'Catalog', template: 'ЗагрузкаИзФайла', expected: 'Справочник.Контрагенты.Макет.ЗагрузкаИзФайла' },
-    { folder: 'DataProcessors', owner: 'Обработка1', rootMetaKind: 'DataProcessor', template: 'Макет', expected: 'Обработка.Обработка1.Макет.Макет' },
+    { folder: 'DataProcessors', owner: 'Обработка1', rootMetaKind: 'DataProcessor', template: 'Макет', expected: 'Обработка.Обработка1.Макет.Макет', sourceRoot: path.resolve(EXAMPLE_CF_21, '../../../2.20/src/cf') },
     { folder: 'Documents', owner: 'АвансовыйОтчет', rootMetaKind: 'Document', template: 'Макет', expected: 'Документ.АвансовыйОтчет.Макет.Макет' },
     { folder: 'Reports', owner: 'Запасы', rootMetaKind: 'Report', template: 'ОсновнаяСхемаКомпоновкиДанных', expected: 'Отчет.Запасы.Макет.ОсновнаяСхемаКомпоновкиДанных' },
     { folder: 'Reports', owner: 'ПраваДоступа', rootMetaKind: 'Report', template: 'МакетПараметров', expected: 'Отчет.ПраваДоступа.Макет.МакетПараметров' },
   ];
 
-  for (const { folder, owner, rootMetaKind, template, expected } of templateCases) {
+  for (const { folder, owner, rootMetaKind, template, expected, sourceRoot } of templateCases) {
     test(`Template "${template}" на ${folder}/${owner} → "${expected}"`, () => {
-      const harness = createHarness();
+      const harness = createHarness(sourceRoot);
       try {
         const node = templateNode(harness, folder, owner, template, rootMetaKind);
         assert.strictEqual(harness.service.resolveFullName(node), expected);

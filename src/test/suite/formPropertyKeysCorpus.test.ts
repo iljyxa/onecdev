@@ -192,7 +192,7 @@ suite('Свойства выбора форм — гейт по эталону e
     // комментарий к FORM_PROPERTY_KEYS_BY_KIND честным: если корпус подменят или
     // обход сломается, тест упадёт раньше, чем «гейт» станет пустой формальностью.
     const expectedCarriers: Readonly<Record<string, number>> = {
-      Catalog: 35,
+      Catalog: 36,
       InformationRegister: 9,
       Enum: 3,
       Constant: 3,

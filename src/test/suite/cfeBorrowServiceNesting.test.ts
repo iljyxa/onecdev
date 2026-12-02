@@ -163,10 +163,8 @@ suite('CfeBorrowService — вложенные ChildObjects ТЧ', () => {
       assert.strictEqual(countBareLineFeeds(actual), 0);
     });
 
-    test('характеризация: текстовая ссылка <Template>…</Template> в главном блоке без childXml остаётся «уже заимствована», без ТЧ', () => {
-      // Не требует заимствованной ТЧ вовсе — это характеризация ветки textChildRe/no-childXml,
-      // а не регресс #25. Вручную кладём унаследованную текстовую запись, как её мог оставить
-      // Конфигуратор старой версии.
+    test('текстовая ссылка <Template>…</Template> без дескриптора: повторное заимствование восстанавливает дескриптор', () => {
+      // До #84 сервис писал только текстовую ссылку в XML владельца.
       const platformXml = fs.readFileSync(file, 'utf-8');
       const closeAt = platformXml.indexOf('\t\t</ChildObjects>');
       const legacyEntry = '\t\t\t<Template>ЗагрузкаИзФайла</Template>\r\n';
@@ -174,8 +172,10 @@ suite('CfeBorrowService — вложенные ChildObjects ТЧ', () => {
       fs.writeFileSync(file, original, 'utf-8');
 
       const result = service.borrowChild(CF_DIR, extDir, 'Catalog', 'Контрагенты', 'Template', 'ЗагрузкаИзФайла');
+      const descriptor = path.join(extDir, 'Catalogs', 'Контрагенты', 'Templates', 'ЗагрузкаИзФайла.xml');
 
-      assert.deepStrictEqual(result, { alreadyBorrowed: true, files: [] });
+      assert.deepStrictEqual(result, { alreadyBorrowed: false, files: [descriptor] });
+      assert.ok(fs.existsSync(descriptor));
       assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
     });
 

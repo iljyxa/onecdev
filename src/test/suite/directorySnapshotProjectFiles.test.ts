@@ -51,18 +51,33 @@ suite('collectSnapshotProjectFiles (#135)', () => {
       'Catalogs/Контрагенты/Templates/Макет/Ext/Template.txt',
       'Catalogs/Контрагенты/Templates/Макет/Ext/Template/index.html',
       'Catalogs/Номенклатура.xml',
+      'Catalogs/Организации.xml',
+      'Catalogs/Пользователи.xml',
+      'Catalogs/Склады.xml',
+      'Catalogs/Склады/Forms/ев_ФормаЭлемента.xml',
+      'Catalogs/Склады/Forms/ев_ФормаЭлемента/Ext/Form.xml',
+      'Catalogs/Склады/Templates/ев_Макет.xml',
+      'Catalogs/Склады/Templates/ев_Макет/Ext/Template.xml',
       'Catalogs/ев_РабочийПроцесс.xml',
       'Catalogs/ев_РабочийПроцесс/Ext/ObjectModule.bsl',
       'ConfigDumpInfo.xml',
       'Configuration.xml',
+      'DataProcessors/УправлениеПользователями.xml',
+      'DocumentJournals/ДокументыСклада.xml',
+      'DocumentJournals/ДокументыСклада/Forms/ФормаСписка.xml',
+      'DocumentJournals/ДокументыСклада/Forms/ФормаСписка/Ext/Form.xml',
       'Languages/Русский.xml',
+      'Reports/Запасы.xml',
+      'Reports/Запасы/Forms/ФормаОтчета.xml',
+      'Reports/Запасы/Forms/ФормаОтчета/Ext/Form.xml',
+      'Reports/Запасы/Templates/ОсновнаяСхемаКомпоновкиДанных.xml',
       'Roles/ев_ОсновнаяРоль.xml',
     ]);
   });
 
   test('каталога проекта ещё нет — только файлы выгрузки; выгрузки нет — пусто', () => {
     fs.rmSync(target, { recursive: true });
-    assert.strictEqual(collectSnapshotProjectFiles(source, target).length, 8);
+    assert.strictEqual(collectSnapshotProjectFiles(source, target).length, 23);
     assert.deepStrictEqual(collectSnapshotProjectFiles(path.join(root, 'нет'), path.join(root, 'тоже нет')), []);
   });
 });
