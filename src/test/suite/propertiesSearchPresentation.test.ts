@@ -91,9 +91,17 @@ suite('Поиск и пояснения в панели свойств (#207)', 
       const node = new MetadataNode({ label, nodeKind: 'Catalog', xmlPath, ownershipTag: 'BORROWED' },
         vscode.TreeItemCollapsibleState.None);
       const { alphabeticalControls } = getState(node);
-      assert.match(alphabeticalControls.find(({ id }) => id === 'Hierarchical')?.hint ?? '', /Унаследовано из основной конфигурации/);
+      const inherited = alphabeticalControls.find(({ id }) => id === 'Hierarchical');
+      assert.ok(inherited);
+      assert.equal(inherited.readonly, true);
+      assert.match(inherited.hint ?? '', /Унаследовано из основной конфигурации/);
+      assert.match(inherited.hint ?? '', /Переопределение через панель свойств пока недоступно/);
+      const systemProperty = alphabeticalControls.find(({ id }) => id === 'ObjectBelonging');
+      assert.ok(systemProperty);
+      assert.equal(systemProperty.readonly, true);
+      assert.match(systemProperty.hint ?? '', /Свойство доступно только для чтения/);
+      assert.match(systemProperty.hint ?? '', /Собственное значение расширения/);
       assert.match(alphabeticalControls.find(({ id }) => id === 'DefaultFolderForm')?.hint ?? '', /значение по умолчанию/);
-      assert.match(alphabeticalControls.find(({ id }) => id === 'ObjectBelonging')?.hint ?? '', /Собственное значение расширения/);
       assert.match(alphabeticalControls.find(({ id }) => id === 'BasedFor')?.hint ?? '', /Список объектов/);
 
       const original = fs.readFileSync(fixture, 'utf8');

@@ -262,9 +262,14 @@ export function getPropertyHint(property: ObjectPropertyItem, isBorrowedNode: bo
     parts.push(description);
   }
   if (property.inherited) {
-    parts.push('Унаследовано из основной конфигурации.');
-  } else if (isBorrowedNode && property.presentInXml) {
-    parts.push('Собственное значение расширения.');
+    parts.push('Унаследовано из основной конфигурации. Переопределение через панель свойств пока недоступно.');
+  } else {
+    if (property.readonly) {
+      parts.push('Свойство доступно только для чтения.');
+    }
+    if (isBorrowedNode && property.presentInXml) {
+      parts.push('Собственное значение расширения.');
+    }
   }
   if (property.presentInXml === false) {
     parts.push('Используется значение по умолчанию.');

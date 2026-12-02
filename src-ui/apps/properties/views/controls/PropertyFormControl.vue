@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import PropertyLabel from './PropertyLabel.vue';
 import type { PropertyControl } from '@ui-shared/types/property';
 
 const props = defineProps<{
@@ -22,7 +23,7 @@ const displayValue = computed(() => {
 
 <template>
   <div class="control-row">
-    <label class="control-label" :for="'prop-' + control.id" :title="control.id">{{ control.label }}</label>
+    <PropertyLabel :control="control" :input-id="'prop-' + control.id" />
     <div class="form-picker">
       <input
         class="prop-field form-input"
@@ -55,10 +56,6 @@ const displayValue = computed(() => {
         </button>
       </div>
     </div>
-    <div v-if="control.inherited" class="property-note">
-      Значение из основной конфигурации. Переопределение через панель свойств пока недоступно.
-    </div>
-    <div v-else-if="control.readonly" class="property-note">Служебное свойство доступно только для чтения.</div>
   </div>
 </template>
 
@@ -67,11 +64,6 @@ const displayValue = computed(() => {
   display: grid;
   gap: 6px;
   min-width: 0;
-}
-
-.control-label {
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .form-picker {
@@ -127,11 +119,4 @@ const displayValue = computed(() => {
   opacity: 0.45;
   cursor: default;
 }
-
-.property-note {
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
 </style>

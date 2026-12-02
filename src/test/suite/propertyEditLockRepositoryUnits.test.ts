@@ -16,6 +16,7 @@ import {
   type PropertyEditLockDeps,
 } from '../../ui/views/properties/propertyEditLock';
 import { PropertiesViewController } from '../../ui/views/properties/PropertiesViewController';
+import type { PropertyControl } from '../../ui/views/properties/_types';
 import { SubsystemXmlService } from '../../infra/xml/SubsystemXmlService';
 import { ExchangePlanContentService } from '../../infra/xml/ExchangePlanContentService';
 import { TypeRegistryService } from '../../ui/views/properties/TypeRegistryService';
@@ -368,6 +369,36 @@ function createController(repositoryService: RepositoryService): PropertiesViewC
 }
 
 suite('PropertiesViewController — isEditLockedByRepository через buildRenderContext/handleWebviewMessage (issue #46)', () => {
+  test('#243: Синоним и Сервер общего модуля блокируются только состоянием захвата', async () => {
+    const harness = createHarness();
+    try {
+      await bindAndConnect(harness);
+      const controller = createController(harness.repositoryService);
+      const label = 'ОбщегоНазначения';
+      const xmlPath = path.join(harness.configRoot, 'CommonModules', label + '.xml');
+      controller.setActiveNode(new MetadataNode({ label, nodeKind: 'CommonModule', xmlPath },
+        vscode.TreeItemCollapsibleState.None));
+
+      for (const captured of [false, true]) {
+        if (captured) {
+          harness.repositoryService.setLocked(harness.target, ['ОбщийМодуль.' + label], true);
+        }
+        const state = controller.getViewState({ includeAuxiliaryBlocks: false });
+        assert.ok(state);
+        assert.strictEqual(state.readonly, !captured);
+        assert.strictEqual(state.readonlyReason, captured ? undefined : 'repository');
+        for (const id of ['Synonym', 'Server']) {
+          const control: PropertyControl | undefined = state.alphabeticalControls.find((item) => item.id === id);
+          assert.ok(control);
+          assert.strictEqual(control.readonly, !captured);
+          assert.doesNotMatch(control.hint ?? '', /только для чтения/);
+        }
+      }
+    } finally {
+      harness.dispose();
+    }
+  });
+
   test('M1 (захвачен только владелец): isEditLockedByRepository=true на форме, правка Comment НЕ применяется, файл формы не изменился', async () => {
     const harness = createHarness();
     try {
