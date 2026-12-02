@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import type { GitMetadataStatusService } from '../../../infra/git/GitMetadataStatusService';
 import type { StandaloneServerStatus } from '../../../infra/standalone';
+import { isNativeFormMenuNode } from './nativeFormMenu';
+import { collectNodeActions } from './nodeContextMenu';
 import { buildNodeDto, buildNodeKey } from './nodeDtoBuilder';
 import type { TreeNodeDto } from './_types';
 import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
@@ -282,6 +284,28 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
   }
 
+  async executeNativeFormMenuAction(actionId: string, context: unknown): Promise<void> {
+    const target = context as { onecdevFormMenuNodeId?: unknown; onecdevFormMenuNodeKey?: unknown } | undefined;
+    const nodeId = target?.onecdevFormMenuNodeId;
+    if (typeof nodeId !== 'string' || typeof target?.onecdevFormMenuNodeKey !== 'string'
+      || this.nodeKeyById.get(nodeId) !== target.onecdevFormMenuNodeKey) {
+      return;
+    }
+    const node = this.nodeById.get(nodeId);
+    if (!node || !isNativeFormMenuNode(node)) {return;}
+    const actions = collectNodeActions(node, { getEntries: () => this.services.treeProvider.getEntries() });
+    if (actions.some((action) => action.command === actionId)) {
+      await this.executeNodeAction(node, actionId);
+    }
+  }
+
+  private async executeNodeAction(node: MetadataNode, actionId: string): Promise<void> {
+    await this.executeCommand(actionId, node);
+    if (!PASSIVE_NODE_ACTIONS.has(actionId)) {
+      this.services.refreshActionsView();
+    }
+  }
+
   private async handleCommand(command: string, payload?: unknown): Promise<void> {
     const p = payload as { nodeId?: string; actionId?: string } | undefined;
 
@@ -305,10 +329,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (command === 'executeNodeAction' && p?.nodeId && p.actionId) {
       const node = this.nodeById.get(p.nodeId);
       if (node) {
-        await this.executeCommand(p.actionId, node);
-        if (!PASSIVE_NODE_ACTIONS.has(p.actionId)) {
-          this.services.refreshActionsView();
-        }
+        await this.executeNodeAction(node, p.actionId);
       }
       return;
     }
