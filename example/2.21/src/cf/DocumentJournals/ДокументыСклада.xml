@@ -24,7 +24,7 @@
 				</v8:item>
 			</Synonym>
 			<Comment/>
-			<DefaultForm/>
+			<DefaultForm>DocumentJournal.ДокументыСклада.Form.ФормаСписка</DefaultForm>
 			<AuxiliaryForm/>
 			<UseStandardCommands>true</UseStandardCommands>
 			<RegisteredDocuments>
@@ -38,23 +38,44 @@
 			<Explanation/>
 		</Properties>
 		<ChildObjects>
-			<Template>Макет</Template>
-			<Command uuid="432c506a-0f59-486a-8a2f-1d68ed6191f9">
+			<Column uuid="316235eb-e831-43d3-a243-fec343ccfcd5">
 				<Properties>
-					<Name>Команда1</Name>
-					<Synonym/>
+					<Name>Склад</Name>
+					<Synonym>
+						<v8:item>
+							<v8:lang>ru</v8:lang>
+							<v8:content>Склад</v8:content>
+						</v8:item>
+					</Synonym>
 					<Comment/>
-					<Group>NavigationPanelImportant</Group>
-					<CommandParameterType/>
-					<ParameterUseMode>Single</ParameterUseMode>
-					<ModifiesData>false</ModifiesData>
-					<Representation>Auto</Representation>
-					<ToolTip/>
-					<Picture/>
-					<Shortcut/>
-					<OnMainServerUnavalableBehavior>Auto</OnMainServerUnavalableBehavior>
+					<Indexing>DontIndex</Indexing>
+					<References>
+						<xr:Item xsi:type="xr:MDObjectRef">Document.ПриходТовара.Attribute.Склад</xr:Item>
+						<xr:Item xsi:type="xr:MDObjectRef">Document.РасходТовара.Attribute.Склад</xr:Item>
+						<xr:Item xsi:type="xr:MDObjectRef">Document.ВозвратТовара.Attribute.Склад</xr:Item>
+					</References>
 				</Properties>
-			</Command>
+			</Column>
+			<Column uuid="ff760e05-e977-44b1-adcc-b97cc1eb2b97">
+				<Properties>
+					<Name>Контрагент</Name>
+					<Synonym>
+						<v8:item>
+							<v8:lang>ru</v8:lang>
+							<v8:content>Контрагент</v8:content>
+						</v8:item>
+					</Synonym>
+					<Comment/>
+					<Indexing>DontIndex</Indexing>
+					<References>
+						<xr:Item xsi:type="xr:MDObjectRef">Document.ВозвратТовара.Attribute.Контрагент</xr:Item>
+						<xr:Item xsi:type="xr:MDObjectRef">Document.ПриходТовара.Attribute.Контрагент</xr:Item>
+						<xr:Item xsi:type="xr:MDObjectRef">Document.РасходТовара.Attribute.Контрагент</xr:Item>
+					</References>
+				</Properties>
+			</Column>
+			<Form>ФормаСписка</Form>
+			<Template>Макет</Template>
 		</ChildObjects>
 	</DocumentJournal>
 </MetaDataObject>

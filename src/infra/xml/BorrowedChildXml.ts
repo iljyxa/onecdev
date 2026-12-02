@@ -2,7 +2,7 @@ import { escapeRegExp, findChildElementsFullXmlInBlock, findNestingAwareElementR
 
 /**
  * Сборка XML заимствованного дочернего элемента (реквизит, ТЧ с колонками, измерение, ресурс,
- * значение перечисления, команда) из его XML в исходной конфигурации.
+ * значение перечисления, команда, графа журнала) из его XML в исходной конфигурации.
  *
  * Модуль чистый (строка на входе — строка на выходе), генерация UUID внедряется вызывающим.
  * Все подстановки — срезами по индексам или функцией-заменителем: исходный XML несёт синонимы,
@@ -45,7 +45,7 @@ export function buildBorrowedChildXml(
     replaceRange(openTag[0], uuidAttr.index, uuidAttr.index + uuidAttr[0].length, ` uuid="${newGuid()}"`) +
     internalInfo +
     afterOpenTag;
-  result = markPropertiesAsBorrowed(result, sourceUuid);
+  result = markPropertiesAsBorrowed(result, sourceUuid, childTag);
 
   if (childTag === 'TabularSection') {
     result = borrowTabularSectionColumns(result, baseIndent, newGuid);
@@ -53,7 +53,7 @@ export function buildBorrowedChildXml(
   return result;
 }
 
-function markPropertiesAsBorrowed(xml: string, sourceUuid: string): string {
+function markPropertiesAsBorrowed(xml: string, sourceUuid: string, childTag: string): string {
   const properties = /<Properties>([\s\S]*?)<\/Properties>/.exec(xml);
   if (!properties) {
     return xml;
@@ -62,6 +62,24 @@ function markPropertiesAsBorrowed(xml: string, sourceUuid: string): string {
   const innerStart = properties.index + '<Properties>'.length;
   const innerEnd = innerStart + properties[1].length;
   const propIndent = detectPropertiesIndent(properties[1]);
+  if (childTag === 'Column') {
+    // Заимствованная графа ссылается на исходную: ссылки на реквизиты документов
+    // и представление хранятся в основной конфигурации.
+    const nameStart = properties[1].indexOf('<Name>');
+    const nameEnd = properties[1].indexOf('</Name>') + '</Name>'.length;
+    const name = properties[1].slice(nameStart, nameEnd);
+    const closingIndent = propIndent.slice(0, -1);
+    const inner = [
+      '',
+      `${propIndent}<ObjectBelonging>Adopted</ObjectBelonging>`,
+      `${propIndent}${name}`,
+      `${propIndent}<Comment/>`,
+      `${propIndent}<ExtendedConfigurationObject>${sourceUuid}</ExtendedConfigurationObject>`,
+      closingIndent,
+    ].join('\n');
+    return replaceRange(xml, innerStart, innerEnd, inner);
+  }
+
   let inner = properties[1]
     .replace(/\s*<ObjectBelonging>[\s\S]*?<\/ObjectBelonging>/, '')
     .replace(/\s*<ExtendedConfigurationObject>[\s\S]*?<\/ExtendedConfigurationObject>/, '');

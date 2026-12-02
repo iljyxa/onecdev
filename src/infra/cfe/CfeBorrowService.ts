@@ -12,7 +12,9 @@ import {
   registerChildInMainChildObjects,
 } from '../xml/MainChildObjectsEditor';
 import {
+  escapeXmlText,
   extractChildMetaElementXml,
+  extractSimpleTag,
   extractMainChildObjectsInnerXml,
   writeTextFilePreservingBomAndEol,
 } from '../xml/XmlUtils';
@@ -27,7 +29,7 @@ const COMMON_MODULE_PROPS = [
 /** Дочерние объекты, которые в XML должны быть полноценными блоками, а не текстовыми ссылками */
 const STRUCTURED_CHILD_TAGS = new Set<string>([
   'Attribute', 'AddressingAttribute', 'Dimension', 'Resource',
-  'EnumValue', 'TabularSection', 'Command',
+  'EnumValue', 'TabularSection', 'Command', 'Column',
 ]);
 
 export interface BorrowObjectResult {
@@ -193,7 +195,7 @@ export class CfeBorrowService {
   /**
    * Заимствует дочерний элемент (реквизит, ТЧ, измерение, ...) из конфигурации в расширение.
    * Автоматически заимствует родительский объект, если он ещё не заимствован.
-   * Добавляет запись `<ChildTag>childName</ChildTag>` в ChildObjects родительского XML.
+   * Регистрирует элемент в ChildObjects родителя. Для макета также пишет XML-дескриптор.
    * Для колонки ТЧ передавайте childTag='TabularSection' и имя самой ТЧ.
    */
   borrowChild(
@@ -210,33 +212,63 @@ export class CfeBorrowService {
     if (!STRUCTURED_CHILD_TAGS.has(childTag) && this.hasChildObjects(childTag)) {
       throw new Error(`Заимствование ${childTag}.${childName} не поддерживается: элемент содержит вложенные объекты`);
     }
-    const files: string[] = [];
-
-    const parentResult = this.borrowObject(cfDir, extDir, typeName, objectName);
-    if (!parentResult.alreadyBorrowed) {
-      files.push(...parentResult.files);
-    }
-
     const folder = this.getFolderName(typeName);
     if (!folder) {
-      throw new Error(`Неизвестный тип метаданных: "${typeName}"`);
+      throw new Error(`Неизвестный тип метаданных для заимствования: "${typeName}"`);
     }
 
+    const template = childTag === 'Template'
+      ? this.prepareBorrowedTemplate(cfDir, extDir, folder, objectName, childName)
+      : undefined;
+    const files = this.borrowObject(cfDir, extDir, typeName, objectName).files;
     const objFile = path.join(extDir, folder, `${objectName}.xml`);
-    const borrowedChildXml = this.buildBorrowedChildXml(
-      cfDir, folder, objectName, childTag, childName
-    );
-    const childAdded = this.registerChildInParentObject(objFile, childTag, childName, borrowedChildXml);
-
-    if (!childAdded && parentResult.alreadyBorrowed) {
-      return { alreadyBorrowed: true, files: [] };
-    }
-
-    if (childAdded && !files.includes(objFile)) {
+    const borrowedChildXml = this.buildBorrowedChildXml(cfDir, folder, objectName, childTag, childName);
+    if (this.registerChildInParentObject(objFile, childTag, childName, borrowedChildXml) && !files.includes(objFile)) {
       files.push(objFile);
     }
+    if (template) {
+      writeNewExportFile(template.filePath, template.xml);
+      files.push(template.filePath);
+    }
+    return { alreadyBorrowed: files.length === 0, files };
+  }
 
-    return { alreadyBorrowed: false, files };
+  private prepareBorrowedTemplate(
+    cfDir: string, extDir: string, folder: string, objectName: string, templateName: string
+  ): { filePath: string; xml: string } | undefined {
+    const relative = path.join(folder, objectName, 'Templates', `${templateName}.xml`);
+    const filePath = path.join(extDir, relative);
+    if (fs.existsSync(filePath)) {
+      return undefined;
+    }
+
+    const sourcePath = path.join(cfDir, relative);
+    const source = fs.readFileSync(sourcePath, 'utf-8');
+    const sourceUuid = this.extractUuid(source);
+    const templateType = extractSimpleTag(source, 'TemplateType');
+    if (!sourceUuid || !templateType) {
+      throw new Error(`Не удалось извлечь UUID или тип из XML макета: ${sourcePath}`);
+    }
+
+    const version = this.detectFormatVersion(extDir);
+    const xmlns = resolveFormatRuleset(version).metaDataObjectXmlns;
+    // Платформа выгружает дескриптор, а содержимое берёт из исходного макета.
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      `<MetaDataObject ${xmlns} version="${version}">`,
+      `\t<Template uuid="${this.newGuid()}">`,
+      '\t\t<InternalInfo/>',
+      '\t\t<Properties>',
+      '\t\t\t<ObjectBelonging>Adopted</ObjectBelonging>',
+      `\t\t\t<Name>${escapeXmlText(templateName)}</Name>`,
+      '\t\t\t<Comment/>',
+      `\t\t\t<ExtendedConfigurationObject>${sourceUuid}</ExtendedConfigurationObject>`,
+      `\t\t\t<TemplateType>${escapeXmlText(templateType)}</TemplateType>`,
+      '\t\t</Properties>',
+      '\t</Template>',
+      '</MetaDataObject>',
+    ].join('\n');
+    return { filePath, xml };
   }
 
   /** Папка типа метаданных в структуре выгрузки или undefined если тип неизвестен */

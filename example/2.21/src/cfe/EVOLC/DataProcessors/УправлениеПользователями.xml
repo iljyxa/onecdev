@@ -1,0 +1,55 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:cmi="http://v8.1c.ru/8.2/managed-application/cmi" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xen="http://v8.1c.ru/8.3/xcf/enums" xmlns:xpr="http://v8.1c.ru/8.3/xcf/predef" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">
+	<DataProcessor uuid="8c08121d-9a49-4e6d-9eb8-a2c70a46a42b">
+		<InternalInfo>
+			<xr:GeneratedType name="DataProcessorObject.УправлениеПользователями" category="Object">
+				<xr:TypeId>f08f239e-129e-420f-87c7-71f3c2a67bc5</xr:TypeId>
+				<xr:ValueId>0fe7c2c3-4952-4857-8d74-82635b8d0c9b</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="DataProcessorManager.УправлениеПользователями" category="Manager">
+				<xr:TypeId>be634511-3836-4a90-b659-76793f88e755</xr:TypeId>
+				<xr:ValueId>b68d0ed0-c840-4f07-8e39-b0fbd50f3237</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<ObjectBelonging>Adopted</ObjectBelonging>
+			<Name>УправлениеПользователями</Name>
+			<Comment/>
+			<ExtendedConfigurationObject>f6508410-4ef7-4ea3-936a-f925d05ab6c8</ExtendedConfigurationObject>
+		</Properties>
+		<ChildObjects>
+			<TabularSection uuid="3a796676-f707-41e7-bf29-208c6a8ff8e1">
+				<InternalInfo>
+					<xr:GeneratedType name="DataProcessorTabularSection.УправлениеПользователями.Пользователи" category="TabularSection">
+						<xr:TypeId>80f32bfa-8772-46b2-a2dd-84e586e4ebb2</xr:TypeId>
+						<xr:ValueId>56a86c01-9314-414c-a29f-b49bd1824d02</xr:ValueId>
+					</xr:GeneratedType>
+					<xr:GeneratedType name="DataProcessorTabularSectionRow.УправлениеПользователями.Пользователи" category="TabularSectionRow">
+						<xr:TypeId>bec75dcb-5906-41bd-a185-2dd3886171b6</xr:TypeId>
+						<xr:ValueId>c59e957c-dfd5-4335-9c17-bf60a0d9344f</xr:ValueId>
+					</xr:GeneratedType>
+				</InternalInfo>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>Пользователи</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>eab36642-8de8-4d73-b17c-ff39f163c3cb</ExtendedConfigurationObject>
+				</Properties>
+				<ChildObjects>
+					<Attribute uuid="c6e8845a-c5ab-46ee-b123-8419ed3eeb2e">
+						<InternalInfo/>
+						<Properties>
+							<ObjectBelonging>Adopted</ObjectBelonging>
+							<Name>Пользователь</Name>
+							<Comment/>
+							<ExtendedConfigurationObject>d96bce16-8c49-45fb-8dc6-358acba230bc</ExtendedConfigurationObject>
+							<Type>
+								<v8:Type>cfg:CatalogRef.Пользователи</v8:Type>
+							</Type>
+						</Properties>
+					</Attribute>
+				</ChildObjects>
+			</TabularSection>
+		</ChildObjects>
+	</DataProcessor>
+</MetaDataObject>

@@ -40,7 +40,6 @@ const CASES: readonly (readonly [kind: string, folder: string, name: string])[] 
   ['DefinedType', 'DefinedTypes', 'КонтактноеЛицо'],
   ['DocumentJournal', 'DocumentJournals', 'ДокументыСклада'],
   ['Report', 'Reports', 'Запасы'],
-  ['DataProcessor', 'DataProcessors', 'Обработка1'],
   ['FilterCriterion', 'FilterCriteria', 'ДокументыКонтрагента'],
   ['SettingsStorage', 'SettingsStorages', 'ХранилищеВариантовОтчетов'],
   ['ExternalDataSource', 'ExternalDataSources', 'ИнтернетМагазин'],
@@ -59,7 +58,9 @@ function normalize(xml: string): string {
 
 suite('CfeBorrowService — заимствованный объект любого вида как у выгрузки платформы (#170)', () => {
   for (const format of ['2.20', '2.21'] as const) {
-    for (const [kind, folder, name] of CASES) {
+    // Обработку нового корпуса 2.21 проверяет эталон из Конфигуратора по #84.
+    const cases = format === '2.20' ? [...CASES, ['DataProcessor', 'DataProcessors', 'Обработка1']] : CASES;
+    for (const [kind, folder, name] of cases) {
       test(`${format}: ${kind}.${name} — байт-в-байт с эталоном`, () => {
         const cfDir = path.join(REPO_ROOT, 'example', format, 'src', 'cf');
         const extDir = fs.mkdtempSync(path.join(os.tmpdir(), `onecdev-borrow-object-${format}-`));

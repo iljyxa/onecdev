@@ -371,44 +371,47 @@ suite('CfeBorrowService: ветки ошибок сохранили прежни
   });
 });
 
-suite('CfeBorrowService: дочерний тег без структурного блока (текстовая ссылка)', () => {
-  // ВАЖНО про фикстуру. Ветка «текстовая ссылка уже есть, а полного блока для
-  // замены нет» достижима только для тегов вне STRUCTURED_CHILD_TAGS
-  // (`Template`, `Form`, …): для них buildBorrowedChildXml возвращает undefined
-  // и в исходной конфигурации ничего не ищет. Для структурных тегов
-  // (`Attribute`, `Dimension`, …) отсутствие элемента в источнике — это
-  // исключение «Дочерний объект не найден в исходном XML», а не тихий выход.
-  // В объекте расширения должна лежать именно ТЕКСТОВАЯ ссылка: полный блок
-  // (с <Properties>) перехватил бы extractChildMetaElementXml раньше и тест
-  // ушёл бы в соседнюю ветку.
-  test('<Template> уже значится текстовой ссылкой: заимствование не меняет файл байт-в-байт и ничего не возвращает в files', () => {
+suite('CfeBorrowService: регистрация макета текстовой ссылкой', () => {
+  const relative = path.join('InformationRegisters', 'КурсыВалют', 'Templates', 'Макет.xml');
+  const templateFixture = path.resolve(__dirname, '../../../example/2.21/src/cf/DocumentJournals/ДокументыСклада/Templates/Макет.xml');
+
+  function copyTemplate(root: string): void {
+    const destination = path.join(root, relative);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(templateFixture, destination);
+  }
+
+  test('дескриптор и текстовая ссылка уже существуют: файлы не меняются', () => {
     const { cfDir, extDir } = newDirs();
     const style = STYLES[3];
     const file = writeExtRegister(extDir, [
       '\t\t\t<Resource uuid="22222222-2222-2222-2222-222222222222"><Properties><Name>Курс</Name></Properties></Resource>',
-      '\t\t\t<Template>Макет1</Template>',
+      '\t\t\t<Template>Макет</Template>',
     ], style);
+    copyTemplate(extDir);
     const before = fs.readFileSync(file);
 
-    const result = new CfeBorrowService().borrowChild(cfDir, extDir, 'InformationRegister', 'КурсыВалют', 'Template', 'Макет1');
+    const result = new CfeBorrowService().borrowChild(cfDir, extDir, 'InformationRegister', 'КурсыВалют', 'Template', 'Макет');
 
     assert.deepStrictEqual(result, { alreadyBorrowed: true, files: [] });
-    assert.ok(fs.readFileSync(file).equals(before), 'файл владельца изменился, хотя ссылка на макет уже есть');
+    assert.ok(fs.readFileSync(file).equals(before));
+    assert.deepStrictEqual(fs.readFileSync(path.join(extDir, relative)), fs.readFileSync(templateFixture));
   });
 
-  test('<Template> ещё нет в владельце: добавляется текстовой ссылкой после Resource, стиль CRLF+BOM сохранён', () => {
+  test('владелец получает текстовую ссылку после Resource, стиль CRLF+BOM сохранён', () => {
     const { cfDir, extDir } = newDirs();
     const style = STYLES[3];
     const file = writeExtRegister(extDir, [
       '\t\t\t<Resource uuid="22222222-2222-2222-2222-222222222222"><Properties><Name>Курс</Name></Properties></Resource>',
     ], style);
+    copyTemplate(cfDir);
 
-    const result = new CfeBorrowService().borrowChild(cfDir, extDir, 'InformationRegister', 'КурсыВалют', 'Template', 'Макет1');
+    const result = new CfeBorrowService().borrowChild(cfDir, extDir, 'InformationRegister', 'КурсыВалют', 'Template', 'Макет');
 
-    assert.deepStrictEqual(result, { alreadyBorrowed: false, files: [file] });
+    assert.deepStrictEqual(result, { alreadyBorrowed: false, files: [file, path.join(extDir, relative)] });
     assertStyle(file, style);
     const xml = fs.readFileSync(file, 'utf-8');
-    assert.ok(xml.includes('<Template>Макет1</Template>'), 'текстовая ссылка на макет не добавлена');
+    assert.ok(xml.includes('<Template>Макет</Template>'), 'текстовая ссылка на макет не добавлена');
     assert.deepStrictEqual(directChildObjectsTagSequence(xml.replace(/^\ufeff/, ''), 'InformationRegister'), ['Resource', 'Template']);
   });
 });

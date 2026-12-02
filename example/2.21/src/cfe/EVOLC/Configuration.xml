@@ -53,8 +53,8 @@
 			<DefaultRoles>
 				<xr:Item xsi:type="xr:MDObjectRef">Role.ев_ОсновнаяРоль</xr:Item>
 			</DefaultRoles>
-			<Vendor/>
-			<Version>0.0.0.1</Version>
+			<Vendor>Example</Vendor>
+			<Version>0.0.0.2</Version>
 			<Caption/>
 			<ShortCaption/>
 			<DefaultLanguage>Language.Русский</DefaultLanguage>
@@ -71,6 +71,12 @@
 			<Catalog>ев_РабочийПроцесс</Catalog>
 			<Catalog>Контрагенты</Catalog>
 			<Catalog>Номенклатура</Catalog>
+			<Catalog>Пользователи</Catalog>
+			<Catalog>Склады</Catalog>
+			<Catalog>Организации</Catalog>
+			<DocumentJournal>ДокументыСклада</DocumentJournal>
+			<Report>Запасы</Report>
+			<DataProcessor>УправлениеПользователями</DataProcessor>
 		</ChildObjects>
 	</Configuration>
 </MetaDataObject>

@@ -22,29 +22,31 @@ const EXAMPLE_2_20_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
 
 suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () => {
-  test('2.21 cf: 154 записи с configVersion, Catalog.Валюты и Configuration.*.SessionModule присутствуют', () => {
+  test('2.21 cf: 156 записей с configVersion, Catalog.Валюты и Configuration.*.SessionModule присутствуют', () => {
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_21_CF, 'ConfigDumpInfo.xml'));
     assert.ok(map, 'Файл фикстуры должен разбираться.');
-    assert.strictEqual(map.size, 154);
-    assert.strictEqual(map.get('Catalog.Валюты'), 'bb71d1cc90d8644484433b5f58f0efb600000000');
-    assert.strictEqual(map.get('Configuration.ТорговыйУчет.SessionModule'), 'a65cae10b6c5a14282c7261c2b557fd900000000');
+    assert.strictEqual(map.size, 156);
+    assert.strictEqual(map.get('Catalog.Валюты'), 'febbecff5c24074b84558739e7efe27200000000');
+    assert.strictEqual(map.get('Configuration.ТорговыйУчет.SessionModule'), '68afce3531f2e34ba5bec27fa6e987a800000000');
     // Вложенная ссылка на реквизит без атрибута configVersion не должна попасть в карту.
     assert.strictEqual(map.has('AccumulationRegister.БонусныеБаллы.Attribute.ВидОперации'), false);
   });
 
-  test('2.20 cf: тот же состав (154 записи с configVersion), Catalog.Валюты сохраняет значение', () => {
+  test('2.20 cf: 154 записи с configVersion, Catalog.Валюты присутствует', () => {
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'));
     assert.ok(map);
     assert.strictEqual(map.size, 154);
     assert.strictEqual(map.get('Catalog.Валюты'), 'bb71d1cc90d8644484433b5f58f0efb600000000');
   });
 
-  test('EVOLC (cfe): 7 записей с configVersion из 8 объявленных, Configuration.EVOLC присутствует', () => {
+  test('EVOLC (cfe): 23 записи с configVersion, Configuration.EVOLC и единицы справочника Склады присутствуют', () => {
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_EVOLC, 'ConfigDumpInfo.xml'));
     assert.ok(map);
-    assert.strictEqual(map.size, 7);
-    assert.strictEqual(map.get('Configuration.EVOLC'), '280193fe57dd703aff873ea89d10d9aa491c58b3');
-    assert.strictEqual(map.get('Catalog.Контрагенты'), '47d663148923196572eaf4aa94cb8209e26fc289');
+    assert.strictEqual(map.size, 23);
+    assert.strictEqual(map.get('Configuration.EVOLC'), 'ed28cb010d684859d3e73dac8268c62c88bfb64b');
+    assert.strictEqual(map.get('Catalog.Контрагенты'), '765c182ed8840d3a96ed7aa761ea83b8479b4108');
+    assert.ok(map.has('Catalog.Склады.Form.ев_ФормаЭлемента'));
+    assert.ok(map.has('Catalog.Склады.Template.ев_Макет'));
     // У Catalog.Контрагенты есть дочерний Attribute.КПП без configVersion — не должен попасть в карту.
     assert.strictEqual(map.has('Catalog.Контрагенты.Attribute.КПП'), false);
   });
