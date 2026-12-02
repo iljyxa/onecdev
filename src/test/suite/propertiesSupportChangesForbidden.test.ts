@@ -183,6 +183,10 @@ suite('PropertiesViewController.getViewState — readonlyReason при issue #22
       assert.ok(state);
       assert.strictEqual(state.readonly, true);
       assert.strictEqual(state.readonlyReason, 'support');
+      const comment = state.alphabeticalControls.find(({ id }) => id === 'Comment');
+      assert.ok(comment);
+      assert.strictEqual(comment.readonly, true);
+      assert.doesNotMatch(comment.hint ?? '', /только для чтения/);
     } finally {
       fixture.dispose();
     }

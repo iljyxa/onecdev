@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PropertyLabel from './PropertyLabel.vue';
 import type { MetadataReferenceListItem, PropertyControl } from '@ui-shared/types/property';
 
 const props = defineProps<{
@@ -19,7 +20,7 @@ function items(): readonly MetadataReferenceListItem[] {
 <template>
   <div class="control-row">
     <div class="label-row">
-      <label class="control-label" :title="control.id">{{ control.label }}</label>
+      <PropertyLabel :control="control" />
       <button
         class="icon-action add-action"
         type="button"
@@ -45,10 +46,6 @@ function items(): readonly MetadataReferenceListItem[] {
         </button>
       </div>
     </div>
-    <div v-if="control.inherited" class="property-note">
-      Значение из основной конфигурации. Переопределение через панель свойств пока недоступно.
-    </div>
-    <div v-else-if="control.readonly" class="property-note">Служебное свойство доступно только для чтения.</div>
   </div>
 </template>
 
@@ -65,16 +62,6 @@ function items(): readonly MetadataReferenceListItem[] {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-}
-
-.control-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vscode-foreground);
 }
 
 .reference-list {
@@ -142,11 +129,5 @@ function items(): readonly MetadataReferenceListItem[] {
   color: var(--vscode-descriptionForeground);
   border: 1px dashed var(--vscode-panel-border, var(--vscode-input-border, transparent));
   border-radius: 6px;
-}
-
-.property-note {
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-  line-height: 1.4;
 }
 </style>

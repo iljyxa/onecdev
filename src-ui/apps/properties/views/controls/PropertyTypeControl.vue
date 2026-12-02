@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import PropertyLabel from './PropertyLabel.vue';
 import type { PropertyControl } from '@ui-shared/types/property';
 
 const props = defineProps<{
@@ -108,7 +109,7 @@ function updateQualifiers(): void {
 
 <template>
   <div class="control-row">
-    <label class="control-label" :for="'prop-' + control.id">{{ control.label }}</label>
+    <PropertyLabel :control="control" :input-id="'prop-' + control.id" />
     <div class="type-picker">
       <input
         :id="'prop-' + control.id"
@@ -200,10 +201,6 @@ function updateQualifiers(): void {
         </select>
       </template>
     </div>
-    <div v-if="control.inherited" class="property-note">
-      Значение из основной конфигурации. Переопределение через панель свойств пока недоступно.
-    </div>
-    <div v-else-if="control.readonly" class="property-note">Служебное свойство доступно только для чтения.</div>
   </div>
 </template>
 
@@ -214,7 +211,6 @@ function updateQualifiers(): void {
   min-width: 0;
 }
 
-.control-label,
 .qualifiers label {
   font-size: 13px;
   font-weight: 600;
@@ -271,12 +267,6 @@ function updateQualifiers(): void {
 .icon-action:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-.property-note {
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-  line-height: 1.4;
 }
 
 @media (max-width: 760px) {

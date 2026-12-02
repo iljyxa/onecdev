@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
+import PropertyLabel from './PropertyLabel.vue';
 import type { PropertyControl } from '@ui-shared/types/property';
 
 const props = defineProps<{
@@ -35,9 +36,7 @@ function onMultiChange(event: Event): void {
 
 <template>
   <div class="control-row">
-    <label class="control-label" :for="'prop-' + control.id">
-      {{ control.label }}
-    </label>
+    <PropertyLabel :control="control" :input-id="'prop-' + control.id" />
     <select
       v-if="control.kind === 'multiEnum'"
       :id="'prop-' + control.id"
@@ -76,10 +75,6 @@ function onMultiChange(event: Event): void {
       </select>
       <span class="select-icon codicon codicon-chevron-down" aria-hidden="true"></span>
     </div>
-    <div v-if="control.inherited" class="property-note">
-      Значение из основной конфигурации. Переопределение через панель свойств пока недоступно.
-    </div>
-    <div v-else-if="control.readonly" class="property-note">Служебное свойство доступно только для чтения.</div>
   </div>
 </template>
 
@@ -88,12 +83,6 @@ function onMultiChange(event: Event): void {
   display: grid;
   gap: 6px;
   min-width: 0;
-}
-
-.control-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vscode-foreground);
 }
 
 .select-picker {
@@ -123,11 +112,5 @@ function onMultiChange(event: Event): void {
 
 .enum-select:disabled + .select-icon {
   opacity: 0.45;
-}
-
-.property-note {
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-  line-height: 1.4;
 }
 </style>

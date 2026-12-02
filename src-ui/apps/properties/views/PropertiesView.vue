@@ -76,10 +76,6 @@ const visibleCards = computed<PropertyCard[]>(() => {
   return [...sections, ...extras];
 });
 
-const selectedControl = computed(() => visibleCards.value
-  .flatMap((card) => card.kind === 'section' ? card.section.controls : [])
-  .find(({ id }) => id === selectedId.value));
-
 const MAIN_SECTION_TITLES = new Set(['Основное', 'Основные']);
 
 const collapsed = ref<Set<string>>(new Set());
@@ -300,12 +296,6 @@ function send(name: string, payload?: Record<string, unknown>): void {
     <div v-else class="empty-state">
       <p>{{ normalizedQuery ? 'Свойства не найдены.' : 'Для выбранного объекта свойства не отображаются.' }}</p>
     </div>
-
-    <footer v-if="selectedControl" class="property-details" aria-live="polite">
-      <strong>{{ selectedControl.label }}</strong>
-      <code>{{ selectedControl.id }}</code>
-      <p v-if="selectedControl.hint">{{ selectedControl.hint }}</p>
-    </footer>
   </div>
 </template>
 
@@ -371,28 +361,6 @@ function send(name: string, payload?: Record<string, unknown>): void {
   color: var(--vscode-inputOption-activeForeground);
   background: var(--vscode-inputOption-activeBackground);
   border-color: var(--vscode-inputOption-activeBorder, var(--vscode-focusBorder));
-}
-
-.property-details {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  max-height: 30%;
-  padding: 6px 0;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  border-top: 1px solid var(--vscode-panel-border);
-  color: var(--vscode-descriptionForeground);
-}
-
-.property-details strong {
-  color: var(--vscode-foreground);
-}
-
-.property-details p {
-  flex-basis: 100%;
-  margin: 0;
 }
 
 .diagnostics-section {
