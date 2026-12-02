@@ -8,6 +8,7 @@ import type { MetadataNode } from '../../tree/TreeNode';
 import { getIconUris } from '../../tree/presentation/icon';
 import type { IconDto, OwnershipKind, TreeNodeDto } from './_types';
 import { buildInlineNodeActions, buildNodeMenu, type NodeMenuContext } from './nodeContextMenu';
+import { buildNativeFormMenuContext } from './nativeFormMenu';
 import { buildStateIcons, type NodeIconContext } from './nodeStateIcons';
 
 interface NodeDtoContext extends NodeMenuContext, NodeIconContext {
@@ -19,6 +20,7 @@ interface NodeDtoState extends Pick<TreeNodeDto, 'id' | 'key' | 'hasChildren' | 
 }
 
 export function buildNodeDto(node: MetadataNode, state: NodeDtoState, context: NodeDtoContext): TreeNodeDto {
+  const actions = buildNodeMenu(node, context);
   return {
     id: state.id,
     key: state.key,
@@ -31,7 +33,8 @@ export function buildNodeDto(node: MetadataNode, state: NodeDtoState, context: N
     hasChildren: state.hasChildren,
     loaded: state.loaded,
     children: state.children,
-    actions: buildNodeMenu(node, context),
+    actions,
+    nativeMenuContext: buildNativeFormMenuContext(node, state.id, state.key, actions),
     inlineActions: buildInlineNodeActions(node),
     stateIcons: buildStateIcons(node, context),
     gitStatus: resolveGitStatus(node, context.gitMetadataStatusService),

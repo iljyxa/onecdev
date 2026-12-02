@@ -110,7 +110,8 @@ domain ← никто;  infra ← domain;  ui ← domain, infra;  lsp ← infra 
   composition root, сервисы создаются только там.
 - **Основной UI — webview `UniversalPanelViewProvider`** (`ui/views/universal/`), а не нативный TreeView;
   контекстное меню — `ui/views/universal/nodeContextMenu.ts` (пункты — `collectNodeActions`, группы и
-  подменю — `NODE_MENU_LAYOUT`, модули — `MODULE_SLOT_ACTIONS`), не `package.json`.
+  подменю — `NODE_MENU_LAYOUT`, модули — `MODULE_SLOT_ACTIONS`). Для форм `package.json` объявляет
+  представление в `webview/context` с доступностью из `collectNodeActions`.
 - Генерация XML привязана к версии формата через ruleset (`infra/xml/format/`, текущий — 2.21).
 - Детали контрактов (поля `MetaTypeDef`, порядок bootstrap, webview) —
   [project-rules.md](./docs/project-rules.md#архитектура).
@@ -148,7 +149,7 @@ Streamable HTTP. Бизнес-логика — в общих сервисах: U
 13. Справочники свойств — в `infra/xml/PropertySchema.ts` или профильном реестре infra.
     Порядок ключей корневого объекта в панели задаёт `ui/views/properties/propertyKeyOrder.ts`.
 14. Команды контекстного меню не хардкодятся в `UniversalPanelViewProvider` — `MODULE_SLOT_ACTIONS`.
-15. Нативный TreeView — не основной UI; не дублировать меню в `package.json`.
+15. Нативный TreeView — не основной UI. Доступность пунктов меню навигатора задаёт `collectNodeActions`.
 16. MCP-инструменты принимают только канон путей.
 17. Без God-объектов (~800 строк); дробить по ответственности; XML-генераторы — только с байт-golden-тестом.
 18. Внутри аренды `ConfigurationOperationGuard` уведомления — без `await`.

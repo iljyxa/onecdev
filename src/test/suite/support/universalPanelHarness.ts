@@ -43,6 +43,8 @@ export function flattenMenu(actions: readonly ActionDto[]): ActionDto[] {
 
 export interface TreeNodeDtoLike {
   readonly id: string;
+  readonly key: string;
+  readonly nativeMenuContext?: Readonly<Record<string, string | boolean>>;
   readonly kind?: string;
   readonly label: string;
   readonly actions: readonly ActionDto[];
@@ -64,6 +66,7 @@ export interface UniversalPanelFixture {
   readonly rootNodes: readonly TreeNodeDtoLike[];
   /** Сообщение webview → host (как `MessageBus.send`). */
   send(message: unknown): void;
+  executeNativeFormMenuAction(actionId: string, context: unknown): Promise<void>;
   /** Загружает дочерние узлы через протокол webview и возвращает их (как это делает UI при раскрытии). */
   loadChildren(nodeId: string): Promise<readonly TreeNodeDtoLike[]>;
   /** Отправляет request webview → расширение (как UI по кнопке). */
@@ -184,6 +187,7 @@ export function createUniversalPanelFixture(
       requestCounter += 1;
       messageEmitter.fire({ type: 'request', requestId: `${name}-${String(requestCounter)}`, name, payload });
     },
+    executeNativeFormMenuAction: (actionId, context) => provider.executeNativeFormMenuAction(actionId, context),
     send: (message: unknown) => messageEmitter.fire(message),
     loadChildren: async (nodeId: string) => {
       requestCounter += 1;

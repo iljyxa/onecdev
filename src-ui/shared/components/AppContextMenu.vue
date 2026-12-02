@@ -20,6 +20,7 @@ const props = defineProps<{
   x: number;
   y: number;
   items: readonly ContextMenuItem[];
+  inlineSubmenuOnOverflow?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -30,7 +31,7 @@ const emit = defineEmits<{
 const MARGIN = 8;
 
 const menuRef = ref<HTMLElement | null>(null);
-const submenuRef = ref<HTMLElement | null>(null);
+const inlineSubmenu = ref(false);
 const menuPosition = ref({ x: 0, y: 0 });
 const maxHeight = ref<number | null>(null);
 
@@ -82,19 +83,26 @@ function panelButtons(panel: Element): HTMLElement[] {
   return [...panel.querySelectorAll<HTMLElement>(':scope > .context-menu-item:not(:disabled)')];
 }
 
+function activeSubmenuPanel(): HTMLElement | null {
+  return menuRef.value?.querySelector<HTMLElement>('[data-menu-panel="sub"]') ?? null;
+}
+
 async function openSubmenu(item: ContextMenuItem, trigger: HTMLElement, focusFirst: boolean): Promise<void> {
   if (item.enabled === false || !item.children?.length) {
     return;
   }
   if (!isSubmenuOpen(item)) {
+    inlineSubmenu.value = false;
     submenu.value = { item, trigger };
     submenuPosition.value = { x: -10000, y: 0 };
     submenuMaxHeight.value = null;
     await nextTick();
     placeSubmenu();
+    await nextTick();
   }
-  if (focusFirst && submenuRef.value) {
-    panelButtons(submenuRef.value)[0]?.focus({ preventScroll: true });
+  const panel = activeSubmenuPanel();
+  if (focusFirst && panel) {
+    panelButtons(panel)[0]?.focus({ preventScroll: !inlineSubmenu.value });
   }
 }
 
@@ -102,13 +110,13 @@ function closeSubmenu(focusTrigger: boolean): void {
   const trigger = submenu.value?.trigger;
   submenu.value = null;
   if (focusTrigger) {
-    trigger?.focus({ preventScroll: true });
+    trigger?.focus({ preventScroll: !inlineSubmenu.value });
   }
 }
 
-/** Подменю — справа от пункта, а если не помещается — слева; по вертикали прижимается к окну. */
+/** Если выносное подменю перекрыло бы корень, меню объекта раскрывает пункты под кнопкой. */
 function placeSubmenu(): void {
-  const panel = submenuRef.value;
+  const panel = activeSubmenuPanel();
   const trigger = submenu.value?.trigger;
   if (!panel || !trigger) {
     return;
@@ -120,7 +128,17 @@ function placeSubmenu(): void {
   const availableHeight = Math.max(96, viewportHeight - MARGIN * 2);
 
   let x = anchor.right - 2;
-  if (x + rect.width > viewportWidth - MARGIN) {
+  if (props.inlineSubmenuOnOverflow && menuRef.value) {
+    const parent = menuRef.value.getBoundingClientRect();
+    if (parent.right + rect.width <= viewportWidth - MARGIN) {
+      x = parent.right;
+    } else if (parent.left - rect.width >= MARGIN) {
+      x = parent.left - rect.width;
+    } else {
+      inlineSubmenu.value = true;
+      return;
+    }
+  } else if (x + rect.width > viewportWidth - MARGIN) {
     x = anchor.left - rect.width + 2;
   }
   let y = anchor.top - 5;
@@ -156,7 +174,7 @@ function onMenuKeydown(event: KeyboardEvent): void {
   if (!panel) {
     return;
   }
-  const inSubmenu = panel === submenuRef.value;
+  const inSubmenu = panel.getAttribute('data-menu-panel') === 'sub';
   const buttons = panelButtons(panel);
   const index = buttons.indexOf(target);
 
@@ -227,12 +245,14 @@ function onEscape(event: KeyboardEvent): void {
 
 function onScroll(event: Event): void {
   const target = event.target as Node;
-  if (submenuRef.value?.contains(target)) {
+  if (activeSubmenuPanel()?.contains(target)) {
     return;
   }
   if (menuRef.value?.contains(target)) {
     // Прокрутка корня уводит пункт из-под подменю — его позиция больше не верна.
-    submenu.value = null;
+    if (!inlineSubmenu.value) {
+      submenu.value = null;
+    }
     return;
   }
   close();
@@ -281,6 +301,9 @@ async function updateMenuPosition(): Promise<void> {
     x: Math.max(margin, x),
     y: Math.max(margin, y),
   };
+  if (props.inlineSubmenuOnOverflow) {
+    maxHeight.value = viewportHeight - menuPosition.value.y - margin;
+  }
   menu.focus({ preventScroll: true });
 }
 
@@ -365,44 +388,42 @@ onUnmounted(removeListeners);
           <span class="context-menu-label">{{ item.label }}</span>
           <span v-if="item.children" class="context-menu-chevron codicon codicon-chevron-right" aria-hidden="true" />
         </button>
+        <div
+          v-if="submenu && isSubmenuOpen(item)"
+          class="context-menu"
+          :class="inlineSubmenu ? 'context-menu--inline' : 'context-menu--submenu'"
+          role="menu"
+          data-menu-panel="sub"
+          :aria-label="submenu.item.label"
+          :style="inlineSubmenu ? undefined : {
+            left: submenuPosition.x + 'px',
+            top: submenuPosition.y + 'px',
+            maxHeight: submenuMaxHeight ? submenuMaxHeight + 'px' : undefined,
+          }"
+        >
+          <template v-for="(child, index) in submenu.item.children ?? []" :key="child.id">
+            <div v-if="hasSeparatorBefore(submenu.item.children ?? [], index)" class="context-menu-separator" role="separator" />
+            <button
+              class="context-menu-item"
+              type="button"
+              role="menuitem"
+              :data-item-id="child.id"
+              :disabled="child.enabled === false"
+              @click="selectItem(child)"
+            >
+              <span class="context-menu-icon" aria-hidden="true">
+                <span
+                  v-if="isAssetIcon(child.icon)"
+                  class="context-menu-asset"
+                  :style="{ '--icon-light': cssIconUrl(child.icon.lightUri), '--icon-dark': cssIconUrl(child.icon.darkUri) }"
+                />
+                <span v-else-if="child.icon" :class="iconClass(child.icon)" />
+              </span>
+              <span class="context-menu-label">{{ child.label }}</span>
+            </button>
+          </template>
+        </div>
       </template>
-
-      <!-- Подменю — внутри корня: клик в нём не считается «кликом вне меню». -->
-      <div
-        v-if="submenu"
-        ref="submenuRef"
-        class="context-menu context-menu--submenu"
-        role="menu"
-        data-menu-panel="sub"
-        :aria-label="submenu.item.label"
-        :style="{
-          left: submenuPosition.x + 'px',
-          top: submenuPosition.y + 'px',
-          maxHeight: submenuMaxHeight ? submenuMaxHeight + 'px' : undefined,
-        }"
-      >
-        <template v-for="(child, index) in submenu.item.children ?? []" :key="child.id">
-          <div v-if="hasSeparatorBefore(submenu.item.children ?? [], index)" class="context-menu-separator" role="separator" />
-          <button
-            class="context-menu-item"
-            type="button"
-            role="menuitem"
-            :data-item-id="child.id"
-            :disabled="child.enabled === false"
-            @click="selectItem(child)"
-          >
-            <span class="context-menu-icon" aria-hidden="true">
-              <span
-                v-if="isAssetIcon(child.icon)"
-                class="context-menu-asset"
-                :style="{ '--icon-light': cssIconUrl(child.icon.lightUri), '--icon-dark': cssIconUrl(child.icon.darkUri) }"
-              />
-              <span v-else-if="child.icon" :class="iconClass(child.icon)" />
-            </span>
-            <span class="context-menu-label">{{ child.label }}</span>
-          </button>
-        </template>
-      </div>
     </div>
   </Teleport>
 </template>
@@ -421,6 +442,16 @@ onUnmounted(removeListeners);
   border-radius: 8px;
   box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
   outline: none;
+}
+
+.context-menu--inline {
+  position: static;
+  min-width: 0;
+  max-width: none;
+  padding: 0 0 0 14px;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
 }
 
 .context-menu-item {

@@ -577,6 +577,7 @@ export class Container {
     return {
       ...this.buildMcpCommandServices(),
       aiMcpViewProvider: this.aiMcpViewProvider,
+      universalPanelViewProvider: this.universalPanelViewProvider,
     };
   }
 

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { NATIVE_FORM_MENU_COMMANDS, nativeFormMenuCommandId } from '../views/universal/nativeFormMenu';
 import type { CommandServices } from './_shared';
 import { registerAiMcpCommands } from './ai/AiMcpCommands';
 import { registerConfigurationReportCommands } from './configuration/ConfigurationReportCommands';
@@ -40,6 +41,16 @@ export function registerCommands(
       void services.reloadEntries();
     })
   );
+
+  const panel = services.universalPanelViewProvider;
+  if (panel) {
+    for (const action of NATIVE_FORM_MENU_COMMANDS) {
+      context.subscriptions.push(vscode.commands.registerCommand(
+        nativeFormMenuCommandId(action),
+        (target: unknown) => panel.executeNativeFormMenuAction(action, target),
+      ));
+    }
+  }
 
   registerOpenXmlCommand(context, services);
   registerConfigurationReportCommands(context, services);

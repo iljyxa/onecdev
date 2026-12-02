@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onUnmounted } from 'vue';
 import type { TreeNodeDto } from '@ui-shared/types/tree';
 
 const props = defineProps<{
@@ -17,7 +18,52 @@ const emit = defineEmits<{
   contextMenu: [event: MouseEvent];
 }>();
 
+const NATIVE_MENU_VISIBLE_CLASS = 'vscode-context-menu-visible';
+let cancelNativeMenuFocus: (() => void) | undefined;
+
+function prepareNativeMenuFocus(row: HTMLElement): void {
+  cancelNativeMenuFocus?.();
+  row.focus({ preventScroll: true });
+
+  const events = new AbortController();
+  const cancel = (): void => {
+    observer.disconnect();
+    events.abort();
+    cancelNativeMenuFocus = undefined;
+  };
+  const restore = (): void => {
+    cancel();
+    if (row.isConnected && document.activeElement === document.body) {
+      row.focus({ preventScroll: true });
+    }
+  };
+
+  let opened = false;
+  // VS Code снимает этот класс раньше, чем возвращает фокус iframe.
+  const observer = new MutationObserver(() => {
+    if (document.body.classList.contains(NATIVE_MENU_VISIBLE_CLASS)) {
+      opened = true;
+    } else if (opened) {
+      observer.disconnect();
+      if (document.hasFocus()) {
+        restore();
+      } else {
+        window.addEventListener('focus', restore, { once: true, signal: events.signal });
+        document.addEventListener('pointerdown', cancel, { once: true, capture: true, signal: events.signal });
+      }
+    }
+  });
+  cancelNativeMenuFocus = cancel;
+  observer.observe(document.body, { attributeFilter: ['class'] });
+}
+
+onUnmounted(() => cancelNativeMenuFocus?.());
+
 function onContextMenu(event: MouseEvent): void {
+  if (props.node.nativeMenuContext) {
+    prepareNativeMenuFocus(event.currentTarget as HTMLElement);
+    return;
+  }
   event.preventDefault();
   emit('select');
   emit('contextMenu', event);
@@ -63,6 +109,8 @@ function gitBadgeLabel(status?: string): string {
     :class="[{ selected: isSelected, loading: isLoading }, node.gitStatus ? `git-${node.gitStatus}` : '']"
     :style="{ paddingLeft: 2 + depth * 14 + 'px' }"
     role="treeitem"
+    :tabindex="node.nativeMenuContext ? -1 : undefined"
+    :data-vscode-context="node.nativeMenuContext ? JSON.stringify(node.nativeMenuContext) : undefined"
     :aria-selected="isSelected"
     :aria-expanded="isOpen || undefined"
     @click="emit('select')"

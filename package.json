@@ -104,6 +104,78 @@
     },
     "commands": [
       {
+        "command": "onecdev.formMenu.openFormModule",
+        "title": "Модуль формы"
+      },
+      {
+        "command": "onecdev.formMenu.openXmlFile",
+        "title": "Открыть XML"
+      },
+      {
+        "command": "onecdev.formMenu.addMetadata",
+        "title": "Добавить"
+      },
+      {
+        "command": "onecdev.formMenu.help.add",
+        "title": "Добавить справку"
+      },
+      {
+        "command": "onecdev.formMenu.borrowToExtension",
+        "title": "Добавить в расширение"
+      },
+      {
+        "command": "onecdev.formMenu.cfe.addMethodInterceptor",
+        "title": "Добавить перехватчик"
+      },
+      {
+        "command": "onecdev.formMenu.removeMetadata",
+        "title": "Удалить"
+      },
+      {
+        "command": "onecdev.formMenu.repository.lock",
+        "title": "Захватить в хранилище"
+      },
+      {
+        "command": "onecdev.formMenu.repository.commit",
+        "title": "Поместить в хранилище"
+      },
+      {
+        "command": "onecdev.formMenu.repository.unlock",
+        "title": "Освободить в хранилище"
+      },
+      {
+        "command": "onecdev.formMenu.showProperties",
+        "title": "Свойства"
+      },
+      {
+        "command": "onecdev.formMenu.repository.update",
+        "title": "Получить"
+      },
+      {
+        "command": "onecdev.formMenu.repository.updateToVersion",
+        "title": "Получить версию…"
+      },
+      {
+        "command": "onecdev.formMenu.repository.objectHistory",
+        "title": "История"
+      },
+      {
+        "command": "onecdev.formMenu.metadata.info",
+        "title": "Структура объекта"
+      },
+      {
+        "command": "onecdev.formMenu.metadata.validate",
+        "title": "Валидировать объект"
+      },
+      {
+        "command": "onecdev.formMenu.form.info",
+        "title": "Форма: структура"
+      },
+      {
+        "command": "onecdev.formMenu.form.validate",
+        "title": "Форма: валидировать"
+      },
+      {
         "command": "onecdev.refresh",
         "title": "Обновить",
         "icon": "$(refresh)"
@@ -572,12 +644,198 @@
     ],
     "submenus": [
       {
+        "id": "onecdev.formMenu.repository",
+        "label": "Другие операции хранилища"
+      },
+      {
+        "id": "onecdev.formMenu.check",
+        "label": "Проверка"
+      },
+      {
         "id": "onecdev.bslSurroundMenu",
         "label": "Окружить"
       }
     ],
     "menus": {
+      "webview/context": [
+        {
+          "command": "onecdev.formMenu.openFormModule",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.openFormModule",
+          "group": "1_open@1"
+        },
+        {
+          "command": "onecdev.formMenu.openXmlFile",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.openXmlFile",
+          "group": "1_open@2"
+        },
+        {
+          "command": "onecdev.formMenu.addMetadata",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.addMetadata",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "onecdev.formMenu.help.add",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.help.add",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "onecdev.formMenu.borrowToExtension",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.borrowToExtension",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "onecdev.formMenu.cfe.addMethodInterceptor",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.cfe.addMethodInterceptor",
+          "group": "2_edit@4"
+        },
+        {
+          "command": "onecdev.formMenu.removeMetadata",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.removeMetadata",
+          "group": "2_edit@5"
+        },
+        {
+          "command": "onecdev.formMenu.repository.lock",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.repository.lock",
+          "group": "3_more@1"
+        },
+        {
+          "command": "onecdev.formMenu.repository.commit",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.repository.commit",
+          "group": "3_more@2"
+        },
+        {
+          "command": "onecdev.formMenu.repository.unlock",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.repository.unlock",
+          "group": "3_more@3"
+        },
+        {
+          "submenu": "onecdev.formMenu.repository",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdevFormMenuRepository",
+          "group": "3_more@4"
+        },
+        {
+          "submenu": "onecdev.formMenu.check",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdevFormMenuCheck",
+          "group": "3_more@5"
+        },
+        {
+          "command": "onecdev.formMenu.showProperties",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.showProperties",
+          "group": "4_properties@1"
+        }
+      ],
+      "onecdev.formMenu.repository": [
+        {
+          "command": "onecdev.formMenu.repository.update",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.repository.update",
+          "group": "1_work@1"
+        },
+        {
+          "command": "onecdev.formMenu.repository.updateToVersion",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.repository.updateToVersion",
+          "group": "1_work@2"
+        },
+        {
+          "command": "onecdev.formMenu.repository.objectHistory",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.repository.objectHistory",
+          "group": "1_work@3"
+        }
+      ],
+      "onecdev.formMenu.check": [
+        {
+          "command": "onecdev.formMenu.metadata.info",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.metadata.info",
+          "group": "1_check@1"
+        },
+        {
+          "command": "onecdev.formMenu.metadata.validate",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.metadata.validate",
+          "group": "1_check@2"
+        },
+        {
+          "command": "onecdev.formMenu.form.info",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.form.info",
+          "group": "1_check@3"
+        },
+        {
+          "command": "onecdev.formMenu.form.validate",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.form.validate",
+          "group": "1_check@4"
+        }
+      ],
       "commandPalette": [
+        {
+          "command": "onecdev.formMenu.openFormModule",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.openXmlFile",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.addMetadata",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.help.add",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.borrowToExtension",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.cfe.addMethodInterceptor",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.removeMetadata",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.repository.lock",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.repository.commit",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.repository.unlock",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.showProperties",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.repository.update",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.repository.updateToVersion",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.repository.objectHistory",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.metadata.info",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.metadata.validate",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.form.info",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.form.validate",
+          "when": "false"
+        },
         {
           "command": "onecdev.repository.history",
           "when": "false"

@@ -52,11 +52,13 @@ const contextMenu = ref<{
   x: number;
   y: number;
   actions: readonly TreeNodeActionDto[];
+  inlineSubmenuOnOverflow: boolean;
 }>({
   visible: false,
   x: 0,
   y: 0,
   actions: [],
+  inlineSubmenuOnOverflow: false,
 });
 
 function onToggle(nodeId: string, open: boolean): void {
@@ -183,6 +185,8 @@ function onContextMenu(nodeId: string, event: MouseEvent): void {
     x: event.clientX,
     y: event.clientY,
     actions: node.actions,
+    inlineSubmenuOnOverflow: node.kind !== 'configuration' && node.kind !== 'extension'
+      && node.actions.some((item) => item.id === 'submenu:check'),
   };
 }
 
@@ -412,6 +416,7 @@ onUnmounted(() => {
       :x="contextMenu.x"
       :y="contextMenu.y"
       :items="contextMenu.actions"
+      :inline-submenu-on-overflow="contextMenu.inlineSubmenuOnOverflow"
       @select="onContextMenuAction"
       @close="closeContextMenu"
     />
