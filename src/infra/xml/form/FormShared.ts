@@ -3,7 +3,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { FormPurpose } from './types';
 import { resolveFormXmlByDescriptor } from '../../fs/MetaPathResolver';
-import { escapeXmlAttribute, escapeRegExp, buildLocalizedTag, extractMetaDataObjectVersion } from '../XmlUtils';
+import {
+  escapeXmlAttribute, escapeRegExp, buildLocalizedTag, extractMetaDataObjectVersion,
+  findDirectElementEntries, findNestingAwareElementRange,
+} from '../XmlUtils';
 import { maxIdByKind } from './FormIdSpaces';
 
 export const FORM_NS = 'http://v8.1c.ru/8.3/xcf/logform';
@@ -307,6 +310,25 @@ export function setTagValue(xml: string, tag: string, value: string, createIfMis
 export function extractBlock(xml: string, tagName: string): string | null {
   const re = new RegExp(`<${escapeRegExp(tagName)}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapeRegExp(tagName)}>`);
   return re.exec(xml)?.[1] ?? null;
+}
+
+/** События самой формы. События элементов и слепок BaseForm относятся к другим узлам. */
+export function readRootFormEvents(xml: string): { name: string; handler: string; callType?: string }[] {
+  const form = findNestingAwareElementRange(xml, 'Form');
+  if (!form) {
+    return [];
+  }
+  const body = xml.slice(form.openEnd, form.closeStart);
+  const events = findDirectElementEntries(body).find((entry) => entry.tag === 'Events');
+  if (!events) {
+    return [];
+  }
+
+  return [...body.slice(events.start, events.end).matchAll(/<Event\b([^>]*)>([^<]*)<\/Event>/g)]
+    .flatMap(([, attributes, handler]) => {
+      const name = attr(attributes, 'name');
+      return name ? [{ name, handler: handler.trim(), callType: attr(attributes, 'callType') }] : [];
+    });
 }
 
 export function extractTag(xml: string, tagName: string): string | undefined {

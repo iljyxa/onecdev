@@ -1,0 +1,115 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:cmi="http://v8.1c.ru/8.2/managed-application/cmi" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xen="http://v8.1c.ru/8.3/xcf/enums" xmlns:xpr="http://v8.1c.ru/8.3/xcf/predef" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">
+	<Catalog uuid="fabba67b-9e02-41f8-9f89-98ddc517333d">
+		<InternalInfo>
+			<xr:GeneratedType name="CatalogObject.Контрагенты" category="Object">
+				<xr:TypeId>a866033f-f7f3-41d0-9d1c-f402ed71dcec</xr:TypeId>
+				<xr:ValueId>80f89b00-9749-4ba8-b432-bfa1511863ee</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="CatalogRef.Контрагенты" category="Ref">
+				<xr:TypeId>82786aac-7767-4617-9cd2-277b5fb9e749</xr:TypeId>
+				<xr:ValueId>8f40707d-12ec-4d32-88b9-21ff69ee0436</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="CatalogSelection.Контрагенты" category="Selection">
+				<xr:TypeId>ff08c21f-c82b-47bd-aedb-0fa6fe4b45a9</xr:TypeId>
+				<xr:ValueId>9d0f4f81-d316-4ca8-8880-21b9c083679b</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="CatalogList.Контрагенты" category="List">
+				<xr:TypeId>cb911c53-b462-4217-9ff5-d137e598a234</xr:TypeId>
+				<xr:ValueId>d526cebb-5aec-4b44-a6ee-7cef6320e7ae</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="CatalogManager.Контрагенты" category="Manager">
+				<xr:TypeId>7bc3ca78-cfd2-48c4-83e8-e649de82266a</xr:TypeId>
+				<xr:ValueId>bc175eeb-19d7-4086-9cac-b36bf42855c3</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:PropertyState>
+				<xr:Property>ObjectModule</xr:Property>
+				<xr:State>Extended</xr:State>
+			</xr:PropertyState>
+		</InternalInfo>
+		<Properties>
+			<ObjectBelonging>Adopted</ObjectBelonging>
+			<Name>Контрагенты</Name>
+			<Comment/>
+			<ExtendedConfigurationObject>2c53bb9d-bda3-431e-95f5-0d4145c8ac74</ExtendedConfigurationObject>
+		</Properties>
+		<ChildObjects>
+			<Attribute uuid="a35fc3d7-db7a-4bc3-b662-a94b776f5ec8">
+				<InternalInfo/>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>КПП</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>f13ba774-dd3f-4ac8-af88-db2596ff8a35</ExtendedConfigurationObject>
+					<Type>
+						<v8:Type>xs:string</v8:Type>
+						<v8:StringQualifiers>
+							<v8:Length>9</v8:Length>
+							<v8:AllowedLength>Variable</v8:AllowedLength>
+						</v8:StringQualifiers>
+					</Type>
+				</Properties>
+			</Attribute>
+			<Attribute uuid="1e1a1df7-e315-46da-8865-93ea3cede575">
+				<InternalInfo/>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>ИНН</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>ed7f0c54-def3-47f1-8301-39e57309d026</ExtendedConfigurationObject>
+					<Type>
+						<v8:Type>xs:string</v8:Type>
+						<v8:StringQualifiers>
+							<v8:Length>12</v8:Length>
+							<v8:AllowedLength>Variable</v8:AllowedLength>
+						</v8:StringQualifiers>
+					</Type>
+				</Properties>
+			</Attribute>
+			<Attribute uuid="4d0576a9-f791-46ca-9aea-50ba5c6f6b3a">
+				<InternalInfo/>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>Регион</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>bf00f3fe-ade1-490f-bcfe-f2dec2422edb</ExtendedConfigurationObject>
+					<Type>
+						<v8:Type>cfg:CatalogRef.Регионы</v8:Type>
+					</Type>
+				</Properties>
+			</Attribute>
+			<TabularSection uuid="54e510b3-00e8-4fa4-b490-8f2cc8fcae98">
+				<InternalInfo>
+					<xr:GeneratedType name="CatalogTabularSection.Контрагенты.КонтактныеЛица" category="TabularSection">
+						<xr:TypeId>25a31463-2219-446f-9696-7703d3388ae7</xr:TypeId>
+						<xr:ValueId>9984e23a-ad1b-4d82-8299-df82d5d8f25e</xr:ValueId>
+					</xr:GeneratedType>
+					<xr:GeneratedType name="CatalogTabularSectionRow.Контрагенты.КонтактныеЛица" category="TabularSectionRow">
+						<xr:TypeId>1a5c6b2a-601b-4b69-b4f2-ca74b8b7f9a0</xr:TypeId>
+						<xr:ValueId>f4904f60-7e67-431d-a0f3-046c502f0225</xr:ValueId>
+					</xr:GeneratedType>
+				</InternalInfo>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>КонтактныеЛица</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>c657855f-f82f-460e-882d-0622bd4ef624</ExtendedConfigurationObject>
+				</Properties>
+				<ChildObjects/>
+			</TabularSection>
+			<Form>ФормаЭлемента</Form>
+			<Form>ФормаСписка</Form>
+			<Template>ЗагрузкаИзФайла</Template>
+			<Command uuid="eb165cff-71e2-4a3c-baba-8315df80e32c">
+				<InternalInfo/>
+				<Properties>
+					<ObjectBelonging>Adopted</ObjectBelonging>
+					<Name>Покупатели</Name>
+					<Comment/>
+					<ExtendedConfigurationObject>0a9a164b-d3d6-449f-aa47-8ae014d02f67</ExtendedConfigurationObject>
+					<Group>NavigationPanelOrdinary</Group>
+				</Properties>
+			</Command>
+		</ChildObjects>
+	</Catalog>
+</MetaDataObject>
