@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
+import { resolveFormXmlByModule } from '../fs/MetaPathResolver';
 import { ConfigXmlReader } from '../xml/ConfigXmlReader';
 import { extractMainChildObjectsInnerXml } from '../xml/XmlUtils';
+import { readRootFormEvents } from '../xml/form/FormShared';
 
 export type CfeDiffMode = 'overview' | 'transfer';
 export type TransferStatus = 'transferred' | 'not_transferred' | 'needs_review';
@@ -199,7 +201,35 @@ function readInterceptors(bslPath: string): CfeInterceptorInfo[] {
       filePath: bslPath,
     });
   }
-  return result;
+  return [...result, ...readFormEventInterceptors(bslPath, lines)];
+}
+
+const FORM_EVENT_INTERCEPTORS = new Map([
+  ['Before', 'Перед'],
+  ['After', 'После'],
+  ['Override', 'Вместо'],
+]);
+
+function readFormEventInterceptors(bslPath: string, lines: readonly string[]): CfeInterceptorInfo[] {
+  const formPath = resolveFormXmlByModule(bslPath);
+  if (!formPath || !fs.existsSync(formPath)) {
+    return [];
+  }
+
+  const handlers = new Map<string, number>();
+  lines.forEach((line, index) => {
+    const declaration = /^\s*(?:Процедура|Функция|Procedure|Function)\s+([\p{L}_][\p{L}\d_]*)(?=\s*(?:\(|$))/iu.exec(line);
+    if (declaration) {
+      handlers.set(declaration[1].toLowerCase(), index + 1);
+    }
+  });
+
+  // Конфигуратор хранит режим вызова события в Form.xml. В BSL остаётся обычная процедура.
+  return readRootFormEvents(fs.readFileSync(formPath, 'utf-8')).flatMap(({ name, handler, callType }) => {
+    const type = FORM_EVENT_INTERCEPTORS.get(callType ?? '');
+    const line = handlers.get(handler.toLowerCase());
+    return type && line !== undefined ? [{ type, method: name, line, filePath: bslPath }] : [];
+  });
 }
 
 function readInsertionBlocks(bslPath: string): InsertionBlock[] {

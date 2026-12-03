@@ -11,6 +11,7 @@ import {
   extractLocalizedContent,
   extractTag,
   readFormXml,
+  readRootFormEvents,
   resolveFormXmlPath,
 } from './FormShared';
 import type {
@@ -152,38 +153,8 @@ export function collectCommands(xml: string): FormCommandInfo[] {
 }
 
 function collectFormEvents(xml: string): string[] {
-  const eventsBlock = extractFormLevelBlock(xml, 'Events');
-  if (!eventsBlock) {return [];}
-  const result: string[] = [];
-  for (const match of eventsBlock.matchAll(/<Event\b([^>]*)>([^<]*)<\/Event>/g)) {
-    const name = attr(match[1], 'name') ?? '';
-    const ct = attr(match[1], 'callType');
-    const handler = match[2].trim();
-    if (!name) {continue;}
-    result.push(`${name}${ct ? `[${ct}]` : ''} -> ${handler}`);
-  }
-  return result;
-}
-
-/** Достаёт блок верхнего уровня формы (т.е. <Events> прямо под <Form>, не внутри элементов). */
-function extractFormLevelBlock(xml: string, tagName: string): string | null {
-  const formMatch = /<Form\b[^>]*>([\s\S]*)<\/Form>/.exec(xml);
-  if (!formMatch) {return null;}
-  const inside = formMatch[1];
-  // Простой подход: первый блок на «корневом» уровне ChildItems нам не нужен — Events на верхнем уровне
-  // расположены перед/после AutoCommandBar; используем нежадный поиск, но проверяем что он не внутри ChildItems.
-  // Достаточно: ищем блок, не предварённый <ChildItems> без закрытия до него.
-  const re = new RegExp(`<${tagName}>([\\s\\S]*?)<\\/${tagName}>`, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(inside)) !== null) {
-    const before = inside.slice(0, match.index);
-    const openCount = (before.match(/<ChildItems>/g) ?? []).length;
-    const closeCount = (before.match(/<\/ChildItems>/g) ?? []).length;
-    if (openCount === closeCount) {
-      return match[1];
-    }
-  }
-  return null;
+  return readRootFormEvents(xml)
+    .map(({ name, handler, callType }) => `${name}${callType ? `[${callType}]` : ''} -> ${handler}`);
 }
 
 function extractBaseFormVersion(xml: string): string | undefined {
