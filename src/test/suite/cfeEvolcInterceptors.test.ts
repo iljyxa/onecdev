@@ -13,10 +13,10 @@ import {
 const EXAMPLE = path.resolve(__dirname, '../../../example/2.21/src');
 const FIXTURE = path.resolve(__dirname, '../../../src/test/fixtures/cfe-interceptors');
 const OWNER = 'Catalogs/Контрагенты.xml';
-const OBJECT_MODULE = 'Catalogs/Контрагенты/Ext/ObjectModule.bsl';
+const OBJECT_MODULE = path.join('Catalogs', 'Контрагенты', 'Ext', 'ObjectModule.bsl');
 const FORM = 'Catalogs/Контрагенты/Forms/ФормаЭлемента';
-const FORM_XML = `${FORM}/Ext/Form.xml`;
-const FORM_MODULE = `${FORM}/Ext/Form/Module.bsl`;
+const FORM_XML = path.join(FORM, 'Ext', 'Form.xml');
+const FORM_MODULE = path.join(FORM, 'Ext', 'Form', 'Module.bsl');
 const GUID = ' uuid="[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"';
 
 function read(root: string, file: string): string {
@@ -123,6 +123,10 @@ suite('Сервисы CFE на выгрузке EVOLC из Конфигурат�
     const file = path.join(cfe, FORM_XML);
     const xml = read(cfe, FORM_XML);
     const handler = 'ев_ПриЧтенииНаСервереПосле';
+    fs.writeFileSync(
+      path.join(cfe, FORM_MODULE),
+      read(cfe, FORM_MODULE).replace(`${handler}(`, `${handler}\r\n(`)
+    );
     const events = [
       `<Event name="OnOpen" callType="Before">${handler.toUpperCase()}</Event>`,
       `<Event name="OnClose" callType="Override">${handler}</Event>`,

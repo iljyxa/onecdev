@@ -286,6 +286,14 @@ export function ensureCommonCommandModulePath(node: NodeLike): string | null {
   return ensure('CommonCommand', node);
 }
 
+/** Тело формы по пути стандартного BSL-модуля формы в выгрузке. */
+export function resolveFormXmlByModule(modulePath: string): string | null {
+  if (!modulePath.endsWith(path.sep + path.join('Ext', 'Form', 'Module.bsl'))) {
+    return null;
+  }
+  return path.join(path.dirname(path.dirname(modulePath)), 'Form.xml');
+}
+
 /** Тело формы по её дескриптору — см. {@link MetaPathResolver.resolveFormXmlByDescriptor}. */
 export function resolveFormXmlByDescriptor(descriptorXmlPath: string): string {
   return singleton.resolveFormXmlByDescriptor(descriptorXmlPath);

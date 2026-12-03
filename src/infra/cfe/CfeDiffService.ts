@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
+import { resolveFormXmlByModule } from '../fs/MetaPathResolver';
 import { ConfigXmlReader } from '../xml/ConfigXmlReader';
 import { extractMainChildObjectsInnerXml } from '../xml/XmlUtils';
 import { readRootFormEvents } from '../xml/form/FormShared';
@@ -210,17 +211,14 @@ const FORM_EVENT_INTERCEPTORS = new Map([
 ]);
 
 function readFormEventInterceptors(bslPath: string, lines: readonly string[]): CfeInterceptorInfo[] {
-  if (!bslPath.endsWith(path.sep + path.join('Ext', 'Form', 'Module.bsl'))) {
-    return [];
-  }
-  const formPath = path.join(path.dirname(path.dirname(bslPath)), 'Form.xml');
-  if (!fs.existsSync(formPath)) {
+  const formPath = resolveFormXmlByModule(bslPath);
+  if (!formPath || !fs.existsSync(formPath)) {
     return [];
   }
 
   const handlers = new Map<string, number>();
   lines.forEach((line, index) => {
-    const declaration = /^\s*(?:Процедура|Функция|Procedure|Function)\s+([\p{L}_][\p{L}\d_]*)\s*\(/iu.exec(line);
+    const declaration = /^\s*(?:Процедура|Функция|Procedure|Function)\s+([\p{L}_][\p{L}\d_]*)(?=\s*(?:\(|$))/iu.exec(line);
     if (declaration) {
       handlers.set(declaration[1].toLowerCase(), index + 1);
     }
