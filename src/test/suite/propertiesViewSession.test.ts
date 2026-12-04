@@ -1,7 +1,13 @@
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { selectPropertiesViewId } from '../../ui/views/properties/propertiesViewPlacement';
+import {
+  NAVIGATOR_PROPERTIES_VIEW_ID,
+  PROPERTIES_PLACEMENT_CONTEXT,
+  PROPERTIES_VIEW_ID,
+  selectPropertiesViewId,
+} from '../../ui/views/properties/propertiesViewPlacement';
 import { type PropertiesPanelState, PropertiesViewSession } from '../../ui/views/properties/PropertiesViewSession';
 import type { PropertiesViewState } from '../../ui/views/properties/_types';
 import { MetadataNode } from '../../ui/tree/TreeNode';
@@ -50,6 +56,15 @@ suite('Отдельная панель свойств (#205)', () => {
     assert.equal(selectPropertiesViewId('2.0.0', 'Visual Studio Code'), 'onecdevProperties');
     assert.equal(selectPropertiesViewId('1.147.0', 'Cursor'), 'onecdevPropertiesInNavigator');
     assert.equal(selectPropertiesViewId('unknown', 'Visual Studio Code'), 'onecdevPropertiesInNavigator');
+  });
+
+  test('контейнер свойств доступен при восстановлении окна до установки контекста размещения', () => {
+    const { contributes } = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf8')) as {
+      contributes: { views: Record<string, { id: string; when: string }[]> };
+    };
+    const views = Object.values(contributes.views).flat();
+    assert.equal(views.find(({ id }) => id === PROPERTIES_VIEW_ID)?.when, `${PROPERTIES_PLACEMENT_CONTEXT} != navigator`);
+    assert.equal(views.find(({ id }) => id === NAVIGATOR_PROPERTIES_VIEW_ID)?.when, `${PROPERTIES_PLACEMENT_CONTEXT} == navigator`);
   });
 
   test('читает последнее выделение только у видимой панели', async () => {
