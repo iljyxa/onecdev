@@ -245,11 +245,14 @@ XML (`objectVersions`, `depotVersions`) — он читается **только
 - `crsApache.ts` — свой apache с `wsap24.so` и публикацией `repo.1ccr` поверх порта `crserver`;
 - `crsTestDepot.ts` — `startTestDepot()`: дочерний процесс `test-depot.mjs` собирает хранилище из
   `example/2.21/src/cf` (Admin без пароля, Petrov `LockObjects`/123, Reader `ReadOnly`/789), печатает строку
-  готовности и держит `crserver` до закрытия stdin.
+  готовности и держит `crserver` до закрытия stdin. Каждый запуск получает свой алиас и временный каталог
+  платформы внутри рабочего каталога стенда. После создания проверяется файл хранилища в каталоге
+  запущенного crserver. Перед запуском тестов `startTestDepot()` проверяет через TCP UUID корня из
+  `Configuration.xml` и останавливает стенд при несовпадении.
 
-Suite `crs{TcpTransport,Depot,Client,ReadMethods}.crserver.test.ts`. Хранилище собирается один раз на файл
-(около 17 с): в `crsReadMethods.crserver.test.ts` — в родительском suite, вложенные suite tcp и http работают с
-ним же. Оракулы состава хранилища — `configRootId` и `depotUnitIds`, считаются из `Configuration.xml` и
+Suite `crs{TcpTransport,Depot,Client,ReadMethods}.crserver.test.ts`. Основное хранилище собирается в родительском suite
+`crsReadMethods.crserver.test.ts` один раз (около 17 с). Вложенные suite TCP и HTTP используют его, а тест
+изоляции поднимает рядом второе хранилище из `example/crs/config` и сверяет оба корня. Оракулы состава хранилища — `configRootId` и `depotUnitIds`, считаются из `Configuration.xml` и
 `ConfigDumpInfo.xml` той же выгрузки, а не зашиты числами.
 
 Условия:

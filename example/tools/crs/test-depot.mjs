@@ -8,11 +8,13 @@
 // Запускается тестами дочерним процессом через src/test/suite/support/crsTestDepot.ts; вручную:
 //   node example/tools/crs/test-depot.mjs [--config <выгрузка>] <рабочий каталог>
 // Выгрузка по умолчанию — example/2.21/src/cf (только чтение). Строка готовности:
-// {"ready":true,"port":…,"alias":"exp"}. Рабочий каталог создаётся заново (стенд очищает его) и удаляется
+// {"ready":true,"port":…,"alias":"exp…"}. Рабочий каталог создаётся заново (стенд очищает его) и удаляется
 // вызывающей стороной.
 /* global process */
+import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
-import { ALIAS, REPO_ROOT, createStand } from './stand.mjs';
+import { REPO_ROOT, createStand } from './stand.mjs';
 
 const args = process.argv.slice(2);
 let config = path.join(REPO_ROOT, 'example', '2.21', 'src', 'cf');
@@ -35,7 +37,11 @@ const petrov = { name: 'Petrov', password: '123' };
 const reader = { name: 'Reader', password: '789' };
 
 process.stderr.write(`crs-depot: сборка из ${config}\n`);
-const stand = createStand(work);
+// Порт выдаётся до старта crserver. Уникальный алиас отличает этот запуск от соседнего стенда.
+const stand = createStand(work, { alias: `exp${randomBytes(8).toString('hex')}` });
+const temp = path.join(work, 'tmp');
+mkdirSync(temp);
+Object.assign(process.env, { TMPDIR: temp, TMP: temp, TEMP: temp });
 // stdout занят строкой готовности.
 stand.log = (text) => process.stderr.write(`${text}\n`);
 let stopping = false;
@@ -56,7 +62,8 @@ try {
     { user: petrov, rights: 'LockObjects' },
     { user: reader, rights: 'ReadOnly' },
   ]);
-  process.stdout.write(`${JSON.stringify({ ready: true, port: stand.crs.port, alias: ALIAS })}\n`);
+  stand.log(`crs-depot: tcp://127.0.0.1:${String(stand.crs.port)}/${stand.alias}`);
+  process.stdout.write(`${JSON.stringify({ ready: true, port: stand.crs.port, alias: stand.alias })}\n`);
 } catch (error) {
   process.stderr.write(`Ошибка: ${error instanceof Error ? error.message : String(error)}\n`);
   await shutdown(1);

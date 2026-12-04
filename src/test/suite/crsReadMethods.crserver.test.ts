@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as path from 'path';
 import { CrsClient } from '../../infra/repository/crs/CrsClient';
 import { authenticate, depotInfo, openDevDepot } from '../../infra/repository/crs/CrsDepot';
 import { devDepotReport, devDepotVersions } from '../../infra/repository/crs/CrsHistory';
@@ -9,6 +10,7 @@ import { CrsTcpTransport } from '../../infra/repository/crs/CrsTcpTransport';
 import type { CrsTransport } from '../../infra/repository/crs/CrsTransport';
 import { depotUsers } from '../../infra/repository/crs/CrsUsers';
 import type { CrsAuth } from '../../infra/xml/crs/CrsEnvelope';
+import { ROOT } from './support/crsFixtures';
 import { apachePaths, type LocalApache, startApache } from './support/crsApache';
 import { callRejection } from './support/crsMethods';
 import {
@@ -48,6 +50,25 @@ suite('crs методы чтения: crserver с хранилищем из exam
 
   suiteTeardown(async () => {
     await depot?.stop();
+  });
+
+  test('соседнее хранилище из другой выгрузки имеет свой адрес и корень', async () => {
+    assert.ok(depot);
+    const config = path.join(ROOT, 'example', 'crs', 'config');
+    const other = await startTestDepot(config);
+    assert.ok(other);
+    try {
+      assert.notStrictEqual(other.port, depot.port);
+      assert.notStrictEqual(other.alias, depot.alias);
+      const readRoot = async ({ port, alias }: TestDepot): Promise<string> => {
+        const transport = new CrsTcpTransport({ host: '127.0.0.1', port }, { timeoutMs: 20_000 });
+        return (await openDevDepot(new CrsClient(transport, { alias }))).rootId;
+      };
+      assert.strictEqual(await readRoot(other), configRootId(config));
+      assert.strictEqual(await readRoot(depot), ROOT_ID);
+    } finally {
+      await other.stop();
+    }
   });
 
   for (const transportName of ['tcp', 'http'] as const) {

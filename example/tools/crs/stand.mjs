@@ -33,10 +33,10 @@ export function corpusDir(subdir) {
   return path.join(process.env.CRS_CORPUS_ROOT ?? path.join(REPO_ROOT, 'example', 'crs'), platformVersion, subdir);
 }
 
-export function createStand(work) {
+export function createStand(work, { alias = ALIAS } = {}) {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  const stand = { work, crs: null, log: (text) => process.stdout.write(`${text}\n`) };
+  const stand = { work, alias, crs: null, log: (text) => process.stdout.write(`${text}\n`) };
 
   stand.createBase = async (name) => {
     const base = { db: path.join(work, `ib${name}`), data: path.join(work, `data${name}`) };
@@ -49,25 +49,32 @@ export function createStand(work) {
     await ibcmd(work, base, 'infobase', 'config', 'apply', '--force');
   };
   stand.startCrserver = async () => {
-    mkdirSync(path.join(work, 'crsdata'), { recursive: true });
+    const dataDir = path.join(work, 'crsdata');
+    mkdirSync(dataDir, { recursive: true });
     const port = await freePort();
     const range = await freeRangeStart(port);
     const child = spawn(path.join(platformDir, 'crserver'),
-      ['-port', String(port), '-range', crserverRangeArg(range), '-d', 'crsdata'], { stdio: 'ignore', cwd: work });
+      ['-port', String(port), '-range', crserverRangeArg(range), '-d', dataDir], { stdio: 'ignore', cwd: work });
     // crserver живёт дольше run() и не входит в activeGroups: без этого по SIGTERM стенда (process.exit
     // из обработчика сигнала ниже) он остался бы сиротой.
     if (child.pid !== undefined) liveChildren.add(child);
     child.once('exit', () => liveChildren.delete(child));
-    let up = false;
-    for (let i = 0; i < 100 && !up; i += 1) {
-      up = await canConnect(port);
-      if (!up) await new Promise((r) => setTimeout(r, 100));
+    let spawnError;
+    child.on('error', (error) => { spawnError = error; });
+    for (let i = 0; i < 100; i += 1) {
+      const up = await canConnect(port);
+      if (spawnError) throw spawnError;
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`crserver завершился при запуске на порту ${String(port)} (код ${String(child.exitCode)}, сигнал ${String(child.signalCode)})`);
+      }
+      if (up) {
+        stand.crs = { child, port };
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 100));
     }
-    if (!up) {
-      child.kill('SIGTERM');
-      throw new Error('crserver не начал слушать порт за 10 секунд');
-    }
-    stand.crs = { child, port };
+    child.kill('SIGTERM');
+    throw new Error(`crserver не начал слушать порт ${String(port)} за 10 секунд`);
   };
   // Публикация хранилища для http: свой apache на 127.0.0.1 с wsap24.so, .1ccr указывает на crserver.
   stand.startApache = async () => {
@@ -76,7 +83,7 @@ export function createStand(work) {
     mkdirSync(path.join(root, 'logs'), { recursive: true });
     mkdirSync(www, { recursive: true });
     writeFileSync(path.join(www, 'repo.1ccr'), '<?xml version="1.0" encoding="UTF-8"?>\n'
-      + `<repository connectString="tcp://127.0.0.1:${String(stand.crs.port)}/${ALIAS}"/>\n`);
+      + `<repository connectString="tcp://127.0.0.1:${String(stand.crs.port)}/${alias}"/>\n`);
     const port = await freePort();
     const conf = path.join(root, 'httpd.conf');
     // mime_module и log_config_module не загружаются: первому нужен mime.types, второй встроен.
@@ -365,6 +372,11 @@ export function createStand(work) {
     await stand.startCrserver();
     await stand.setup('create', baseA, admin, ['/ConfigurationRepositoryCreate', '-AllowConfigurationChanges',
       '-ChangesAllowedRule', 'ObjectIsEditableSupportEnabled', '-ChangesNotRecommendedRule', 'ObjectIsEditableSupportEnabled']);
+    // Открытый порт может принадлежать соседнему процессу. Файл создаёт только сервер со своим -d.
+    const depotFile = path.join(work, 'crsdata', alias, '1cv8ddb.1CD');
+    if (!existsSync(depotFile)) {
+      throw new Error(`crserver на порту ${String(stand.crs.port)} не создал хранилище ${depotFile}`);
+    }
     for (const { user, rights } of users) {
       await stand.setup(`adduser-${user.name}`, baseA, admin, ['/ConfigurationRepositoryAddUser', '-User', user.name, '-Pwd', user.password, '-Rights', rights]);
     }
@@ -412,7 +424,7 @@ async function viaProxy(stand, capture, action) {
   const port = await new Promise((r) => proxy.listen(0, '127.0.0.1', () => r(proxy.address().port)));
   try {
     // Для http Конфигуратор ходит на прокси, тот — на apache; путь до .1ccr — как в настройках публикации.
-    const address = capture.transport === 'http' ? `http://127.0.0.1:${String(port)}/repo/repo.1ccr/${ALIAS}` : `tcp://127.0.0.1:${String(port)}/${ALIAS}`;
+    const address = capture.transport === 'http' ? `http://127.0.0.1:${String(port)}/repo/repo.1ccr/${stand.alias}` : `tcp://127.0.0.1:${String(port)}/${stand.alias}`;
     return await action(address);
   } finally {
     proxy.close();

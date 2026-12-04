@@ -11,6 +11,9 @@ import { type ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { CrsClient } from '../../../infra/repository/crs/CrsClient';
+import { openDevDepot } from '../../../infra/repository/crs/CrsDepot';
+import { CrsTcpTransport } from '../../../infra/repository/crs/CrsTcpTransport';
 import { ROOT } from './crsFixtures';
 import { crserverPath, processExited } from './crsLocalServer';
 import { EXAMPLE_CF_221 } from './repositoryLockFixtures';
@@ -22,6 +25,7 @@ export const TEST_DEPOT_CONFIG = EXAMPLE_CF_221;
 // max(240 с, 3 × замер) с запасом на медленную машину CI.
 export const BUILD_DEADLINE_MS = 240_000;
 const STOP_DEADLINE_MS = 15_000;
+const ROOT_CHECK_TIMEOUT_MS = 20_000;
 // Лимит накопленного вывода скрипта: для диагностики сбоя нужен только хвост stderr.
 const MAX_LOG_CHARS = 64 * 1024;
 const STDERR_TAIL_LINES = 15;
@@ -56,7 +60,7 @@ export function testDepotAvailable(): boolean {
 async function stopScript(child: ChildProcess, work: string): Promise<void> {
   // Закрытие stdin — штатный сигнал остановки скрипта; SIGTERM/SIGKILL — на случай, если он завис.
   child.stdin?.end();
-  if (!(await processExited(child, STOP_DEADLINE_MS))) {
+  if (child.pid !== undefined && !(await processExited(child, STOP_DEADLINE_MS))) {
     child.kill('SIGTERM');
     if (!(await processExited(child, STOP_DEADLINE_MS))) {
       child.kill('SIGKILL');
@@ -73,14 +77,15 @@ interface ReadyLine {
 }
 
 /**
- * Хранилище из выгрузки config; undefined — на машине нет платформы. Сбой или таймаут сборки — отказ с
- * хвостом stderr скрипта: при наличии платформы это дефект, а не повод для pending.
+ * Хранилище с проверенным корнем из выгрузки config. undefined означает отсутствие платформы.
+ * Ошибка сборки или проверки корня дополняется хвостом stderr скрипта.
  */
-export function startTestDepot(config: string = TEST_DEPOT_CONFIG): Promise<TestDepot | undefined> {
+export async function startTestDepot(config: string = TEST_DEPOT_CONFIG): Promise<TestDepot | undefined> {
   const crserver = crserverPath();
   if (!crserver || !testDepotAvailable()) {
-    return Promise.resolve(undefined);
+    return undefined;
   }
+  const expectedRoot = configRootId(config);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'crs-depot-'));
   const script = path.join(ROOT, 'example', 'tools', 'crs', 'test-depot.mjs');
   // Extension host — это Electron: без ELECTRON_RUN_AS_NODE он запустил бы своё окно вместо скрипта.
@@ -88,13 +93,34 @@ export function startTestDepot(config: string = TEST_DEPOT_CONFIG): Promise<Test
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', V8: path.dirname(crserver) },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  let stdout = '';
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf-8')).slice(-MAX_LOG_CHARS);
   });
   const stop = (): Promise<void> => stopScript(child, work);
-  return new Promise<TestDepot>((resolve, reject) => {
+  try {
+    const { port, alias } = await waitForReady(child);
+    const address = `tcp://127.0.0.1:${String(port)}/${alias}`;
+    const transport = new CrsTcpTransport({ host: '127.0.0.1', port });
+    const { rootId, isExtension } = await openDevDepot(new CrsClient(transport, { alias }), {
+      signal: AbortSignal.timeout(ROOT_CHECK_TIMEOUT_MS),
+    });
+    if (rootId !== expectedRoot || isExtension) {
+      const kind = isExtension ? 'расширения' : 'конфигурации';
+      throw new Error(`Хранилище ${address} из ${config}: ожидался корень конфигурации ${expectedRoot}, получен корень ${kind} ${rootId}`);
+    }
+    return { port, alias, stop };
+  } catch (error) {
+    await stop();
+    const reason = error instanceof Error ? error.message : String(error);
+    const tail = stderr.split('\n').slice(-STDERR_TAIL_LINES).join('\n');
+    throw new Error(`${reason}\n${tail}`, { cause: error });
+  }
+}
+
+function waitForReady(child: ChildProcess): Promise<ReadyLine> {
+  let stdout = '';
+  return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (reason: string): void => {
       if (settled) {
@@ -102,14 +128,12 @@ export function startTestDepot(config: string = TEST_DEPOT_CONFIG): Promise<Test
       }
       settled = true;
       clearTimeout(timer);
-      void stop().finally(() => {
-        reject(new Error(`${reason}\n${stderr.split('\n').slice(-STDERR_TAIL_LINES).join('\n')}`));
-      });
+      reject(new Error(reason));
     };
     const timer = setTimeout(() => {
       fail(`хранилище не собралось за ${String(BUILD_DEADLINE_MS)} мс`);
     }, BUILD_DEADLINE_MS);
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       // После готовности stdout скрипта не читается: копить нечего.
       if (settled) {
         return;
@@ -133,7 +157,7 @@ export function startTestDepot(config: string = TEST_DEPOT_CONFIG): Promise<Test
       }
       settled = true;
       clearTimeout(timer);
-      resolve({ port: ready.port, alias: ready.alias, stop });
+      resolve(ready);
     });
     child.once('error', (error) => {
       fail(`скрипт хранилища не запустился: ${error.message}`);
