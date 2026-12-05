@@ -8,6 +8,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
 import type { ChildTag } from '../../../domain/ChildTag';
 import { getObjectLocationFromXml } from '../../../infra/fs/MetaPathResolver';
+import { getRootMetadataRemovalError } from '../../commands/metadata/MetadataMutationService';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 export function registerPropertyTools(server: McpServer, deps: McpRegistrationDeps): void {
@@ -194,6 +195,10 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
         throw new Error(`Узел "${node.textLabel}" не поддерживает удаление метаданных.`);
       }
       gate.assertNodeEditable(node);
+      const restriction = node.metaContext ? null : getRootMetadataRemovalError(services.repositoryService, node.xmlPath);
+      if (restriction) {
+        throw new Error(restriction);
+      }
       const result = node.metaContext
         ? services.metadataXmlRemover.removeChildElement({
             ownerObjectXmlPath: node.metaContext.ownerObjectXmlPath ?? node.xmlPath,

@@ -3,6 +3,7 @@ import type { ChildTag } from '../../../domain/ChildTag';
 import { getMetaLabel } from '../../../domain/MetaTypes';
 import { updateMetadataCacheAfterAdd } from '../../../infra/cache/MetadataCache';
 import { getObjectLocationFromXml } from '../../../infra/fs/MetaPathResolver';
+import type { RepositoryService } from '../../../infra/repository/RepositoryService';
 import { SupportMode } from '../../../infra/support/SupportInfoService';
 import type { TemplateType } from '../../../infra/xml';
 import type { AddMetadataTarget, MetadataNode } from '../../tree/TreeNode';
@@ -98,7 +99,7 @@ export class MetadataMutationService {
    * `V8McpServer.assertMetadataEditable`, но применяется и к add-пути, который
    * прежде проверял только хранилище (общая точка для UI и MCP add).
    */
-  private validateEditAccess(target: AddMetadataTarget): string | null {
+  validateEditAccess(target: AddMetadataTarget): string | null {
     const supportProbePath = target.kind === 'root'
       ? path.join(target.configRoot, 'Configuration.xml')
       : target.ownerObjectXmlPath;
@@ -173,6 +174,13 @@ export class MetadataMutationService {
       errors: [message],
     };
   }
+}
+
+export function getRootMetadataRemovalError(repository: RepositoryService, objectXmlPath: string): string | null {
+  const { configRoot } = getObjectLocationFromXml(objectXmlPath);
+  return repository.isEditRestricted(path.join(configRoot, 'Configuration.xml'))
+    ? 'Удаление запрещено: корень конфигурации или расширения не захвачен в хранилище.'
+    : null;
 }
 
 export function validateMetadataName(value: string): string | undefined {

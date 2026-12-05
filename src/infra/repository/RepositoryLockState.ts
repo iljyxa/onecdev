@@ -163,8 +163,7 @@ export class RepositoryLockState {
   }
 
   isLocked(target: RepositoryTarget, fullName: string): boolean {
-    const scope = this.readScope(target);
-    return scope !== undefined && !isForeignLocked(scope, fullName) && isLockedLocally(scope, fullName);
+    return isOwnLock(this.readScope(target), fullName);
   }
 
   /**
@@ -177,9 +176,19 @@ export class RepositoryLockState {
   }
 
   isRootLocked(target: RepositoryTarget): boolean {
+    return isOwnRootLock(this.readScope(target), getRootLockName(target));
+  }
+
+  getEditRestrictions(target: RepositoryTarget, fullName: string | null): {
+    editRestricted: boolean;
+    rootEditRestricted: boolean;
+  } {
     const scope = this.readScope(target);
-    const root = getRootLockName(target);
-    return scope !== undefined && !isForeignLocked(scope, root) && scope.lockedFullNames.includes(root);
+    const rootEditRestricted = !isOwnRootLock(scope, getRootLockName(target));
+    return {
+      editRestricted: fullName === null ? rootEditRestricted : !isOwnLock(scope, fullName),
+      rootEditRestricted,
+    };
   }
 
   isRootRecursiveLocked(target: RepositoryTarget): boolean {
@@ -584,6 +593,14 @@ function changedKeys(before: Readonly<Record<string, unknown>> | undefined, afte
 
 function isForeignLocked(scope: RepositoryScopeState, fullName: string): boolean {
   return scope.foreignLocks?.[fullName] !== undefined;
+}
+
+function isOwnLock(scope: RepositoryScopeState | undefined, fullName: string): boolean {
+  return scope !== undefined && !isForeignLocked(scope, fullName) && isLockedLocally(scope, fullName);
+}
+
+function isOwnRootLock(scope: RepositoryScopeState | undefined, root: string): boolean {
+  return scope !== undefined && !isForeignLocked(scope, root) && scope.lockedFullNames.includes(root);
 }
 
 /** Локальный захват без учёта чужих: явная запись, рекурсивный корень или старая запись владельца. */

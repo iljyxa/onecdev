@@ -19,10 +19,17 @@ export function registerAddMetadataCommand(
   );
 }
 
-async function addMetadata(node: MetadataNode | undefined, services: CommandServices): Promise<void> {
+export async function addMetadata(node: MetadataNode | undefined, services: CommandServices): Promise<void> {
   const target = node?.addMetadataTarget;
   if (!target) {
     await vscode.window.showErrorMessage('Для выбранного узла нельзя добавить метаданные.');
+    return;
+  }
+
+  const mutation = new MetadataMutationService(services);
+  const restricted = mutation.validateEditAccess(target);
+  if (restricted) {
+    await vscode.window.showErrorMessage(restricted);
     return;
   }
 
@@ -35,7 +42,7 @@ async function addMetadata(node: MetadataNode | undefined, services: CommandServ
     return;
   }
 
-  const result = await new MetadataMutationService(services).addMetadata({
+  const result = await mutation.addMetadata({
     target,
     name,
     templateType,

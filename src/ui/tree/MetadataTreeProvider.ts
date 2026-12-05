@@ -299,6 +299,8 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     const baseContextValue = (element.contextValue ?? '').replace(REPOSITORY_CONTEXT_SUFFIX_RE, '');
     element.contextValue = `${baseContextValue}-${state.connected ? 'repoConnected' : 'repoDisconnected'}`;
     element.repositoryLock = state.ownUnit ? state.lock : undefined;
+    element.repositoryRemovalRestricted = Boolean(element.canRemoveMetadata && !element.metaContext
+      && (state.editRestricted === true || state.rootEditRestricted === true));
 
     if (!state.connected) {
       return;
@@ -318,6 +320,7 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
   private resolveRepositoryState(element: MetadataNode): {
     connected: boolean;
     editRestricted?: boolean;
+    rootEditRestricted?: boolean;
     lock?: RepositoryLockInfo;
     /** Узел — самостоятельная единица хранилища, и `lock` — её собственный захват. */
     ownUnit?: boolean;
@@ -336,9 +339,7 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
       const connected = this.repositoryService.hasBinding(target) && this.repositoryService.isConnected(target);
       return {
         connected,
-        editRestricted: connected
-          ? this.repositoryService.isMetadataEditRestricted(target, ownerObjectXmlPath)
-          : undefined,
+        ...(connected ? this.repositoryService.getMetadataEditRestrictions(target, ownerObjectXmlPath) : {}),
       };
     }
 
@@ -382,10 +383,9 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     const ownerObjectXmlPath = isRoot
       ? undefined
       : (element.metaContext?.ownerObjectXmlPath ?? element.xmlPath);
-
     return {
       connected: true,
-      editRestricted: this.repositoryService.isMetadataEditRestricted(target, ownerObjectXmlPath),
+      ...this.repositoryService.getMetadataEditRestrictions(target, ownerObjectXmlPath),
       lock,
       // Части владельца (metaContext с владельцем) получают захват владельца — он не их собственный.
       ownUnit: isRoot || !element.metaContext?.ownerObjectXmlPath,
