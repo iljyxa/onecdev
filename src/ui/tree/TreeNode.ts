@@ -18,6 +18,7 @@ export class MetadataNode extends vscode.TreeItem {
    * корне, хотя суффиксы `-repoLocked`/`-repoUnlocked` для меню у них остаются.
    */
   repositoryLock?: RepositoryLockInfo;
+  repositoryRemovalRestricted?: boolean;
 
   constructor(
     public readonly model: TreeNodeModel,

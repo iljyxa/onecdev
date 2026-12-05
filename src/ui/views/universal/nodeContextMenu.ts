@@ -197,7 +197,7 @@ function addPropertiesAction(node: MetadataNode, section: 'open' | 'check' | 'pr
 }
 
 function addEditActions(node: MetadataNode, ctxValue: string, ctx: NodeMenuContext, add: AddAction): void {
-  if (node.addMetadataTarget) {
+  if (canAddMetadata(node)) {
     add('edit', 'onecdev.addMetadata', 'Добавить', codicon('add'));
   }
   if (ctxValue.startsWith('extensions-root')) {
@@ -221,9 +221,14 @@ function addEditActions(node: MetadataNode, ctxValue: string, ctx: NodeMenuConte
   if (canAddCfeInterceptor(node, ctxValue)) {
     add('edit', 'onecdev.cfe.addMethodInterceptor', 'Добавить перехватчик', codicon('symbol-method'));
   }
-  if (node.canRemoveMetadata) {
+  if (node.canRemoveMetadata && !node.repositoryRemovalRestricted) {
     add('edit', 'onecdev.removeMetadata', 'Удалить', codicon('trash'));
   }
+}
+
+function canAddMetadata(node: MetadataNode): boolean {
+  const target = node.addMetadataTarget;
+  return Boolean(target && (target.kind !== 'root' || !node.contextValue?.includes('-repoEditRestricted')));
 }
 
 function addRepositoryActions(node: MetadataNode, ctxValue: string, isRoot: boolean, add: AddAction): void {
@@ -354,7 +359,7 @@ export function buildInlineNodeActions(node: MetadataNode): NodeMenuItemDto[] {
     const command = 'onecdev.connectExtension';
     actions.push({ id: command, label: 'Подключить расширение', command, icon: codicon('plug') });
   }
-  if (node.addMetadataTarget) {
+  if (canAddMetadata(node)) {
     const command = 'onecdev.addMetadata';
     actions.push({ id: command, label: 'Добавить', command, icon: codicon('add') });
   }

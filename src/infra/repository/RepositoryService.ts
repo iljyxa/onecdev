@@ -397,16 +397,20 @@ export class RepositoryService {
    * объектов — явный захват корня конфигурации.
    */
   isMetadataEditRestricted(target: RepositoryTarget, ownerObjectXmlPath?: string): boolean {
+    return this.getMetadataEditRestrictions(target, ownerObjectXmlPath).editRestricted;
+  }
+
+  /** Для меню оба ограничения вычисляются по одному снимку состояния захватов. */
+  getMetadataEditRestrictions(target: RepositoryTarget, ownerObjectXmlPath?: string): {
+    editRestricted: boolean;
+    rootEditRestricted: boolean;
+  } {
     if (!this.isConnected(target)) {
-      return false;
+      return { editRestricted: false, rootEditRestricted: false };
     }
 
     const fullName = ownerObjectXmlPath ? this.resolveRootObjectFullName(ownerObjectXmlPath) : null;
-    if (!fullName) {
-      return !this.isRootLocked(target);
-    }
-
-    return !this.isLocked(target, fullName);
+    return this.lockStateStore.getEditRestrictions(target, fullName);
   }
 
   resolveFullName(node: RepositoryNodeRef): string | null {

@@ -9,6 +9,7 @@ import { supportLockedReasonOf } from '../../support/supportLockReason';
 import type { MetadataNode } from '../../tree/TreeNode';
 import type { CommandServices } from '../_shared';
 import { pathKey } from '../../../infra/fs/PathKey';
+import { getRootMetadataRemovalError } from './MetadataMutationService';
 
 export function registerRemoveMetadataCommand(
   context: vscode.ExtensionContext,
@@ -27,16 +28,9 @@ export async function removeMetadata(node: MetadataNode | undefined, services: C
     return;
   }
 
-  const supportXmlPath = node.metaContext?.ownerObjectXmlPath ?? node.xmlPath;
-  if (services.supportService?.getSupportMode(supportXmlPath) === SupportMode.Locked) {
-    const reason = supportLockedReasonOf(services.supportService.hasChangesForbidden(supportXmlPath));
-    await vscode.window.showErrorMessage(`Удаление запрещено: ${reason}.`);
-    return;
-  }
-
-  const repositoryTarget = services.repositoryService.resolveTargetByXmlPath(supportXmlPath);
-  if (repositoryTarget && services.repositoryService.isMetadataEditRestricted(repositoryTarget, supportXmlPath)) {
-    await vscode.window.showErrorMessage('Удаление запрещено: объект не захвачен в хранилище.');
+  const restricted = getRemovalError(node, node.xmlPath, services);
+  if (restricted) {
+    await vscode.window.showErrorMessage(restricted);
     return;
   }
 
@@ -55,6 +49,12 @@ export async function removeMetadata(node: MetadataNode | undefined, services: C
     }
   );
   if (confirmed?.label !== 'Удалить') {
+    return;
+  }
+
+  const restrictedAfterConfirmation = getRemovalError(node, node.xmlPath, services);
+  if (restrictedAfterConfirmation) {
+    await vscode.window.showErrorMessage(restrictedAfterConfirmation);
     return;
   }
 
@@ -83,6 +83,22 @@ export async function removeMetadata(node: MetadataNode | undefined, services: C
   }
 
   finishRemove(node, services, result.changedFiles, result.warnings);
+}
+
+function getRemovalError(node: MetadataNode, xmlPath: string, services: CommandServices): string | null {
+  const ownerXmlPath = node.metaContext?.ownerObjectXmlPath ?? xmlPath;
+  if (services.supportService?.getSupportMode(ownerXmlPath) === SupportMode.Locked) {
+    const reason = supportLockedReasonOf(services.supportService.hasChangesForbidden(ownerXmlPath));
+    return `Удаление запрещено: ${reason}.`;
+  }
+
+  const repository = services.repositoryService;
+  const target = repository.resolveTargetByXmlPath(ownerXmlPath);
+  if (target && repository.isMetadataEditRestricted(target, ownerXmlPath)) {
+    return 'Удаление запрещено: объект не захвачен в хранилище.';
+  }
+
+  return node.metaContext ? null : getRootMetadataRemovalError(repository, xmlPath);
 }
 
 function finishRemove(

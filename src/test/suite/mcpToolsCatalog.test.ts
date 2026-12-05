@@ -59,6 +59,8 @@ import { MetadataNode } from '../../ui/tree/TreeNode';
 import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import type { CommandServices } from '../../ui/commands/_shared';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
+import { getRootLockName } from '../../infra/repository/RepositoryObjectNames';
+import { createLockWorkspace, lockFixturePath, must } from './support/repositoryLockFixtures';
 
 // ─── Инфраструктура мока McpServer (образец mcpAddTools.test.ts / mcpServerAfterMutationGate.test.ts) ───
 
@@ -797,6 +799,67 @@ function tmpWorkspaceFolder(root: string): vscode.WorkspaceFolder {
 }
 
 suite('V8McpServer — единый post-mutation гейт на репрезентативных доменах дробления', () => {
+  test('issue #250: onecdev_remove_metadata требует захват корня для удаления объекта верхнего уровня', async () => {
+    const ws = await createLockWorkspace({ repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+    try {
+      const name = 'ОбъектДляУдаления';
+      const manifestPath = path.join(ws.configRoot, 'Configuration.xml');
+      const creator = new MetadataXmlCreator();
+      assert.ok(creator.addRootObject({ configRoot: ws.configRoot, kind: 'Catalog', name }).success);
+      const xmlPath = path.join(ws.configRoot, 'Catalogs', `${name}.xml`);
+      assert.ok(creator.addChildElement({ ownerObjectXmlPath: xmlPath, childTag: 'Attribute', name: 'РеквизитДляУдаления' }).success);
+      const attribute = new MetadataNode({
+        label: 'РеквизитДляУдаления', nodeKind: 'Attribute', xmlPath, canRemoveMetadata: true,
+        metaContext: { rootMetaKind: 'Catalog', ownerObjectXmlPath: xmlPath },
+      }, vscode.TreeItemCollapsibleState.None);
+      const attributes = new MetadataNode({
+        label: 'Реквизиты', nodeKind: 'group-type', childrenLoader: () => [attribute],
+        addMetadataTarget: { kind: 'child', ownerObjectXmlPath: xmlPath, childTag: 'Attribute' },
+      }, vscode.TreeItemCollapsibleState.Collapsed);
+      const node = new MetadataNode({
+        label: name, nodeKind: 'Catalog', xmlPath, canRemoveMetadata: true, childrenLoader: () => [attributes],
+      }, vscode.TreeItemCollapsibleState.Collapsed);
+      const spy = createSpy();
+      const { tools } = registerAllTools(withSpiedGate(spy, {
+        repositoryService: ws.service,
+        treeProvider: createNodeResolvingTreeProvider({ objectNodes: [node] }),
+      }));
+      const remove = must(tools.get('onecdev_remove_metadata'), 'onecdev_remove_metadata');
+      const object = `Справочник.${name}`;
+      ws.service.lockState.applyLock(ws.target, { anchor: object, members: [object] });
+
+      const before = fs.readFileSync(manifestPath);
+      const denied = await remove.handler({ path: `Справочники.${name}` });
+      assert.ok(isErrorResult(denied), extractText(denied));
+      assert.match(extractText(denied), /корень.+не захвачен/i);
+      assert.deepStrictEqual(fs.readFileSync(manifestPath), before);
+      assert.ok(fs.existsSync(xmlPath));
+      assertGateNotFired(spy, 'remove_metadata без захвата корня');
+
+      const childResult = await remove.handler({ path: `Справочники.${name}.РеквизитДляУдаления` });
+      assert.ok(!isErrorResult(childResult), extractText(childResult));
+      assert.strictEqual((JSON.parse(extractText(childResult)) as { success: boolean }).success, true);
+      assert.ok(!fs.readFileSync(xmlPath, 'utf8').includes('РеквизитДляУдаления'));
+
+      const root = getRootLockName(ws.target);
+      ws.service.lockState.applyLock(ws.target, { anchor: root, members: [root] });
+      const rootSpy = createSpy();
+      const { tools: rootTools } = registerAllTools(withSpiedGate(rootSpy, {
+        repositoryService: ws.service,
+        treeProvider: createNodeResolvingTreeProvider({ objectNodes: [node] }),
+      }));
+      const allowed = await must(rootTools.get('onecdev_remove_metadata'), 'onecdev_remove_metadata')
+        .handler({ path: `Справочники.${name}` });
+      assert.ok(!isErrorResult(allowed), extractText(allowed));
+      const result = JSON.parse(extractText(allowed)) as { success: boolean; changedFiles: string[] };
+      assert.strictEqual(result.success, true, extractText(allowed));
+      assert.ok(!fs.existsSync(xmlPath));
+      assertGateFired(rootSpy, result.changedFiles, 'remove_metadata с захватом корня');
+    } finally {
+      ws.dispose();
+    }
+  });
+
   test('домен «метаданные»: onecdev_remove_metadata — success:true запускает гейт, success:false — нет', async () => {
     const configRoot = mkTmpDir('onecdev-catalog-remove-');
     fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildEmptyConfigXml(), 'utf-8');

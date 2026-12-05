@@ -4,10 +4,12 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { findConfigurations } from '../../infra/fs/ConfigLocator';
+import { getRootLockName } from '../../infra/repository/RepositoryObjectNames';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { formatRepositoryLockTitle } from '../../ui/tree/repositoryLockTitle';
 import type { MetadataNode } from '../../ui/tree/TreeNode';
 import { REPOSITORY_FOREIGN_LOCK_ICON, buildStateIcons } from '../../ui/views/universal/nodeStateIcons';
+import { buildInlineNodeActions, collectNodeActions } from '../../ui/views/universal/nodeContextMenu';
 import { createLockWorkspace, lockFixturePath, must, type LockWorkspace } from './support/repositoryLockFixtures';
 
 /**
@@ -167,6 +169,39 @@ suite('MetadataTreeProvider — чужие захваты с сервера (iss
       assert.ok(String(item.contextValue).includes('-repoDisconnected'), String(item.contextValue));
       assert.ok(!String(item.contextValue).includes('-repoForeignLocked'), String(item.contextValue));
     }
+  });
+
+  test('issue #250: меню добавления и удаления следует за захватом корня и объекта', () => {
+    const { treeProvider, ws } = harness;
+    const catalogs = findPath(treeProvider, 'ТорговыйУчет', 'Справочники');
+    const catalog = findPath(treeProvider, 'ТорговыйУчет', 'Справочники', 'Контрагенты');
+    const httpService = findPath(treeProvider, 'ТорговыйУчет', 'Общие', 'HTTP-сервисы', 'ServiceEntry');
+    assert.strictEqual(httpService.addMetadataTarget?.kind, 'child');
+    const hasAction = (node: MetadataNode, command: string): boolean => collectNodeActions(
+      decorate(treeProvider, node), { getEntries: () => treeProvider.getEntries() }
+    ).some((action) => action.command === command);
+    const check = (add: boolean, remove: boolean): void => {
+      assert.strictEqual(hasAction(catalogs, 'onecdev.addMetadata'), add, 'Добавить справочник');
+      assert.strictEqual(buildInlineNodeActions(catalogs).some((action) => action.command === 'onecdev.addMetadata'), add,
+        'Кнопка добавления справочника в строке');
+      assert.strictEqual(hasAction(catalog, 'onecdev.removeMetadata'), remove, 'Удалить справочник');
+      assert.strictEqual(hasAction(httpService, 'onecdev.removeMetadata'), remove, 'Удалить HTTP-сервис');
+    };
+    const root = getRootLockName(ws.target);
+    const object = 'Справочник.Контрагенты';
+    const service = must(ws.service.resolveFullName({ nodeKind: httpService.nodeKind, xmlPath: httpService.xmlPath }),
+      'полное имя HTTP-сервиса в хранилище');
+
+    check(false, false);
+    ws.service.lockState.applyLock(ws.target, { anchor: root, members: [root] });
+    check(true, false);
+    ws.service.lockState.applyLock(ws.target, { anchor: object, members: [object] });
+    ws.service.lockState.applyLock(ws.target, { anchor: service, members: [service] });
+    check(true, true);
+    ws.service.lockState.applyUnlock(ws.target, { anchor: root, members: [root], recursive: false, isRoot: true });
+    check(false, false);
+    ws.service.setConnected(ws.target, false);
+    check(true, true);
   });
 });
 
