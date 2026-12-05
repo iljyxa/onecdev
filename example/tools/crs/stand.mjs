@@ -4,7 +4,7 @@
 /* global process, Buffer, setTimeout, clearTimeout */
 // Сырой режим (issue #46): recordRaw и tcpProbe сохраняют потоки tcp побайтно, без нарезки на кадры.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import * as os from 'node:os';
@@ -33,10 +33,10 @@ export function corpusDir(subdir) {
   return path.join(process.env.CRS_CORPUS_ROOT ?? path.join(REPO_ROOT, 'example', 'crs'), platformVersion, subdir);
 }
 
-export function createStand(work) {
+export function createStand(work, { alias = ALIAS, selectPort = freePort } = {}) {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  const stand = { work, crs: null, log: (text) => process.stdout.write(`${text}\n`) };
+  const stand = { work, alias, crs: null, log: (text) => process.stdout.write(`${text}\n`) };
 
   stand.createBase = async (name) => {
     const base = { db: path.join(work, `ib${name}`), data: path.join(work, `data${name}`) };
@@ -49,25 +49,41 @@ export function createStand(work) {
     await ibcmd(work, base, 'infobase', 'config', 'apply', '--force');
   };
   stand.startCrserver = async () => {
-    mkdirSync(path.join(work, 'crsdata'), { recursive: true });
-    const port = await freePort();
+    const dataDir = path.join(work, 'crsdata');
+    mkdirSync(dataDir, { recursive: true });
+    const port = await selectPort();
     const range = await freeRangeStart(port);
     const child = spawn(path.join(platformDir, 'crserver'),
-      ['-port', String(port), '-range', crserverRangeArg(range), '-d', 'crsdata'], { stdio: 'ignore', cwd: work });
+      ['-port', String(port), '-range', crserverRangeArg(range), '-d', dataDir], { stdio: 'ignore', cwd: work });
     // crserver живёт дольше run() и не входит в activeGroups: без этого по SIGTERM стенда (process.exit
     // из обработчика сигнала ниже) он остался бы сиротой.
     if (child.pid !== undefined) liveChildren.add(child);
     child.once('exit', () => liveChildren.delete(child));
-    let up = false;
-    for (let i = 0; i < 100 && !up; i += 1) {
-      up = await canConnect(port);
-      if (!up) await new Promise((r) => setTimeout(r, 100));
+    let spawnError;
+    child.once('error', (error) => { spawnError = error; });
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        const up = await canConnect(port);
+        if (spawnError) throw spawnError;
+        if (up) {
+          if (!ownsTcpListener(child.pid, port)) {
+            throw new Error(`порт ${String(port)} занят другим процессом`);
+          }
+          if (child.exitCode === null && child.signalCode === null) {
+            stand.crs = { child, port };
+            return;
+          }
+        }
+        if (child.exitCode !== null || child.signalCode !== null) {
+          throw new Error(`crserver завершился при запуске на порту ${String(port)} (код ${String(child.exitCode)}, сигнал ${String(child.signalCode)})`);
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error(`crserver не начал слушать порт ${String(port)} за 10 секунд`);
+    } catch (error) {
+      await stopCrserver(child);
+      throw error;
     }
-    if (!up) {
-      child.kill('SIGTERM');
-      throw new Error('crserver не начал слушать порт за 10 секунд');
-    }
-    stand.crs = { child, port };
   };
   // Публикация хранилища для http: свой apache на 127.0.0.1 с wsap24.so, .1ccr указывает на crserver.
   stand.startApache = async () => {
@@ -76,7 +92,7 @@ export function createStand(work) {
     mkdirSync(path.join(root, 'logs'), { recursive: true });
     mkdirSync(www, { recursive: true });
     writeFileSync(path.join(www, 'repo.1ccr'), '<?xml version="1.0" encoding="UTF-8"?>\n'
-      + `<repository connectString="tcp://127.0.0.1:${String(stand.crs.port)}/${ALIAS}"/>\n`);
+      + `<repository connectString="tcp://127.0.0.1:${String(stand.crs.port)}/${alias}"/>\n`);
     const port = await freePort();
     const conf = path.join(root, 'httpd.conf');
     // mime_module и log_config_module не загружаются: первому нужен mime.types, второй встроен.
@@ -178,16 +194,7 @@ export function createStand(work) {
     socket.on('error', (error) => finish(error));
   });
   stand.stop = async () => {
-    // crserver на SIGTERM может не завершиться до process.exit стенда и остаться фоновым процессом:
-    // ждём выхода и добиваем SIGKILL.
-    const child = stand.crs?.child;
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise((resolve) => child.once('exit', resolve));
-      child.kill('SIGTERM');
-      const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
-      await exited;
-      clearTimeout(timer);
-    }
+    await stopCrserver(stand.crs?.child);
     if (stand.apache) {
       await run(work, APACHE, ['-f', stand.apache.conf, '-k', 'stop'], true);
     }
@@ -365,6 +372,11 @@ export function createStand(work) {
     await stand.startCrserver();
     await stand.setup('create', baseA, admin, ['/ConfigurationRepositoryCreate', '-AllowConfigurationChanges',
       '-ChangesAllowedRule', 'ObjectIsEditableSupportEnabled', '-ChangesNotRecommendedRule', 'ObjectIsEditableSupportEnabled']);
+    // Открытый порт может принадлежать соседнему процессу. Файл создаёт только сервер со своим -d.
+    const depotFile = path.join(work, 'crsdata', alias, '1cv8ddb.1CD');
+    if (!existsSync(depotFile)) {
+      throw new Error(`crserver на порту ${String(stand.crs.port)} не создал хранилище ${depotFile}`);
+    }
     for (const { user, rights } of users) {
       await stand.setup(`adduser-${user.name}`, baseA, admin, ['/ConfigurationRepositoryAddUser', '-User', user.name, '-Pwd', user.password, '-Rights', rights]);
     }
@@ -412,7 +424,7 @@ async function viaProxy(stand, capture, action) {
   const port = await new Promise((r) => proxy.listen(0, '127.0.0.1', () => r(proxy.address().port)));
   try {
     // Для http Конфигуратор ходит на прокси, тот — на apache; путь до .1ccr — как в настройках публикации.
-    const address = capture.transport === 'http' ? `http://127.0.0.1:${String(port)}/repo/repo.1ccr/${ALIAS}` : `tcp://127.0.0.1:${String(port)}/${ALIAS}`;
+    const address = capture.transport === 'http' ? `http://127.0.0.1:${String(port)}/repo/repo.1ccr/${stand.alias}` : `tcp://127.0.0.1:${String(port)}/${stand.alias}`;
     return await action(address);
   } finally {
     proxy.close();
@@ -595,6 +607,45 @@ async function ibcmd(work, base, ...command) {
 
 function canConnect(port) {
   return new Promise((r) => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); r(true); }); s.once('error', () => r(false)); });
+}
+
+// Успешный connect мог попасть в другой процесс между освобождением порта и bind в crserver.
+function ownsTcpListener(pid, port) {
+  const portHex = port.toString(16).toUpperCase().padStart(4, '0');
+  const listeners = [];
+  for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    if (table.endsWith('tcp6') && !existsSync(table)) continue;
+    for (const line of readFileSync(table, 'utf8').trim().split('\n').slice(1)) {
+      const [, local, , state, , , , , , inode] = line.trim().split(/\s+/);
+      if (state === '0A' && local.endsWith(`:${portHex}`)) listeners.push(`socket:[${inode}]`);
+    }
+  }
+  if (listeners.length === 0) return false;
+
+  const fdDir = `/proc/${String(pid)}/fd`;
+  const descriptors = new Set();
+  try {
+    for (const fd of readdirSync(fdDir)) {
+      try {
+        descriptors.add(readlinkSync(path.join(fdDir, fd)));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  return listeners.every((listener) => descriptors.has(listener));
+}
+
+async function stopCrserver(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGTERM');
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+  await exited;
+  clearTimeout(timer);
 }
 
 const PROCESS_DEADLINE_MS = 10 * 60 * 1000;

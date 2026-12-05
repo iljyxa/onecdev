@@ -1,4 +1,7 @@
 import * as assert from 'assert';
+import { execFile } from 'child_process';
+import * as path from 'path';
+import { promisify } from 'util';
 import { CrsClient } from '../../infra/repository/crs/CrsClient';
 import { authenticate, depotInfo, openDevDepot } from '../../infra/repository/crs/CrsDepot';
 import { devDepotReport, devDepotVersions } from '../../infra/repository/crs/CrsHistory';
@@ -9,7 +12,9 @@ import { CrsTcpTransport } from '../../infra/repository/crs/CrsTcpTransport';
 import type { CrsTransport } from '../../infra/repository/crs/CrsTransport';
 import { depotUsers } from '../../infra/repository/crs/CrsUsers';
 import type { CrsAuth } from '../../infra/xml/crs/CrsEnvelope';
+import { ROOT } from './support/crsFixtures';
 import { apachePaths, type LocalApache, startApache } from './support/crsApache';
+import { crserverPath } from './support/crsLocalServer';
 import { callRejection } from './support/crsMethods';
 import {
   BUILD_DEADLINE_MS,
@@ -48,6 +53,57 @@ suite('crs методы чтения: crserver с хранилищем из exam
 
   suiteTeardown(async () => {
     await depot?.stop();
+  });
+
+  test('соседнее хранилище из другой выгрузки имеет свой адрес и корень', async () => {
+    assert.ok(depot);
+    const config = path.join(ROOT, 'example', 'crs', 'config');
+    const other = await startTestDepot(config);
+    assert.ok(other);
+    try {
+      assert.notStrictEqual(other.port, depot.port);
+      assert.notStrictEqual(other.alias, depot.alias);
+      const readRoot = async ({ port, alias }: TestDepot): Promise<string> => {
+        const transport = new CrsTcpTransport({ host: '127.0.0.1', port }, { timeoutMs: 20_000 });
+        return (await openDevDepot(new CrsClient(transport, { alias }))).rootId;
+      };
+      assert.strictEqual(await readRoot(other), configRootId(config));
+      assert.strictEqual(await readRoot(depot), ROOT_ID);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  test('стенд отклоняет выбранный порт, если на нём слушает другой процесс', async () => {
+    const crserver = crserverPath();
+    assert.ok(crserver);
+    await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', `
+      import assert from 'node:assert/strict';
+      import { once } from 'node:events';
+      import { mkdtempSync, rmSync } from 'node:fs';
+      import { createServer } from 'node:net';
+      import { tmpdir } from 'node:os';
+      import { join } from 'node:path';
+      import { createStand } from './example/tools/crs/stand.mjs';
+
+      const listener = createServer(socket => socket.destroy());
+      listener.listen(0, '127.0.0.1');
+      await once(listener, 'listening');
+      const work = mkdtempSync(join(tmpdir(), 'crs-occupied-port-'));
+      const stand = createStand(work, { selectPort: () => listener.address().port });
+      try {
+        await assert.rejects(stand.startCrserver(), /порт .* занят другим процессом/);
+        assert.equal(stand.crs, null);
+      } finally {
+        await stand.stop();
+        await new Promise(resolve => listener.close(resolve));
+        rmSync(work, { recursive: true, force: true });
+      }
+    `], {
+      cwd: ROOT,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', V8: path.dirname(crserver) },
+      timeout: 15_000,
+    });
   });
 
   for (const transportName of ['tcp', 'http'] as const) {
