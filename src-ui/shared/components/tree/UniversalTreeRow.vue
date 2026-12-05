@@ -110,6 +110,7 @@ function gitBadgeLabel(status?: string): string {
     :style="{ paddingLeft: 2 + depth * 14 + 'px' }"
     role="treeitem"
     :tabindex="node.nativeMenuContext ? -1 : undefined"
+    :data-node-id="node.id"
     :data-vscode-context="node.nativeMenuContext ? JSON.stringify(node.nativeMenuContext) : undefined"
     :aria-selected="isSelected"
     :aria-expanded="isOpen || undefined"

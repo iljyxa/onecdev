@@ -23,6 +23,7 @@ import { registerRepositoryCommands } from './repository/RepositoryCommands';
 import { registerRepositoryLockStatusCommands } from './repository/RepositoryLockStatusCommands';
 import { registerRepositoryHistoryCommands } from './repository/RepositoryHistoryCommands';
 import { registerRoleRightsCommands } from './role/RoleRightsCommands';
+import { registerRevealActiveModuleCommand } from './search/RevealActiveModuleCommand';
 import { registerTreeSearchCommands } from './search/TreeSearchCommands';
 import { registerInstallAiSkillsCommand } from './skills/InstallAiSkillsCommand';
 import { registerStandaloneServerCommands } from './standalone/StandaloneServerCommands';
@@ -44,6 +45,7 @@ export function registerCommands(
 
   const panel = services.universalPanelViewProvider;
   if (panel) {
+    registerRevealActiveModuleCommand(context, services.treeProvider, panel);
     for (const action of NATIVE_FORM_MENU_COMMANDS) {
       context.subscriptions.push(vscode.commands.registerCommand(
         nativeFormMenuCommandId(action),

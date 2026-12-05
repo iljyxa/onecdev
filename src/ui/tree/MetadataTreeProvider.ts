@@ -202,7 +202,7 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     return element;
   }
 
-  getParent(element: MetadataNode): vscode.ProviderResult<MetadataNode> {
+  getParent(element: MetadataNode): MetadataNode | undefined {
     return this.parentByNode.get(element);
   }
 
