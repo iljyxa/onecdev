@@ -4,7 +4,7 @@
 /* global process, Buffer, setTimeout, clearTimeout */
 // Сырой режим (issue #46): recordRaw и tcpProbe сохраняют потоки tcp побайтно, без нарезки на кадры.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import * as os from 'node:os';
@@ -33,7 +33,7 @@ export function corpusDir(subdir) {
   return path.join(process.env.CRS_CORPUS_ROOT ?? path.join(REPO_ROOT, 'example', 'crs'), platformVersion, subdir);
 }
 
-export function createStand(work, { alias = ALIAS } = {}) {
+export function createStand(work, { alias = ALIAS, selectPort = freePort } = {}) {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   const stand = { work, alias, crs: null, log: (text) => process.stdout.write(`${text}\n`) };
@@ -51,7 +51,7 @@ export function createStand(work, { alias = ALIAS } = {}) {
   stand.startCrserver = async () => {
     const dataDir = path.join(work, 'crsdata');
     mkdirSync(dataDir, { recursive: true });
-    const port = await freePort();
+    const port = await selectPort();
     const range = await freeRangeStart(port);
     const child = spawn(path.join(platformDir, 'crserver'),
       ['-port', String(port), '-range', crserverRangeArg(range), '-d', dataDir], { stdio: 'ignore', cwd: work });
@@ -60,21 +60,30 @@ export function createStand(work, { alias = ALIAS } = {}) {
     if (child.pid !== undefined) liveChildren.add(child);
     child.once('exit', () => liveChildren.delete(child));
     let spawnError;
-    child.on('error', (error) => { spawnError = error; });
-    for (let i = 0; i < 100; i += 1) {
-      const up = await canConnect(port);
-      if (spawnError) throw spawnError;
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(`crserver завершился при запуске на порту ${String(port)} (код ${String(child.exitCode)}, сигнал ${String(child.signalCode)})`);
+    child.once('error', (error) => { spawnError = error; });
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        const up = await canConnect(port);
+        if (spawnError) throw spawnError;
+        if (up) {
+          if (!ownsTcpListener(child.pid, port)) {
+            throw new Error(`порт ${String(port)} занят другим процессом`);
+          }
+          if (child.exitCode === null && child.signalCode === null) {
+            stand.crs = { child, port };
+            return;
+          }
+        }
+        if (child.exitCode !== null || child.signalCode !== null) {
+          throw new Error(`crserver завершился при запуске на порту ${String(port)} (код ${String(child.exitCode)}, сигнал ${String(child.signalCode)})`);
+        }
+        await new Promise((r) => setTimeout(r, 100));
       }
-      if (up) {
-        stand.crs = { child, port };
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 100));
+      throw new Error(`crserver не начал слушать порт ${String(port)} за 10 секунд`);
+    } catch (error) {
+      await stopCrserver(child);
+      throw error;
     }
-    child.kill('SIGTERM');
-    throw new Error(`crserver не начал слушать порт ${String(port)} за 10 секунд`);
   };
   // Публикация хранилища для http: свой apache на 127.0.0.1 с wsap24.so, .1ccr указывает на crserver.
   stand.startApache = async () => {
@@ -185,16 +194,7 @@ export function createStand(work, { alias = ALIAS } = {}) {
     socket.on('error', (error) => finish(error));
   });
   stand.stop = async () => {
-    // crserver на SIGTERM может не завершиться до process.exit стенда и остаться фоновым процессом:
-    // ждём выхода и добиваем SIGKILL.
-    const child = stand.crs?.child;
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise((resolve) => child.once('exit', resolve));
-      child.kill('SIGTERM');
-      const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
-      await exited;
-      clearTimeout(timer);
-    }
+    await stopCrserver(stand.crs?.child);
     if (stand.apache) {
       await run(work, APACHE, ['-f', stand.apache.conf, '-k', 'stop'], true);
     }
@@ -607,6 +607,45 @@ async function ibcmd(work, base, ...command) {
 
 function canConnect(port) {
   return new Promise((r) => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); r(true); }); s.once('error', () => r(false)); });
+}
+
+// Успешный connect мог попасть в другой процесс между освобождением порта и bind в crserver.
+function ownsTcpListener(pid, port) {
+  const portHex = port.toString(16).toUpperCase().padStart(4, '0');
+  const listeners = [];
+  for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    if (table.endsWith('tcp6') && !existsSync(table)) continue;
+    for (const line of readFileSync(table, 'utf8').trim().split('\n').slice(1)) {
+      const [, local, , state, , , , , , inode] = line.trim().split(/\s+/);
+      if (state === '0A' && local.endsWith(`:${portHex}`)) listeners.push(`socket:[${inode}]`);
+    }
+  }
+  if (listeners.length === 0) return false;
+
+  const fdDir = `/proc/${String(pid)}/fd`;
+  const descriptors = new Set();
+  try {
+    for (const fd of readdirSync(fdDir)) {
+      try {
+        descriptors.add(readlinkSync(path.join(fdDir, fd)));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  return listeners.every((listener) => descriptors.has(listener));
+}
+
+async function stopCrserver(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGTERM');
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+  await exited;
+  clearTimeout(timer);
 }
 
 const PROCESS_DEADLINE_MS = 10 * 60 * 1000;
