@@ -33,7 +33,8 @@ export interface UniversalPanelState {
   readonly searchQuery: string;
   readonly workingSetFilter?: WorkingSetFilterStatusDto;
   readonly openNodeIds: readonly string[];
-  readonly selectedNodeId?: string;
+  readonly selectedNodeId?: string | null;
+  readonly revealNodeId?: string;
   readonly rootNodes: readonly TreeNodeDto[];
   readonly standaloneStatus: StandaloneServerStatusDto;
 }

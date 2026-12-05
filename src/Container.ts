@@ -417,9 +417,9 @@ export class Container {
     c.wireMetadataChangesView();
     void c.wireGitStateWatcher();
     c.wireConfigurationOperationContext();
-    c.wireCommands();
     c.wireReadonlyGuard();
     c.reloadEntries();
+    c.wireCommands();
     void syncRepositoryLockStatusesOnStartup(c.buildCommandServices(), vscode.workspace.isTrusted);
     c.wireMcpConfigurationWatcher();
     c.startMcpServer();
@@ -635,7 +635,8 @@ export class Container {
       scanUnloadedChanges: (entry) => this.unloadedChangesScanner.scan(entry),
       markConfigurationsClean: (rootPaths) => this.markConfigurationsClean(rootPaths),
       suppressConfigurationReloadForFiles: (filePaths) => this.suppressConfigurationReloadForFiles(filePaths),
-      revealTreeNode: () => this.revealTreeNode(),
+      revealTreeNode: (predicate, rootPath) =>
+        Promise.resolve(this.universalPanelViewProvider.revealNode(predicate, rootPath) === 'revealed'),
       // Нативный TreeView демонтирован: статус-сообщения дерева больше некуда выводить.
       setTreeMessage: () => undefined,
       setTreeProcessingState: (state) => this.setTreeProcessingState(state),
@@ -1051,16 +1052,6 @@ export class Container {
     }
 
     return true;
-  }
-
-  /**
-   * No-op: нативный TreeView демонтирован, основной UI навигатора — webview,
-   * который сам управляет выделением узлов. Подсветка узла после операций здесь
-   * никогда не работала (треевью не создавался), поэтому метод всегда возвращает false.
-   * Оставлен для совместимости с контрактом CommandServices.
-   */
-  private revealTreeNode(): Promise<boolean> {
-    return Promise.resolve(false);
   }
 
   /**

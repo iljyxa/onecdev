@@ -104,6 +104,11 @@
     },
     "commands": [
       {
+        "command": "onecdev.revealActiveModule",
+        "title": "Показать объект активного модуля в навигаторе",
+        "category": "onecdev"
+      },
+      {
         "command": "onecdev.formMenu.openFormModule",
         "title": "Модуль формы"
       },
@@ -995,6 +1000,11 @@
     "configuration": {
       "title": "1С: Редактор конфигураций",
       "properties": {
+        "onecdev.navigator.autoReveal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Выделять объект активного BSL-модуля в навигаторе при переключении вкладок, сохраняя фокус редактора."
+        },
         "onecdev.lsp.mode": {
           "type": "string",
           "default": "bsl-analyzer",

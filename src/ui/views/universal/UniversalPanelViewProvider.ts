@@ -12,6 +12,8 @@ import type { MetadataTreeProvider } from '../../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../tree/TreeNode';
 import type { WorkingSetFilterController, WorkingSetFilterStatus } from '../../tree/WorkingSetFilterController';
 
+export type RevealNodeResult = 'revealed' | 'filtered' | 'missing';
+
 interface UniversalPanelState {
   readonly initialized: boolean;
   readonly processing: boolean;
@@ -101,6 +103,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private cachedRootNodes: TreeNodeDto[] = [];
   private currentOpenNodeIds = new Set<string>();
   private currentSelectedNodeId: string | undefined;
+  private scrollToSelection = false;
   // Webview прислал 'ready' (Vue примонтировался). На медленном холодном старте
   // (Windows) первый рендер при восстановлении вью мог не успеть смонтироваться —
   // тогда панель остаётся пустой. Этот флаг + healTimer перерисовывают её сами.
@@ -140,6 +143,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         // (пустая панель после неудачного восстановления), не сбрасывая рабочее состояние.
         if (webviewView.visible && !this.ready) {
           this.renderHtml();
+        } else if (webviewView.visible && this.scrollToSelection) {
+          this.postState();
         }
       }),
       webviewView.onDidDispose(() => {
@@ -203,6 +208,51 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
   }
 
+  revealNode(predicate: (node: MetadataNode) => boolean, rootPath?: string): RevealNodeResult {
+    const tree = this.services.treeProvider;
+    const node = tree.findNode(predicate, rootPath);
+    if (!node) {return 'missing';}
+
+    const keys: string[] = [];
+    for (let current: MetadataNode | undefined = node; current; current = tree.getParent(current)) {
+      keys.push(buildNodeKey(current, ''));
+    }
+    keys.reverse();
+    if (tree.getSearchQuery() || this.services.workingSetFilter.getStatus().active) {
+      // Фильтры клонируют узлы. Проверяем путь в видимом дереве по ключам.
+      let siblings = tree.getChildren();
+      for (const key of keys) {
+        const visible = siblings.find((candidate) => buildNodeKey(candidate, '') === key);
+        if (!visible) {return 'filtered';}
+        siblings = tree.getChildren(visible);
+      }
+    }
+
+    this.rememberSelection(keys.join('/'));
+    this.selectPropertiesNode(node);
+    this.scrollToSelection = true;
+    if (this.view?.visible && this.ready) {
+      this.postState();
+    }
+    return 'revealed';
+  }
+
+  async showNavigator(): Promise<void> {
+    if (this.view?.visible) {return;}
+    const open = `${UniversalPanelViewProvider.viewType}.open`;
+    if ((await vscode.commands.getCommands()).includes(open)) {
+      await vscode.commands.executeCommand(open, { preserveFocus: true });
+      return;
+    }
+    /* c8 ignore start -- этот путь проверяется в Extension Host VS Code 1.85; в 1.100+ команда open уже зарегистрирована. */
+    const editor = vscode.window.activeTextEditor;
+    await vscode.commands.executeCommand(`${UniversalPanelViewProvider.viewType}.focus`);
+    if (editor && editor === vscode.window.activeTextEditor) {
+      await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    }
+    /* c8 ignore stop */
+  }
+
   dispose(): void {
     this.treeListener.dispose();
     this.clearHealTimer();
@@ -245,6 +295,10 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private postState(): void {
     if (!this.view) {return;}
     this.cachedRootNodes = this.buildRootNodes();
+    const revealNodeId = this.ready && this.view.visible && this.scrollToSelection
+      ? this.currentSelectedNodeId
+      : undefined;
+    if (revealNodeId) {this.scrollToSelection = false;}
     const processingState = this.services.getProcessingState();
     void this.view.webview.postMessage({
       type: 'state',
@@ -256,7 +310,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         searchQuery: this.services.treeProvider.getSearchQuery(),
         workingSetFilter: this.services.workingSetFilter.getStatus(),
         openNodeIds: [...this.currentOpenNodeIds],
-        selectedNodeId: this.currentSelectedNodeId,
+        selectedNodeId: this.currentSelectedNodeId ?? null,
+        revealNodeId,
         rootNodes: this.cachedRootNodes,
         standaloneStatus: this.toStatusDto(this.services.getStandaloneServerStatus()),
       },
@@ -269,6 +324,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (msg.type === 'ready') {
       this.ready = true;
       this.clearHealTimer();
+      if (this.scrollToSelection && this.view?.visible) {this.postState();}
       return;
     }
 
@@ -493,11 +549,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     const nodeKey = this.nodeKeyById.get(nodeId);
     if (!nodeKey) {return;}
 
-    this.selectedNodeKey = nodeKey;
-    this.openSelectedAncestors(nodeKey);
-    void this.services.state
-      .update(UniversalPanelViewProvider.selectedNodeStateKey, nodeKey)
-      .then(undefined, () => undefined);
+    this.scrollToSelection = false;
+    this.rememberSelection(nodeKey);
 
     const node = this.nodeById.get(nodeId);
     if (!node) {return;}
@@ -505,6 +558,14 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (node.command) {
       await this.executeCommand(node.command.command, node, { preserveFocus: true });
     }
+  }
+
+  private rememberSelection(nodeKey: string): void {
+    this.selectedNodeKey = nodeKey;
+    this.openSelectedAncestors(nodeKey);
+    void this.services.state
+      .update(UniversalPanelViewProvider.selectedNodeStateKey, nodeKey)
+      .then(undefined, () => undefined);
   }
 
   private async executeNodeDefault(nodeId: string): Promise<void> {

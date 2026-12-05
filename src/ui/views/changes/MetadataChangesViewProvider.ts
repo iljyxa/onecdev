@@ -224,12 +224,10 @@ export class MetadataChangesViewProvider implements vscode.WebviewViewProvider {
 
   private ancestorsFromTree(objectNode: MetadataNode): NavAncestorDto[] {
     const chain: MetadataNode[] = [];
-    // getParent в нашей реализации синхронен (WeakMap), тип ProviderResult шире —
-    // берём только синхронный узел, поднимаясь до корня конфигурации (исключая его).
-    let current = this.services.treeProvider.getParent(objectNode) as MetadataNode | undefined;
+    let current = this.services.treeProvider.getParent(objectNode);
     while (current && !this.isRootNode(current)) {
       chain.push(current);
-      current = this.services.treeProvider.getParent(current) as MetadataNode | undefined;
+      current = this.services.treeProvider.getParent(current);
     }
     chain.reverse();
 
