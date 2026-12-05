@@ -90,7 +90,7 @@
           "id": "onecdevProperties",
           "name": "Свойства",
           "type": "webview",
-          "when": "onecdev.propertiesPlacement == secondarySidebar"
+          "when": "onecdev.propertiesPlacement != navigator"
         }
       ],
       "onecdevChangesContainer": [
