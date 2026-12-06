@@ -22,11 +22,13 @@ suite('Заголовки вкладок метаданных', () => {
     ['cfe/EVOLC/Configuration.xml', 'Configuration.xml [EVOLC]'],
   ];
 
-  test('показывает имена двух общих модулей, владельцев форм и имя расширения в текстовых вкладках', async function () {
-    if (!settings.inspect('enabled')) {
+  suiteSetup(function () {
+    if (settings.get<boolean>('enabled') !== true) {
       this.skip();
     }
+  });
 
+  test('показывает имена двух общих модулей, владельцев форм и имя расширения в текстовых вкладках', async () => {
     const uris: vscode.Uri[] = [];
     try {
       for (const [file, label] of cases) {
@@ -41,11 +43,7 @@ suite('Заголовки вкладок метаданных', () => {
     }
   });
 
-  test('правило с тем же шаблоном в пользовательских настройках заменяет значение расширения', async function () {
-    if (!settings.inspect('enabled')) {
-      this.skip();
-    }
-
+  test('правило с тем же шаблоном в пользовательских настройках заменяет значение расширения', async () => {
     const userPatterns = settings.inspect<Record<string, string>>('patterns')?.globalValue;
 
     const uri = vscode.Uri.file(path.join(fixtures, cases[0][0]));
