@@ -15,8 +15,8 @@ export function revealActiveModule(
   const target = resolveModuleNavigatorTarget(tree.getEntries(), uri.fsPath);
   if (!target) {return 'missing';}
   return panel.revealNode(
-    (node) => node.nodeKind === target.kind && (target.name === undefined || node.textLabel === target.name)
-      && node.xmlPath !== undefined && target.matchesXmlPath(node.xmlPath),
+    (node) => node.nodeKind === target.kind && node.xmlPath !== undefined
+      && target.matchesNode(node.xmlPath, node.textLabel),
     target.rootPath,
   );
 }

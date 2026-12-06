@@ -238,16 +238,8 @@ function handleHostMessage(msg: HostToUiMessage): void {
     if (state.selectedNodeId !== undefined) selectedNodeId.value = state.selectedNodeId;
     if (state.rootNodes) {
       rootNodes.value = state.rootNodes as TreeNodeDto[];
-      // Чистим loadingNodeIds от уже подгруженных узлов.
-      // nodeIndex обновится автоматически через watchEffect.
-      const stillLoading: Record<string, true> = {};
-      const tmpIndex = new Map<string, TreeNodeDto>();
-      buildNodeIndex(rootNodes.value, tmpIndex);
-      for (const id of Object.keys(loadingNodeIds.value)) {
-        const node = tmpIndex.get(id);
-        if (node && !node.loaded) stillLoading[id] = true;
-      }
-      loadingNodeIds.value = Object.freeze(stillLoading);
+      // Полный снимок отменяет загрузки из прежнего состояния дерева.
+      loadingNodeIds.value = Object.freeze({});
     }
     if (state.revealNodeId) {
       const nodeId = state.revealNodeId;

@@ -71,6 +71,14 @@ for (const [slotRaw, info] of Object.entries(MODULE_SEGMENT_MAP) as readonly [Mo
   OBJECT_SLOT_BY_REL.set(rel, list);
 }
 
+type SegmentKey = (segment: string) => string;
+
+function lookupBySegment<T>(map: ReadonlyMap<string, T>, segment: string, key?: SegmentKey): T | undefined {
+  if (!key) {return map.get(segment);}
+  const segmentKey = key(segment);
+  return [...map].find(([name]) => key(name) === segmentKey)?.[1];
+}
+
 // ─── Публичный резолвер ───────────────────────────────────────────────────
 
 /**
@@ -79,18 +87,26 @@ for (const [slotRaw, info] of Object.entries(MODULE_SEGMENT_MAP) as readonly [Mo
  * не относится ни к одному объекту (верхнеуровневые `Configuration.xml`/
  * `ConfigDumpInfo.xml`, файлы вне известных папок выгрузки, файлы вне corRoot).
  */
-export function resolveFilePart(configRoot: string, absFilePath: string): MetadataChangePart | null {
-  const rel = path.relative(configRoot, absFilePath);
+export function resolveFilePart(
+  configRoot: string,
+  absFilePath: string,
+  segmentKey?: SegmentKey,
+): MetadataChangePart | null {
+  const rel = segmentKey
+    ? path.relative(segmentKey(configRoot), segmentKey(absFilePath))
+    : path.relative(configRoot, absFilePath);
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
     return null;
   }
-  const parts = rel.split(/[\\/]/).filter(Boolean);
+  const relParts = rel.split(/[\\/]/).filter(Boolean);
+  // Сопоставление регистра нужно для границы корня. Имена объектов сохраняем из исходного пути.
+  const parts = segmentKey ? path.resolve(absFilePath).split(path.sep).slice(-relParts.length) : relParts;
   if (parts.length < 2) {
     return null;
   }
 
   const folderName = parts[0];
-  const kind = FOLDER_TO_KIND.get(folderName);
+  const kind = lookupBySegment(FOLDER_TO_KIND, folderName, segmentKey);
   if (!kind) {
     return null;
   }
@@ -111,7 +127,7 @@ export function resolveFilePart(configRoot: string, absFilePath: string): Metada
     return objectProperties(kind, objectName);
   }
 
-  return resolveSubPath(kind, objectName, remaining);
+  return resolveSubPath(kind, objectName, remaining, segmentKey);
 }
 
 // ─── Построение частей ────────────────────────────────────────────────────
@@ -142,17 +158,22 @@ function moduleChild(
   return { ...base(kind, name), part: 'module', slot, partLabel: moduleLabel(slot), childName };
 }
 
-function resolveSubPath(kind: MetaKind, objectName: string, remaining: readonly string[]): MetadataChangePart {
-  switch (remaining[0]) {
-    case 'Forms': return resolveForms(kind, objectName, remaining);
-    case 'Commands': return resolveCommands(kind, objectName, remaining);
-    case 'Templates': return resolveTemplates(kind, objectName, remaining);
-    case 'Ext': return resolveExt(kind, objectName, remaining);
-    default: return raw(kind, objectName, remaining);
-  }
+function resolveSubPath(
+  kind: MetaKind,
+  objectName: string,
+  remaining: readonly string[],
+  segmentKey?: SegmentKey,
+): MetadataChangePart {
+  const folder = remaining[0];
+  const key = segmentKey ?? ((segment) => segment);
+  if (key(folder) === key('Forms')) {return resolveForms(kind, objectName, remaining, key);}
+  if (key(folder) === key('Commands')) {return resolveCommands(kind, objectName, remaining, key);}
+  if (key(folder) === key('Templates')) {return resolveTemplates(kind, objectName, remaining);}
+  if (key(folder) === key('Ext')) {return resolveExt(kind, objectName, remaining, segmentKey);}
+  return raw(kind, objectName, remaining);
 }
 
-function resolveForms(kind: MetaKind, objectName: string, remaining: readonly string[]): MetadataChangePart {
+function resolveForms(kind: MetaKind, objectName: string, remaining: readonly string[], key: SegmentKey): MetadataChangePart {
   const formName = remaining[1];
   if (!formName) {
     return raw(kind, objectName, remaining);
@@ -161,19 +182,19 @@ function resolveForms(kind: MetaKind, objectName: string, remaining: readonly st
   if (inner.toLowerCase() === 'ext/form.xml') {
     return { ...base(kind, objectName), part: 'form', partLabel: 'Форма', childName: formName };
   }
-  if (inner === 'Ext/Form/Module.bsl' || inner === 'Ext/Module.bsl') {
+  if (key(inner) === key('Ext/Form/Module.bsl') || key(inner) === key('Ext/Module.bsl')) {
     return moduleChild(kind, objectName, 'ChildForm', formName);
   }
   return raw(kind, objectName, remaining);
 }
 
-function resolveCommands(kind: MetaKind, objectName: string, remaining: readonly string[]): MetadataChangePart {
+function resolveCommands(kind: MetaKind, objectName: string, remaining: readonly string[], key: SegmentKey): MetadataChangePart {
   const commandName = remaining[1];
   if (!commandName) {
     return raw(kind, objectName, remaining);
   }
   const inner = remaining.slice(2).join('/');
-  if (inner === 'Ext/CommandModule.bsl' || inner === 'Ext/Module.bsl') {
+  if (key(inner) === key('Ext/CommandModule.bsl') || key(inner) === key('Ext/Module.bsl')) {
     return moduleChild(kind, objectName, 'ChildCommand', commandName);
   }
   return raw(kind, objectName, remaining);
@@ -191,13 +212,13 @@ function resolveTemplates(kind: MetaKind, objectName: string, remaining: readonl
   return raw(kind, objectName, remaining);
 }
 
-function resolveExt(kind: MetaKind, objectName: string, remaining: readonly string[]): MetadataChangePart {
+function resolveExt(kind: MetaKind, objectName: string, remaining: readonly string[], key?: SegmentKey): MetadataChangePart {
   const rel = remaining.join('/');
   if (rel.toLowerCase() === 'ext/help.xml') {
     return { ...base(kind, objectName), part: 'help', partLabel: 'Справка' };
   }
 
-  const candidates = OBJECT_SLOT_BY_REL.get(rel);
+  const candidates = lookupBySegment(OBJECT_SLOT_BY_REL, rel, key);
   if (candidates && candidates.length > 0) {
     const slot = disambiguateSlot(candidates, kind);
     if (slot) {

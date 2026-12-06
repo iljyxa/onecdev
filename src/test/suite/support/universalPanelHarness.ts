@@ -228,6 +228,7 @@ export function createUniversalPanelFixture(
       return children.length > 0 ? children : [...finalChunk.children];
     },
     dispose: () => {
+      disposeEmitter.fire();
       provider.dispose();
       messageEmitter.dispose();
       visibilityEmitter.dispose();

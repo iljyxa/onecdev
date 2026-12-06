@@ -151,6 +151,46 @@ suite('Показ узла активного модуля', () => {
     assert.strictEqual(resolveModuleNavigatorTarget(entries, path.join(cfe, 'Catalogs/Удалённый/Ext/ObjectModule.bsl')), undefined);
   });
 
+  test('учитывает регистр пути модуля и имени формы по правилам платформы', () => {
+    const entries = [{ kind: 'cf', rootPath: exampleRoot }] as const;
+    const mixedCase = 'catalogs/Контрагенты/forms/формаэлемента/ext/form/module.bsl';
+    assert.strictEqual(resolveModuleNavigatorTarget(entries, path.join(exampleRoot, mixedCase), 'linux'), undefined);
+    const module = path.join(path.dirname(exampleRoot), 'CF', mixedCase);
+    for (const platform of ['win32', 'darwin'] as const) {
+      const result = resolveModuleNavigatorTarget(entries, module, platform);
+      assert.ok(result);
+      assert.strictEqual(result.kind, 'Form');
+      assert.ok(result.matchesNode(path.join(exampleRoot, 'Catalogs/Контрагенты.xml'), 'ФормаЭлемента'));
+      assert.ok(!result.matchesNode(path.join(exampleRoot, 'Catalogs/Контрагенты.xml'), 'ДругаяФорма'));
+    }
+  });
+
+  test('полный снимок при выделении отменяет оставшиеся порции дочерних узлов', async function () {
+    this.timeout(10_000);
+    const fixture = createUniversalPanelFixture();
+    try {
+      const group = fixture.treeProvider.findNode((node) => node.nodeKind === 'Catalog' && !node.xmlPath, exampleRoot);
+      assert.ok(group);
+      const objects = fixture.treeProvider.getChildren(group);
+      group.replaceChildren([...objects, ...objects, ...objects], vscode.TreeItemCollapsibleState.Collapsed);
+      const root = fixture.rootNodes.find((node) => node.kind === 'configuration');
+      assert.ok(root);
+      const groupDto = (await fixture.loadChildren(root.id)).find((node) => node.kind === 'Catalog');
+      assert.ok(groupDto);
+      fixture.send({ type: 'ready' });
+      fixture.sendRequest('loadChildren', { nodeId: groupDto.id });
+      const chunk = fixture.postedMessages.at(-1) as { type: string; done?: boolean };
+      assert.strictEqual(chunk.type, 'childrenLoaded');
+      assert.strictEqual(chunk.done, false);
+      assert.strictEqual(fixture.provider.revealNode((node) => node.textLabel === 'ОбновлениеЦен', exampleRoot), 'revealed');
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.strictEqual((fixture.postedMessages.at(-1) as { type: string }).type, 'state');
+    } finally {
+      fixture.dispose();
+    }
+  });
+
   test('учитывает поиск и сообщает об отсутствии узла для чужого файла', async () => {
     const selections: (MetadataNode | undefined)[] = [];
     const fixture = createUniversalPanelFixture(undefined, (node) => { selections.push(node); });

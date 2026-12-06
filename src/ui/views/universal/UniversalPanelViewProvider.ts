@@ -100,6 +100,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private registeredCommandsCache: readonly string[] | undefined;
   private restorePropertiesSelection = true;
   private selectedNodeKey: string | undefined;
+  private treeGeneration = 0;
   private cachedRootNodes: TreeNodeDto[] = [];
   private currentOpenNodeIds = new Set<string>();
   private currentSelectedNodeId: string | undefined;
@@ -148,6 +149,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         }
       }),
       webviewView.onDidDispose(() => {
+        this.treeGeneration += 1;
         this.view = undefined;
         this.clearHealTimer();
         this.disposeViewSubscriptions();
@@ -254,6 +256,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   }
 
   dispose(): void {
+    this.treeGeneration += 1;
     this.treeListener.dispose();
     this.clearHealTimer();
     this.disposeViewSubscriptions();
@@ -433,6 +436,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   // ── Построение дерева ──
 
   private buildRootNodes(): TreeNodeDto[] {
+    this.treeGeneration += 1;
     this.nodeById.clear();
     this.nodeKeyById.clear();
     this.currentOpenNodeIds = new Set<string>();
@@ -526,11 +530,15 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       return;
     }
 
+    const view = this.view;
+    const generation = this.treeGeneration;
     for (let offset = 0; offset < raw.length; offset += CHILDREN_CHUNK_SIZE) {
+      // После полного снимка id относятся к другому состоянию дерева.
+      if (generation !== this.treeGeneration) {return;}
       const chunk = raw
         .slice(offset, offset + CHILDREN_CHUNK_SIZE)
         .map((child, index) => this.buildTreeNode(child, `${nodeId}_${String(offset + index)}`, parentKey));
-      await this.view.webview.postMessage({
+      await view.webview.postMessage({
         type: 'childrenLoaded',
         nodeId,
         children: chunk,
