@@ -64,6 +64,10 @@ interface ChildrenLoadedMessage {
 
 export interface UniversalPanelFixture {
   readonly rootNodes: readonly TreeNodeDtoLike[];
+  readonly provider: UniversalPanelViewProvider;
+  readonly treeProvider: MetadataTreeProvider;
+  setVisible(visible: boolean): void;
+  toggleWorkingSetFilter(): Promise<void>;
   /** Сообщение webview → host (как `MessageBus.send`). */
   send(message: unknown): void;
   executeNativeFormMenuAction(actionId: string, context: unknown): Promise<void>;
@@ -114,13 +118,13 @@ function extractInitialState(html: string): InitialStateLike {
 
 export function createUniversalPanelFixture(
   state = createFakeMemento(),
-  selectPropertiesNode: (node: MetadataNode | undefined) => void = () => undefined
-): UniversalPanelFixture {
-  const cacheRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-universal-panel-')));
-  const entries: ConfigEntry[] = [
+  selectPropertiesNode: (node: MetadataNode | undefined) => void = () => undefined,
+  entries: ConfigEntry[] = [
     { kind: 'cf', rootPath: CF_ROOT },
     { kind: 'cfe', rootPath: CFE_EVOLC_ROOT },
-  ];
+  ],
+): UniversalPanelFixture {
+  const cacheRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-universal-panel-')));
   const treeProvider = new MetadataTreeProvider(entries, vscode.Uri.file(EXTENSION_ROOT), cacheRoot);
 
   const standaloneStatus = {
@@ -170,18 +174,27 @@ export function createUniversalPanelFixture(
     postMessage: (message: unknown) => { postedMessages.push(message); return Promise.resolve(true); },
     asWebviewUri: (uri: vscode.Uri) => uri,
   };
+  const visibilityEmitter = new vscode.EventEmitter<void>();
+  const disposeEmitter = new vscode.EventEmitter<void>();
   const webviewView = {
     webview,
     visible: true,
-    onDidChangeVisibility: new vscode.EventEmitter<void>().event,
-    onDidDispose: new vscode.EventEmitter<void>().event,
-  } as unknown as vscode.WebviewView;
-  provider.resolveWebviewView(webviewView);
+    onDidChangeVisibility: visibilityEmitter.event,
+    onDidDispose: disposeEmitter.event,
+  };
+  provider.resolveWebviewView(webviewView as unknown as vscode.WebviewView);
   const initialState = extractInitialState(webview.html);
 
   let requestCounter = 0;
   return {
     rootNodes: initialState.state.rootNodes,
+    provider,
+    treeProvider,
+    setVisible: (visible) => {
+      webviewView.visible = visible;
+      visibilityEmitter.fire();
+    },
+    toggleWorkingSetFilter: () => workingSetFilter.toggle(),
     postedMessages,
     sendRequest: (name: string, payload?: unknown) => {
       requestCounter += 1;
@@ -215,6 +228,11 @@ export function createUniversalPanelFixture(
       return children.length > 0 ? children : [...finalChunk.children];
     },
     dispose: () => {
+      disposeEmitter.fire();
+      provider.dispose();
+      messageEmitter.dispose();
+      visibilityEmitter.dispose();
+      disposeEmitter.dispose();
       workingSetFilter.dispose();
       treeProvider.dispose();
       fs.rmSync(cacheRoot, { recursive: true, force: true });

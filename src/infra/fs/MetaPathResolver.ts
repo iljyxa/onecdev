@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { CONFIGURATION_MODULE_FILES } from '../../domain/CanonicalNames';
 import { type MetaKind, getMetaFolder, getMetaLabel, isModuleSlotValid } from '../../domain/MetaTypes';
 import type { ModuleSlot } from '../../domain/ModuleSlot';
+import { pathKey } from './PathKey';
 import { type ObjectLocation, findObjectXmlInFolder, getObjectLocationFromXml } from './ObjectLocation';
 
 export { getObjectLocationFromXml } from './ObjectLocation';
@@ -230,6 +232,21 @@ export function resolveObjectXmlPath(
   objectName: string
 ): string | null {
   return singleton.resolveXml(configRoot, objectType as MetaKind, objectName);
+}
+
+/** XML конфигурации для файлов её собственных модулей уровня Ext. */
+export function resolveConfigurationXmlByModule(
+  configRoot: string,
+  modulePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const moduleKey = pathKey(modulePath, platform);
+  if (Object.values(CONFIGURATION_MODULE_FILES).some((file) =>
+    pathKey(path.join(configRoot, 'Ext', file), platform) === moduleKey
+  )) {
+    return path.join(configRoot, 'Configuration.xml');
+  }
+  return undefined;
 }
 
 export function getObjectModulePath(node: NodeLike): string | null {

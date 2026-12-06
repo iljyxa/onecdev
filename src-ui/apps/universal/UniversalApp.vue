@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watchEffect, onMounted, onUnmounted } from 'vue';
+import { nextTick, ref, shallowRef, watchEffect, onMounted, onUnmounted } from 'vue';
 import { MessageBus } from '@ui-shared/api/messageBus';
 import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type { TreeNodeDto, TreeNodeActionDto } from '@ui-shared/types/tree';
@@ -32,6 +32,7 @@ const standaloneStatus = ref<StandaloneServerStatusDto>(
   props.initialState?.standaloneStatus ?? { configured: false, state: 'unconfigured' },
 );
 
+const panelContent = ref<HTMLElement | null>(null);
 const selectedNodeId = ref<string | null>(props.initialState?.selectedNodeId ?? null);
 
 /** Плоский индекс по id — обновляется watchEffect-ом при изменении rootNodes. shallowRef — Map не нужно делать реактивной. */
@@ -237,16 +238,18 @@ function handleHostMessage(msg: HostToUiMessage): void {
     if (state.selectedNodeId !== undefined) selectedNodeId.value = state.selectedNodeId;
     if (state.rootNodes) {
       rootNodes.value = state.rootNodes as TreeNodeDto[];
-      // Чистим loadingNodeIds от уже подгруженных узлов.
-      // nodeIndex обновится автоматически через watchEffect.
-      const stillLoading: Record<string, true> = {};
-      const tmpIndex = new Map<string, TreeNodeDto>();
-      buildNodeIndex(rootNodes.value, tmpIndex);
-      for (const id of Object.keys(loadingNodeIds.value)) {
-        const node = tmpIndex.get(id);
-        if (node && !node.loaded) stillLoading[id] = true;
-      }
-      loadingNodeIds.value = Object.freeze(stillLoading);
+      // Полный снимок отменяет загрузки из прежнего состояния дерева.
+      loadingNodeIds.value = Object.freeze({});
+    }
+    if (state.revealNodeId) {
+      const nodeId = state.revealNodeId;
+      closeContextMenu();
+      void nextTick(() => {
+        if (selectedNodeId.value === nodeId) {
+          panelContent.value?.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`)
+            ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      });
     }
     if (state.standaloneStatus) standaloneStatus.value = state.standaloneStatus as StandaloneServerStatusDto;
     return;
@@ -391,7 +394,7 @@ onUnmounted(() => {
       </template>
     </section>
 
-    <div v-if="initialized" class="panel-content">
+    <div v-if="initialized" ref="panelContent" class="panel-content">
       <UniversalTree
         :nodes="rootNodes"
         :selected-id="selectedNodeId"
