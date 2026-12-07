@@ -977,6 +977,31 @@
     ],
     "customEditors": [],
     "configurationDefaults": {
+      "workbench.editor.customLabels.patterns": {
+        "**/CommonModules/*/Ext/Module.bsl": "${dirname(1)} [${dirname(3)}]",
+        "**/{HTTPServices,WebServices}/*/Ext/Module.bsl": "${dirname(1)} — модуль сервиса [${dirname(3)}/${dirname(2)}]",
+        "**/CommonForms/*/Ext/Form/Module.bsl": "${dirname(2)} — модуль общей формы [${dirname(4)}]",
+        "**/CommonForms/*/Ext/Form.xml": "${dirname(1)} — общая форма XML [${dirname(3)}]",
+        "**/CommonCommands/*/Ext/CommandModule.bsl": "${dirname(1)} — модуль общей команды [${dirname(3)}]",
+        "**/*/*/Ext/ObjectModule.bsl": "${dirname(1)} — модуль объекта [${dirname(3)}/${dirname(2)}]",
+        "**/*/*/Ext/ManagerModule.bsl": "${dirname(1)} — модуль менеджера [${dirname(3)}/${dirname(2)}]",
+        "**/*/*/Ext/ValueManagerModule.bsl": "${dirname(1)} — модуль менеджера значения [${dirname(3)}/${dirname(2)}]",
+        "**/*/*/Ext/RecordSetModule.bsl": "${dirname(1)} — модуль набора записей [${dirname(3)}/${dirname(2)}]",
+        "**/ExternalDataSources/*/Tables/*/Ext/{ObjectModule,ManagerModule,RecordSetModule}.bsl": "${dirname(3)}.${dirname(1)} — ${filename} [${dirname(5)}]",
+        "**/*/*/Forms/*/Ext/Form/Module.bsl": "${dirname(4)}.${dirname(2)} — модуль формы [${dirname(6)}/${dirname(5)}]",
+        "**/*/*/Forms/*/Ext/Module.bsl": "${dirname(3)}.${dirname(1)} — модуль формы [${dirname(5)}/${dirname(4)}]",
+        "**/*/*/Forms/*/Ext/Form.xml": "${dirname(3)}.${dirname(1)} — форма XML [${dirname(5)}/${dirname(4)}]",
+        "**/ExternalDataSources/*/Tables/*/Forms/*/Ext/Form/Module.bsl": "${dirname(6)}.${dirname(4)}.${dirname(2)} — модуль формы [${dirname(8)}]",
+        "**/ExternalDataSources/*/Tables/*/Forms/*/Ext/Module.bsl": "${dirname(5)}.${dirname(3)}.${dirname(1)} — модуль формы [${dirname(7)}]",
+        "**/ExternalDataSources/*/Tables/*/Forms/*/Ext/Form.xml": "${dirname(5)}.${dirname(3)}.${dirname(1)} — форма XML [${dirname(7)}]",
+        "**/*/*/Commands/*/Ext/{CommandModule,Module}.bsl": "${dirname(3)}.${dirname(1)} — модуль команды [${dirname(5)}/${dirname(4)}]",
+        "**/*/*/Templates/*/Ext/Template.xml": "${dirname(3)}.${dirname(1)} — макет XML [${dirname(5)}/${dirname(4)}]",
+        "**/Roles/*/Ext/Rights.xml": "${dirname(1)} — права роли [${dirname(3)}]",
+        "**/src/cf/{Configuration,ConfigDumpInfo}.xml": "${filename}.xml [cf]",
+        "**/src/cfe/*/{Configuration,ConfigDumpInfo}.xml": "${filename}.xml [${dirname}]",
+        "**/src/cf/*/*.xml": "${filename}.xml [cf/${dirname}]",
+        "**/src/cfe/*/*/*.xml": "${filename}.xml [${dirname(1)}/${dirname}]"
+      },
       "editor.semanticTokenColorCustomizations": {
         "rules": {
           "annotation:bsl": {
