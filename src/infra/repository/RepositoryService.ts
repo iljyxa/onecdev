@@ -142,9 +142,12 @@ export function isRepositoryUnitNode(node: Pick<RepositoryNodeRef, 'nodeKind' | 
     || isSubordinateUnitNode(node) || Object.prototype.hasOwnProperty.call(ONE_C_TYPE_NAMES, kind);
 }
 
+type RepositoryLockOperationGuard = NonNullable<ConstructorParameters<typeof RepositoryLockStatusService>[0]['operationGuard']>;
+
 export interface RepositoryServiceOptions {
   /** Примитив удаления для снимков захвата; по умолчанию — удаление с повторами. */
   removeTree?: RemoveTree;
+  operationGuard?: RepositoryLockOperationGuard;
 }
 
 /**
@@ -180,6 +183,7 @@ export class RepositoryService {
     this.lockStatusService = new RepositoryLockStatusService({
       workspaceRoot,
       lockState: this.lockStateStore,
+      operationGuard: options.operationGuard,
       isConnected: (target) => this.isConnected(target),
       resolveBinding: (target) => this.resolveBindingForCommand(target),
       readPlatformVersionHint: () => this.bindings.readPlatformVersionHint(),

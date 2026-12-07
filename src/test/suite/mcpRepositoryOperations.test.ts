@@ -264,12 +264,12 @@ suite('MCP-операции хранилища (#191)', () => {
     assert.deepStrictEqual(calls, []);
   });
 
-  test('локальный захват, которого сервер больше не видит, требует подтверждения повторного захвата', async () => {
+  test('после подтверждённого освобождения статус свободный, повторный захват требует подтверждения', async () => {
     confirm = false;
     const args = { path: 'Справочники.Товары' };
     workspace.service.setLocked(workspace.target, ['Справочник.Товары'], true);
-    const status = await ok<{ items: { confirmed?: boolean }[] }>('status', { ...args, refresh: true });
-    assert.strictEqual(status.items[0].confirmed, false);
+    const status = await ok<{ items: { state: string }[] }>('status', { ...args, refresh: true });
+    assert.strictEqual(status.items[0].state, 'free');
     const cancelled = await ok('lock', args);
     assert.strictEqual(cancelled.outcome, 'cancelled');
     assert.strictEqual(calls.length, 0);
@@ -419,14 +419,14 @@ suite('MCP-операции хранилища (#191)', () => {
     await rejects('status', { path: ROOT, refresh: true }, /Нет ConfigDumpInfo.xml/);
   });
 
-  test('из двух одновременных обновлений статусов устаревшее возвращает предупреждение', async () => {
+  test('два одновременных обновления одной цели возвращают одинаковый статус без предупреждений', async () => {
     const args = { path: ROOT, refresh: true };
     const results = await Promise.all([
-      ok<{ warnings: string[] }>('status', args),
-      ok<{ warnings: string[] }>('status', args),
+      ok<{ items: { state: string }[]; warnings: string[] }>('status', args),
+      ok<{ items: { state: string }[]; warnings: string[] }>('status', args),
     ]);
-    const warnings = results.flatMap((result) => result.warnings);
-    assert.strictEqual(warnings.length, 1);
-    assert.match(warnings[0], /изменились во время обновления/);
+    assert.deepStrictEqual(results[0], results[1]);
+    assert.deepStrictEqual(results[0].warnings, []);
+    assert.strictEqual(results[0].items[0].state, 'foreign');
   });
 });

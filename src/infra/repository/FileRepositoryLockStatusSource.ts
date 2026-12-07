@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import { OneCdFile, OneCdFormatError } from './onecd/OneCdFile';
 import { formatGuidBytesLe, readOneCdTable, type OneCdValue } from './onecd/OneCdTable';
 import {
@@ -24,47 +25,65 @@ export class FileRepositoryLockStatusSource implements RepositoryLockStatusSourc
       throw new RepositoryLockStatusError('invalid-address', `Адрес ${location.repoPath} не является файловым хранилищем.`);
     }
     const filePath = location.databaseFile;
-    let file: OneCdFile;
     try {
-      file = await OneCdFile.open(filePath);
+      return await readStableRepositoryFile(filePath, readRecords);
     } catch (error) {
       throw toStatusError(error, filePath);
     }
-    let records: RepositoryServerLockRecord[];
-    try {
-      records = await readRecords(file);
-    } catch (error) {
-      await file.close();
-      throw toStatusError(error, filePath);
-    }
-    await file.close();
-    return { records };
   }
 }
 
-/** Соединение USERS × OBJECTS: захват с держателем, которого нет в USERS, не выводится. */
-async function readRecords(file: OneCdFile): Promise<RepositoryServerLockRecord[]> {
+/** Проверяет, что Конфигуратор не менял и не подменял 1CD между чтениями таблиц. */
+export async function readStableRepositoryFile<T>(filePath: string, read: (file: OneCdFile) => Promise<T>): Promise<T> {
+  const before = await fileRevision(filePath);
+  const file = await OneCdFile.open(filePath);
+  try {
+    const result = await read(file);
+    if (before !== await fileRevision(filePath)) {
+      throw new RepositoryLockStatusError('unavailable', `Файл хранилища изменился во время чтения: ${filePath}`);
+    }
+    return result;
+  } finally {
+    await file.close();
+  }
+}
+
+async function fileRevision(filePath: string): Promise<string> {
+  const { dev, ino, size, mtimeMs, ctimeMs } = await fs.promises.stat(filePath);
+  return [dev, ino, size, mtimeMs, ctimeMs].join(':');
+}
+
+/** Строка с неизвестным держателем не подтверждает ни захват конкретным пользователем, ни освобождение. */
+async function readRecords(file: OneCdFile): Promise<RepositoryLockReadResult> {
   const users = await readOneCdTable(file, 'USERS');
   const objects = (await readOneCdTable(file, 'OBJECTS')).map((row) => ({
     objectId: formatGuidBytesLe(row.OBJID as Buffer),
-    revised: row.REVISED === true,
+    revised: row.REVISED,
     revisor: binaryKey(row.REVISORID),
     lockedAt: typeof row.REVISEDATE === 'string' ? row.REVISEDATE : undefined,
   }));
+  const userNames = new Map(users.map((row) => [binaryKey(row.USERID), row.NAME]));
   const records: RepositoryServerLockRecord[] = [];
-  for (const user of users) {
-    const userKey = binaryKey(user.USERID);
-    for (const object of objects) {
-      if (object.revised && object.revisor === userKey) {
-        records.push({ objectId: object.objectId, user: user.NAME as string, lockedAt: object.lockedAt });
+  const freeObjectIds: string[] = [];
+  for (const object of objects) {
+    // В 1CD свободная строка обычно хранит NULL в REVISED и REVISORID.
+    if (object.revised === false || (object.revised === null && object.revisor === undefined)) {
+      freeObjectIds.push(object.objectId);
+    } else if (object.revised === true && object.revisor !== undefined) {
+      const user = userNames.get(object.revisor);
+      if (typeof user === 'string') {
+        records.push({ objectId: object.objectId, user, lockedAt: object.lockedAt });
       }
     }
   }
-  return records;
+  return { records, freeObjectIds };
 }
 
 /** Ошибка доступа к файлу хранилища → код и понятная причина с путём. */
 export function classifyFileAccessError(error: unknown, filePath: string): RepositoryLockStatusError {
+  if (error instanceof RepositoryLockStatusError) {
+    return error;
+  }
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'ENOENT' || code === 'ENOTDIR') {
     return new RepositoryLockStatusError('not-found', `Файл хранилища не найден: ${filePath}`, { cause: error });

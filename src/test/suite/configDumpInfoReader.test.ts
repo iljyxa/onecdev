@@ -138,6 +138,11 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfoUnitIds (issue #6)', () => {
     assert.ok(![...ids.values()].includes('Catalog.Контрагенты.Attribute.ИНН'));
   });
 
+  test('повтор UUID под разными именами исключается из сопоставления', () => {
+    const duplicate = text.replace(/(name="Catalog.Банки" id=")[^"]+/, '$12c53bb9d-bda3-431e-95f5-0d4145c8ac74');
+    assert.ok(!parseConfigDumpInfoUnitIds(duplicate).has('2c53bb9d-bda3-431e-95f5-0d4145c8ac74'));
+  });
+
   test('BOM снимается; uuid в верхнем регистре нормализуется', () => {
     assert.strictEqual(text.charCodeAt(0), 0xfeff, 'фикстура с BOM');
     const upper = text.replace('2c53bb9d-bda3-431e-95f5-0d4145c8ac74', '2C53BB9D-BDA3-431E-95F5-0D4145C8AC74');

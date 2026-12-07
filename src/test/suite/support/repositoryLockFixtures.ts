@@ -6,7 +6,7 @@ import * as path from 'path';
 import type { SecretStore } from '../../../infra/ai/AiSecretStorage';
 import { ProjectSecretStorage } from '../../../infra/environment/ProjectSecretStorage';
 import { dumpInfoOwnerToRepositoryFullName } from '../../../infra/repository/RepositoryObjectNames';
-import { RepositoryService, type RepositoryBinding, type RepositoryTarget } from '../../../infra/repository/RepositoryService';
+import { RepositoryService, type RepositoryBinding, type RepositoryServiceOptions, type RepositoryTarget } from '../../../infra/repository/RepositoryService';
 
 /**
  * Фикстура захватов хранилища (issue #6): `example/repository/2.21-locks`, собрана
@@ -279,12 +279,12 @@ export interface LockWorkspace {
  * фикстуры хранилища) и, если задана, привязкой к хранилищу: пароль уходит в SecretStorage
  * тем же `saveBinding`, что и у команды «Подключить к хранилищу».
  */
-export async function createLockWorkspace(binding?: RepositoryBinding): Promise<LockWorkspace> {
+export async function createLockWorkspace(binding?: RepositoryBinding, options?: RepositoryServiceOptions): Promise<LockWorkspace> {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-ws-'));
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
   fs.mkdirSync(path.dirname(configRoot), { recursive: true });
   fs.cpSync(EXAMPLE_CF_221, configRoot, { recursive: true });
-  const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createMapSecretStore(), workspaceRoot));
+  const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createMapSecretStore(), workspaceRoot), options);
   const target = service.resolveTargetByConfigRoot(configRoot);
   if (!target) {
     throw new Error('копия example/2.21/src/cf не распознана как цель хранилища');
