@@ -139,7 +139,6 @@ export class RepositoryLockStatusService {
         foreign: mapped.foreign,
         own: mapped.own,
         free: [...free],
-        units: [...names.values()],
       });
       if (!applied) {
         return { status: 'stale' };

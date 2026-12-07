@@ -24,6 +24,8 @@ interface RepositoryScopeState {
   rootRecursive?: boolean;
   lockGroups?: Record<string, string[]>;
   releasedUnderRoot?: string[];
+  /** Освобождённые владельцы старых записей, чьи подчинённые всё ещё могут быть захвачены. */
+  legacyInheritedOwners?: string[];
   lockModes?: Record<string, RepositoryLockMode>;
   /** Чужие захваты по последнему опросу сервера и по отказам захвата (issue #6). */
   foreignLocks?: Record<string, RepositoryLockHolder>;
@@ -95,8 +97,6 @@ export interface RepositoryServerLockSync {
   readonly foreign: Readonly<Record<string, RepositoryLockHolder>>;
   readonly own: Readonly<Record<string, { lockedAt?: string }>>;
   readonly free?: readonly string[];
-  /** Единицы выгрузки для раскрытия рекурсивного корня при его освобождении. */
-  readonly units?: readonly string[];
 }
 
 /** Свои захваты, сообщённые платформой вне опроса сервера (вывод привязки к хранилищу). */
@@ -285,15 +285,21 @@ export class RepositoryLockState {
         }
       }
       const released = new Set(scope.releasedUnderRoot ?? []);
-      if (scope.rootRecursive && !request.isRoot) {
-        affected.forEach((fullName) => released.add(fullName));
+      for (const fullName of affected) {
+        if ((scope.rootRecursive && !request.isRoot) || hasSavedLegacyCoverage(scope, fullName)) {
+          released.add(fullName);
+        }
       }
+      const legacyInheritedOwners = request.recursive
+        ? scope.legacyInheritedOwners?.filter((name) => !affected.has(name) && !getRepositoryUnitAncestors(name).includes(request.anchor))
+        : scope.legacyInheritedOwners;
       removed = sortNames([...affected]);
       return {
         ...scope,
         lockedFullNames: scope.lockedFullNames.filter((fullName) => !affected.has(fullName)),
         lockGroups,
         releasedUnderRoot: sortNames([...released]),
+        legacyInheritedOwners,
         lockModes: withoutKeys(scope.lockModes, [...affected]),
         serverOwnLocks: withoutKeys(scope.serverOwnLocks, [...affected]),
       };
@@ -556,6 +562,10 @@ function sanitizeScope(raw: Record<string, unknown>): RepositoryScopeState {
   if (released) {
     scope.releasedUnderRoot = released;
   }
+  const legacyInheritedOwners = toStringArray(raw.legacyInheritedOwners);
+  if (legacyInheritedOwners) {
+    scope.legacyInheritedOwners = legacyInheritedOwners;
+  }
   if (isRecord(raw.lockModes)) {
     scope.lockModes = Object.fromEntries(
       Object.entries(raw.lockModes).filter((entry): entry is [string, RepositoryLockMode] => isLockMode(entry[1]))
@@ -636,7 +646,12 @@ function isLockedLocally(
   }
   // Старая запись владельца без режима: подчинённые раньше захватывались вместе с ним.
   return getRepositoryUnitAncestors(fullName)
-    .some((ancestor) => isDirectlyLocked(ancestor) && scope.lockModes?.[ancestor] === undefined);
+    .some((ancestor) => scope.legacyInheritedOwners?.includes(ancestor) === true
+      || (isDirectlyLocked(ancestor) && scope.lockModes?.[ancestor] === undefined));
+}
+
+function hasSavedLegacyCoverage(scope: RepositoryScopeState, fullName: string): boolean {
+  return getRepositoryUnitAncestors(fullName).some((ancestor) => scope.legacyInheritedOwners?.includes(ancestor));
 }
 
 /**
@@ -656,22 +671,18 @@ function reconcileLocalLocks(before: RepositoryScopeState, sync: RepositoryServe
     return { scope: before, released };
   }
   const removed = new Set(released);
-  const lostLegacyOwners = new Set(released.filter((name) => direct.has(name) && before.lockModes?.[name] === undefined));
-  const inherited = (sync.units ?? []).filter((name) => !direct.has(name) && !removed.has(name)
-    && getRepositoryUnitAncestors(name).some((owner) => lostLegacyOwners.has(owner)) && wasLocked(name));
-  const lockedFullNames = sortNames([...before.lockedFullNames.filter((name) => !removed.has(name)), ...inherited]);
+  const lostLegacyOwners = released.filter((name) => direct.has(name) && before.lockModes?.[name] === undefined && !isRootLockName(name));
+  const legacyInheritedOwners = sortNames([...new Set([...(before.legacyInheritedOwners ?? []), ...lostLegacyOwners])]);
+  const lockedFullNames = before.lockedFullNames.filter((name) => !removed.has(name));
   const lockGroups = Object.fromEntries(Object.entries(before.lockGroups ?? {})
     .map(([anchor, members]) => [anchor, members.filter((name) => !removed.has(name))] as const)
     .filter(([, members]) => members.length > 0));
-  const lockModes = withoutKeys(before.lockModes, released);
-  for (const name of inherited) {
-    lockModes[name] = 'object';
-  }
   const scope: RepositoryScopeState = {
     ...before,
     lockedFullNames,
     lockGroups,
-    lockModes,
+    lockModes: withoutKeys(before.lockModes, released),
+    legacyInheritedOwners,
   };
   const stillInherited = released.filter((name) => isLockedLocally(scope, name));
   scope.releasedUnderRoot = sortNames([...new Set([...(before.releasedUnderRoot ?? []), ...stillInherited])]);
@@ -707,6 +718,9 @@ function compactScope(scope: RepositoryScopeState): RepositoryScopeState {
   }
   if (scope.releasedUnderRoot && scope.releasedUnderRoot.length > 0) {
     result.releasedUnderRoot = scope.releasedUnderRoot;
+  }
+  if (scope.legacyInheritedOwners?.length) {
+    result.legacyInheritedOwners = scope.legacyInheritedOwners;
   }
   if (scope.lockModes && Object.keys(scope.lockModes).length > 0) {
     result.lockModes = scope.lockModes;

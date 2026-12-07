@@ -706,7 +706,7 @@ suite('RepositoryLockState — статусы захватов с сервера
     const root = getRootLockName(target);
     state.applyLock(target, { anchor: root, members: [root], recursiveRoot: true });
     assert.strictEqual(state.isRootLocked(target), true);
-    state.applyServerLocks(target, sync(state, { units: [root, 'Справочник.Y', 'Справочник.Z'], foreign: { 'Справочник.Y': { user: 'Petrov' }, [root]: { user: 'Petrov' } } }));
+    state.applyServerLocks(target, sync(state, { foreign: { 'Справочник.Y': { user: 'Petrov' }, [root]: { user: 'Petrov' } } }));
     assert.strictEqual(state.isLocked(target, 'Справочник.Y'), false);
     assert.strictEqual(state.isLocked(target, 'Справочник.Z'), true);
     assert.strictEqual(state.isRootLocked(target), false);
@@ -752,11 +752,47 @@ suite('RepositoryLockState — статусы захватов с сервера
     state.applyLock(target, { anchor: owner, members: [owner] });
     assert.strictEqual(state.isLocked(target, form), true);
     assert.deepStrictEqual(state.applyServerLocks(target, sync(state, {
-      free: [owner], own: { [form]: {} }, units: [owner, form, foreign],
+      free: [owner], own: { [form]: {} },
     }))?.released, [owner]);
     assert.strictEqual(state.isLocked(target, owner), false);
     assert.strictEqual(state.getLockInfo(target, form).state, 'own');
     assert.strictEqual(state.isLocked(target, foreign), false);
+  });
+
+  test('несопоставленная форма сохраняет наследуемый захват после освобождения владельца и перезапуска', () => {
+    const { workspaceRoot, state, target } = createState();
+    const owner = 'Справочник.А';
+    const unknown = owner + '.Форма.ФормаА';
+    const another = owner + '.Форма.ФормаБ';
+    state.applyLock(target, { anchor: owner, members: [owner] });
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { free: [owner] }))?.released, [owner]);
+    const reloaded = new RepositoryLockState(workspaceRoot);
+    assert.strictEqual(reloaded.isLocked(target, owner), false);
+    assert.strictEqual(reloaded.isLocked(target, unknown), true);
+    assert.deepStrictEqual(reloaded.applyServerLocks(target, sync(reloaded, {
+      foreign: { [unknown]: { user: 'Petrov' } },
+    }))?.released, [unknown]);
+    assert.strictEqual(reloaded.isLocked(target, unknown), false);
+    assert.strictEqual(reloaded.isLocked(target, another), true);
+    reloaded.applyServerLocks(target, sync(reloaded, { free: [unknown] }));
+    assert.strictEqual(reloaded.isLocked(target, unknown), false);
+    reloaded.applyUnlock(target, { anchor: another, members: [another], recursive: false, isRoot: false });
+    assert.strictEqual(reloaded.isLocked(target, another), false);
+  });
+
+  test('рекурсивное освобождение старого владельца убирает сохранённое наследование его единиц', () => {
+    const { state, target } = createState();
+    const owner = 'Справочник.А';
+    const otherOwner = 'Справочник.Б';
+    const form = owner + '.Форма.ФормаА';
+    const otherForm = otherOwner + '.Форма.ФормаБ';
+    state.applyLock(target, { anchor: owner, members: [owner] });
+    state.applyLock(target, { anchor: otherOwner, members: [otherOwner] });
+    state.applyServerLocks(target, sync(state, { free: [owner, otherOwner] }));
+    assert.strictEqual(state.isLocked(target, form), true);
+    state.applyUnlock(target, { anchor: owner, members: [], recursive: true, isRoot: false });
+    assert.strictEqual(state.isLocked(target, form), false);
+    assert.strictEqual(state.isLocked(target, otherForm), true);
   });
 
   test('частичная потеря сохраняет соседний захват и исключает наследование старой записи', () => {
