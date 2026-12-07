@@ -174,6 +174,21 @@ suite('RepositoryLockStatusService — файловое хранилище (issu
     assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'free');
   });
 
+  test('успешная общая сверка уведомляет подписчиков один раз и переживает ошибку подписчика', async () => {
+    const ws = await workspace('Admin');
+    const service = serviceWith(ws, [recordingFileSource()]);
+    service.onDidSync(() => { throw new Error('ошибка подписчика'); });
+    const targets: string[] = [];
+    const subscription = service.onDidSync((target) => targets.push(target.configRoot));
+    const [first, second] = await Promise.all([service.syncTarget(ws.target), service.syncTarget(ws.target)]);
+    assert.strictEqual(first, second);
+    assert.strictEqual(first.status, 'synced');
+    assert.deepStrictEqual(targets, [ws.target.configRoot]);
+    subscription.dispose();
+    assert.strictEqual((await service.syncTarget(ws.target)).status, 'synced');
+    assert.deepStrictEqual(targets, [ws.target.configRoot]);
+  });
+
   test('ответ после остановки сервиса не применяет статусы', async () => {
     const ws = await workspace('Admin');
     const source = recordingFileSource(() => service.dispose());

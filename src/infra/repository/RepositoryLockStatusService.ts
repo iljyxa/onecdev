@@ -42,6 +42,7 @@ export type RepositoryLockStatusSyncResult =
  */
 export class RepositoryLockStatusService {
   private readonly inFlight = new Map<string, Promise<RepositoryLockStatusSyncResult>>();
+  private readonly syncListeners = new Set<(target: RepositoryTarget) => void>();
   private disposed = false;
 
   constructor(
@@ -51,6 +52,12 @@ export class RepositoryLockStatusService {
 
   dispose(): void {
     this.disposed = true;
+    this.syncListeners.clear();
+  }
+
+  onDidSync(listener: (target: RepositoryTarget) => void): { dispose(): void } {
+    this.syncListeners.add(listener);
+    return { dispose: () => { this.syncListeners.delete(listener); } };
   }
 
   syncTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
@@ -59,9 +66,24 @@ export class RepositoryLockStatusService {
     if (current) {
       return current;
     }
-    const request = this.readTarget(target).finally(() => { this.inFlight.delete(key); });
+    const request = this.readTarget(target).then((result) => {
+      if (result.status === 'synced') {
+        this.emitSync(target);
+      }
+      return result;
+    }).finally(() => { this.inFlight.delete(key); });
     this.inFlight.set(key, request);
     return request;
+  }
+
+  private emitSync(target: RepositoryTarget): void {
+    for (const listener of [...this.syncListeners]) {
+      try {
+        listener(target);
+      } catch {
+        // Статусы уже записаны. Сбой подписчика не должен менять результат сверки.
+      }
+    }
   }
 
   private async readTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {

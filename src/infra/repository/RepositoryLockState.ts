@@ -371,7 +371,9 @@ export class RepositoryLockState {
       serverOwnLocks: own,
       lockSync: { syncedAt: sync.syncedAt, user: sync.user, serverVersion: sync.serverVersion },
     }));
+    const unconfirmed = sortNames(collectLocalLockNames(scope).filter((name) => !(name in own) && !(name in foreign)));
     const changed = sortNames([...new Set([
+      ...(before.lockSync ? [] : unconfirmed),
       ...released,
       ...changedKeys(before.foreignLocks, foreign),
       ...changedKeys(before.serverOwnLocks, own),
@@ -386,7 +388,7 @@ export class RepositoryLockState {
     const result = {
       changed,
       ownElsewhere,
-      unconfirmed: sortNames(collectLocalLockNames(scope).filter((name) => !(name in own) && !(name in foreign))),
+      unconfirmed,
       released,
       acquiredElsewhere: sortNames([...new Set(acquiredElsewhere)]),
     };
@@ -639,7 +641,8 @@ function isLockedLocally(
 
 /**
  * Удаляет только подтверждённые потери. Состав остальных групп и явные захваты
- * сохраняются. При потере корня сохраняем покрытия известных единиц точечно.
+ * сохраняются. Освобождение корня снимает его явный захват. Рекурсивное
+ * покрытие дочерних единиц сохраняется до подтверждения по каждой единице.
  */
 function reconcileLocalLocks(before: RepositoryScopeState, sync: RepositoryServerLockSync): {
   scope: RepositoryScopeState;
@@ -653,10 +656,9 @@ function reconcileLocalLocks(before: RepositoryScopeState, sync: RepositoryServe
     return { scope: before, released };
   }
   const removed = new Set(released);
-  const rootLost = before.rootRecursive === true && released.some(isRootLockName);
   const lostLegacyOwners = new Set(released.filter((name) => direct.has(name) && before.lockModes?.[name] === undefined));
   const inherited = (sync.units ?? []).filter((name) => !direct.has(name) && !removed.has(name)
-    && (rootLost || getRepositoryUnitAncestors(name).some((owner) => lostLegacyOwners.has(owner))) && wasLocked(name));
+    && getRepositoryUnitAncestors(name).some((owner) => lostLegacyOwners.has(owner)) && wasLocked(name));
   const lockedFullNames = sortNames([...before.lockedFullNames.filter((name) => !removed.has(name)), ...inherited]);
   const lockGroups = Object.fromEntries(Object.entries(before.lockGroups ?? {})
     .map(([anchor, members]) => [anchor, members.filter((name) => !removed.has(name))] as const)
@@ -670,7 +672,6 @@ function reconcileLocalLocks(before: RepositoryScopeState, sync: RepositoryServe
     lockedFullNames,
     lockGroups,
     lockModes,
-    rootRecursive: rootLost ? undefined : before.rootRecursive,
   };
   const stillInherited = released.filter((name) => isLockedLocally(scope, name));
   scope.releasedUnderRoot = sortNames([...new Set([...(before.releasedUnderRoot ?? []), ...stillInherited])]);

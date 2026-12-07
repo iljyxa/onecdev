@@ -713,13 +713,35 @@ suite('RepositoryLockState — статусы захватов с сервера
     assert.strictEqual(state.getLockInfo(target, root).state, 'foreign');
   });
 
-  test('при потере рекурсивного корня без инвентаря остаются явные записи дочерних захватов', () => {
+  test('при потере рекурсивного корня неизвестная единица сохраняет захват до подтверждения освобождения', () => {
     const { state, target } = createState();
     const root = getRootLockName(target);
-    state.applyLock(target, { anchor: root, members: [root, 'Справочник.А'], recursiveRoot: true, mode: 'recursive' });
-    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { free: [root] }))?.released, [root]);
+    const known = 'Справочник.А';
+    const unknown = 'Справочник.Б';
+    const foreign = 'Справочник.В';
+    state.applyLock(target, { anchor: root, members: [root, known], recursiveRoot: true, mode: 'recursive' });
+    const first = state.applyServerLocks(target, sync(state, {
+      free: [root], foreign: { [foreign]: { user: 'Petrov' } },
+    }));
+    assert.deepStrictEqual(new Set(first?.released), new Set([root, foreign]));
     assert.strictEqual(state.isRootLocked(target), false);
-    assert.strictEqual(state.isLocked(target, 'Справочник.А'), true);
+    assert.strictEqual(state.isLocked(target, known), true);
+    assert.strictEqual(state.isLocked(target, unknown), true);
+    assert.strictEqual(state.isLocked(target, foreign), false);
+    const followup = state.applyServerLocks(target, sync(state, { free: [unknown, foreign] }));
+    assert.deepStrictEqual(followup?.released, [unknown]);
+    assert.strictEqual(state.isLocked(target, unknown), false);
+    assert.strictEqual(state.isLocked(target, foreign), false);
+  });
+
+  test('первый опрос с пустым ответом сообщает об изменении подсказки локального захвата только один раз', () => {
+    const { state, target } = createState();
+    const unit = 'Справочник.А';
+    state.applyLock(target, { anchor: unit, members: [unit] });
+    const events = collectEvents(state);
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state))?.changed, [unit]);
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state))?.changed, []);
+    assert.deepStrictEqual(events.map((event) => event.fullNames), [[unit]]);
   });
 
   test('освобождение владельца старой записи сохраняет захват его подчинённой единицы', () => {

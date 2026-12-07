@@ -20,6 +20,8 @@ interface PollState {
 
 export class RepositoryLockStatusPolling {
   private readonly states = new Map<string, PollState>();
+  private readonly syncSubscription: { dispose(): void };
+  private focusPending = false;
   private running: Promise<void> | undefined;
   private disposed = false;
 
@@ -28,22 +30,36 @@ export class RepositoryLockStatusPolling {
     private readonly isTrusted: () => boolean,
     private readonly notify: (message: string) => void,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.syncSubscription = services.repositoryService.lockStatus.onDidSync((target) => {
+      this.states.set(buildRepositoryScopeKey(target), { lastCompleted: this.now(), failures: 0 });
+    });
+  }
 
   poll(focused = false): Promise<void> {
     if (this.disposed || !this.isTrusted()) {
       return Promise.resolve();
     }
     if (this.running) {
+      this.focusPending ||= focused;
       return this.running;
     }
-    const request = this.pollConnected(focused).finally(() => { this.running = undefined; });
+    const request = this.runPasses(focused).finally(() => { this.running = undefined; });
     this.running = request;
     return request;
   }
 
   dispose(): void {
     this.disposed = true;
+    this.syncSubscription.dispose();
+  }
+
+  private async runPasses(focused: boolean): Promise<void> {
+    await this.pollConnected(focused);
+    while (this.focusPending && !this.disposed && this.isTrusted()) {
+      this.focusPending = false;
+      await this.pollConnected(true);
+    }
   }
 
   private async pollConnected(focused: boolean): Promise<void> {
@@ -57,7 +73,11 @@ export class RepositoryLockStatusPolling {
       }
       const due = targets.filter((target) => this.isDue(target, focused));
       await syncTargets(due, this.services, undefined, {
-        observe: (target, result) => this.record(target, result),
+        observe: (target, result) => {
+          if (result.status !== 'synced') {
+            this.recordAttempt(target, result.status);
+          }
+        },
         notify: this.notify,
         isActive: () => !this.disposed && this.isTrusted(),
       });
@@ -77,10 +97,10 @@ export class RepositoryLockStatusPolling {
     return this.now() - state.lastCompleted >= wait;
   }
 
-  private record(target: RepositoryTarget, result: RepositoryLockStatusSyncResult): void {
+  private recordAttempt(target: RepositoryTarget, status: Exclude<RepositoryLockStatusSyncResult['status'], 'synced'>): void {
     const key = buildRepositoryScopeKey(target);
-    const previous = this.states.get(key);
-    const failures = result.status === 'failed' ? (previous?.failures ?? 0) + 1 : 0;
+    const previous = this.states.get(key)?.failures ?? 0;
+    const failures = status === 'failed' ? previous + 1 : previous;
     this.states.set(key, { lastCompleted: this.now(), failures });
   }
 }
