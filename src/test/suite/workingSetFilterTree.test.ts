@@ -456,6 +456,29 @@ suite('#189 фильтр дерева «изменённые и захвачен
     assert.deepStrictEqual(labels(treeProvider), ['ТорговыйУчет', 'Расширения']);
   });
 
+  test('повреждённый env.json не останавливает полный и точечный подсчёт', async () => {
+    harness = await createHarness({ binding: true });
+    const { ws, controller, logs } = harness;
+    saveBaseline(harness);
+    edit(cfFile(harness, ...OBJECT_MODULE));
+    fs.writeFileSync(ws.service.getEnvJsonPath(), '{');
+
+    await controller.toggle();
+
+    assert.ok(logs.some((line) => line.includes('Не удалось прочитать захваты') && line.includes('env.json')));
+    assert.deepStrictEqual(controller.getStatus(), {
+      active: true,
+      pending: false,
+      message: 'Фильтр: не загруженные в базу и захваченные (1)',
+    });
+
+    const currencyManager = cfFile(harness, ...CURRENCY_MANAGER);
+    edit(currencyManager);
+    controller.notifyFileChanged(currencyManager);
+    controller.flushFileChanges();
+    assert.strictEqual(controller.getStatus().message, 'Фильтр: не загруженные в базу и захваченные (2)');
+  });
+
   test('свои захваты видны и при ошибке чтения файлов выгрузки', async () => {
     harness = await createHarness({ binding: true });
     const { ws, treeProvider, controller, logs } = harness;

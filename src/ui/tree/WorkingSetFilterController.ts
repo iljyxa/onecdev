@@ -208,7 +208,12 @@ export class WorkingSetFilterController {
 
   private listOwnLocks(target: RepositoryTarget): string[] {
     const repositoryService = this.deps.repositoryService;
-    return repositoryService?.isConnected(target) ? repositoryService.listOwnLockedFullNames(target) : [];
+    try {
+      return repositoryService?.isConnected(target) ? repositoryService.listOwnLockedFullNames(target) : [];
+    } catch (error) {
+      this.deps.log?.(`[working-set] Не удалось прочитать захваты ${target.configRoot}: ${String(error)}`);
+      return [];
+    }
   }
 
   private buildMessage(): string {
