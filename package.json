@@ -1022,177 +1022,209 @@
         }
       }
     },
-    "configuration": {
-      "title": "1С: Редактор конфигураций",
-      "properties": {
-        "onecdev.navigator.autoReveal": {
-          "type": "boolean",
-          "default": false,
-          "description": "Выделять объект активного BSL-модуля в навигаторе при переключении вкладок, сохраняя фокус редактора."
-        },
-        "onecdev.lsp.mode": {
-          "type": "string",
-          "default": "bsl-analyzer",
-          "enum": [
-            "bsl-analyzer",
-            "off"
-          ],
-          "enumDescriptions": [
-            "BSL Analyzer — внешний Rust-сервер (180+ диагностик, быстрый)",
-            "Языковой сервер отключён"
-          ],
-          "description": "Режим языкового сервера BSL"
-        },
-        "onecdev.bslAnalyzer.autoUpdate": {
-          "type": "boolean",
-          "default": true,
-          "description": "Автоматически проверять обновления bsl-analyzer при запуске"
-        },
-        "onecdev.bslAnalyzer.path": {
-          "type": "string",
-          "default": "",
-          "description": "Путь к исполняемому файлу bsl-analyzer (если пусто — скачивается автоматически)"
-        },
-        "onecdev.mcp.enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "Автоматически запускать локальный MCP-сервер после полной загрузки дерева метаданных"
-        },
-        "onecdev.mcp.host": {
-          "type": "string",
-          "default": "127.0.0.1",
-          "description": "Локальный адрес MCP-сервера. В целях безопасности принимаются только 127.0.0.1, localhost или ::1"
-        },
-        "onecdev.mcp.port": {
-          "type": "number",
-          "default": 38481,
-          "description": "Порт локального MCP-сервера. Если порт занят сервером этого же проекта — используется он; если чужим процессом — расширение предложит закрыть его или сменить порт"
-        },
-        "onecdev.aiMcp.bslAnalyzer.autoStart": {
-          "type": "boolean",
-          "default": false,
-          "description": "Автоматически запускать локальные MCP-профили bsl-analyzer из панели ИИ и MCP"
-        },
-        "onecdev.aiMcp.bslAnalyzer.reference.enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "Включить профиль reference MCP-сервера bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.workspace.enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "Включить профиль workspace MCP-сервера bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.workspace.sourceDir": {
-          "type": "string",
-          "default": "",
-          "description": "Каталог проекта для workspace-профиля MCP bsl-analyzer. Если пусто, используется корень открытой рабочей области"
-        },
-        "onecdev.aiMcp.bslAnalyzer.embedding.url": {
-          "type": "string",
-          "default": "",
-          "description": "EMBEDDING_URL для семантического поиска MCP bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.embedding.apiKey": {
-          "type": "string",
-          "default": "",
-          "description": "EMBEDDING_API_KEY для embedding API MCP bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.embedding.model": {
-          "type": "string",
-          "default": "qwen/qwen3-embedding-0.6b",
-          "description": "EMBEDDING_MODEL для семантического поиска MCP bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.naparnikToken": {
-          "type": "string",
-          "default": "",
-          "description": "NAPARNIK_TOKEN для инструмента its_help MCP bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.onec.url": {
-          "type": "string",
-          "default": "",
-          "description": "URL HTTP-сервиса BSLAnalyzerService, например http://localhost/base/hs/bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.onec.user": {
-          "type": "string",
-          "default": "",
-          "description": "Пользователь 1С для live-инструментов MCP bsl-analyzer"
-        },
-        "onecdev.aiMcp.bslAnalyzer.onec.password": {
-          "type": "string",
-          "default": "",
-          "description": "Пароль 1С для live-инструментов MCP bsl-analyzer"
-        },
-        "onecdev.repository.syncFilesOnLockUnlock": {
-          "type": "boolean",
-          "default": true,
-          "description": "Синхронизирует файлы проекта с хранилищем конфигурации при захвате, получении и отмене захвата. Версия хранилища выгружается из базы во временный каталог (только затронутые объекты; для рекурсивного захвата корня — только изменившиеся по ConfigDumpInfo.xml) и сливается с проектом: неизменённые локально файлы заменяются молча, при локальных правках показывается один диалог — сравнить (открыть окна сравнения для переноса правок), заменить версией хранилища или оставить свои файлы. Перед перезаписью и удалением изменённых файлов создаются резервные копии в .onecdev/repository/merge. При отмене захвата файлы сравниваются со снимком версии хранилища и по выбору откатываются к нему."
-        },
-        "onecdev.configuration.operationMode": {
-          "type": "string",
-          "enum": [
-            "batch",
-            "agent"
-          ],
-          "enumDescriptions": [
-            "Пакетный режим конфигуратора: запуск отдельных команд DESIGNER для выгрузки, загрузки и обновления.",
-            "Режим агента конфигуратора: операции выполняются через SSH-сессию /AgentMode."
-          ],
-          "default": "batch",
-          "description": "Режим выполнения операций с конфигурацией. По умолчанию используется пакетный режим из версии 0.3.5; агентский режим доступен как дополнительный."
-        },
-        "onecdev.agent.host": {
-          "type": "string",
-          "default": "localhost",
-          "description": "Адрес SSH-сервера конфигуратора в режиме агента"
-        },
-        "onecdev.agent.listenAddress": {
-          "type": "string",
-          "default": "127.0.0.1",
-          "description": "Локальный адрес, на котором конфигуратор слушает SSH-подключения в режиме агента"
-        },
-        "onecdev.agent.port": {
-          "type": "number",
-          "default": 1543,
-          "description": "Порт SSH-сервера конфигуратора в режиме агента"
-        },
-        "onecdev.agent.user": {
-          "type": "string",
-          "default": "",
-          "description": "Пользователь SSH для подключения к конфигуратору в режиме агента. Если пусто, используется --db-user из env.json"
-        },
-        "onecdev.agent.privateKeyPath": {
-          "type": "string",
-          "default": "",
-          "description": "Путь к приватному SSH-ключу для подключения к конфигуратору в режиме агента"
-        },
-        "onecdev.agent.autoStart": {
-          "type": "boolean",
-          "default": true,
-          "description": "Автоматически запускать конфигуратор с параметром /AgentMode перед операциями с конфигурацией"
-        },
-        "onecdev.agent.visible": {
-          "type": "boolean",
-          "default": false,
-          "description": "Запускать конфигуратор в режиме агента с параметром /Visible"
-        },
-        "onecdev.agent.agentModeArgs": {
-          "type": "string",
-          "default": "",
-          "description": "Дополнительные параметры запуска конфигуратора после /AgentMode"
-        },
-        "onecdev.agent.progressInterval": {
-          "type": "number",
-          "default": 0.5,
-          "description": "Интервал сообщений прогресса агента конфигуратора в секундах"
-        },
-        "onecdev.agent.startupTimeoutMs": {
-          "type": "number",
-          "default": 15000,
-          "description": "Максимальное время ожидания открытия SSH-порта после запуска конфигуратора в режиме агента, в миллисекундах"
+    "configuration": [
+      {
+        "id": "onecdev.navigator",
+        "title": "Навигатор метаданных",
+        "order": 1,
+        "properties": {
+          "onecdev.navigator.autoReveal": {
+            "type": "boolean",
+            "default": false,
+            "description": "Выделять объект активного BSL-модуля в навигаторе при переключении вкладок, сохраняя фокус редактора."
+          }
+        }
+      },
+      {
+        "id": "onecdev.configuration",
+        "title": "Конфигурация и хранилище",
+        "order": 2,
+        "properties": {
+          "onecdev.repository.syncFilesOnLockUnlock": {
+            "type": "boolean",
+            "default": true,
+            "description": "Синхронизирует файлы проекта с хранилищем конфигурации при захвате, получении и отмене захвата. Версия хранилища выгружается из базы во временный каталог (только затронутые объекты; для рекурсивного захвата корня — только изменившиеся по ConfigDumpInfo.xml) и сливается с проектом: неизменённые локально файлы заменяются молча, при локальных правках показывается один диалог — сравнить (открыть окна сравнения для переноса правок), заменить версией хранилища или оставить свои файлы. Перед перезаписью и удалением изменённых файлов создаются резервные копии в .onecdev/repository/merge. При отмене захвата файлы сравниваются со снимком версии хранилища и по выбору откатываются к нему."
+          },
+          "onecdev.configuration.operationMode": {
+            "type": "string",
+            "enum": [
+              "batch",
+              "agent"
+            ],
+            "enumDescriptions": [
+              "Пакетный режим конфигуратора: запуск отдельных команд DESIGNER для выгрузки, загрузки и обновления.",
+              "Режим агента конфигуратора: операции выполняются через SSH-сессию /AgentMode."
+            ],
+            "default": "batch",
+            "description": "Режим выполнения операций с конфигурацией. По умолчанию используется пакетный режим из версии 0.3.5; агентский режим доступен как дополнительный."
+          }
+        }
+      },
+      {
+        "id": "onecdev",
+        "title": "Поддержка BSL",
+        "order": 3,
+        "properties": {
+          "onecdev.lsp.mode": {
+            "type": "string",
+            "default": "bsl-analyzer",
+            "enum": [
+              "bsl-analyzer",
+              "off"
+            ],
+            "enumDescriptions": [
+              "BSL Analyzer — внешний Rust-сервер (180+ диагностик, быстрый)",
+              "Языковой сервер отключён"
+            ],
+            "description": "Режим языкового сервера BSL"
+          },
+          "onecdev.bslAnalyzer.autoUpdate": {
+            "type": "boolean",
+            "default": true,
+            "description": "Автоматически проверять обновления bsl-analyzer при запуске"
+          },
+          "onecdev.bslAnalyzer.path": {
+            "type": "string",
+            "default": "",
+            "description": "Путь к исполняемому файлу bsl-analyzer (если пусто — скачивается автоматически)"
+          }
+        }
+      },
+      {
+        "id": "onecdev.aiMcp",
+        "title": "ИИ и MCP",
+        "order": 4,
+        "properties": {
+          "onecdev.mcp.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Автоматически запускать локальный MCP-сервер после полной загрузки дерева метаданных"
+          },
+          "onecdev.mcp.host": {
+            "type": "string",
+            "default": "127.0.0.1",
+            "description": "Локальный адрес MCP-сервера. В целях безопасности принимаются только 127.0.0.1, localhost или ::1"
+          },
+          "onecdev.mcp.port": {
+            "type": "number",
+            "default": 38481,
+            "description": "Порт локального MCP-сервера. Если порт занят сервером этого же проекта — используется он; если чужим процессом — расширение предложит закрыть его или сменить порт"
+          },
+          "onecdev.aiMcp.bslAnalyzer.autoStart": {
+            "type": "boolean",
+            "default": false,
+            "description": "Автоматически запускать локальные MCP-профили bsl-analyzer из панели ИИ и MCP"
+          },
+          "onecdev.aiMcp.bslAnalyzer.reference.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Включить профиль reference MCP-сервера bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.workspace.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Включить профиль workspace MCP-сервера bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.workspace.sourceDir": {
+            "type": "string",
+            "default": "",
+            "description": "Каталог проекта для workspace-профиля MCP bsl-analyzer. Если пусто, используется корень открытой рабочей области"
+          },
+          "onecdev.aiMcp.bslAnalyzer.embedding.url": {
+            "type": "string",
+            "default": "",
+            "description": "EMBEDDING_URL для семантического поиска MCP bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.embedding.apiKey": {
+            "type": "string",
+            "default": "",
+            "description": "EMBEDDING_API_KEY для embedding API MCP bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.embedding.model": {
+            "type": "string",
+            "default": "qwen/qwen3-embedding-0.6b",
+            "description": "EMBEDDING_MODEL для семантического поиска MCP bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.naparnikToken": {
+            "type": "string",
+            "default": "",
+            "description": "NAPARNIK_TOKEN для инструмента its_help MCP bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.onec.url": {
+            "type": "string",
+            "default": "",
+            "description": "URL HTTP-сервиса BSLAnalyzerService, например http://localhost/base/hs/bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.onec.user": {
+            "type": "string",
+            "default": "",
+            "description": "Пользователь 1С для live-инструментов MCP bsl-analyzer"
+          },
+          "onecdev.aiMcp.bslAnalyzer.onec.password": {
+            "type": "string",
+            "default": "",
+            "description": "Пароль 1С для live-инструментов MCP bsl-analyzer"
+          }
+        }
+      },
+      {
+        "id": "onecdev.agent",
+        "title": "Агент Конфигуратора",
+        "order": 5,
+        "properties": {
+          "onecdev.agent.host": {
+            "type": "string",
+            "default": "localhost",
+            "description": "Адрес SSH-сервера конфигуратора в режиме агента"
+          },
+          "onecdev.agent.listenAddress": {
+            "type": "string",
+            "default": "127.0.0.1",
+            "description": "Локальный адрес, на котором конфигуратор слушает SSH-подключения в режиме агента"
+          },
+          "onecdev.agent.port": {
+            "type": "number",
+            "default": 1543,
+            "description": "Порт SSH-сервера конфигуратора в режиме агента"
+          },
+          "onecdev.agent.user": {
+            "type": "string",
+            "default": "",
+            "description": "Пользователь SSH для подключения к конфигуратору в режиме агента. Если пусто, используется --db-user из env.json"
+          },
+          "onecdev.agent.privateKeyPath": {
+            "type": "string",
+            "default": "",
+            "description": "Путь к приватному SSH-ключу для подключения к конфигуратору в режиме агента"
+          },
+          "onecdev.agent.autoStart": {
+            "type": "boolean",
+            "default": true,
+            "description": "Автоматически запускать конфигуратор с параметром /AgentMode перед операциями с конфигурацией"
+          },
+          "onecdev.agent.visible": {
+            "type": "boolean",
+            "default": false,
+            "description": "Запускать конфигуратор в режиме агента с параметром /Visible"
+          },
+          "onecdev.agent.agentModeArgs": {
+            "type": "string",
+            "default": "",
+            "description": "Дополнительные параметры запуска конфигуратора после /AgentMode"
+          },
+          "onecdev.agent.progressInterval": {
+            "type": "number",
+            "default": 0.5,
+            "description": "Интервал сообщений прогресса агента конфигуратора в секундах"
+          },
+          "onecdev.agent.startupTimeoutMs": {
+            "type": "number",
+            "default": 15000,
+            "description": "Максимальное время ожидания открытия SSH-порта после запуска конфигуратора в режиме агента, в миллисекундах"
+          }
         }
       }
-    },
+    ],
     "semanticTokenScopes": [
       {
         "language": "bsl",
