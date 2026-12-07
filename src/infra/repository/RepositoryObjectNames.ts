@@ -249,20 +249,21 @@ export function convertContentRefToRepositoryFullName(ref: string): string | nul
  * неизвестный вид подчинённого сводится к единице-родителю. Корень приводится к
  * сентинелу, т.к. именно им корень представлен в state.json и в планах выгрузки.
  */
-export function dumpInfoOwnerToRepositoryFullName(owner: string, target: RepositoryTarget): string | null {
+export function dumpInfoOwnerToRepositoryFullName(owner: string, target: RepositoryTarget, exact = false): string | null {
   const parts = owner.split('.');
   if (parts[0] === 'Configuration') {
-    return getRootLockName(target);
+    return exact && parts.length !== 2 ? null : getRootLockName(target);
   }
   const base = convertContentRefToRepositoryFullName(parts.slice(0, 2).join('.'));
   if (!base) {
     return null;
   }
   let fullName = base;
-  for (let index = 2; index + 1 < parts.length && isRepositorySubordinateTag(parts[index]); index += 2) {
+  let index = 2;
+  for (; index + 1 < parts.length && isRepositorySubordinateTag(parts[index]); index += 2) {
     fullName = subordinateUnitFullName(fullName, parts[index] as RepositorySubordinateTag, parts[index + 1]);
   }
-  return fullName;
+  return exact && index !== parts.length ? null : fullName;
 }
 
 /**

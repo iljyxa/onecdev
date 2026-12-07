@@ -28,9 +28,15 @@ interface HolderToken {
 
 export class ConfigurationOperationGuard {
   private holder: HolderToken | undefined;
+  private sequence = 0;
   private readonly listeners = new Set<(busy: boolean) => void>();
 
   constructor(private readonly onListenerError?: (error: unknown) => void) {}
+
+  /** Меняется при начале каждой операции, даже если операция завершилась до проверки. */
+  get generation(): number {
+    return this.sequence;
+  }
 
   get isBusy(): boolean {
     return this.holder !== undefined;
@@ -87,6 +93,7 @@ export class ConfigurationOperationGuard {
   private acquire(operationTitle: string): ConfigurationOperationLease {
     const token: HolderToken = { title: operationTitle };
     this.holder = token;
+    this.sequence += 1;
     this.emit(true);
     return {
       release: () => {

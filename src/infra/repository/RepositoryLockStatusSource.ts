@@ -45,6 +45,8 @@ export interface RepositoryLockReadContext {
 
 export interface RepositoryLockReadResult {
   readonly records: RepositoryServerLockRecord[];
+  /** UUID объектов, для которых источник явно прочитал признак отсутствия захвата. */
+  readonly freeObjectIds: readonly string[];
   /** Версия сервера, с которой вызов прошёл (для следующего рукопожатия). */
   readonly serverVersion?: string;
 }

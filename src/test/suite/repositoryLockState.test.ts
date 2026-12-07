@@ -660,12 +660,12 @@ suite('RepositoryLockState — статусы захватов с сервера
     assert.deepStrictEqual(fresh.state.getLockInfo(fresh.target, 'Справочник.А'), { state: 'free' });
   });
 
-  test('опрос целиком заменяет чужие захваты: {A: Petrov} → {B: Ivanov}; событие несёт A и B', () => {
+  test('подтверждённое освобождение чужого захвата и новый держатель; событие несёт A и B', () => {
     const { state, target } = createState();
     state.applyServerLocks(target, sync(state, { foreign: { 'Справочник.А': { user: 'Petrov', lockedAt: '2026-09-27T10:00:00' } } }));
     assert.deepStrictEqual(state.getLockInfo(target, 'Справочник.А'), { state: 'foreign', user: 'Petrov', lockedAt: '2026-09-27T10:00:00', observedAt: undefined });
     const events = collectEvents(state);
-    const result = state.applyServerLocks(target, sync(state, { foreign: { 'Справочник.Б': { user: 'Ivanov' } } }));
+    const result = state.applyServerLocks(target, sync(state, { free: ['Справочник.А'], foreign: { 'Справочник.Б': { user: 'Ivanov' } } }));
     assert.ok(result);
     assert.deepStrictEqual(result.changed, ['Справочник.А', 'Справочник.Б']);
     assert.deepStrictEqual(state.getLockInfo(target, 'Справочник.А'), { state: 'free' });
@@ -683,7 +683,7 @@ suite('RepositoryLockState — статусы захватов с сервера
     assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { foreign }))?.changed, []);
   });
 
-  test('чужой захват перекрывает локальный: isLocked=false, запись и каталог снимка сохраняются; следующий опрос возвращает own', () => {
+  test('чужой захват снимает локальную запись, сохраняя снимок; следующий свой захват остаётся внешним', () => {
     const { workspaceRoot, state, target } = createState();
     state.applyLock(target, { anchor: 'Справочник.А', members: ['Справочник.А'] });
     const snapshotDir = path.join(workspaceRoot, '.onecdev', 'repository', 'snapshots', 'probe');
@@ -692,12 +692,12 @@ suite('RepositoryLockState — статусы захватов с сервера
     assert.strictEqual(state.isLocked(target, 'Справочник.А'), false);
     assert.strictEqual(state.getLockInfo(target, 'Справочник.А').state, 'foreign');
     const saved = JSON.parse(readStateText(workspaceRoot)) as { scopes: Record<string, { lockedFullNames: string[] }> };
-    assert.ok(Object.values(saved.scopes)[0].lockedFullNames.includes('Справочник.А'));
+    assert.ok(!Object.values(saved.scopes)[0].lockedFullNames.includes('Справочник.А'));
     assert.ok(fs.existsSync(snapshotDir));
     state.applyServerLocks(target, sync(state, { own: { 'Справочник.А': { lockedAt: '2026-09-27T11:00:00' } } }));
-    assert.strictEqual(state.isLocked(target, 'Справочник.А'), true);
+    assert.strictEqual(state.isLocked(target, 'Справочник.А'), false);
     assert.deepStrictEqual(state.getLockInfo(target, 'Справочник.А'), {
-      state: 'own', user: 'Admin', lockedAt: '2026-09-27T11:00:00', confirmed: true, syncedAt: SYNCED_AT,
+      state: 'own-elsewhere', user: 'Admin', lockedAt: '2026-09-27T11:00:00',
     });
   });
 
@@ -706,11 +706,61 @@ suite('RepositoryLockState — статусы захватов с сервера
     const root = getRootLockName(target);
     state.applyLock(target, { anchor: root, members: [root], recursiveRoot: true });
     assert.strictEqual(state.isRootLocked(target), true);
-    state.applyServerLocks(target, sync(state, { foreign: { 'Справочник.Y': { user: 'Petrov' }, [root]: { user: 'Petrov' } } }));
+    state.applyServerLocks(target, sync(state, { units: [root, 'Справочник.Y', 'Справочник.Z'], foreign: { 'Справочник.Y': { user: 'Petrov' }, [root]: { user: 'Petrov' } } }));
     assert.strictEqual(state.isLocked(target, 'Справочник.Y'), false);
     assert.strictEqual(state.isLocked(target, 'Справочник.Z'), true);
     assert.strictEqual(state.isRootLocked(target), false);
     assert.strictEqual(state.getLockInfo(target, root).state, 'foreign');
+  });
+
+  test('при потере рекурсивного корня без инвентаря остаются явные записи дочерних захватов', () => {
+    const { state, target } = createState();
+    const root = getRootLockName(target);
+    state.applyLock(target, { anchor: root, members: [root, 'Справочник.А'], recursiveRoot: true, mode: 'recursive' });
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { free: [root] }))?.released, [root]);
+    assert.strictEqual(state.isRootLocked(target), false);
+    assert.strictEqual(state.isLocked(target, 'Справочник.А'), true);
+  });
+
+  test('освобождение владельца старой записи сохраняет захват его подчинённой единицы', () => {
+    const { state, target } = createState();
+    const owner = 'Справочник.А';
+    const form = owner + '.Форма.ФормаА';
+    const foreign = 'Справочник.Б.Форма.ФормаБ';
+    state.applyLock(target, { anchor: owner, members: [owner] });
+    assert.strictEqual(state.isLocked(target, form), true);
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, {
+      free: [owner], own: { [form]: {} }, units: [owner, form, foreign],
+    }))?.released, [owner]);
+    assert.strictEqual(state.isLocked(target, owner), false);
+    assert.strictEqual(state.getLockInfo(target, form).state, 'own');
+    assert.strictEqual(state.isLocked(target, foreign), false);
+  });
+
+  test('частичная потеря сохраняет соседний захват и исключает наследование старой записи', () => {
+    const { state, target } = createState();
+    const owner = 'Справочник.А';
+    const form = owner + '.Форма.ФормаА';
+    const other = owner + '.Форма.ФормаБ';
+    state.applyLock(target, { anchor: owner, members: [owner, form, other] });
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { free: [form] }))?.released, [form]);
+    assert.deepStrictEqual(state.getLockGroup(target, owner), [owner, other]);
+    assert.strictEqual(state.isLocked(target, other), true);
+    assert.strictEqual(state.isLocked(target, form), false);
+    state.applyLock(target, { anchor: form, members: [form] });
+    assert.strictEqual(state.isLocked(target, form), true);
+  });
+
+  test('неполный ответ сохраняет обоих держателей, новый переход сообщается один раз', () => {
+    const { state, target } = createState();
+    const foreign = { 'Справочник.А': { user: 'Petrov' }, 'Справочник.В': { user: 'Ivanov' } };
+    state.applyServerLocks(target, sync(state, { foreign }));
+    const own = { 'Справочник.Б': {} };
+    const takeover = { 'Справочник.А': { user: 'Sidorov' } };
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { own, foreign: takeover }))?.acquiredElsewhere,
+      ['Справочник.А', 'Справочник.Б']);
+    assert.deepStrictEqual(state.applyServerLocks(target, sync(state, { own, foreign: takeover }))?.acquiredElsewhere, []);
+    assert.strictEqual(state.getLockInfo(target, 'Справочник.В').state, 'foreign');
   });
 
   test('own-elsewhere: захват нашего пользователя только на сервере; узел не захвачен', () => {
@@ -1004,7 +1054,7 @@ suite('RepositoryLockState — applyReportedOwnLocks: свои захваты и
     assert.strictEqual(fs.existsSync(path.join(workspaceRoot, '.onecdev', 'repository', 'state.json')), false);
   });
 
-  test('штатный захват сообщённого — own, подтверждён; следующий опрос целиком заменяет записи запасного пути', () => {
+  test('штатный захват сообщённого — own, подтверждён; следующий опрос подтверждает освобождение одной записи запасного пути', () => {
     const { state, target } = createState();
     state.applyReportedOwnLocks(target, report(['Справочник.А', 'Справочник.Б']));
     state.applyLock(target, { anchor: 'Справочник.Б', members: ['Справочник.Б'] });
@@ -1012,7 +1062,7 @@ suite('RepositoryLockState — applyReportedOwnLocks: свои захваты и
       state: 'own', user: 'Petrov', lockedAt: undefined, confirmed: true, syncedAt: OBSERVED_AT,
     });
     state.applyServerLocks(target, {
-      user: 'Petrov', syncedAt: '2026-09-27T14:00:00', basedOnRevision: state.getRevision(), foreign: {}, own: {},
+      user: 'Petrov', syncedAt: '2026-09-27T14:00:00', basedOnRevision: state.getRevision(), foreign: {}, own: {}, free: ['Справочник.А'],
     });
     assert.deepStrictEqual(state.getLockInfo(target, 'Справочник.А'), { state: 'free' });
     assert.strictEqual(state.getLockInfo(target, 'Справочник.Б').state, 'own');

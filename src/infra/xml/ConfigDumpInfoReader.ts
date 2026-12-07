@@ -42,9 +42,23 @@ export function parseConfigDumpInfoEntries(xmlText: string): ConfigDumpInfoEntry
  * (OBJID в 1CD и в ответе сервера) совпадает с uuid объекта выгрузки.
  */
 export function parseConfigDumpInfoUnitIds(xmlText: string): ReadonlyMap<string, string> {
-  return new Map(parseConfigDumpInfoEntries(xmlText)
-    .filter((entry) => UNIT_ID_RE.test(entry.id))
-    .map((entry): [string, string] => [entry.id.toLowerCase(), entry.name]));
+  const ids = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const { id, name } of parseConfigDumpInfoEntries(xmlText)) {
+    if (!UNIT_ID_RE.test(id)) {
+      continue;
+    }
+    const key = id.toLowerCase();
+    const previous = ids.get(key);
+    if (previous !== undefined && previous !== name) {
+      ambiguous.add(key);
+    }
+    ids.set(key, name);
+  }
+  for (const key of ambiguous) {
+    ids.delete(key);
+  }
+  return ids;
 }
 
 /** Карта `name → configVersion` для записей с версией; нераспознанный текст — пустая карта. */

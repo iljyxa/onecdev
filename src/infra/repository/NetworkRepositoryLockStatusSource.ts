@@ -85,7 +85,11 @@ export class NetworkRepositoryLockStatusSource implements RepositoryLockStatusSo
         const client = this.client(address, version);
         // removed=false — те же байты запроса, что принимал сервер до переноса клиента (2.21-locks).
         const statistic = await devObjectsStatistic(client, auth, { removed: false });
-        return { records: statisticToLockRecords(statistic), serverVersion: await client.serverVersion() };
+        return {
+          records: statisticToLockRecords(statistic),
+          freeObjectIds: statistic.objects.filter((object) => !object.lock).map((object) => object.objectId),
+          serverVersion: await client.serverVersion(),
+        };
       };
       return await runWithServerVersionRetry(normalizeCrsVersionHint(context.platformVersionHint), read, (serverVersion) => {
         retriedWithVersion = serverVersion;
