@@ -328,6 +328,12 @@ suite('#189 фильтр дерева «изменённые и захвачен
     const scan = controller.toggle();
     try {
       await waitFor(() => snapshotReady, 'снимок не готов');
+      assert.deepStrictEqual(labels(treeProvider), [], 'до завершения подсчёта захватов нет');
+      assert.deepStrictEqual(controller.getStatus(), {
+        active: true,
+        pending: true,
+        message: 'Фильтр: подсчёт изменений…',
+      });
       const modulePath = cfFile(harness, ...OBJECT_MODULE);
       edit(modulePath);
       controller.notifyFileChanged(modulePath);
@@ -338,6 +344,91 @@ suite('#189 фильтр дерева «изменённые и захвачен
     }
     const catalogs = child(treeProvider, child(treeProvider, undefined, 'ТорговыйУчет'), 'Справочники');
     assert.deepStrictEqual(labels(treeProvider, catalogs), ['ПричиныВозврата']);
+  });
+
+  test('свои захваты видны сразу и обновляются до окончания подсчёта', async () => {
+    let finishScan!: () => void;
+    const scanPaused = new Promise<void>((resolve) => { finishScan = resolve; });
+    harness = await createHarness({ binding: true, afterScan: () => scanPaused });
+    const { treeProvider, controller, ws } = harness;
+    saveBaseline(harness);
+    edit(cfFile(harness, ...OBJECT_MODULE));
+    ws.service.setLocked(ws.target, ['Справочник.Банки'], true);
+    const visibleCatalogs = (): string[] => labels(
+      treeProvider, child(treeProvider, child(treeProvider, undefined, 'ТорговыйУчет'), 'Справочники')
+    );
+
+    const scan = controller.toggle();
+    try {
+      assert.deepStrictEqual(visibleCatalogs(), ['Банки']);
+      assert.strictEqual(controller.getStatus().message, 'Фильтр: подсчёт изменений…');
+
+      ws.service.setLocked(ws.target, ['Справочник.Валюты'], true);
+      ws.service.setLocked(ws.target, ['Справочник.Банки'], false);
+      assert.deepStrictEqual(visibleCatalogs(), ['Валюты']);
+      assert.strictEqual(controller.getStatus().pending, true);
+    } finally {
+      finishScan();
+      await scan;
+    }
+
+    assert.deepStrictEqual(visibleCatalogs(), ['Валюты', 'ПричиныВозврата']);
+    assert.strictEqual(controller.getStatus().message, 'Фильтр: не загруженные в базу и захваченные (2)');
+  });
+
+  test('выключение возвращает обычное дерево, поздний результат его не фильтрует', async () => {
+    let finishScan!: () => void;
+    const scanPaused = new Promise<void>((resolve) => { finishScan = resolve; });
+    harness = await createHarness({ afterScan: () => scanPaused });
+    const { treeProvider, controller } = harness;
+    saveBaseline(harness);
+    edit(cfFile(harness, ...OBJECT_MODULE));
+
+    const scan = controller.toggle();
+    try {
+      await controller.toggle();
+      assert.deepStrictEqual(labels(treeProvider), ['ТорговыйУчет', 'Расширения']);
+    } finally {
+      finishScan();
+      await scan;
+    }
+
+    assert.deepStrictEqual(labels(treeProvider), ['ТорговыйУчет', 'Расширения']);
+    assert.deepStrictEqual(controller.getStatus(), { active: false, pending: false });
+  });
+
+  test('повторное включение отбрасывает результат предыдущего обхода', async () => {
+    let finishFirstScan!: () => void;
+    const firstScanPaused = new Promise<void>((resolve) => { finishFirstScan = resolve; });
+    let firstSnapshotReady = false;
+    harness = await createHarness({
+      afterScan: () => {
+        if (firstSnapshotReady) {
+          return Promise.resolve();
+        }
+        firstSnapshotReady = true;
+        return firstScanPaused;
+      },
+    });
+    const { treeProvider, controller } = harness;
+    saveBaseline(harness);
+    edit(cfFile(harness, ...OBJECT_MODULE));
+
+    const firstScan = controller.toggle();
+    try {
+      await waitFor(() => firstSnapshotReady, 'первый снимок не готов');
+      await controller.toggle();
+      saveBaseline(harness);
+      edit(cfFile(harness, ...CURRENCY_MANAGER));
+      await controller.toggle();
+    } finally {
+      finishFirstScan();
+      await firstScan;
+    }
+
+    const catalogs = child(treeProvider, child(treeProvider, undefined, 'ТорговыйУчет'), 'Справочники');
+    assert.deepStrictEqual(labels(treeProvider, catalogs), ['Валюты']);
+    assert.strictEqual(controller.getStatus().pending, false);
   });
 
   test('расширение без службы хранилища; устаревший пересчёт отбрасывается', async () => {
@@ -375,25 +466,36 @@ suite('#189 фильтр дерева «изменённые и захвачен
 
     await controller.toggle();
     assert.ok(logs.some((line) => line.includes('ELOOP')), logs.join('\n'));
+    assert.match(controller.getStatus().message ?? '', /список изменений может быть неполным/);
     const catalogs = child(treeProvider, child(treeProvider, undefined, 'ТорговыйУчет'), 'Справочники');
     assert.deepStrictEqual(labels(treeProvider, catalogs), ['Банки']);
+
+    fs.unlinkSync(loop);
+    await controller.rescan();
+    assert.strictEqual(controller.getStatus().message, 'Фильтр: не загруженные в базу и захваченные (1)');
   });
 
   test('сбой подсчёта конфигурации пишется в лог, остальной фильтр работает', async () => {
     harness = await createHarness();
     const { controller, logs, ws } = harness;
-    fs.rmSync(path.join(ws.configRoot, 'Configuration.xml'));
+    const configXml = path.join(ws.configRoot, 'Configuration.xml');
+    fs.rmSync(configXml);
+    fs.mkdirSync(configXml);
 
     await controller.toggle();
 
     assert.ok(logs.some((line) => line.includes('Не удалось посчитать изменения')), logs.join('\n'));
-    assert.strictEqual(controller.getStatus().message, 'Фильтр: не загруженные в базу и захваченные (0)');
+    assert.ok(logs.some((line) => line.includes('Не удалось определить цель хранилища')), logs.join('\n'));
+    assert.match(controller.getStatus().message ?? '', /список изменений может быть неполным/);
   });
 });
 
 interface PanelStateMessage {
   readonly type: 'state';
-  readonly state: { readonly workingSetFilter: { readonly active: boolean; readonly pending: boolean; readonly message?: string } };
+  readonly state: {
+    readonly workingSetFilter: { readonly active: boolean; readonly pending: boolean; readonly message?: string };
+    readonly rootNodes: readonly unknown[];
+  };
 }
 
 suite('#189 панель навигатора — переключатель фильтра (протокол webview)', () => {
@@ -410,7 +512,11 @@ suite('#189 панель навигатора — переключатель ф�
       );
       const last = states()[states().length - 1].state.workingSetFilter;
       assert.ok(last.message?.includes('нет данных о загрузке в базу'), last.message);
-      assert.ok(states().some((item) => item.state.workingSetFilter.pending), 'пока идёт пересчёт — pending');
+      const pending = must(
+        states().find((item) => item.state.workingSetFilter.pending), 'панель показала состояние подсчёта'
+      );
+      assert.strictEqual(pending.state.workingSetFilter.message, 'Фильтр: подсчёт изменений…');
+      assert.deepStrictEqual(pending.state.rootNodes, [], 'обычное дерево скрыто уже во время подсчёта');
 
       fixture.sendRequest('refreshStandaloneStatus');
       await waitFor(

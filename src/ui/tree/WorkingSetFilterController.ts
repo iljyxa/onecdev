@@ -9,7 +9,7 @@ import type { MetadataTreeProvider } from './MetadataTreeProvider';
 /** Состояние фильтра для панели навигатора. */
 export interface WorkingSetFilterStatus {
   readonly active: boolean;
-  /** Идёт полный пересчёт изменений: дерево ещё не отфильтровано. */
+  /** Идёт полный пересчёт изменений: в дереве показан предварительный результат. */
   readonly pending: boolean;
   /** Сообщение над деревом; только у активного фильтра. */
   readonly message?: string;
@@ -44,6 +44,7 @@ const DEFAULT_MAX_INCREMENTAL_FILES = 200;
 export class WorkingSetFilterController {
   private active = false;
   private pending = false;
+  private scanIncomplete = false;
   private index: WorkingSetIndex | undefined;
   private readonly changes = new Map<string, UnloadedChanges>();
   private readonly pendingFiles = new Set<string>();
@@ -54,7 +55,7 @@ export class WorkingSetFilterController {
 
   constructor(private readonly deps: WorkingSetFilterControllerDeps) {
     this.locksSubscription = deps.repositoryService?.onDidChangeLocks(() => {
-      if (this.active && !this.pending) {
+      if (this.active) {
         this.applyIndex();
       }
     });
@@ -101,13 +102,14 @@ export class WorkingSetFilterController {
     this.pending = true;
     this.pendingFiles.clear();
     this.clearFileTimer();
-    this.deps.onDidChangeStatus();
+    this.applyIndex();
 
     const entries = this.deps.treeProvider.getEntries();
     const scanned = await Promise.all(entries.map((entry) => this.scanEntry(entry)));
     if (generation !== this.generation) {
       return;
     }
+    this.scanIncomplete = scanned.includes(undefined);
     this.changes.clear();
     for (const item of scanned) {
       if (item) {
@@ -188,13 +190,20 @@ export class WorkingSetFilterController {
   }
 
   private resolveTarget(entry: ConfigEntry, name: string | undefined): RepositoryTarget | undefined {
-    const resolved = this.deps.repositoryService?.resolveTargetByConfigRoot(entry.rootPath);
-    return resolved ?? (name === undefined ? undefined : {
+    try {
+      const resolved = this.deps.repositoryService?.resolveTargetByConfigRoot(entry.rootPath);
+      if (resolved) {
+        return resolved;
+      }
+    } catch (error) {
+      this.deps.log?.(`[working-set] Не удалось определить цель хранилища ${entry.rootPath}: ${String(error)}`);
+    }
+    return name === undefined ? undefined : {
       configRoot: entry.rootPath,
       configKind: entry.kind,
       extensionName: entry.kind === 'cfe' ? name : undefined,
       displayName: name,
-    });
+    };
   }
 
   private listOwnLocks(target: RepositoryTarget): string[] {
@@ -220,6 +229,9 @@ export class WorkingSetFilterController {
     }
     if (withoutBaseline.length > 0) {
       parts.push(`нет данных о загрузке в базу: ${withoutBaseline.join(', ')}`);
+    }
+    if (this.scanIncomplete) {
+      parts.push('список изменений может быть неполным');
     }
     return parts.join('; ');
   }
