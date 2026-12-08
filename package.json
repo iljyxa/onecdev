@@ -104,6 +104,38 @@
     },
     "commands": [
       {
+        "command": "onecdev.bslTemplates.run",
+        "title": "1С: Выполнить шаблон BSL"
+      },
+      {
+        "command": "onecdev.bslTemplates.openPersonal",
+        "title": "1С: Открыть личный каталог шаблонов BSL"
+      },
+      {
+        "command": "onecdev.bslTemplates.openProject",
+        "title": "1С: Открыть проектный каталог шаблонов BSL"
+      },
+      {
+        "command": "onecdev.bslTemplates.hide",
+        "title": "1С: Настроить видимость шаблонов BSL"
+      },
+      {
+        "command": "onecdev.bslTemplates.previewCatalog",
+        "title": "1С: Предпросмотр шаблона из открытого каталога BSL"
+      },
+      {
+        "command": "onecdev.bslTemplates.configureJira",
+        "title": "1С: Настроить Jira для шаблонов BSL"
+      },
+      {
+        "command": "onecdev.bslTemplates.importHotkeys",
+        "title": "1С: Импортировать шаблоны 1C Comment Hotkeys"
+      },
+      {
+        "command": "onecdev.bslTemplates.refreshJira",
+        "title": "1С: Обновить список задач Jira для шаблонов BSL"
+      },
+      {
         "command": "onecdev.revealActiveModule",
         "title": "Показать объект активного модуля в навигаторе",
         "category": "onecdev"
@@ -1022,9 +1054,29 @@
         }
       }
     },
+    "keybindings": [
+      {
+        "command": "onecdev.bslTemplates.run",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t",
+        "when": "editorTextFocus && editorLangId == bsl"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": ["/.vscode/onecdev-bsl-templates.json", "**/bsl-templates/templates.json"],
+        "url": "./schemas/bsl-templates.schema.json"
+      }
+    ],
     "configuration": {
       "title": "1С: Редактор конфигураций",
       "properties": {
+        "onecdev.bslTemplates.author": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Имя автора для подстановки в шаблоны BSL."
+        },
         "onecdev.navigator.autoReveal": {
           "type": "boolean",
           "default": false,

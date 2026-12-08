@@ -17,7 +17,13 @@ import { sweepStaleOperationTemp } from './infra/process/StaleOperationTempSweep
 import { MetadataTreeProvider } from './ui/tree/MetadataTreeProvider';
 import { WorkingSetFilterController } from './ui/tree/WorkingSetFilterController';
 import { UnloadedChangesScanner } from './infra/cache/UnloadedChangesScanner';
-import { registerCommands } from './ui/commands/CommandRegistry';
+import { registerCommands, registerBslTemplateCommands } from './ui/commands/CommandRegistry';
+import { BslTemplateCatalogWatcher } from './ui/support/BslTemplateCatalogWatcher';
+import { createBslTemplateIntegrations, registerBslTemplateIntegrationCommands } from './ui/commands/snippets/BslTemplateIntegrations';
+import { INTERACTIVE_BSL_TEMPLATE_COMMAND } from './ui/commands/snippets/BslTemplateCommands';
+import { createRenderContext } from './ui/commands/snippets/BslTemplateSession';
+import { toSnippetString } from './ui/commands/snippets/BslSnippetAdapter';
+import { registerBslTemplateCompletionProvider } from './lsp/BslTemplateCompletionProvider';
 import type { CommandServices } from './ui/commands/_shared';
 import { PropertiesViewController } from './ui/views/properties/PropertiesViewController';
 import { PropertiesViewProvider } from './ui/views/properties/PropertiesViewProvider';
@@ -401,7 +407,26 @@ export class Container {
     context.subscriptions.push(this.mcpServer, this.bslAnalyzerMcpService, this.aiMcpViewProvider);
   }
 
-  /** Создаёт контейнер и выполняет регистрацию всех подсистем */
+  /** Шаблоны доступны также в окне без папки проекта. */
+  static bootstrapBslTemplates(context: vscode.ExtensionContext): void {
+    const catalog = new BslTemplateCatalogWatcher(context);
+    const integrations = createBslTemplateIntegrations(context, catalog);
+    registerBslTemplateIntegrationCommands(context, integrations);
+    context.subscriptions.push(catalog, registerBslTemplateCompletionProvider({
+      list: (document) => catalog.snapshot(vscode.workspace.getWorkspaceFolder(document.uri)).entries,
+      renderContext: (document, range) => {
+        const active = vscode.window.activeTextEditor;
+        return createRenderContext(document, range, active?.document === document ? active : undefined);
+      },
+      toSnippet: toSnippetString,
+      interactiveCommand: INTERACTIVE_BSL_TEMPLATE_COMMAND
+    }));
+    context.subscriptions.push({ dispose: () => integrations.dispose() });
+    registerBslTemplateCommands(context, catalog, (alias, folder) => integrations.resolveIssue(alias, folder));
+    catalog.start();
+  }
+
+  /** Создаёт контейнер и регистрирует подсистемы рабочего проекта. */
   static bootstrap(context: vscode.ExtensionContext, folder: vscode.WorkspaceFolder): Container {
     // Перенос служебного каталога v8vscedit → onecdev — ДО создания сервисов: они читают
     // кэши и состояние хранилища уже из `.onecdev/`.

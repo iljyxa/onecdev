@@ -82,3 +82,5 @@ export function registerCommands(
   registerRepositoryLockStatusCommands(context, services);
   registerRepositoryHistoryCommands(context, services);
 }
+
+export { registerBslTemplateCommands } from './snippets/BslTemplateCommands';
