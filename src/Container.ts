@@ -94,7 +94,7 @@ import { AiMcpViewProvider } from './ui/views/ai/AiMcpViewProvider';
 import { AiSecretStorage } from './infra/ai/AiSecretStorage';
 import { disposeCachedAgentOperationServices, setProjectSecretStorage } from './ui/commands/ext/ExtensionCommandRunner';
 import { disposeRepositoryCommandStatusBar } from './ui/commands/repository/RepositoryCommandRunner';
-import { syncRepositoryLockStatusesOnStartup } from './ui/commands/repository/RepositoryLockStatusCommands';
+import { registerRepositoryLockStatusPolling } from './ui/commands/repository/RepositoryLockStatusPolling';
 import { GitStateObserver } from './ui/git/GitStateObserver';
 import type { GitApiLike, GitExtensionLike } from './ui/git/gitExtensionApi';
 import { pathKey } from './infra/fs/PathKey';
@@ -208,7 +208,9 @@ export class Container {
     // ExtensionCommandRunner запускает 1С из множества функций и читает пароль БД
     // только через внедрённое хранилище секретов (env.json больше не хранит пароль).
     setProjectSecretStorage(this.projectSecretStorage);
-    this.repositoryService = new RepositoryService(workspaceFolder.uri.fsPath, this.projectSecretStorage);
+    this.repositoryService = new RepositoryService(workspaceFolder.uri.fsPath, this.projectSecretStorage, {
+      operationGuard: this.configurationOperationGuard,
+    });
     const historySessionDeps = repositoryHistorySessionDepsFrom(this.repositoryService, workspaceFolder.uri.fsPath);
     this.repositoryHistoryService = new RepositoryHistoryService({
       resolveSession: (target) => resolveRepositoryHistorySession(target, historySessionDeps),
@@ -445,7 +447,7 @@ export class Container {
     c.wireReadonlyGuard();
     c.reloadEntries();
     c.wireCommands();
-    void syncRepositoryLockStatusesOnStartup(c.buildCommandServices(), vscode.workspace.isTrusted);
+    registerRepositoryLockStatusPolling(context, c.buildCommandServices());
     c.wireMcpConfigurationWatcher();
     c.startMcpServer();
     c.wireLsp();

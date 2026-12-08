@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getRepositoryUnitAncestors, getRootLockName, isRootLockName } from './RepositoryObjectNames';
 import type { RepositoryTarget } from './RepositoryService';
+import { writeFileAtomic } from '../fs/AtomicFileWriter';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 
 /**
@@ -14,8 +15,8 @@ import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
  *  - `lockModes` — режим последнего захвата единицы. Запись без режима (сделанная до
  *    появления единиц-подчинённых) по-прежнему покрывает подчинённых своего владельца;
  *  - `foreignLocks`/`serverOwnLocks`/`lockSync` — статусы захватов с сервера (issue #6).
- *    Чужой захват сильнее локальной записи: объект не редактируется, но запись и снимок
- *    захвата сохраняются — решает пользователь штатными командами.
+ *    Подтверждённое освобождение хранится в исключениях, пока оно перекрывает
+ *    рекурсивный захват или наследование от владельца.
  */
 interface RepositoryScopeState {
   connected?: boolean;
@@ -23,6 +24,8 @@ interface RepositoryScopeState {
   rootRecursive?: boolean;
   lockGroups?: Record<string, string[]>;
   releasedUnderRoot?: string[];
+  /** Освобождённые владельцы старых записей, чьи подчинённые всё ещё могут быть захвачены. */
+  legacyInheritedOwners?: string[];
   lockModes?: Record<string, RepositoryLockMode>;
   /** Чужие захваты по последнему опросу сервера и по отказам захвата (issue #6). */
   foreignLocks?: Record<string, RepositoryLockHolder>;
@@ -93,6 +96,7 @@ export interface RepositoryServerLockSync {
   readonly basedOnRevision: number;
   readonly foreign: Readonly<Record<string, RepositoryLockHolder>>;
   readonly own: Readonly<Record<string, { lockedAt?: string }>>;
+  readonly free?: readonly string[];
 }
 
 /** Свои захваты, сообщённые платформой вне опроса сервера (вывод привязки к хранилищу). */
@@ -106,6 +110,8 @@ export interface RepositoryServerLockApplyResult {
   changed: string[];
   ownElsewhere: string[];
   unconfirmed: string[];
+  released: string[];
+  acquiredElsewhere: string[];
 }
 
 /** Локальное время `YYYY-MM-DDTHH:mm:ss` — в том же виде, в каком сервер отдаёт время захвата. */
@@ -155,8 +161,8 @@ export class RepositoryLockState {
     const state = this.load();
     const scopeKey = buildRepositoryScopeKey(target);
     const previous = state.scopes[scopeKey] as RepositoryScopeState | undefined;
-    state.scopes = Object.fromEntries(Object.entries(state.scopes).filter(([key]) => key !== scopeKey));
-    this.save(state);
+    const scopes = Object.fromEntries(Object.entries(state.scopes).filter(([key]) => key !== scopeKey));
+    this.save({ ...state, scopes });
     if (previous) {
       this.emit(target, collectLocalLockNames(previous));
     }
@@ -279,15 +285,21 @@ export class RepositoryLockState {
         }
       }
       const released = new Set(scope.releasedUnderRoot ?? []);
-      if (scope.rootRecursive && !request.isRoot) {
-        affected.forEach((fullName) => released.add(fullName));
+      for (const fullName of affected) {
+        if ((scope.rootRecursive && !request.isRoot) || hasSavedLegacyCoverage(scope, fullName)) {
+          released.add(fullName);
+        }
       }
+      const legacyInheritedOwners = request.recursive
+        ? scope.legacyInheritedOwners?.filter((name) => !affected.has(name) && !getRepositoryUnitAncestors(name).includes(request.anchor))
+        : scope.legacyInheritedOwners;
       removed = sortNames([...affected]);
       return {
         ...scope,
         lockedFullNames: scope.lockedFullNames.filter((fullName) => !affected.has(fullName)),
         lockGroups,
         releasedUnderRoot: sortNames([...released]),
+        legacyInheritedOwners,
         lockModes: withoutKeys(scope.lockModes, [...affected]),
         serverOwnLocks: withoutKeys(scope.serverOwnLocks, [...affected]),
       };
@@ -349,38 +361,46 @@ export class RepositoryLockState {
     return serverOwn && sync ? { state: 'own-elsewhere', user: sync.user, lockedAt: serverOwn.lockedAt } : { state: 'free' };
   }
 
-  /**
-   * Результат опроса сервера целиком заменяет чужие и свои серверные захваты цели.
-   * `null` — состояние менялось во время опроса (ревизия), результат устарел.
-   */
+  /** Применяет только установленные статусы. Отсутствие строки не подтверждает освобождение. */
   applyServerLocks(target: RepositoryTarget, sync: RepositoryServerLockSync): RepositoryServerLockApplyResult | null {
     if (sync.basedOnRevision !== this.revision) {
       return null;
     }
-    const before = this.readScope(target);
-    const foreign = { ...sync.foreign };
-    const own = { ...sync.own };
-    let scope: RepositoryScopeState = { lockedFullNames: [] };
-    this.updateScope(target, (current) => {
-      scope = {
-        ...current,
-        foreignLocks: foreign,
-        serverOwnLocks: own,
-        lockSync: { syncedAt: sync.syncedAt, user: sync.user, serverVersion: sync.serverVersion },
-      };
-      return scope;
-    });
+    const before = this.readScope(target) ?? { lockedFullNames: [] };
+    const reported = [...Object.keys(sync.own), ...Object.keys(sync.foreign)];
+    const { scope, released } = reconcileLocalLocks(before, sync);
+    const foreign = { ...withoutKeys(before.foreignLocks, [...(sync.free ?? []), ...reported]), ...sync.foreign };
+    const own = { ...withoutKeys(before.serverOwnLocks, [...(sync.free ?? []), ...reported]), ...sync.own };
+    this.updateScope(target, () => ({
+      ...scope,
+      foreignLocks: foreign,
+      serverOwnLocks: own,
+      lockSync: { syncedAt: sync.syncedAt, user: sync.user, serverVersion: sync.serverVersion },
+    }));
+    const unconfirmed = sortNames(collectLocalLockNames(scope).filter((name) => !(name in own) && !(name in foreign)));
     const changed = sortNames([...new Set([
-      ...changedKeys(before?.foreignLocks, foreign),
-      ...changedKeys(before?.serverOwnLocks, own),
+      ...(before.lockSync ? [] : unconfirmed),
+      ...released,
+      ...changedKeys(before.foreignLocks, foreign),
+      ...changedKeys(before.serverOwnLocks, own),
     ])]);
-    const localNames = collectLocalLockNames(scope);
-    const result: RepositoryServerLockApplyResult = {
+    const ownElsewhere = sortNames(Object.keys(own).filter((fullName) => !isLockedLocally(scope, fullName)));
+    const acquiredElsewhere = before.lockSync ? reported.filter((name) => {
+      const holder = sync.foreign[name] as RepositoryLockHolder | undefined;
+      return holder
+        ? holder.user.trim().toLowerCase() !== before.foreignLocks?.[name]?.user.trim().toLowerCase()
+        : !before.serverOwnLocks?.[name] && !isLockedLocally(scope, name);
+    }) : [];
+    const result = {
       changed,
-      ownElsewhere: sortNames(Object.keys(own).filter((fullName) => !isLockedLocally(scope, fullName))),
-      unconfirmed: sortNames(localNames.filter((fullName) => !(fullName in own) && !(fullName in foreign))),
+      ownElsewhere,
+      unconfirmed,
+      released,
+      acquiredElsewhere: sortNames([...new Set(acquiredElsewhere)]),
     };
-    this.emit(target, changed);
+    if (changed.length > 0) {
+      this.emit(target, changed);
+    }
     return result;
   }
 
@@ -466,8 +486,8 @@ export class RepositoryLockState {
   private updateScope(target: RepositoryTarget, update: (scope: RepositoryScopeState) => RepositoryScopeState): void {
     const state = this.load();
     const scopeKey = buildRepositoryScopeKey(target);
-    state.scopes[scopeKey] = compactScope(update(state.scopes[scopeKey] ?? { lockedFullNames: [] }));
-    this.save(state);
+    const scope = compactScope(update(state.scopes[scopeKey] ?? { lockedFullNames: [] }));
+    this.save({ ...state, scopes: { ...state.scopes, [scopeKey]: scope } });
   }
 
   private getStateFilePath(): string {
@@ -486,10 +506,10 @@ export class RepositoryLockState {
   }
 
   private save(state: RepositoryStateFile): void {
-    this.revision += 1;
     const filePath = this.getStateFilePath();
     mkdirInsideServiceDir(this.workspaceRoot, path.dirname(filePath));
-    fs.writeFileSync(filePath, `${JSON.stringify(state, null, 2)}\n`, 'utf-8');
+    writeFileAtomic(filePath, `${JSON.stringify(state, null, 2)}\n`);
+    this.revision += 1;
     // Файл только что записан; mtime отсутствует лишь при гонке с внешним удалением.
     /* c8 ignore next */
     this.cache = { mtimeMs: getFileMtimeMs(filePath) ?? Date.now(), value: state };
@@ -541,6 +561,10 @@ function sanitizeScope(raw: Record<string, unknown>): RepositoryScopeState {
   const released = toStringArray(raw.releasedUnderRoot);
   if (released) {
     scope.releasedUnderRoot = released;
+  }
+  const legacyInheritedOwners = toStringArray(raw.legacyInheritedOwners);
+  if (legacyInheritedOwners) {
+    scope.legacyInheritedOwners = legacyInheritedOwners;
   }
   if (isRecord(raw.lockModes)) {
     scope.lockModes = Object.fromEntries(
@@ -604,18 +628,65 @@ function isOwnRootLock(scope: RepositoryScopeState | undefined, root: string): b
 }
 
 /** Локальный захват без учёта чужих: явная запись, рекурсивный корень или старая запись владельца. */
-function isLockedLocally(scope: RepositoryScopeState, fullName: string): boolean {
-  if (isLockedDirectly(scope, fullName)) {
+function isLockedLocally(
+  scope: RepositoryScopeState,
+  fullName: string,
+  isDirectlyLocked: (name: string) => boolean = (name) => isLockedDirectly(scope, name),
+): boolean {
+  if (isDirectlyLocked(fullName)) {
     return true;
+  }
+  if (scope.releasedUnderRoot?.includes(fullName)) {
+    return false;
   }
   // Корень считается захваченным только явно: рекурсивный признак раскрывает
   // захват на объекты, но не заменяет собой запись корня.
-  if (scope.rootRecursive === true && !isRootLockName(fullName) && !(scope.releasedUnderRoot ?? []).includes(fullName)) {
+  if (scope.rootRecursive === true && !isRootLockName(fullName)) {
     return true;
   }
   // Старая запись владельца без режима: подчинённые раньше захватывались вместе с ним.
   return getRepositoryUnitAncestors(fullName)
-    .some((ancestor) => isLockedDirectly(scope, ancestor) && scope.lockModes?.[ancestor] === undefined);
+    .some((ancestor) => scope.legacyInheritedOwners?.includes(ancestor) === true
+      || (isDirectlyLocked(ancestor) && scope.lockModes?.[ancestor] === undefined));
+}
+
+function hasSavedLegacyCoverage(scope: RepositoryScopeState, fullName: string): boolean {
+  return getRepositoryUnitAncestors(fullName).some((ancestor) => scope.legacyInheritedOwners?.includes(ancestor));
+}
+
+/**
+ * Удаляет только подтверждённые потери. Состав остальных групп и явные захваты
+ * сохраняются. Освобождение корня снимает его явный захват. Рекурсивное
+ * покрытие дочерних единиц сохраняется до подтверждения по каждой единице.
+ */
+function reconcileLocalLocks(before: RepositoryScopeState, sync: RepositoryServerLockSync): {
+  scope: RepositoryScopeState;
+  released: string[];
+} {
+  const direct = new Set(collectLocalLockNames(before));
+  const isDirect = (name: string): boolean => direct.has(name);
+  const wasLocked = (name: string): boolean => isLockedLocally(before, name, isDirect);
+  const released = sortNames([...new Set([...(sync.free ?? []), ...Object.keys(sync.foreign)])].filter(wasLocked));
+  if (released.length === 0) {
+    return { scope: before, released };
+  }
+  const removed = new Set(released);
+  const lostLegacyOwners = released.filter((name) => direct.has(name) && before.lockModes?.[name] === undefined && !isRootLockName(name));
+  const legacyInheritedOwners = sortNames([...new Set([...(before.legacyInheritedOwners ?? []), ...lostLegacyOwners])]);
+  const lockedFullNames = before.lockedFullNames.filter((name) => !removed.has(name));
+  const lockGroups = Object.fromEntries(Object.entries(before.lockGroups ?? {})
+    .map(([anchor, members]) => [anchor, members.filter((name) => !removed.has(name))] as const)
+    .filter(([, members]) => members.length > 0));
+  const scope: RepositoryScopeState = {
+    ...before,
+    lockedFullNames,
+    lockGroups,
+    lockModes: withoutKeys(before.lockModes, released),
+    legacyInheritedOwners,
+  };
+  const stillInherited = released.filter((name) => isLockedLocally(scope, name));
+  scope.releasedUnderRoot = sortNames([...new Set([...(before.releasedUnderRoot ?? []), ...stillInherited])]);
+  return { scope, released };
 }
 
 function isLockMode(value: unknown): value is RepositoryLockMode {
@@ -629,7 +700,8 @@ function isLockedDirectly(scope: RepositoryScopeState, fullName: string): boolea
 }
 
 function withoutKeys<T>(record: Readonly<Record<string, T>> | undefined, keys: readonly string[]): Record<string, T> {
-  return Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !keys.includes(key)));
+  const excluded = new Set(keys);
+  return Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !excluded.has(key)));
 }
 
 /** Пустые необязательные поля не пишутся — state.json остаётся совместимым по виду со старым. */
@@ -646,6 +718,9 @@ function compactScope(scope: RepositoryScopeState): RepositoryScopeState {
   }
   if (scope.releasedUnderRoot && scope.releasedUnderRoot.length > 0) {
     result.releasedUnderRoot = scope.releasedUnderRoot;
+  }
+  if (scope.legacyInheritedOwners?.length) {
+    result.legacyInheritedOwners = scope.legacyInheritedOwners;
   }
   if (scope.lockModes && Object.keys(scope.lockModes).length > 0) {
     result.lockModes = scope.lockModes;

@@ -11,9 +11,9 @@ import { refreshRepositoryUi } from './RepositoryDatabaseSync';
  */
 
 export interface RepositoryLockStatusNotifier {
-  info(message: string): void;
-  warning(message: string): void;
-  error(message: string): void;
+  info: (message: string) => void;
+  warning: (message: string) => void;
+  error: (message: string) => void;
 }
 
 export type RepositoryLockStatusServices = Pick<CommandServices, 'repositoryService' | 'treeProvider' | 'refreshActionsView' | 'outputChannel'>;
@@ -66,30 +66,11 @@ export async function refreshRepositoryLockStatuses(
       return;
     }
   }
-  await syncTargets(targets, services, (level, message) => notifier[level](message));
-}
-
-/**
- * Однократное обновление при старте: только лог и никогда не отклоняется. В недоверенной
- * рабочей области не выполняется — подложенный env.json увёл бы хеш пароля на чужой сервер.
- */
-export async function syncRepositoryLockStatusesOnStartup(services: RepositoryLockStatusServices, workspaceTrusted: boolean): Promise<void> {
-  const log = (message: string): void => services.outputChannel.appendLine(`${LOG_PREFIX} ${message}`);
-  if (!workspaceTrusted) {
-    log('автообновление статусов захватов пропущено: рабочая область недоверенная.');
-    return;
-  }
-  try {
-    // Исходы уже в логе (syncTargets пишет их всегда) — уведомлений при старте нет.
-    await syncTargets(listConnectedTargets(services), services, () => undefined);
-  } catch (error) {
-    // Повреждённый env.json бросает уже при проверке подключения цели.
-    log(`автообновление статусов захватов не выполнено: ${String(error)}`);
-  }
+  await syncTargets(targets, services, (level, message) => notifier[level](message), { notify: notifier.warning });
 }
 
 /* c8 ignore start -- тонкая обёртка над vscode.window: сама логика команды проверяется с внедрённым notifier */
-const WINDOW_NOTIFIER: RepositoryLockStatusNotifier = {
+export const WINDOW_NOTIFIER: RepositoryLockStatusNotifier = {
   // Немодальные уведомления без ожидания: команда не держит эксклюзивных операций.
   info: (message) => { void vscode.window.showInformationMessage(message); },
   warning: (message) => { void vscode.window.showWarningMessage(message); },
@@ -108,33 +89,75 @@ export function registerRepositoryLockStatusCommands(
   );
 }
 
-function listConnectedTargets(services: RepositoryLockStatusServices): RepositoryTarget[] {
+export function listConnectedTargets(services: RepositoryLockStatusServices): RepositoryTarget[] {
   const { repositoryService } = services;
   return services.treeProvider.getEntries()
     .map((entry) => repositoryService.resolveTargetByConfigRoot(entry.rootPath))
     .filter((target): target is RepositoryTarget => target !== null && repositoryService.isConnected(target));
 }
 
-/**
- * Опрос целей по очереди: исход — в лог и в `report`; дерево обновляется один раз и только
- * если состояние изменилось.
- */
+interface LockStatusReport {
+  notify(message: string): void;
+  observe?(target: RepositoryTarget, result: RepositoryLockStatusSyncResult): void;
+  isActive?(): boolean;
+}
+
+// Ручной и фоновый вызов могут получить один результат совместного запроса.
+const presented = new WeakSet<RepositoryLockStatusSyncResult>();
+
+/** Опрос целей по очереди с одним обновлением интерфейса и сводкой переходов. */
 export async function syncTargets(
   targets: readonly RepositoryTarget[],
   services: RepositoryLockStatusServices,
-  report: (level: 'info' | 'warning' | 'error', message: string) => void
+  report: ((level: 'info' | 'warning' | 'error', message: string) => void) | undefined,
+  options: LockStatusReport = { notify: WINDOW_NOTIFIER.warning }
 ): Promise<void> {
   let changed = false;
+  const transitions: string[] = [];
   for (const target of targets) {
     const result = await services.repositoryService.lockStatus.syncTarget(target);
-    const described = logLockStatusResult(services, target, result);
-    if (result.status === 'synced') {
-      changed ||= result.changed.length > 0;
+    if (options.isActive?.() === false) {
+      return;
     }
-    report(described.level, described.message);
+    const described = logLockStatusResult(services, target, result);
+    options.observe?.(target, result);
+    if (result.status === 'synced' && !presented.has(result)) {
+      presented.add(result);
+      changed ||= result.changed.length > 0;
+      recordTransitions(services, target, result, transitions);
+    }
+    report?.(described.level, described.message);
   }
   if (changed) {
     refreshRepositoryUi(services);
+  }
+  if (transitions.length > 0) {
+    options.notify(transitions.join(' '));
+  }
+}
+
+function recordTransitions(
+  services: RepositoryLockStatusServices,
+  target: RepositoryTarget,
+  result: Extract<RepositoryLockStatusSyncResult, { status: 'synced' }>,
+  transitions: string[]
+): void {
+  const groups = [
+    { label: 'Потерян локальный захват', units: result.released },
+    { label: 'Захвачено вне проекта', units: result.acquiredElsewhere },
+  ];
+  for (const { label, units } of groups) {
+    if (units.length === 0) {
+      continue;
+    }
+    const owners = units.map((name) => {
+      const info = services.repositoryService.getLockInfo(target, name);
+      return info.state === 'foreign' || info.state === 'own-elsewhere' ? `${name} (${info.user})` : name;
+    });
+    const details = `${label} в «${target.displayName}»`;
+    services.outputChannel.appendLine(`${LOG_PREFIX} ${details}: ${owners.join(', ')}.`);
+    const summary = units.length === 1 ? owners[0] : `${String(units.length)} ед. Подробности в журнале «1С Редактор»`;
+    transitions.push(`${details}: ${summary}.`);
   }
 }
 

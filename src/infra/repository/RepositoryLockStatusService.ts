@@ -3,7 +3,8 @@ import * as path from 'path';
 import { parseConfigDumpInfoUnitIds } from '../xml/ConfigDumpInfoReader';
 import { FileRepositoryLockStatusSource } from './FileRepositoryLockStatusSource';
 import { NetworkRepositoryLockStatusSource } from './NetworkRepositoryLockStatusSource';
-import { toLocalTimestamp, type RepositoryLockHolder, type RepositoryLockState } from './RepositoryLockState';
+import type { ConfigurationOperationGuard } from '../process/ConfigurationOperationGuard';
+import { buildRepositoryScopeKey, toLocalTimestamp, type RepositoryServerLockApplyResult, type RepositoryLockHolder, type RepositoryLockState } from './RepositoryLockState';
 import {
   classifyRepositoryLocation,
   RepositoryLockStatusError,
@@ -17,6 +18,7 @@ import type { RepositoryBinding, RepositoryTarget } from './RepositoryService';
 export interface RepositoryLockStatusServiceDeps {
   readonly workspaceRoot: string;
   readonly lockState: RepositoryLockState;
+  readonly operationGuard?: Pick<ConfigurationOperationGuard, 'isBusy' | 'generation'>;
   isConnected(target: RepositoryTarget): boolean;
   /** Привязка с паролем из SecretStorage (пароль живёт только в памяти). */
   resolveBinding(target: RepositoryTarget): Promise<RepositoryBinding | null>;
@@ -28,23 +30,69 @@ export interface RepositoryLockStatusServiceDeps {
 export const DEFAULT_CRS_VERSION_HINT = '8.3.27.0';
 
 export type RepositoryLockStatusSyncResult =
-  | { status: 'synced'; foreign: number; own: number; unmatched: number; changed: string[]; ownElsewhere: string[]; unconfirmed: string[] }
+  | ({ status: 'synced'; foreign: number; own: number; unmatched: number } & RepositoryServerLockApplyResult)
   | { status: 'not-connected' }
   | { status: 'stale' }
   | { status: 'failed'; code: RepositoryLockStatusErrorCode | 'no-dump-info' | 'unknown'; reason: string };
 
 /**
  * Опрос статусов захвата цели: привязка → вид хранилища → источник → имена единиц по
- * ConfigDumpInfo.xml цели → свои/чужие захваты в state.json. Никогда не бросает: любой
+ * ConfigDumpInfo.xml цели → сверка захватов в state.json. Никогда не бросает: любой
  * сбой — `failed` с причиной, чтобы автообновление при старте не роняло активацию.
  */
 export class RepositoryLockStatusService {
+  private readonly inFlight = new Map<string, Promise<RepositoryLockStatusSyncResult>>();
+  private readonly syncListeners = new Set<(target: RepositoryTarget) => void>();
+  private disposed = false;
+
   constructor(
     private readonly deps: RepositoryLockStatusServiceDeps,
     private readonly sources: readonly RepositoryLockStatusSource[] = [new FileRepositoryLockStatusSource(), new NetworkRepositoryLockStatusSource()]
   ) {}
 
-  async syncTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
+  dispose(): void {
+    this.disposed = true;
+    this.syncListeners.clear();
+  }
+
+  onDidSync(listener: (target: RepositoryTarget) => void): { dispose(): void } {
+    this.syncListeners.add(listener);
+    return { dispose: () => { this.syncListeners.delete(listener); } };
+  }
+
+  syncTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
+    const key = buildRepositoryScopeKey(target);
+    const current = this.inFlight.get(key);
+    if (current) {
+      return current;
+    }
+    const request = this.readTarget(target).then((result) => {
+      if (result.status === 'synced') {
+        this.emitSync(target);
+      }
+      return result;
+    }).finally(() => { this.inFlight.delete(key); });
+    this.inFlight.set(key, request);
+    return request;
+  }
+
+  private emitSync(target: RepositoryTarget): void {
+    for (const listener of [...this.syncListeners]) {
+      try {
+        listener(target);
+      } catch {
+        // Статусы уже записаны. Сбой подписчика не должен менять результат сверки.
+      }
+    }
+  }
+
+  private async readTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
+    const { lockState, operationGuard } = this.deps;
+    const generation = operationGuard?.generation;
+    if (this.disposed || operationGuard?.isBusy) {
+      return { status: 'stale' };
+    }
+    const revision = lockState.getRevision();
     try {
       const binding = this.deps.isConnected(target) ? await this.deps.resolveBinding(target) : null;
       if (!binding) {
@@ -55,8 +103,6 @@ export class RepositoryLockStatusService {
       if (!source) {
         return { status: 'failed', code: 'invalid-address', reason: `Неизвестный вид адреса хранилища: ${binding.repoPath}` };
       }
-      const { lockState } = this.deps;
-      const revision = lockState.getRevision();
       const platformVersionHint = lockState.getServerVersion(target)
         ?? this.deps.readPlatformVersionHint()
         ?? DEFAULT_CRS_VERSION_HINT;
@@ -70,7 +116,21 @@ export class RepositoryLockStatusService {
         };
       }
       const user = binding.repoUser.trim();
-      const mapped = mapServerLocksToUnits(result.records, parseConfigDumpInfoUnitIds(dumpInfo), target, user);
+      const names = mapExactRepositoryUnits(parseConfigDumpInfoUnitIds(dumpInfo), target);
+      const mapped = mapServerLocksToUnits(result.records, names, user);
+      const free = new Set<string>();
+      for (const id of result.freeObjectIds) {
+        const name = names.get(id.toLowerCase());
+        if (name && !Object.prototype.hasOwnProperty.call(mapped.own, name) && !Object.prototype.hasOwnProperty.call(mapped.foreign, name)) {
+          free.add(name);
+        }
+      }
+      const currentBinding = this.deps.isConnected(target) ? await this.deps.resolveBinding(target) : null;
+      if (this.isObsolete(generation) || currentBinding?.repoPath !== binding.repoPath
+        || currentBinding.repoUser !== binding.repoUser
+        || currentBinding.repoPassword !== binding.repoPassword) {
+        return { status: 'stale' };
+      }
       const applied = lockState.applyServerLocks(target, {
         user,
         syncedAt: toLocalTimestamp(this.deps.now()),
@@ -78,6 +138,7 @@ export class RepositoryLockStatusService {
         basedOnRevision: revision,
         foreign: mapped.foreign,
         own: mapped.own,
+        free: [...free],
       });
       if (!applied) {
         return { status: 'stale' };
@@ -95,17 +156,20 @@ export class RepositoryLockStatusService {
         : { status: 'failed', code: 'unknown', reason: String(error) };
     }
   }
+
+  private isObsolete(generation: number | undefined): boolean {
+    return this.disposed || generation !== this.deps.operationGuard?.generation;
+  }
 }
 
 /**
- * Захваты сервера → единицы выгрузки: uuid → имя записи ConfigDumpInfo.xml → fullName.
+ * Захваты сервера → единицы выгрузки по индексу UUID → fullName.
  * Объекты, которых нет в выгрузке проекта, считаются в `unmatched` и пропускаются. Имя
  * пользователя сравнивается без учёта регистра и крайних пробелов (collation CI у USERS.NAME).
  */
 export function mapServerLocksToUnits(
   records: readonly RepositoryServerLockRecord[],
-  unitIds: ReadonlyMap<string, string>,
-  target: RepositoryTarget,
+  unitNames: ReadonlyMap<string, string>,
   selfUser: string
 ): { foreign: Record<string, RepositoryLockHolder>; own: Record<string, { lockedAt?: string }>; unmatched: number } {
   const self = normalizeUser(selfUser);
@@ -113,8 +177,7 @@ export function mapServerLocksToUnits(
   const own: Record<string, { lockedAt?: string }> = {};
   let unmatched = 0;
   for (const record of records) {
-    const owner = unitIds.get(record.objectId.toLowerCase());
-    const fullName = owner ? dumpInfoOwnerToRepositoryFullName(owner, target) : null;
+    const fullName = unitNames.get(record.objectId.toLowerCase());
     if (!fullName) {
       unmatched += 1;
     } else if (normalizeUser(record.user) === self) {
@@ -124,6 +187,19 @@ export function mapServerLocksToUnits(
     }
   }
   return { foreign, own, unmatched };
+}
+
+function mapExactRepositoryUnits(unitIds: ReadonlyMap<string, string>, target: RepositoryTarget): Map<string, string> {
+  const names = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const [id, owner] of unitIds) {
+    const name = dumpInfoOwnerToRepositoryFullName(owner, target, true);
+    if (name) {
+      names.set(id, name);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  return new Map([...names].filter(([, name]) => counts.get(name) === 1));
 }
 
 function normalizeUser(user: string): string {

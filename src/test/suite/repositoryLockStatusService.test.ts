@@ -2,10 +2,12 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { FileRepositoryLockStatusSource } from '../../infra/repository/FileRepositoryLockStatusSource';
 import type { RepositoryLockStatusSource } from '../../infra/repository/RepositoryLockStatusSource';
 import { mapServerLocksToUnits, RepositoryLockStatusService } from '../../infra/repository/RepositoryLockStatusService';
 import { DEFAULT_CRS_VERSION_HINT } from '../../infra/repository/RepositoryLockStatusService';
+import { dumpInfoOwnerToRepositoryFullName } from '../../infra/repository/RepositoryObjectNames';
 import {
   createLockWorkspace,
   expectedScenarioLocks,
@@ -29,10 +31,11 @@ import {
 const NOW = new Date(2026, 8, 27, 12, 0, 0);
 
 /** Сервис с явным набором источников — для проверки выбора источника и гонки с захватом. */
-function serviceWith(ws: LockWorkspace, sources: readonly RepositoryLockStatusSource[]): RepositoryLockStatusService {
+function serviceWith(ws: LockWorkspace, sources: readonly RepositoryLockStatusSource[], operationGuard?: ConfigurationOperationGuard): RepositoryLockStatusService {
   return new RepositoryLockStatusService({
     workspaceRoot: ws.workspaceRoot,
     lockState: ws.service.lockState,
+    operationGuard,
     isConnected: (target) => ws.service.isConnected(target),
     resolveBinding: (target) => ws.service.resolveBindingForCommand(target),
     readPlatformVersionHint: () => undefined,
@@ -114,6 +117,87 @@ suite('RepositoryLockStatusService — файловое хранилище (issu
     assert.strictEqual(ws.service.isEditRestricted(path.join(ws.configRoot, 'Catalogs', 'Банки.xml')), false);
   });
 
+  test('подтверждённое освобождение снимает локальный захват без изменения файла', async () => {
+    const ws = await workspace('Admin');
+    const unit = 'Справочник.Номенклатура';
+    const file = path.join(ws.configRoot, 'Catalogs', 'Номенклатура.xml');
+    const before = fs.readFileSync(file);
+    ws.service.lockState.applyLock(ws.target, { anchor: unit, members: [unit] });
+    const first = await ws.service.lockStatus.syncTarget(ws.target);
+    assert.ok(first.status === 'synced');
+    assert.deepStrictEqual('released' in first ? first.released : [], [unit]);
+    assert.deepStrictEqual(ws.service.getLockInfo(ws.target, unit), { state: 'free' });
+    assert.deepStrictEqual(fs.readFileSync(file), before);
+    const second = await ws.service.lockStatus.syncTarget(ws.target);
+    assert.ok(second.status === 'synced');
+    assert.deepStrictEqual('released' in second ? second.released : undefined, []);
+  });
+
+  test('одновременные сверки цели читают источник только один раз', async () => {
+    const ws = await workspace('Admin');
+    const source = recordingFileSource();
+    const service = serviceWith(ws, [source]);
+    const [first, second] = await Promise.all([service.syncTarget(ws.target), service.syncTarget(ws.target)]);
+    assert.strictEqual(first, second);
+    assert.strictEqual(source.calls, 1);
+  });
+
+  test('начало и завершение операции между чтением и применением делает ответ устаревшим', async () => {
+    const ws = await workspace('Admin');
+    const guard = new ConfigurationOperationGuard();
+    const source = recordingFileSource(() => guard.tryAcquire('Помещение')?.release());
+    const service = serviceWith(ws, [source], guard);
+    const held = guard.tryAcquire('Захват');
+    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });
+    held?.release();
+    assert.strictEqual(source.calls, 0);
+    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });
+    assert.strictEqual(source.calls, 1);
+    assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'free');
+  });
+
+  test('смена пользователя привязки во время чтения отбрасывает ответ прежней привязки', async () => {
+    const ws = await workspace('Admin');
+    const source = recordingFileSource(() => {
+      const file = ws.service.getEnvJsonPath();
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('"Admin"', '"Petrov"'));
+    });
+    const service = serviceWith(ws, [source]);
+    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });
+    assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'free');
+  });
+
+  test('отключение привязки во время чтения отбрасывает ответ', async () => {
+    const ws = await workspace('Admin');
+    const source = recordingFileSource(() => ws.service.setConnected(ws.target, false));
+    assert.deepStrictEqual(await serviceWith(ws, [source]).syncTarget(ws.target), { status: 'stale' });
+    assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'free');
+  });
+
+  test('успешная общая сверка уведомляет подписчиков один раз и переживает ошибку подписчика', async () => {
+    const ws = await workspace('Admin');
+    const service = serviceWith(ws, [recordingFileSource()]);
+    service.onDidSync(() => { throw new Error('ошибка подписчика'); });
+    const targets: string[] = [];
+    const subscription = service.onDidSync((target) => targets.push(target.configRoot));
+    const [first, second] = await Promise.all([service.syncTarget(ws.target), service.syncTarget(ws.target)]);
+    assert.strictEqual(first, second);
+    assert.strictEqual(first.status, 'synced');
+    assert.deepStrictEqual(targets, [ws.target.configRoot]);
+    subscription.dispose();
+    assert.strictEqual((await service.syncTarget(ws.target)).status, 'synced');
+    assert.deepStrictEqual(targets, [ws.target.configRoot]);
+  });
+
+  test('ответ после остановки сервиса не применяет статусы', async () => {
+    const ws = await workspace('Admin');
+    const source = recordingFileSource(() => service.dispose());
+    const service = serviceWith(ws, [source]);
+    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });
+    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });
+    assert.strictEqual(source.calls, 1);
+  });
+
   test('нет привязки → not-connected, источник не вызывается', async () => {
     const ws = await createLockWorkspace();
     workspaces.push(ws);
@@ -186,14 +270,19 @@ suite('RepositoryLockStatusService — файловое хранилище (issu
 suite('mapServerLocksToUnits (issue #6)', () => {
   const target = { configRoot: '/x', configKind: 'cf' as const, displayName: 'Тест' };
 
-  test('uuid без записи ConfigDumpInfo и нераспознанный вид — unmatched; сравнение пользователя без регистра и пробелов', () => {
-    const ids = new Map([['a', 'Catalog.А'], ['b', 'НеизвестныйВид.Б'], ['c', 'Catalog.В']]);
+  test('точное сопоставление пропускает модуль корня и часть объекта', () => {
+    assert.strictEqual(dumpInfoOwnerToRepositoryFullName('Configuration.Тест.SessionModule', target, true), null);
+    assert.strictEqual(dumpInfoOwnerToRepositoryFullName('Catalog.А.Attribute.Имя', target, true), null);
+  });
+
+  test('UUID без известной единицы — unmatched; сравнение пользователя без регистра и пробелов', () => {
+    const ids = new Map([['a', 'Справочник.А'], ['c', 'Справочник.В']]);
     const result = mapServerLocksToUnits([
       { objectId: 'A', user: 'Petrov', lockedAt: '2026-09-27T10:00:00' },
       { objectId: 'b', user: 'Petrov' },
       { objectId: 'z', user: 'Petrov' },
       { objectId: 'c', user: ' ADMIN ' },
-    ], ids, target, 'admin');
+    ], ids, 'admin');
     assert.deepStrictEqual(result, {
       foreign: { 'Справочник.А': { user: 'Petrov', lockedAt: '2026-09-27T10:00:00' } },
       own: { 'Справочник.В': { lockedAt: undefined } },

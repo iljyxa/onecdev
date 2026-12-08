@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import type { RepositoryLockStatusSyncResult } from '../../infra/repository/RepositoryLockStatusService';
 import type { RepositoryTarget } from '../../infra/repository/RepositoryService';
 import type { CommandServices } from '../../ui/commands/_shared';
@@ -10,13 +11,15 @@ import {
   logLockStatusResult,
   refreshRepositoryLockStatuses,
   registerRepositoryLockStatusCommands,
-  syncRepositoryLockStatusesOnStartup,
   type RepositoryLockStatusNotifier,
   type RepositoryLockStatusServices,
 } from '../../ui/commands/repository/RepositoryLockStatusCommands';
+import { RepositoryLockStatusPolling } from '../../ui/commands/repository/RepositoryLockStatusPolling';
 import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import {
   createLockWorkspace,
+  PARTIAL_LOCKS_ROOT,
+  scenarioFixturePath,
   lockFixturePath,
   readRun,
   readTcpExchange,
@@ -57,14 +60,14 @@ interface Harness {
   readonly refreshes: number;
 }
 
-function harnessFor(ws: LockWorkspace): Harness {
+function harnessFor(ws: LockWorkspace, roots: string[] = [ws.configRoot]): Harness {
   const log: string[] = [];
   let refreshes = 0;
   const services: RepositoryLockStatusServices = {
     repositoryService: ws.service,
     // Дерево и панель действий — только счётчики обновлений; список целей — настоящий корень копии.
     treeProvider: {
-      getEntries: () => [{ rootPath: ws.configRoot, kind: 'cf' }],
+      getEntries: () => roots.map((rootPath) => ({ rootPath, kind: 'cf' })),
       refresh: () => { refreshes += 1; },
     } as unknown as MetadataTreeProvider,
     refreshActionsView: () => undefined,
@@ -75,7 +78,7 @@ function harnessFor(ws: LockWorkspace): Harness {
 
 suite('RepositoryLockStatusCommands — описание исхода (issue #6)', () => {
   test('synced: счётчики, вне проекта и неподтверждённые', () => {
-    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 5, own: 3, unmatched: 2, changed: ['a'], ownElsewhere: ['Справочник.А'], unconfirmed: ['Справочник.Б'] };
+    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 5, own: 3, unmatched: 2, changed: ['a'], ownElsewhere: ['Справочник.А'], unconfirmed: ['Справочник.Б'], released: [], acquiredElsewhere: [] };
     const described = describeLockStatusResult(TARGET, result);
     assert.strictEqual(described.level, 'info');
     for (const part of ['ТорговыйУчет', 'чужих — 5', 'своих — 3', 'не найдено в выгрузке — 2', 'вне проекта — 1', 'не подтверждено сервером — 1']) {
@@ -88,7 +91,7 @@ suite('RepositoryLockStatusCommands — описание исхода (issue #6)
   test('logLockStatusResult: описание и подробности synced — в журнал, возвращает описание (issue #106)', () => {
     const log: string[] = [];
     const services = { outputChannel: { appendLine: (line: string) => log.push(line) } as unknown as vscode.OutputChannel };
-    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 1, own: 2, unmatched: 0, changed: [], ownElsewhere: ['Справочник.А'], unconfirmed: ['Справочник.Б'] };
+    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 1, own: 2, unmatched: 0, changed: [], ownElsewhere: ['Справочник.А'], unconfirmed: ['Справочник.Б'], released: [], acquiredElsewhere: [] };
     const described = logLockStatusResult(services, TARGET, result);
     assert.deepStrictEqual(described, describeLockStatusResult(TARGET, result));
     assert.strictEqual(log.length, 3);
@@ -162,9 +165,15 @@ suite('RepositoryLockStatusCommands — обновление и автообно
 
   test('неподтверждённый локальный захват — предупреждение в логе', async () => {
     const harness = await fileHarness();
-    harness.ws.service.lockState.applyLock(harness.ws.target, { anchor: 'Справочник.Номенклатура', members: ['Справочник.Номенклатура'] });
+    const unknown = 'Справочник.ЛокальныйОбъект';
+    harness.ws.service.lockState.applyLock(harness.ws.target, { anchor: unknown, members: [unknown] });
+    const dumpInfo = path.join(harness.ws.configRoot, 'ConfigDumpInfo.xml');
+    fs.writeFileSync(dumpInfo, fs.readFileSync(dumpInfo, 'utf-8').replace(/ id="[^"]+"/g, ''));
     await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier());
-    assert.ok(harness.log.some((line) => line.includes('не подтверждены сервером') && line.includes('Справочник.Номенклатура')));
+    assert.ok(harness.log.some((line) => line.includes('не подтверждены сервером') && line.includes(unknown)));
+    assert.strictEqual(harness.refreshes, 1);
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier());
+    assert.strictEqual(harness.refreshes, 1);
   });
 
   test('сетевая цель (loopback): info', async () => {
@@ -202,31 +211,184 @@ suite('RepositoryLockStatusCommands — обновление и автообно
 
   test('автообновление: только лог, дерево обновлено при изменениях; повтор без изменений — без обновления', async () => {
     const harness = await fileHarness();
-    await syncRepositoryLockStatusesOnStartup(harness.services, true);
+    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
     assert.strictEqual(harness.refreshes, 1);
     assert.ok(harness.log.some((line) => line.includes('[repository][locks]') && line.includes('ТорговыйУчет')));
-    await syncRepositoryLockStatusesOnStartup(harness.services, true);
+    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
     assert.strictEqual(harness.refreshes, 1);
+  });
+
+  test('смена снимка 1CD снимает свой захват и показывает обоих внешних держателей одной сводкой', async () => {
+    const harness = await fileHarness();
+    const { ws } = harness;
+    const directory = path.join(ws.workspaceRoot, 'depot');
+    fs.mkdirSync(directory);
+    const database = path.join(directory, '1cv8ddb.1CD');
+    fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+    await ws.service.saveBinding(ws.target, { repoPath: directory, repoUser: 'Admin', repoPassword: '' });
+    const lost = 'Справочник.Контрагенты';
+    ws.service.lockState.applyLock(ws.target, { anchor: lost, members: [lost], mode: 'object' });
+    let time = 0;
+    const notifications: string[] = [];
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, (message) => notifications.push(message), () => time);
+    await polling.poll();
+    assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'own');
+    assert.deepStrictEqual(notifications, []);
+
+    fs.copyFileSync(scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', '1cv8ddb.1CD'), database);
+    time = 5_000;
+    await Promise.all([polling.poll(true), polling.poll(true)]);
+    assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'free');
+    assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.ПричиныВозврата').state, 'own-elsewhere');
+    const foreign = ws.service.getLockInfo(ws.target, 'Справочник.РолиКонтактныхЛиц');
+    assert.ok(foreign.state === 'foreign');
+    assert.strictEqual(foreign.user, 'Petrov');
+    assert.strictEqual(notifications.length, 1);
+    assert.match(notifications[0], /Потерян локальный захват.*Захвачено вне проекта/);
+    assert.ok(harness.log.some((line) => line.includes('Справочник.РолиКонтактныхЛиц (Petrov)')));
+    time += 30_000;
+    await polling.poll();
+    assert.strictEqual(notifications.length, 1);
+
+    polling.dispose();
+    fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+    time += 30_000;
+    await polling.poll();
+    assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'free');
+  });
+
+  test('временная недоступность сохраняет статус и удлиняет интервал, успешный опрос сбрасывает паузу', async () => {
+    const harness = await fileHarness();
+    const { ws } = harness;
+    const directory = path.join(ws.workspaceRoot, 'depot');
+    fs.mkdirSync(directory);
+    const database = path.join(directory, '1cv8ddb.1CD');
+    const captured = lockFixturePath('8.5.1', '1cv8ddb.1CD');
+    fs.copyFileSync(captured, database);
+    await ws.service.saveBinding(ws.target, { repoPath: directory, repoUser: 'Admin', repoPassword: '' });
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, spyNotifier().warning, () => time);
+    await polling.poll();
+    const banks = 'Справочник.Банки';
+    assert.strictEqual(ws.service.getLockInfo(ws.target, banks).state, 'foreign');
+
+    fs.unlinkSync(database);
+    time = 30_000;
+    await polling.poll();
+    assert.strictEqual(ws.service.getLockInfo(ws.target, banks).state, 'foreign');
+    const afterFailure = harness.log.length;
+    time = 35_000;
+    await polling.poll(true);
+    assert.strictEqual(harness.log.length, afterFailure);
+
+    fs.copyFileSync(captured, database);
+    time = 90_000;
+    await polling.poll();
+    assert.ok(harness.log.length > afterFailure);
+    const afterSuccess = harness.log.length;
+    time = 95_000;
+    await polling.poll(true);
+    assert.ok(harness.log.length > afterSuccess);
+
+    ws.service.setConnected(ws.target, false);
+    await polling.poll();
+    ws.service.setConnected(ws.target, true);
+    const afterReconnect = harness.log.length;
+    await polling.poll();
+    assert.ok(harness.log.length > afterReconnect);
+  });
+
+  test('устаревший результат не сбрасывает фоновую паузу после ошибки', async () => {
+    const guard = new ConfigurationOperationGuard();
+    const ws = await createLockWorkspace(undefined, { operationGuard: guard });
+    disposables.push(ws);
+    await ws.service.saveBinding(ws.target, { repoPath: path.join(ws.workspaceRoot, 'depot'), repoUser: 'Admin', repoPassword: '' });
+    const harness = harnessFor(ws);
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, spyNotifier().warning, () => time);
+    disposables.push(polling);
+    await polling.poll();
+    const held = guard.tryAcquire('Помещение');
+    assert.ok(held);
+    time = 60_000;
+    try {
+      await polling.poll();
+      assert.ok(harness.log.some((line) => line.includes('изменились во время обновления')));
+    } finally {
+      held.release();
+    }
+    const afterStale = harness.log.length;
+    time = 65_000;
+    await polling.poll(true);
+    assert.strictEqual(harness.log.length, afterStale);
+  });
+
+  test('ручная успешная сверка сбрасывает фоновую паузу после ошибки', async () => {
+    const harness = await fileHarness();
+    const { ws } = harness;
+    const directory = path.join(ws.workspaceRoot, 'depot');
+    fs.mkdirSync(directory);
+    await ws.service.saveBinding(ws.target, { repoPath: directory, repoUser: 'Admin', repoPassword: '' });
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, spyNotifier().warning, () => time);
+    disposables.push(polling);
+    await polling.poll();
+    const database = path.join(directory, '1cv8ddb.1CD');
+    fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+    time = 5_000;
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier());
+    const afterManual = harness.log.length;
+    time = 10_000;
+    await polling.poll(true);
+    assert.ok(harness.log.length > afterManual);
+  });
+
+  test('возврат фокуса во время обычного прохода проверяет цель, пропущенную этим проходом', async () => {
+    const { ws } = await fileHarness();
+    const roots = [ws.configRoot];
+    const harness = harnessFor(ws, roots);
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, spyNotifier().warning, () => time);
+    disposables.push(polling);
+    await polling.poll();
+    const secondRoot = path.join(ws.workspaceRoot, 'additional', 'cf');
+    fs.cpSync(ws.configRoot, secondRoot, { recursive: true });
+    roots.push(secondRoot);
+    time = 5_000;
+    const afterFirst = harness.log.length;
+    await Promise.all([polling.poll(), polling.poll(true)]);
+    const reports = harness.log.slice(afterFirst).filter((line) => line.includes('Статусы захватов'));
+    assert.strictEqual(reports.length, 2);
+  });
+
+  test('остановка фонового опроса пропускает обновление дерева из текущего запроса', async () => {
+    const harness = await fileHarness();
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, spyNotifier().warning);
+    const running = polling.poll();
+    polling.dispose();
+    harness.ws.service.lockStatus.dispose();
+    await running;
+    assert.strictEqual(harness.refreshes, 0);
+    assert.deepStrictEqual(harness.log, []);
   });
 
   test('автообновление: ошибки только в лог', async () => {
     const harness = await networkHarness('wrong');
-    await syncRepositoryLockStatusesOnStartup(harness.services, true);
+    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
     assert.ok(harness.log.some((line) => line.includes('[repository][locks]') && line.includes('Подключить к хранилищу')));
     assert.strictEqual(harness.refreshes, 0);
   });
 
-  test('автообновление в недоверенной рабочей области не обращается к хранилищу, причина — в лог', async () => {
+  test('автообновление в недоверенной рабочей области не обращается к хранилищу', async () => {
     const harness = await networkHarness('123');
-    await syncRepositoryLockStatusesOnStartup(harness.services, false);
+    await new RepositoryLockStatusPolling(harness.services, () => false, () => undefined).poll();
     assert.strictEqual(servers[0].requests.length, 0);
-    assert.ok(harness.log.some((line) => line.includes('недоверенн')));
   });
 
   test('автообновление не отклоняется при повреждённом env.json', async () => {
     const harness = await fileHarness();
     fs.writeFileSync(harness.ws.service.getEnvJsonPath(), '{ битый', 'utf-8');
-    await syncRepositoryLockStatusesOnStartup(harness.services, true);
+    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
     assert.ok(harness.log.some((line) => line.includes('[repository][locks]') && line.includes('env.json повреждён')));
   });
 

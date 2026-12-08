@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { classifyFileAccessError, FileRepositoryLockStatusSource } from '../../infra/repository/FileRepositoryLockStatusSource';
+import { classifyFileAccessError, FileRepositoryLockStatusSource, readStableRepositoryFile } from '../../infra/repository/FileRepositoryLockStatusSource';
 import { classifyRepositoryLocation, RepositoryLockStatusError, type RepositoryLockStatusSource, type RepositoryServerLockRecord } from '../../infra/repository/RepositoryLockStatusSource';
 import { parseConfigDumpInfoUnitIds } from '../../infra/xml/ConfigDumpInfoReader';
 import { EXAMPLE_CF_221, LOCK_FIXTURE_VERSIONS, lockFixturePath, readRun, readScenario } from './support/repositoryLockFixtures';
@@ -47,6 +47,28 @@ for (const version of LOCK_FIXTURE_VERSIONS) {
 
 suite('FileRepositoryLockStatusSource — ошибки', () => {
   const source: RepositoryLockStatusSource = new FileRepositoryLockStatusSource();
+
+  test('изменение 1CD между чтениями отбрасывает результат', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-file-revision-'));
+    try {
+      const filePath = path.join(dir, '1cv8ddb.1CD');
+      fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), filePath);
+      const read = readStableRepositoryFile(filePath, async (file) => {
+        const descriptions = await file.readTableDescriptions();
+        fs.utimesSync(filePath, new Date(0), new Date(0));
+        return descriptions;
+      });
+      await assert.rejects(read, (error: unknown) => {
+        assert.ok(error instanceof RepositoryLockStatusError);
+        assert.strictEqual(error.code, 'unavailable');
+        assert.match(error.message, /изменился во время чтения/);
+        assert.strictEqual(classifyFileAccessError(error, filePath), error);
+        return true;
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test('сетевой адрес не поддерживается, а переданный напрямую — ошибка адреса', async () => {
     const location = classifyRepositoryLocation('tcp://srv/repo', os.tmpdir());

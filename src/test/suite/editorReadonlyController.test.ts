@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { EditorReadonlyController } from '../../ui/readonly/EditorReadonlyController';
 import { BslReadonlyGuard } from '../../ui/readonly/BslReadonlyGuard';
+import { createLockWorkspace, lockFixturePath } from './support/repositoryLockFixtures';
 import type { RepositoryService } from '../../infra/repository/RepositoryService';
 import type { SupportInfoService } from '../../infra/support/SupportInfoService';
 import {
@@ -1070,6 +1071,35 @@ suite('EditorReadonlyController — несохранённые правки пр
     await started.settle();
 
     assert.deepStrictEqual(spy.calls, [{ command: SET_COMMAND, activeUri: uriA.toString() }]);
+  });
+
+  test('внешнее снятие захвата через сверку #263 позволяет сохранить несохранённый файл', async function () {
+    this.timeout(25_000);
+    const ws = await createLockWorkspace({ repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+    const target = { anchor: 'Справочник.Номенклатура', members: ['Справочник.Номенклатура'], mode: 'object' as const };
+    const uri = vscode.Uri.file(path.join(ws.configRoot, 'Catalogs', 'Номенклатура.xml'));
+    const log = { appendLine: () => undefined } as unknown as vscode.OutputChannel;
+    const support = fakeSupportService(() => false);
+    const guard = new BslReadonlyGuard(support, ws.service, log);
+    const controller = new EditorReadonlyController(ws.service, support, guard, log);
+    const registration = controller.register();
+    spy = spyReadonlyCommands();
+    try {
+      ws.service.lockState.applyLock(ws.target, target);
+      const doc = await openDirty(uri);
+      const result = await ws.service.lockStatus.syncTarget(ws.target);
+      assert.ok(result.status === 'synced');
+      assert.deepStrictEqual(result.released, [target.anchor]);
+      assert.strictEqual(commandsOn(uri, SET_COMMAND), 0);
+      assert.strictEqual(await doc.save(), true);
+      assert.ok(fs.readFileSync(uri.fsPath, 'utf-8').includes('// правка'));
+      controller.onDocumentChanged(doc);
+      await waitFor(() => commandsOn(uri, SET_COMMAND) === 1);
+    } finally {
+      registration.dispose();
+      await revertDirtyAndCloseAll();
+      ws.dispose();
+    }
   });
 
   test('сохранение без прямого вызова: реальное событие изменения документа применяет readonly', async function () {
