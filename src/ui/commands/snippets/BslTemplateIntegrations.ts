@@ -41,9 +41,12 @@ async function editSource(context: Pick<vscode.ExtensionContext, 'secrets'>, exi
     validateInput(value) {
       try {
         const url = new URL(value);
-        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? undefined : 'Укажите URL Jira без учётных данных';
-      } catch {
-        return 'Введите корректный URL Jira';
+        url.search = '';
+        url.hash = '';
+        jiraBaseUrl(url.href);
+        return undefined;
+      } catch (error) {
+        return jiraErrorText(error);
       }
     },
   });
@@ -317,6 +320,9 @@ export function createBslTemplateIntegrations(
       }
       await store.write(filename, { version: 1, templates: mergeById(old, report.templates, replace) }, current?.revision);
       await catalog.refresh(catalog.personalUri);
+      if (report.sources.length && JSON.stringify(oldSources) !== JSON.stringify(sources())) {
+        throw new Error('Шаблоны записаны, источники Jira изменились. Повторите импорт источников.');
+      }
     }
     if (report.sources.length) {
       try {

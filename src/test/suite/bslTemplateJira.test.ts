@@ -11,6 +11,13 @@ const source: JiraSource = {
 };
 
 suite('Шаблоны BSL — Jira', () => {
+  test('отклоняет сетевой HTTP до запроса с токеном', async () => {
+    const signal = new AbortController().signal;
+    await assert.rejects(searchJiraIssues({ ...source, baseUrl: 'http://jira.example.com' }, 'secret', signal),
+      /требуется HTTPS/);
+    assert.strictEqual(jiraBaseUrl('http://[::1]:8080/jira').hostname, '[::1]');
+  });
+
   test('запрашивает страницы Cloud и объединяет повторяющиеся задачи', async () => {
     const requests: { url: string | undefined; auth: string | undefined; data: string }[] = [];
     const server = createServer((request, response) => {

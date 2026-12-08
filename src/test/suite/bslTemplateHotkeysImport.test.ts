@@ -73,4 +73,12 @@ suite('Импорт 1C Comment Hotkeys', () => {
     assert.strictEqual(report.sources[0].baseUrl, 'https://example.com/');
     assert.match(report.skipped[0], /Без ссылки/);
   });
+
+  test('пропускает фильтр Jira с сетевым HTTP', () => {
+    const report = prepareHotkeysImport({ jiraSources: JSON.stringify([
+      { name: 'Сетевой HTTP', url: 'http://jira.example.com/issues?jql=project%20%3D%20WORK' },
+    ]) });
+    assert.deepStrictEqual(report.sources, []);
+    assert.match(report.skipped[0], /^Сетевой HTTP:/);
+  });
 });

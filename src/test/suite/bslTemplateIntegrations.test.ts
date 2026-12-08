@@ -22,6 +22,7 @@ suite('Шаблоны BSL — настройка и импорт', () => {
   let refreshes: string[];
   let subscriptions: vscode.Disposable[];
   let stateWriteError: Error | undefined;
+  let onCatalogRefresh: (() => void) | undefined;
 
   setup(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bsl-templates-import-'));
@@ -30,6 +31,7 @@ suite('Шаблоны BSL — настройка и импорт', () => {
     secrets = new Map();
     refreshes = [];
     stateWriteError = undefined;
+    onCatalogRefresh = undefined;
     const secretChanges = new vscode.EventEmitter<vscode.SecretStorageChangeEvent>();
     subscriptions = [secretChanges];
     integrations = createBslTemplateIntegrations({
@@ -65,6 +67,7 @@ suite('Шаблоны BSL — настройка и импорт', () => {
       personalUri: catalogUri,
       refresh(uri) {
         refreshes.push(uri.fsPath);
+        onCatalogRefresh?.();
         return Promise.resolve();
       }
     });
@@ -126,7 +129,7 @@ suite('Шаблоны BSL — настройка и импорт', () => {
     pick([0, 0, 1]);
     const answers = ['Работа', 'https://example.com/jira', 'project = WORK', 'dev@example.com', '5', '2', 'new-token'];
     const invalid = new Map<string, string[]>([
-      ['Базовый адрес', ['не URL', 'file:///jira', 'https://user@example.com', 'https://:pass@example.com']],
+      ['Базовый адрес', ['не URL', 'file:///jira', 'https://user@example.com', 'https://:pass@example.com', 'http://jira.example.com']],
       ['JQL', [' ']], ['Почта', [' ']], ['TTL', [' ', '0.5', '-2']], ['Таймаут', ['0']], ['Токен', [' ']],
     ]);
     commands.showInputBox = async options => {
@@ -361,6 +364,22 @@ suite('Шаблоны BSL — настройка и импорт', () => {
     pick([0]);
     await integrations.commands.importHotkeys();
     assert.strictEqual((state.get('bslTemplates.jira.sources') as readonly JiraSource[]).length, 1);
+  });
+
+  test('смешанный импорт сохраняет каталог и оставляет новую редакцию источника Jira', async () => {
+    const sourcePath = path.join(dir, 'jira_sources.json');
+    await fs.writeFile(sourcePath, JSON.stringify([{ name: 'Работа', url: 'https://example.com/issues?jql=project%20%3D%20WORK' }]));
+    commands.showOpenDialog = () => Promise.resolve([vscode.Uri.file(dir)]);
+    pick([0]);
+    await integrations.commands.importHotkeys();
+    const [existing] = state.get('bslTemplates.jira.sources') as readonly JiraSource[];
+    const changed = { ...existing, jql: 'project = CHANGED' };
+    await fs.writeFile(path.join(dir, 'comments.json'), JSON.stringify([{ name: 'Шаблон', template: 'Код' }]));
+    onCatalogRefresh = () => { state.set('bslTemplates.jira.sources', [changed]); };
+    pick([1]);
+    await assert.rejects(integrations.commands.importHotkeys(), /Шаблоны записаны, источники Jira изменились/);
+    assert.ok((await new FileTemplateCatalogStore().read(catalogUri.fsPath))?.result.ok);
+    assert.deepStrictEqual(state.get('bslTemplates.jira.sources'), [changed]);
   });
 
   test('импорт пишет реальный каталог и пропускает LLM, при повторе соблюдает выбор конфликта', async () => {

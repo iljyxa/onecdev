@@ -22,6 +22,9 @@ export function jiraBaseUrl(value: string): URL {
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error('Укажите базовый HTTP(S)-адрес Jira без логина, параметров и фрагмента');
   }
+  if (url.protocol === 'http:' && !['127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('Для сетевого адреса Jira требуется HTTPS');
+  }
   return url;
 }
 

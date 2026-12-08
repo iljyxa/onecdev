@@ -108,6 +108,46 @@ suite('Автодополнение шаблонов BSL', () => {
       provider.dispose();
     }
   });
+
+  test('перезапрашивает интерактивную подсказку после допечатывания и сохраняет префикс при отмене', async () => {
+    const compiled = compileTemplate({
+      id: 'editor.jira.retrigger', name: 'Задача Jira', mode: 'insert', prefix: 'zqjira',
+      jiraSource: 'sample', body: '// {issue_key}'
+    });
+    assert.ok(compiled.ok);
+    const requests: string[] = [];
+    const accepted: string[] = [];
+    const id = 'onecdev.test.bslTemplates.cancelRetypedCompletion';
+    const command = vscode.commands.registerCommand(id, (request: { text: string }) => {
+      accepted.push(request.text);
+    });
+    const provider = registerBslTemplateCompletionProvider({
+      list: () => [{ id: 'editor.jira.retrigger', source: 'personal', revision: 'v1', compiled: compiled.value }],
+      renderContext(document, range) {
+        requests.push(document.getText(range));
+        return createRenderContext(document, range);
+      },
+      toSnippet: toSnippetString,
+      interactiveCommand: id
+    });
+    try {
+      const document = await vscode.workspace.openTextDocument({ language: 'bsl', content: 'zqj' });
+      const editor = await vscode.window.showTextDocument(document);
+      editor.selection = new vscode.Selection(0, 3, 0, 3);
+      await vscode.commands.executeCommand('editor.action.triggerSuggest');
+      await waitFor(() => requests.includes('zqj'), 'Подсказка запрошена по исходному префиксу');
+      await vscode.commands.executeCommand('type', { text: 'i' });
+      await waitFor(() => requests.includes('zqji'), 'Подсказка обновилась после допечатывания');
+      await vscode.commands.executeCommand('acceptSelectedSuggestion');
+      await waitFor(() => accepted.length === 1, 'Интерактивная подсказка принята');
+      assert.deepStrictEqual(accepted, ['zqji']);
+      assert.strictEqual(document.getText(), 'zqji');
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+      provider.dispose();
+      command.dispose();
+    }
+  });
 });
 
 suite('Сессия шаблона BSL', () => {

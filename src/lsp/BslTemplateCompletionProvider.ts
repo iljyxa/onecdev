@@ -74,7 +74,9 @@ export function registerBslTemplateCompletionProvider(services: CompletionServic
           items.push(item);
         }
       }
-      return items;
+      // Интерактивная подсказка хранит введённый префикс и версию документа.
+      // При допечатывании префикса VS Code должен снова вызвать провайдер.
+      return new vscode.CompletionList(items, items.some(item => item.command));
     }
   });
 }
