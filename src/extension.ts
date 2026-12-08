@@ -16,6 +16,7 @@ export interface ExtensionApi {
 }
 
 export function activate(context: vscode.ExtensionContext): ExtensionApi | undefined {
+  Container.bootstrapBslTemplates(context);
   registerBslSurroundCommands(context, () => container?.lspManager);
 
   const folders = vscode.workspace.workspaceFolders;

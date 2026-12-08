@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "builtin.code-added",
+      "name": "Код добавлен",
+      "mode": "surround",
+      "prefix": "КодДобавлен",
+      "body": [
+        "{@line_limit max=120 mode=wrap suffix=\"// \"}// + {author}. {datetime}. [{issue_key}] {issue_summary}{@end}",
+        "{text}",
+        "// - {author}. {datetime}."
+      ],
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.code-deleted",
+      "name": "Код удалён",
+      "mode": "surround",
+      "prefix": "КодУдалён",
+      "body": [
+        "{@line_limit max=120 mode=wrap suffix=\"// \"}// + {author}. {datetime}. [{issue_key}] {issue_summary}{@end}",
+        "{text|prefix=\"//\"}",
+        "// - {author}. {datetime}."
+      ],
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.code-changed",
+      "name": "Код изменён",
+      "mode": "surround",
+      "prefix": "КодИзменён",
+      "body": [
+        "{@line_limit max=120 mode=wrap suffix=\"// \"}// + {author}. {datetime}. [{issue_key}] {issue_summary}{@end}",
+        "{text|prefix=\"//\"}",
+        "{text}",
+        "// - {author}. {datetime}."
+      ],
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.method-added",
+      "name": "Метод добавлен",
+      "mode": "insert",
+      "prefix": "МетодДобавлен",
+      "body": [
+        "{@line_limit max=120 mode=wrap suffix=\"// \"}// {author}. {datetime}. [{issue_key}] {issue_summary}{@end}"
+      ],
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.commit",
+      "name": "Коммит",
+      "mode": "insert",
+      "prefix": "ШаблонКоммита",
+      "body": "[{issue_key}] {issue_summary}",
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.metadata",
+      "name": "Метаданные",
+      "mode": "insert",
+      "prefix": "КомментарийМетаданных",
+      "body": "// {author}. {date}. {issue_key}.",
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.issue-key",
+      "name": "Номер задачи",
+      "mode": "insert",
+      "prefix": "НомерЗадачи",
+      "body": "{issue_key}",
+      "jiraSource": "jira"
+    },
+    {
+      "id": "builtin.extension-insert",
+      "name": "Расширение — Вставка",
+      "mode": "surround",
+      "prefix": "РасширениеВставка",
+      "body": [
+        "#Вставка",
+        "{text}",
+        "#КонецВставки"
+      ]
+    },
+    {
+      "id": "builtin.extension-delete",
+      "name": "Расширение — Удаление",
+      "mode": "surround",
+      "prefix": "РасширениеУдаление",
+      "body": [
+        "#Удаление",
+        "{text}",
+        "#КонецУдаления"
+      ]
+    },
+    {
+      "id": "builtin.extension-change",
+      "name": "Расширение — Изменение",
+      "mode": "surround",
+      "prefix": "РасширениеИзменение",
+      "body": [
+        "#Удаление",
+        "{text}",
+        "#КонецУдаления",
+        "#Вставка",
+        "{text}",
+        "#КонецВставки"
+      ]
+    }
+  ]
+}
