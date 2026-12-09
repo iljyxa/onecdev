@@ -26,7 +26,7 @@ export function formatRepositoryLockTitle(info: RepositoryLockInfo): string {
       }
       return withDate(`Захвачено: ${info.user}`, info.lockedAt);
     case 'own-elsewhere':
-      return `${withDate(`Захвачено вашим пользователем ${info.user} вне проекта`, info.lockedAt)} — захватите объект, чтобы редактировать`;
+      return `${withDate(`Захвачено вашим пользователем ${info.user} вне проекта`, info.lockedAt)} — проверьте захват в Конфигураторе`;
     case 'foreign':
       if (info.lockedAt === undefined && info.observedAt !== undefined) {
         return `Захвачено: ${info.user} (по отказу захвата ${formatLockTimestamp(info.observedAt)})`;

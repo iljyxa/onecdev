@@ -92,14 +92,14 @@ type DumpAcquisition =
   | { status: 'unchanged' }
   | { status: 'failed'; reason: string };
 
-interface LeaseResult {
+type LeaseResult = { existingOwnLocks: readonly string[] } | {
   cli: Awaited<ReturnType<RepositoryFileSyncDeps['runRepositoryCli']>>;
   subject?: RepositorySubject;
   acquisition?: DumpAcquisition;
   /** Частичный захват (issue #87): код 1, но сервер выдал часть единиц. */
   partial?: RepositoryLockOutputSummary;
   affectedUnits?: readonly string[];
-}
+};
 
 type RepositoryFetchOperation = 'lock' | 'update';
 
@@ -146,6 +146,18 @@ async function runFetchFlow(
   try {
     leased = await runRepositoryExclusive<LeaseResult>(services, deps, label, async () => {
       const subject = prepareRepositorySubject(node, options.recursive, target, services);
+      if (operation === 'lock') {
+        const members = new Set(subject.members);
+        const existingOwnLocks = services.repositoryService.lockState.getOwnLocksOutsideProject(target).filter((name) =>
+          members.has(name) || (options.recursive
+            && (subject.isRoot || getRepositoryUnitAncestors(name).some((ancestor) => members.has(ancestor)))));
+        if (existingOwnLocks.length > 0) {
+          // -revised может заменить непомещённые правки в базе, а успех без него
+          // не подтверждает, что эта база пометила объект как захваченный.
+          services.repositoryService.removeObjectsFile(subject.objectsFile);
+          return { existingOwnLocks };
+        }
+      }
       const request = operation === 'lock'
         ? buildRepositoryLockRequest(target, subject.objectsFile, objectLabel)
         : buildRepositoryUpdateRequest(target, subject.objectsFile, objectLabel, options);
@@ -185,13 +197,26 @@ async function runFetchFlow(
   if (!leased.acquired) {
     return 'busy';
   }
+  if ('existingOwnLocks' in leased.value) {
+    services.outputChannel.appendLine(
+      `[repository][locks] ${label}: у пользователя уже есть захваты вне проекта: ${leased.value.existingOwnLocks.join(', ')}.`);
+    deps.notifyWarning(`${label}: ваш пользователь уже держит захват вне проекта. `
+      + 'Проверьте его в Конфигураторе базы, в которой захватывали объект. '
+      + 'Если захват уже освобождён, обновите статусы захватов.');
+    return 'failed';
+  }
   const { cli, subject, acquisition, partial, affectedUnits } = leased.value;
   if (cli.status !== 'done' && !partial) {
     // Отказ захвата — единственный след чужого захвата в пакетном режиме: отмечаем его до
     // сообщения об ошибке, чтобы дерево уже показывало держателя.
-    if (operation === 'lock' && cli.status === 'failed' && subject
-      && recordLockRefusals(services, subject, cli.output ?? '', deps.now()).length > 0) {
-      refreshRepositoryUi(services);
+    if (operation === 'lock' && cli.status === 'failed' && subject) {
+      if (recordLockRefusals(services, subject, cli.output ?? '', deps.now()).length > 0) {
+        refreshRepositoryUi(services);
+      } else if (/уже\s+захвачен/i.test(cli.output ?? cli.message)) {
+        deps.notifyError(`${label}: ${cli.message}\n`
+          + 'Проверьте владельца в Конфигураторе и обновите статусы захватов.');
+        return 'failed';
+      }
     }
     return reportCliOutcome(cli, label, deps);
   }

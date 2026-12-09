@@ -361,6 +361,14 @@ export class RepositoryLockState {
     return serverOwn && sync ? { state: 'own-elsewhere', user: sync.user, lockedAt: serverOwn.lockedAt } : { state: 'free' };
   }
 
+  getOwnLocksOutsideProject(target: RepositoryTarget): string[] {
+    const scope = this.readScope(target);
+    if (!scope?.lockSync || !scope.serverOwnLocks) {
+      return [];
+    }
+    return Object.keys(scope.serverOwnLocks).filter((name) => !isForeignLocked(scope, name) && !isLockedLocally(scope, name));
+  }
+
   /** Применяет только установленные статусы. Отсутствие строки не подтверждает освобождение. */
   applyServerLocks(target: RepositoryTarget, sync: RepositoryServerLockSync): RepositoryServerLockApplyResult | null {
     if (sync.basedOnRevision !== this.revision) {

@@ -312,6 +312,83 @@ suite('RepositoryLockSync — runRepositoryLockFlow: CLI failed/interrupted', ()
   });
 });
 
+suite('RepositoryLockSync — существующий захват вне проекта (#277)', () => {
+  const owner = 'Справочник.Контрагенты';
+  const form = `${owner}.Форма.ФормаЭлемента`;
+  const unrelatedForm = 'Справочник.ПричиныВозврата.Форма.ФормаЭлемента';
+
+  const cases = [
+    { kind: 'Catalog', title: 'объект', recursive: false, ownedUnit: owner },
+    { kind: 'Form', title: 'форма', recursive: false, ownedUnit: form },
+    { kind: 'Catalog', title: 'объект рекурсивно с внешним захватом формы вне состава выгрузки', recursive: true, ownedUnit: form },
+    { kind: 'configuration', title: 'корень рекурсивно с внешним захватом формы', recursive: true, ownedUnit: form },
+  ] as const;
+  for (const { kind, title, recursive, ownedUnit } of cases) {
+    test(`${title}: не запускает повторный захват и оставляет файлы доступными для чтения`, async () => {
+      const harness = createHarness();
+      try {
+        const ownerNode = catalogNode(harness, 'Контрагенты');
+        assert.ok(ownerNode.xmlPath);
+        const ownerXml = ownerNode.xmlPath;
+        const formXml = path.join(harness.configRoot, 'Catalogs/Контрагенты/Forms/ФормаЭлемента.xml');
+        const nodes: Record<typeof kind, RepositoryNodeRef> = {
+          Catalog: ownerNode,
+          Form: {
+            nodeKind: 'Form',
+            label: 'ФормаЭлемента',
+            xmlPath: ownerXml,
+            metaContext: { rootMetaKind: 'Catalog', ownerObjectXmlPath: ownerXml },
+          },
+          configuration: { nodeKind: 'configuration', xmlPath: path.join(harness.configRoot, 'Configuration.xml') },
+        };
+        if (recursive && kind === 'Catalog') {
+          fs.writeFileSync(ownerXml, removeChildObjectEntry(fs.readFileSync(ownerXml, 'utf8'), 'Form', 'ФормаЭлемента'));
+        }
+        fs.appendFileSync(formXml, '\n<!-- Локальная правка -->\n');
+        const before = [ownerXml, formXml].map((file) => fs.readFileSync(file));
+        const state = harness.repositoryService.lockState;
+        state.applyReportedOwnLocks(harness.target, {
+          user: 'Admin', fullNames: [unrelatedForm, ownedUnit], observedAt: '2026-12-09T10:00:00',
+        });
+        const warnings: string[] = [];
+        const outcome = await runRepositoryLockFlow(nodes[kind], recursive, harness.services, baseDeps({
+          notifyWarning: (message) => { warnings.push(message); },
+        }));
+
+        assert.strictEqual(outcome, 'failed');
+        assert.match(warnings.join(' '), /Конфигуратор/);
+        const details = harness.outputLines.find((line) => line.includes('захваты вне проекта'));
+        assert.ok(details?.includes(ownedUnit));
+        assert.strictEqual(details?.includes(unrelatedForm), kind === 'configuration');
+        assert.strictEqual(state.getLockInfo(harness.target, ownedUnit).state, 'own-elsewhere');
+        assert.strictEqual(harness.repositoryService.isLocked(harness.target, ownedUnit), false);
+        assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, ownedUnit), undefined);
+        assert.deepStrictEqual([ownerXml, formXml].map((file) => fs.readFileSync(file)), before);
+        const dir = getRepositoryObjectsDir(harness.workspaceRoot);
+        assert.deepStrictEqual(fs.existsSync(dir) ? fs.readdirSync(dir) : [], []);
+      } finally {
+        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('отказ «уже захвачен» без подтверждения не разрешает редактирование', async () => {
+    const harness = createHarness();
+    try {
+      const errors: string[] = [];
+      const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Контрагенты'), false, harness.services, baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'failed', message: 'Уже захвачено', output: 'Уже захвачено' }),
+        notifyError: (message) => { errors.push(message); },
+      }));
+      assert.strictEqual(outcome, 'failed');
+      assert.strictEqual(harness.repositoryService.isLocked(harness.target, owner), false);
+      assert.match(errors.join(' '), /Проверьте владельца в Конфигураторе/);
+    } finally {
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+});
+
 suite('RepositoryLockSync — runRepositoryLockFlow: happy path без конфликтов', () => {
   test('без локальных изменений — молчаливое применение, снимок из temp, suppress до и после записи, refreshCacheForFiles, markChanged НЕ вызван', async () => {
     const harness = createHarness();

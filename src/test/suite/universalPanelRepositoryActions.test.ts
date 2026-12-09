@@ -31,6 +31,15 @@ function catalogNode(contextValue: string): MetadataNode {
 }
 
 suite('UniversalPanelViewProvider — команда «Получить версию из хранилища…» (issue #61)', () => {
+  test('собственный захват вне проекта предлагает открыть Конфигуратор (#277)', () => {
+    const node = catalogNode('Catalog-hasXml-repoConnected-repoUnlocked');
+    node.repositoryLock = { state: 'own-elsewhere', user: 'Admin' };
+
+    const commands = commandsOf(node);
+    assert.ok(commands.includes('onecdev.runConfigurator'));
+    assert.ok(!commands.includes('onecdev.repository.lock'));
+  });
+
   test('узел подключён к хранилищу — updateToVersion сразу после repository.update', () => {
     const commands = commandsOf(catalogNode('Catalog-hasXml-repoConnected-repoUnlocked'));
 
@@ -101,7 +110,7 @@ suite('Иконка захвата в хранилище (issue #186)', () => {
     [{ state: 'own', user: 'Admin', lockedAt: '2026-09-27T10:00:00', confirmed: true, syncedAt: '2026-09-27T10:00:00' },
       '-repoEditAllowed-repoLocked', 'Захвачено: Admin, 27.09.2026 10:00:00', { kind: 'codicon', name: 'unlock' }],
     [{ state: 'own-elsewhere', user: 'Admin', lockedAt: '2026-09-27T10:00:00' }, '-repoEditRestricted-repoUnlocked',
-      'Захвачено вашим пользователем Admin вне проекта, 27.09.2026 10:00:00 — захватите объект, чтобы редактировать', { kind: 'codicon', name: 'lock' }],
+      'Захвачено вашим пользователем Admin вне проекта, 27.09.2026 10:00:00 — проверьте захват в Конфигураторе', { kind: 'codicon', name: 'lock' }],
     [{ state: 'foreign', user: 'Petrov', lockedAt: '2026-09-27T10:00:00' }, '-repoEditRestricted-repoUnlocked-repoForeignLocked',
       'Захвачено: Petrov, 27.09.2026 10:00:00', 'foreign'],
     [{ state: 'foreign', user: 'Petrov', observedAt: '2026-09-27T10:00:00' }, '-repoEditRestricted-repoUnlocked-repoForeignLocked',

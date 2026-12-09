@@ -146,13 +146,13 @@ function notifyOwnElsewhere(
   log: (message: string) => void,
   deps: RepositoryBindDeps
 ): void {
-  log(`${target.displayName}: захвачены вашим пользователем вне проекта (захватите, чтобы редактировать): `
+  log(`${target.displayName}: захвачены вашим пользователем вне проекта (проверьте захваты в Конфигураторе): `
     + ownElsewhere.join(', '));
   const listed = ownElsewhere.slice(0, MAX_LISTED_OWN_ELSEWHERE).map((fullName) => formatOwnElsewhereName(fullName, target)).join(', ');
   const rest = ownElsewhere.length - MAX_LISTED_OWN_ELSEWHERE;
   deps.notifyWarning(`«${target.displayName}»: ваш пользователь хранилища уже держит захваченными объекты, `
     + `не помеченные захваченными в этом проекте: ${listed}${rest > 0 ? ` и ещё ${String(rest)} (см. журнал)` : ''}. `
-    + 'Захватите их («Захватить»), чтобы редактировать.');
+    + 'Проверьте захваты в Конфигураторе базы, в которой захватывали объекты.');
 }
 
 /**

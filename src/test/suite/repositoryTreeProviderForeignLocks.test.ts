@@ -241,7 +241,7 @@ suite('UniversalPanelViewProvider — иконки захвата по реал�
     const before = icons('ТорговыйУчет', 'Справочники', 'Контрагенты');
     assert.strictEqual(before.length, 1, JSON.stringify(before));
     assert.deepStrictEqual(before[0].icon, { kind: 'codicon', name: 'lock' });
-    assert.match(before[0].title, /вне проекта.*захватите объект, чтобы редактировать$/);
+    assert.match(before[0].title, /вне проекта.*проверьте захват в Конфигураторе$/);
 
     const { ws } = harness;
     ws.service.lockState.applyLock(ws.target, { anchor: 'Справочник.Контрагенты', members: ['Справочник.Контрагенты'], mode: 'object' });

@@ -196,7 +196,7 @@ suite('completeRepositoryBind — завершение подключения к
       assert.ok(harness.warnings[0].includes('конфигурация «ТорговыйУчет»'), harness.warnings[0]);
       assert.ok(!harness.warnings[0].includes(getRootLockName(target)), 'служебный ключ корня не показывается пользователю');
       assert.ok(harness.log.some((line) => line.includes('вне проекта') && line.includes(getRootLockName(target))), 'в журнале — fullName как есть');
-      assert.ok(harness.warnings[0].includes('«Захватить»'));
+      assert.ok(harness.warnings[0].includes('Проверьте захваты в Конфигураторе'));
       assert.ok(!harness.warnings[0].includes('и ещё'));
       assert.ok(harness.log.some((line) => line.startsWith('[repository][locks] ') && line.includes(FORM_ITEM)));
       assert.strictEqual(harness.refreshes, 1);
