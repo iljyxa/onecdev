@@ -59,6 +59,8 @@ export interface RepositoryLockRequest {
   anchor: string;
   members: readonly string[];
   recursiveRoot?: boolean;
+  /** Существующие независимые захваты импортируются без группы рекурсивного захвата. */
+  recordGroup?: false;
   /** Режим захвата для всех `members`; без него запись ведёт себя как старая. */
   mode?: RepositoryLockMode;
   /**
@@ -212,7 +214,7 @@ export class RepositoryLockState {
       const locked = new Set(scope.lockedFullNames);
       members.forEach((fullName) => locked.add(fullName));
       const lockGroups = { ...(scope.lockGroups ?? {}) };
-      if (members.length > 1) {
+      if (members.length > 1 && request.recordGroup !== false) {
         lockGroups[request.anchor] = sortNames(members);
       }
       const kept = (scope.releasedUnderRoot ?? []).filter((fullName) => !members.includes(fullName));
