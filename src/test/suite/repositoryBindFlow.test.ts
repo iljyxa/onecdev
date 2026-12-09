@@ -183,6 +183,7 @@ suite('completeRepositoryBind — завершение подключения к
       assert.strictEqual(completion.source, 'server');
       const expected = sortRu([getRootLockName(target), FORM_ITEM, FORM_LIST]);
       assert.deepStrictEqual(completion.ownElsewhere, expected);
+      assert.deepStrictEqual(harness.ws.service.lockState.getUnmarkedLocks(target), expected);
       assert.deepStrictEqual(harness.postSyncCalls, [target]);
       for (const fullName of expected) {
         assert.strictEqual(harness.ws.service.lockState.getLockInfo(target, fullName).state, 'own-elsewhere');
@@ -233,6 +234,7 @@ suite('completeRepositoryBind — завершение подключения к
       assert.strictEqual(completion.lockStatus.status === 'failed' ? completion.lockStatus.code : '', 'no-dump-info');
       assert.strictEqual(completion.source, 'bind-output');
       assert.deepStrictEqual(completion.ownElsewhere, [FORM_LIST, FORM_ITEM]);
+      assert.deepStrictEqual(harness.ws.service.lockState.getUnmarkedLocks(target), sortRu([FORM_LIST, FORM_ITEM]));
       for (const fullName of [FORM_ITEM, FORM_LIST]) {
         assert.deepStrictEqual(harness.ws.service.lockState.getLockInfo(target, fullName), { state: 'own-elsewhere', user: 'Petrov', lockedAt: undefined });
       }

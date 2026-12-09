@@ -99,6 +99,10 @@ export async function completeRepositoryBind(
   // Импорт в пустой проект меняет имя конфигурации: цель разрешается заново.
   const { repositoryService } = services;
   const current = repositoryService.resolveTargetByConfigRoot(request.target.configRoot) ?? request.target;
+  const resolved = resolveBindReportedUnits(reported, current);
+  if (resolved.fullNames.length > 0 && repositoryService.isConnected(current)) {
+    repositoryService.lockState.recordUnmarkedLocks(current, resolved.fullNames);
+  }
 
   let lockStatus: RepositoryBindCompletion['lockStatus'];
   if (deps.isWorkspaceTrusted()) {
@@ -115,7 +119,6 @@ export async function completeRepositoryBind(
     source = 'server';
     ownElsewhere = lockStatus.ownElsewhere;
   } else if (lockStatus.status !== 'not-connected' && repositoryService.isConnected(current)) {
-    const resolved = resolveBindReportedUnits(reported, current);
     if (resolved.unrecognized.length > 0) {
       log(`${current.displayName}: не удалось сопоставить с объектами проекта: ${resolved.unrecognized.join(', ')}`);
     }
@@ -135,7 +138,8 @@ export async function completeRepositoryBind(
     refreshRepositoryUi(services);
   }
   if (ownElsewhere.length > 0) {
-    notifyOwnElsewhere(current, ownElsewhere, log, deps);
+    const unmarked = repositoryService.lockState.getUnmarkedLocks(current);
+    notifyOwnElsewhere(current, ownElsewhere, unmarked, log, deps);
   }
   return { postSync, lockStatus, source, ownElsewhere };
 }
@@ -143,16 +147,18 @@ export async function completeRepositoryBind(
 function notifyOwnElsewhere(
   target: RepositoryTarget,
   ownElsewhere: readonly string[],
+  unmarked: readonly string[],
   log: (message: string) => void,
   deps: RepositoryBindDeps
 ): void {
-  log(`${target.displayName}: захвачены вашим пользователем вне проекта (синхронизируйте с базой, чтобы продолжить редактирование): `
+  log(`${target.displayName}: захвачены вашим пользователем вне проекта: `
     + ownElsewhere.join(', '));
   const listed = ownElsewhere.slice(0, MAX_LISTED_OWN_ELSEWHERE).map((fullName) => formatOwnElsewhereName(fullName, target)).join(', ');
   const rest = ownElsewhere.length - MAX_LISTED_OWN_ELSEWHERE;
   deps.notifyWarning(`«${target.displayName}»: ваш пользователь хранилища уже держит захваченными объекты, `
     + `не помеченные захваченными в этом проекте: ${listed}${rest > 0 ? ` и ещё ${String(rest)} (см. журнал)` : ''}. `
-    + 'В навигаторе выберите «Продолжить редактирование», чтобы импортировать захваченные объекты из базы.');
+    + 'Пункт «Продолжить редактирование» импортирует объект, если захват действует в текущей базе. '
+    + (unmarked.length > 0 ? 'Проверьте в Конфигураторе захваты, которые 1С не отметила в базе.' : ''));
 }
 
 /**

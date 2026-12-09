@@ -829,6 +829,32 @@ suite('RepositoryLockState — статусы захватов с сервера
     assert.strictEqual(state.isLocked(target, 'Справочник.А'), false);
   });
 
+  test('отметки привязки и импорта снимаются по единицам при штатном захвате и освобождении', () => {
+    const { state, target } = createState();
+    const first = 'Справочник.А';
+    const second = 'Справочник.Б';
+    const third = 'Справочник.В';
+    const root = getRootLockName(target);
+    state.recordUnmarkedLocks(target, [first, second, third]);
+    state.applyLock(target, { anchor: first, members: [first], mode: 'object' });
+    assert.deepStrictEqual(state.getUnmarkedLocks(target), [second, third]);
+    state.applyUnlock(target, { anchor: second, members: [], recursive: false, isRoot: false });
+    assert.deepStrictEqual(state.getUnmarkedLocks(target), [third]);
+
+    state.applyLock(target, { anchor: first, members: [first], mode: 'object', imported: true });
+    state.applyLock(target, { anchor: second, members: [second], mode: 'object', imported: true });
+    state.applyLock(target, { anchor: first, members: [first], mode: 'object' });
+    assert.deepStrictEqual(state.getImportedLocks(target), [second]);
+    state.setLocked(target, [root], true);
+    state.applyServerLocks(target, sync(state, { own: { [second]: {} }, foreign: { [third]: { user: 'Petrov' } } }));
+    assert.deepStrictEqual(state.getImportedLocks(target), [second]);
+    assert.deepStrictEqual(state.getUnmarkedLocks(target), []);
+    state.recordUnmarkedLocks(target, [third]);
+    state.applyUnlock(target, { anchor: root, members: [], recursive: true, isRoot: true });
+    assert.deepStrictEqual(state.getImportedLocks(target), []);
+    assert.deepStrictEqual(state.getUnmarkedLocks(target), [third]);
+  });
+
   test('unconfirmed: локальный захват, которого нет на сервере; запись сохраняется, чужие в него не входят', () => {
     const { state, target } = createState();
     state.applyLock(target, { anchor: 'Справочник.А', members: ['Справочник.А'] });

@@ -55,18 +55,19 @@ export async function acquireUnlockEtalons(
   baseHashes: Readonly<Record<string, string>>,
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps,
-  currentRootHashes?: Readonly<Record<string, string>>
+  currentRootHashes?: Readonly<Record<string, string>>,
+  importedLocks: readonly string[] = []
 ): Promise<UnlockEtalons> {
   if (subject.isRoot && recursive) {
     const current = currentRootHashes ?? hashRootFiles(subject.target);
-    const units = collectRootUnitsToRestore(services, subject.target, baseHashes, current);
-    if (!units) {
-      return { status: 'ready', objects: [], dispose: NOTHING_TO_DISPOSE };
-    }
-    const empty = units.added.map((fullName): UnlockEtalonRequest => ({ fullName, source: 'empty', depth: 'unit' }));
-    // Все изменённые единицы были в манифесте на момент захвата, т.е. есть в хранилище, —
-    // выгружаются одним запуском по точным именам.
-    return dumpEtalons(subject, empty, units.changed, units.changed, services, deps);
+    const units = collectRootUnitsToRestore(services, subject.target, baseHashes, current) ?? { changed: [], added: [] };
+    const wanted = new Set([...units.changed, ...importedLocks]);
+    const empty = units.added.filter((name) => !wanted.has(name))
+      .map((fullName): UnlockEtalonRequest => ({ fullName, source: 'empty', depth: 'unit' }));
+    // У импортированных захватов кэш мог уже запомнить непомещённую версию.
+    // Берём их эталон из базы после освобождения независимо от сравнения хешей.
+    const names = [...wanted];
+    return dumpEtalons(subject, empty, names, names, services, deps);
   }
   const decided = decideSnapshotEtalons(subject, released, recursive, services);
   const wanted = new Set(decided.toDump);

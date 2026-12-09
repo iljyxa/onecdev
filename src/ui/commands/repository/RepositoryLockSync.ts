@@ -148,11 +148,22 @@ async function runFetchFlow(
       const subject = prepareRepositorySubject(node, options.recursive, target, services);
       if (operation === 'lock') {
         const members = new Set(subject.members);
-        const existingOwnLocks = services.repositoryService.lockState.getOwnLocksOutsideProject(target).filter((name) =>
+        const state = services.repositoryService.lockState;
+        const isSelected = (name: string): boolean =>
           members.has(name) || (options.recursive
-            && (subject.isRoot || getRepositoryUnitAncestors(name).some((ancestor) => members.has(ancestor)))));
+            && (subject.isRoot || getRepositoryUnitAncestors(name).some((ancestor) => members.has(ancestor))));
+        const unmarked = state.getUnmarkedLocks(target).filter(isSelected);
+        const existingOwnLocks = state.getOwnLocksOutsideProject(target).filter(isSelected);
+        if (unmarked.length > 0) {
+          services.repositoryService.removeObjectsFile(subject.objectsFile);
+          throw new Error(`1С не отметила захват в текущей базе: ${unmarked.join(', ')}. Проверьте захват в Конфигураторе.`);
+        }
         if (existingOwnLocks.length > 0) {
           services.repositoryService.removeObjectsFile(subject.objectsFile);
+          if (!existingOwnLocks.includes(subject.anchor)) {
+            throw new Error(`Продолжите редактирование захваченных единиц отдельно: ${existingOwnLocks.join(', ')}. `
+              + 'Если выбранный объект свободен, захватите его без подчинённых.');
+          }
           return importExistingLocks(subject, existingOwnLocks, services, deps);
         }
       }
@@ -289,12 +300,11 @@ async function importExistingLocks(
         getRepositoryUnitAncestors(name).length === 0 && isObjectMissingInProject(target, name)), removed: [] },
       onChangedFiles: deps.onChangedFiles,
     });
-    const anchorAdopted = members.includes(subject.anchor);
     services.repositoryService.lockState.applyLock(target, {
-      anchor: anchorAdopted ? subject.anchor : members[0],
+      anchor: subject.anchor,
       members,
       mode: 'object',
-      recordGroup: anchorAdopted ? undefined : false,
+      imported: true,
     });
     if (merge.repositoryCopies.length > 0) {
       services.outputChannel.appendLine(`[repository][file-sync] Копии версий из базы: ${merge.repositoryCopies.map((copy) => copy.repositoryPath).join(', ')}.`);
