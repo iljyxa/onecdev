@@ -21,6 +21,10 @@ import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 interface RepositoryScopeState {
   connected?: boolean;
   lockedFullNames: string[];
+  /** 1С при привязке нашла эти захваты в хранилище, но не отметила их в базе. */
+  unmarkedInBase?: string[];
+  /** При освобождении этих единиц версию хранилища нужно получить из базы. */
+  importedLocks?: string[];
   rootRecursive?: boolean;
   lockGroups?: Record<string, string[]>;
   releasedUnderRoot?: string[];
@@ -59,6 +63,7 @@ export interface RepositoryLockRequest {
   anchor: string;
   members: readonly string[];
   recursiveRoot?: boolean;
+  imported?: true;
   /** Режим захвата для всех `members`; без него запись ведёт себя как старая. */
   mode?: RepositoryLockMode;
   /**
@@ -237,6 +242,10 @@ export class RepositoryLockState {
       return {
         ...scope,
         lockedFullNames: sortNames([...locked]),
+        unmarkedInBase: scope.unmarkedInBase?.filter((name) => !members.includes(name)),
+        importedLocks: request.imported
+          ? [...new Set([...(scope.importedLocks ?? []), ...members])]
+          : scope.importedLocks?.filter((name) => !members.includes(name)),
         rootRecursive: request.recursiveRoot ? true : scope.rootRecursive,
         lockGroups,
         releasedUnderRoot: released,
@@ -268,6 +277,7 @@ export class RepositoryLockState {
           lockedFullNames: [],
           foreignLocks: scope.foreignLocks,
           serverOwnLocks: withoutKeys(scope.serverOwnLocks, removed),
+          unmarkedInBase: scope.unmarkedInBase?.filter((name) => !removed.includes(name)),
           lockSync: scope.lockSync,
         };
       }
@@ -297,6 +307,8 @@ export class RepositoryLockState {
       return {
         ...scope,
         lockedFullNames: scope.lockedFullNames.filter((fullName) => !affected.has(fullName)),
+        importedLocks: scope.importedLocks?.filter((name) => !affected.has(name)),
+        unmarkedInBase: scope.unmarkedInBase?.filter((name) => !affected.has(name)),
         lockGroups,
         releasedUnderRoot: sortNames([...released]),
         legacyInheritedOwners,
@@ -319,6 +331,7 @@ export class RepositoryLockState {
       return {
         ...scope,
         lockedFullNames: sortNames([...items]),
+        importedLocks: scope.importedLocks?.filter((name) => items.has(name)),
         serverOwnLocks: locked ? scope.serverOwnLocks : withoutKeys(scope.serverOwnLocks, fullNames),
       };
     });
@@ -361,6 +374,26 @@ export class RepositoryLockState {
     return serverOwn && sync ? { state: 'own-elsewhere', user: sync.user, lockedAt: serverOwn.lockedAt } : { state: 'free' };
   }
 
+  getOwnLocksOutsideProject(target: RepositoryTarget): string[] {
+    const scope = this.readScope(target);
+    if (!scope?.lockSync || !scope.serverOwnLocks) {
+      return [];
+    }
+    return Object.keys(scope.serverOwnLocks).filter((name) => !isForeignLocked(scope, name) && !isLockedLocally(scope, name));
+  }
+
+  getUnmarkedLocks(target: RepositoryTarget): readonly string[] {
+    return this.readScope(target)?.unmarkedInBase ?? [];
+  }
+
+  recordUnmarkedLocks(target: RepositoryTarget, names: readonly string[]): void {
+    this.updateScope(target, (scope) => ({ ...scope, unmarkedInBase: sortNames([...new Set(names)]) }));
+  }
+
+  getImportedLocks(target: RepositoryTarget): readonly string[] {
+    return this.readScope(target)?.importedLocks ?? [];
+  }
+
   /** Применяет только установленные статусы. Отсутствие строки не подтверждает освобождение. */
   applyServerLocks(target: RepositoryTarget, sync: RepositoryServerLockSync): RepositoryServerLockApplyResult | null {
     if (sync.basedOnRevision !== this.revision) {
@@ -371,8 +404,11 @@ export class RepositoryLockState {
     const { scope, released } = reconcileLocalLocks(before, sync);
     const foreign = { ...withoutKeys(before.foreignLocks, [...(sync.free ?? []), ...reported]), ...sync.foreign };
     const own = { ...withoutKeys(before.serverOwnLocks, [...(sync.free ?? []), ...reported]), ...sync.own };
+    const lost = new Set([...(sync.free ?? []), ...Object.keys(sync.foreign)]);
     this.updateScope(target, () => ({
       ...scope,
+      unmarkedInBase: before.unmarkedInBase?.filter((name) => !lost.has(name)),
+      importedLocks: before.importedLocks?.filter((name) => !lost.has(name)),
       foreignLocks: foreign,
       serverOwnLocks: own,
       lockSync: { syncedAt: sync.syncedAt, user: sync.user, serverVersion: sync.serverVersion },
@@ -542,6 +578,8 @@ function parseStateFile(filePath: string): RepositoryStateFile {
 /** Поля неверного типа отбрасываются: испорченная запись не должна ронять навигатор. */
 function sanitizeScope(raw: Record<string, unknown>): RepositoryScopeState {
   const scope: RepositoryScopeState = { lockedFullNames: toStringArray(raw.lockedFullNames) ?? [] };
+  scope.unmarkedInBase = toStringArray(raw.unmarkedInBase);
+  scope.importedLocks = toStringArray(raw.importedLocks);
   if (typeof raw.connected === 'boolean') {
     scope.connected = raw.connected;
   }
@@ -707,6 +745,12 @@ function withoutKeys<T>(record: Readonly<Record<string, T>> | undefined, keys: r
 /** Пустые необязательные поля не пишутся — state.json остаётся совместимым по виду со старым. */
 function compactScope(scope: RepositoryScopeState): RepositoryScopeState {
   const result: RepositoryScopeState = { lockedFullNames: scope.lockedFullNames };
+  if (scope.unmarkedInBase?.length) {
+    result.unmarkedInBase = scope.unmarkedInBase;
+  }
+  if (scope.importedLocks?.length) {
+    result.importedLocks = scope.importedLocks;
+  }
   if (scope.connected !== undefined) {
     result.connected = scope.connected;
   }

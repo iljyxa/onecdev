@@ -185,7 +185,7 @@ function logSyncDetails(
 ): void {
   if (result.ownElsewhere.length > 0) {
     services.outputChannel.appendLine(`${LOG_PREFIX} ${target.displayName}: захвачены вашим пользователем вне проекта `
-      + `(захватите, чтобы редактировать): ${result.ownElsewhere.join(', ')}`);
+      + `(синхронизируйте с базой, чтобы продолжить редактирование): ${result.ownElsewhere.join(', ')}`);
   }
   if (result.unconfirmed.length > 0) {
     services.outputChannel.appendLine(`${LOG_PREFIX}[warn] ${target.displayName}: локальные захваты не подтверждены сервером: `

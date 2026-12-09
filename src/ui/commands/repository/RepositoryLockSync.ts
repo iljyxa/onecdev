@@ -92,14 +92,14 @@ type DumpAcquisition =
   | { status: 'unchanged' }
   | { status: 'failed'; reason: string };
 
-interface LeaseResult {
+type LeaseResult = { adopted: readonly string[]; keptLocal: number } | {
   cli: Awaited<ReturnType<RepositoryFileSyncDeps['runRepositoryCli']>>;
   subject?: RepositorySubject;
   acquisition?: DumpAcquisition;
   /** Частичный захват (issue #87): код 1, но сервер выдал часть единиц. */
   partial?: RepositoryLockOutputSummary;
   affectedUnits?: readonly string[];
-}
+};
 
 type RepositoryFetchOperation = 'lock' | 'update';
 
@@ -146,6 +146,27 @@ async function runFetchFlow(
   try {
     leased = await runRepositoryExclusive<LeaseResult>(services, deps, label, async () => {
       const subject = prepareRepositorySubject(node, options.recursive, target, services);
+      if (operation === 'lock') {
+        const members = new Set(subject.members);
+        const state = services.repositoryService.lockState;
+        const isSelected = (name: string): boolean =>
+          members.has(name) || (options.recursive
+            && (subject.isRoot || getRepositoryUnitAncestors(name).some((ancestor) => members.has(ancestor))));
+        const unmarked = state.getUnmarkedLocks(target).filter(isSelected);
+        const existingOwnLocks = state.getOwnLocksOutsideProject(target).filter(isSelected);
+        if (unmarked.length > 0) {
+          services.repositoryService.removeObjectsFile(subject.objectsFile);
+          throw new Error(`1С не отметила захват в текущей базе: ${unmarked.join(', ')}. Проверьте захват в Конфигураторе.`);
+        }
+        if (existingOwnLocks.length > 0) {
+          services.repositoryService.removeObjectsFile(subject.objectsFile);
+          if (!existingOwnLocks.includes(subject.anchor)) {
+            throw new Error(`Продолжите редактирование захваченных единиц отдельно: ${existingOwnLocks.join(', ')}. `
+              + 'Если выбранный объект свободен, захватите его без подчинённых.');
+          }
+          return importExistingLocks(subject, existingOwnLocks, services, deps);
+        }
+      }
       const request = operation === 'lock'
         ? buildRepositoryLockRequest(target, subject.objectsFile, objectLabel)
         : buildRepositoryUpdateRequest(target, subject.objectsFile, objectLabel, options);
@@ -185,13 +206,28 @@ async function runFetchFlow(
   if (!leased.acquired) {
     return 'busy';
   }
+  if ('adopted' in leased.value) {
+    const { adopted, keptLocal } = leased.value;
+    deps.onAffectedUnits?.(adopted);
+    services.outputChannel.appendLine(`[repository][locks] Существующие захваты синхронизированы с базой: ${adopted.join(', ')}.`);
+    if (keptLocal > 0) {
+      deps.notifyWarning(`«${objectLabel}»: локальные правки сохранены (${String(keptLocal)} файлов). Версии из базы сохранены рядом с резервными копиями (см. журнал).`);
+    }
+    deps.notifyInfo(`«${objectLabel}»: существующие захваты синхронизированы с базой (${String(adopted.length)} ед.).`);
+    return 'done';
+  }
   const { cli, subject, acquisition, partial, affectedUnits } = leased.value;
   if (cli.status !== 'done' && !partial) {
     // Отказ захвата — единственный след чужого захвата в пакетном режиме: отмечаем его до
     // сообщения об ошибке, чтобы дерево уже показывало держателя.
-    if (operation === 'lock' && cli.status === 'failed' && subject
-      && recordLockRefusals(services, subject, cli.output ?? '', deps.now()).length > 0) {
-      refreshRepositoryUi(services);
+    if (operation === 'lock' && cli.status === 'failed' && subject) {
+      if (recordLockRefusals(services, subject, cli.output ?? '', deps.now()).length > 0) {
+        refreshRepositoryUi(services);
+      } else if (/уже\s+захвачен/i.test(`${cli.message}\n${cli.output ?? ''}`)) {
+        deps.notifyError(`${label}: ${cli.message}\n`
+          + 'Проверьте владельца в Конфигураторе и обновите статусы захватов.');
+        return 'failed';
+      }
     }
     return reportCliOutcome(cli, label, deps);
   }
@@ -219,6 +255,64 @@ async function runFetchFlow(
       : `Объекты «${objectLabel}» получены из хранилища.`);
   }
   return 'done';
+}
+
+/** Выгрузка из подключённой базы может содержать непомещённые изменения. */
+async function importExistingLocks(
+  subject: RepositorySubject,
+  members: readonly string[],
+  services: RepositoryFileSyncServices,
+  deps: RepositoryFileSyncDeps
+): Promise<{ adopted: readonly string[]; keptLocal: number }> {
+  const { target } = subject;
+  const dump = await deps.dumpToTemp(target, {
+    mode: 'partial',
+    fullNames: members.map((name) => toDumpListName(name, target)),
+  }, services);
+  if (!dump.ok) {
+    throw new Error(`Не удалось выгрузить существующие захваты из базы: ${dump.reason}`);
+  }
+  try {
+    const snapshots = services.repositoryService.snapshots;
+    const entries = members.map((fullName): DumpScopeEntry => {
+      const scope = resolveMergeScope(target, fullName, dump.dir, 'unit');
+      if (!scope) {
+        throw new Error(`Не найдены файлы единицы «${fullName}» в выгрузке из базы.`);
+      }
+      return { fullName, scope };
+    });
+    // Эталон при освобождении получаем после отмены захвата в базе. Снимок от
+    // предыдущего захвата и текущая выгрузка могут содержать другие версии объекта.
+    members.forEach((name) => { snapshots.discard(target, name); });
+    const planned = planMergeSources(services, deps, target, [{ dir: dump.dir, entries }]);
+    if (planned.some(({ plan }) => plan.skipped.length > 0)) {
+      throw new Error('Выгрузка существующих захватов из базы неполная.');
+    }
+    const backupDir = buildOperationBackupDir(services, deps, target, 'lock');
+    // Импорт с сохранением конфликтующих файлов не требует диалога. Сохраняем
+    // аренду до записи захвата, чтобы другая операция не изменила базу между шагами.
+    const { merge } = await applyMergeWithPostMutation(services, {
+      target,
+      sources: planned,
+      choice: 'keep-local',
+      backupDir,
+      childObjects: { added: members.filter((name) =>
+        getRepositoryUnitAncestors(name).length === 0 && isObjectMissingInProject(target, name)), removed: [] },
+      onChangedFiles: deps.onChangedFiles,
+    });
+    services.repositoryService.lockState.applyLock(target, {
+      anchor: subject.anchor,
+      members,
+      mode: 'object',
+      imported: true,
+    });
+    if (merge.repositoryCopies.length > 0) {
+      services.outputChannel.appendLine(`[repository][file-sync] Копии версий из базы: ${merge.repositoryCopies.map((copy) => copy.repositoryPath).join(', ')}.`);
+    }
+    return { adopted: members, keptLocal: merge.keptLocalFiles.length };
+  } finally {
+    dump.dispose();
+  }
 }
 
 /**

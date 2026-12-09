@@ -85,11 +85,12 @@ export async function runRepositoryUnlockFlow(
       if (cli.status !== 'done') {
         return { cli };
       }
+      const importedLocks = rootSync ? services.repositoryService.lockState.getImportedLocks(target) : [];
       const released = applySubjectUnlock(services, subject, options.recursive);
       if (!syncEnabled) {
         return { cli, subject, released };
       }
-      const etalons = await acquireUnlockEtalons(subject, released, options.recursive, baseHashes, services, deps, currentRootHashes);
+      const etalons = await acquireUnlockEtalons(subject, released, options.recursive, baseHashes, services, deps, currentRootHashes, importedLocks);
       return { cli, subject, released, etalons };
     });
   } catch (error) {

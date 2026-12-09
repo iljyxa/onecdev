@@ -240,7 +240,9 @@ function addRepositoryActions(node: MetadataNode, ctxValue: string, isRoot: bool
   const connected = ctxValue.includes('-repoConnected');
   const canRetrieve = connected && !/^(extensions-root|group-common|group-type)/.test(ctxValue);
 
-  if (unlocked) {
+  if (unlocked && node.repositoryLock?.state === 'own-elsewhere') {
+    add(primarySection, 'onecdev.repository.lock', 'Продолжить редактирование', codicon('unlock'));
+  } else if (unlocked) {
     add(primarySection, 'onecdev.repository.lock', `Захватить${suffix}`, codicon('lock'));
   }
   if (locked && !metadataObject) {

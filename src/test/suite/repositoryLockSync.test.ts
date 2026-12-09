@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { runRepositoryLockFlow, runRepositoryUpdateFlow } from '../../ui/commands/repository/RepositoryLockSync';
+import { runRepositoryUnlockFlow } from '../../ui/commands/repository/RepositoryUnlockSync';
 import {
   ensureRepositoryGuardFree,
   type RepositoryFileSyncDeps,
@@ -309,6 +310,244 @@ suite('RepositoryLockSync — runRepositoryLockFlow: CLI failed/interrupted', ()
 
     assert.strictEqual(outcome, 'interrupted');
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, 'Справочник.Валюты'), false);
+  });
+});
+
+suite('RepositoryLockSync — существующий захват вне проекта (#277)', () => {
+  const owner = 'Справочник.Контрагенты';
+  const form = `${owner}.Форма.ФормаЭлемента`;
+  const unrelatedForm = 'Справочник.ПричиныВозврата.Форма.ФормаЭлемента';
+
+  function reportOwnLocks(harness: Harness, names: readonly string[]): void {
+    const state = harness.repositoryService.lockState;
+    state.applyServerLocks(harness.target, {
+      user: 'Admin',
+      syncedAt: '2026-12-09T10:00:00',
+      basedOnRevision: state.getRevision(),
+      own: Object.fromEntries(names.map((name) => [name, {}])),
+      foreign: {},
+    });
+  }
+
+  const cases = [
+    { kind: 'Catalog', title: 'объект', recursive: false, ownedUnits: [owner] },
+    { kind: 'Form', title: 'форма', recursive: false, ownedUnits: [form] },
+    { kind: 'Catalog', title: 'объект с формой вне состава выгрузки', recursive: true, ownedUnits: [owner, form] },
+  ] as const;
+  for (const { kind, title, recursive, ownedUnits } of cases) {
+    test(`${title}: импортирует только известные собственные захваты из базы без CLI хранилища`, async () => {
+      const harness = createHarness();
+      const base = path.join(harness.workspaceRoot, 'base');
+      fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+      const dump = createPartialDumpFixture(base, harness.target.displayName);
+      dump.probeBusy = () => harness.guard.isBusy;
+      try {
+        const ownerNode = catalogNode(harness, 'Контрагенты');
+        assert.ok(ownerNode.xmlPath);
+        const ownerXml = ownerNode.xmlPath;
+        const nodes: Record<typeof kind, RepositoryNodeRef> = {
+          Catalog: ownerNode,
+          Form: {
+            nodeKind: 'Form',
+            label: 'ФормаЭлемента',
+            xmlPath: ownerXml,
+            metaContext: { rootMetaKind: 'Catalog', ownerObjectXmlPath: ownerXml },
+          },
+        };
+        const ownerModule = 'Catalogs/Контрагенты/Ext/ObjectModule.bsl';
+        const formModule = 'Catalogs/Контрагенты/Forms/ФормаЭлемента/Ext/Form/Module.bsl';
+        for (const rel of [ownerModule, formModule]) {
+          fs.appendFileSync(path.join(base, rel), '\n// Непомещённая правка в базе\n');
+        }
+        const scopeKey = buildScopeKey('cf', harness.configRoot, '');
+        saveHashCache(harness.workspaceRoot, {
+          schemaVersion: 1, scopeKey, generatedAt: '',
+          files: Object.fromEntries([ownerModule, formModule].map((rel) => [rel, computeFileHash(path.join(harness.configRoot, rel))])),
+        });
+        if (recursive) {
+          fs.writeFileSync(ownerXml, removeChildObjectEntry(fs.readFileSync(ownerXml, 'utf8'), 'Form', 'ФормаЭлемента'));
+          fs.appendFileSync(path.join(harness.configRoot, formModule), '\n// Независимая правка проекта\n');
+        }
+        const state = harness.repositoryService.lockState;
+        reportOwnLocks(harness, [...ownedUnits, unrelatedForm]);
+        state.applyLockRefusals(harness.target, [{ fullName: `${owner}.Форма.ФормаСписка`, user: 'Petrov' }], '2026-12-09T10:00:01');
+        const outcome = await runRepositoryLockFlow(nodes[kind], recursive, harness.services, baseDeps({
+          dumpToTemp: (...args) => dump.dumpToTemp(...args),
+          isFileSyncEnabled: () => kind !== 'Form',
+        }));
+
+        assert.strictEqual(outcome, 'done');
+        assert.deepStrictEqual(dump.calls, [{ names: [...ownedUnits], busy: true }]);
+        for (const fullName of ownedUnits) {
+          assert.strictEqual(state.getLockInfo(harness.target, fullName).state, 'own');
+          assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, fullName), undefined);
+        }
+        assert.strictEqual(harness.repositoryService.isRootLocked(harness.target), false);
+        assert.strictEqual(harness.repositoryService.isLocked(harness.target, `${owner}.Форма.ФормаСписка`), false);
+        assert.strictEqual(harness.repositoryService.isLocked(harness.target, unrelatedForm), false);
+        assert.strictEqual(fs.readFileSync(path.join(harness.configRoot, ownerModule), 'utf8').includes('Непомещённая правка'), kind === 'Catalog');
+        const localForm = fs.readFileSync(path.join(harness.configRoot, formModule), 'utf8');
+        assert.strictEqual(localForm.includes('Непомещённая правка'), kind !== 'Catalog');
+        assert.strictEqual(localForm.includes('Независимая правка'), recursive);
+        const dir = getRepositoryObjectsDir(harness.workspaceRoot);
+        assert.deepStrictEqual(fs.existsSync(dir) ? fs.readdirSync(dir) : [], []);
+      } finally {
+        dump.disposeAll();
+        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('свободный владелец с захваченной формой: предлагает продолжить работу с формой отдельно', async () => {
+    const harness = createHarness();
+    try {
+      const state = harness.repositoryService.lockState;
+      reportOwnLocks(harness, [form]);
+      const errors: string[] = [];
+      const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Контрагенты'), true, harness.services, baseDeps({
+        notifyError: (message) => { errors.push(message); },
+      }));
+      assert.strictEqual(outcome, 'failed');
+      assert.match(errors.join(' '), /отдельно/);
+      assert.strictEqual(state.getLockInfo(harness.target, owner).state, 'free');
+      assert.strictEqual(state.getLockInfo(harness.target, form).state, 'own-elsewhere');
+    } finally {
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('отрицательная отметка привязки переживает опрос владельца и блокирует локальное продолжение', async () => {
+    const harness = createHarness();
+    try {
+      const { target, repositoryService } = harness;
+      const state = repositoryService.lockState;
+      state.recordUnmarkedLocks(target, [owner]);
+      const sync = { user: 'Admin', syncedAt: '2026-12-09T10:00:00', foreign: {} };
+      state.applyServerLocks(target, { ...sync, basedOnRevision: state.getRevision(), own: { [owner]: {} } });
+      assert.strictEqual(state.getLockInfo(target, owner).state, 'own-elsewhere');
+      const errors: string[] = [];
+      assert.strictEqual(await runRepositoryLockFlow(catalogNode(harness, 'Контрагенты'), false, harness.services, baseDeps({
+        notifyError: (message) => { errors.push(message); },
+      })), 'failed');
+      assert.match(errors.join(' '), /1С не отметила захват в текущей базе/);
+      assert.strictEqual(repositoryService.isLocked(target, owner), false);
+      state.applyServerLocks(target, { ...sync, basedOnRevision: state.getRevision(), own: {}, free: [owner] });
+      assert.deepStrictEqual(state.getUnmarkedLocks(target), []);
+    } finally {
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('рекурсивный импорт захваченного корня оставляет свободные единицы доступными только для чтения', async () => {
+    const harness = createHarness();
+    const dump = createPartialDumpFixture(EXAMPLE_CF, harness.target.displayName);
+    try {
+      const state = harness.repositoryService.lockState;
+      const root = getRootLockName(harness.target);
+      reportOwnLocks(harness, [root, form]);
+      assert.strictEqual(await runRepositoryLockFlow(
+        { nodeKind: 'configuration', xmlPath: path.join(harness.configRoot, 'Configuration.xml') },
+        true, harness.services, baseDeps({ dumpToTemp: (...args) => dump.dumpToTemp(...args) })
+      ), 'done');
+      assert.strictEqual(state.isRootRecursiveLocked(harness.target), false);
+      assert.deepStrictEqual(state.getImportedLocks(harness.target), [root, form]);
+      assert.strictEqual(harness.repositoryService.isLocked(harness.target, owner), false);
+    } finally {
+      dump.disposeAll();
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const failure of ['отказ выгрузки', 'нет XML объекта', 'форма отсутствует в проекте и базе']) {
+    test(`${failure}: сохраняет режим чтения и допускает повторный импорт`, async () => {
+      const harness = createHarness();
+      const partial = makeTempDump({});
+      try {
+        const state = harness.repositoryService.lockState;
+        const missingForm = failure === 'форма отсутствует в проекте и базе';
+        const fullNames = missingForm ? [owner, `${owner}.Форма.ФормаТолькоВСтатусе`] : [owner];
+        reportOwnLocks(harness, fullNames);
+        const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Контрагенты'), missingForm, harness.services, baseDeps({
+          dumpToTemp: () => Promise.resolve(failure === 'отказ выгрузки' ? { ok: false, reason: 'база недоступна' } : { ok: true, ...partial }),
+        }));
+        assert.strictEqual(outcome, 'failed');
+        assert.strictEqual(state.getLockInfo(harness.target, owner).state, 'own-elsewhere');
+      } finally {
+        partial.dispose();
+        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  for (const recursive of [false, true]) {
+    test(`при освобождении импортированного захвата из ${recursive ? 'корня' : 'объекта'} используется версия базы после отмены`, async () => {
+      const harness = createHarness();
+      const base = path.join(harness.workspaceRoot, 'base');
+      fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+      const active = createPartialDumpFixture(base, harness.target.displayName);
+      const released = createPartialDumpFixture(EXAMPLE_CF, harness.target.displayName);
+      try {
+        const { repositoryService, target } = harness;
+        const node = catalogNode(harness, 'Контрагенты');
+        const rel = 'Catalogs/Контрагенты/Ext/ObjectModule.bsl';
+        const modulePath = path.join(harness.configRoot, rel);
+        fs.appendFileSync(modulePath, '\n// Файл из предыдущего захвата\n');
+        const scope = resolveObjectScope(harness.configRoot, owner, target, 'unit');
+        assert.ok(scope);
+        repositoryService.snapshots.captureFromProject(target, owner, scope, 'unit');
+        const scopeKey = buildScopeKey('cf', harness.configRoot, '');
+        saveHashCache(harness.workspaceRoot, {
+          schemaVersion: 1, scopeKey, generatedAt: '', files: { [rel]: computeFileHash(modulePath) },
+        });
+        fs.appendFileSync(path.join(base, rel), '\n// Непомещённая правка в базе\n');
+        reportOwnLocks(harness, [owner]);
+        assert.strictEqual(await runRepositoryLockFlow(node, false, harness.services, baseDeps({
+          dumpToTemp: (...args) => active.dumpToTemp(...args),
+        })), 'done');
+        assert.match(fs.readFileSync(modulePath, 'utf8'), /Непомещённая правка в базе/);
+        assert.strictEqual(repositoryService.snapshots.readSnapshotInfo(target, owner), undefined);
+
+        const unlockNode: RepositoryNodeRef = recursive
+          ? { nodeKind: 'configuration', xmlPath: path.join(harness.configRoot, 'Configuration.xml') }
+          : node;
+        if (recursive) {
+          saveHashCache(harness.workspaceRoot, buildHashSnapshot(scopeKey, harness.configRoot));
+        }
+        assert.strictEqual(await runRepositoryUnlockFlow(unlockNode, { recursive, force: true }, harness.services, baseDeps({
+          runRepositoryCli: (request) => {
+            assert.strictEqual(request.command, 'repository-unlock');
+            return Promise.resolve({ status: 'done' });
+          },
+          dumpToTemp: (...args) => released.dumpToTemp(...args),
+          confirmRollback: () => Promise.resolve(true),
+        })), 'done');
+        assert.deepStrictEqual(released.calls.map(({ names }) => names), [[owner]]);
+        assert.deepStrictEqual(fs.readFileSync(modulePath), fs.readFileSync(path.join(EXAMPLE_CF, rel)));
+        assert.strictEqual(repositoryService.isLocked(target, owner), false);
+        assert.deepStrictEqual(repositoryService.lockState.getImportedLocks(target), []);
+      } finally {
+        active.disposeAll();
+        released.disposeAll();
+        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+
+  }
+
+  test('отказ «уже захвачен» без подтверждения не разрешает редактирование', async () => {
+    const harness = createHarness();
+    try {
+      const errors: string[] = [];
+      const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Контрагенты'), false, harness.services, baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'failed', message: 'Уже захвачено', output: 'Ошибка захвата' }),
+        notifyError: (message) => { errors.push(message); },
+      }));
+      assert.strictEqual(outcome, 'failed');
+      assert.strictEqual(harness.repositoryService.isLocked(harness.target, owner), false);
+      assert.match(errors.join(' '), /Проверьте владельца в Конфигураторе/);
+    } finally {
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
   });
 });
 
