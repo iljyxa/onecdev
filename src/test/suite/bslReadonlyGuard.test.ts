@@ -52,7 +52,8 @@ suite('BslReadonlyGuard — issue #4: фокус не отбирается пр�
 
     const supportService = { isLocked: () => true } as unknown as SupportInfoService;
     const repositoryService = { isEditRestricted: () => false } as unknown as RepositoryService;
-    const log = { appendLine: () => undefined } as unknown as vscode.OutputChannel;
+    const logLines: string[] = [];
+    const log = { appendLine: (line: string) => logLines.push(line) } as unknown as vscode.OutputChannel;
 
     const originalShowTextDocument = vscode.window.showTextDocument;
     const observedOptions: vscode.TextDocumentShowOptions[] = [];
@@ -94,6 +95,7 @@ suite('BslReadonlyGuard — issue #4: фокус не отбирается пр�
     // Различаем их по `viewColumn` — этот параметр передаёт только сам guard.
     const guardCall = observedOptions.find((options) => 'viewColumn' in options);
     assert.ok(guardCall, 'showTextDocument должен быть вызван guard-ом (BslReadonlyGuard.applyReadonly)');
+    assert.ok(logLines.includes(`[readonly] Блокировка file:// BSL: ${uri.fsPath}`));
     assert.strictEqual(
       guardCall.preserveFocus,
       true,
@@ -241,7 +243,7 @@ suite('BslReadonlyGuard — issue #81: несохранённый буфер н�
     await started.applyReadonly(editor);
     assert.deepStrictEqual(spy?.calls, [], 'несохранённый буфер не должен становиться readonly');
     assert.ok(
-      started.logLines.some((line) => line.includes('до сохранения') && line.includes('Module.bsl')),
+      started.logLines.includes(`[readonly] Только чтение отложено до сохранения правок: ${uri.fsPath}`),
       `отложенный переход должен журналироваться: ${started.logLines.join(' | ')}`
     );
 
