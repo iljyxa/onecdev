@@ -148,7 +148,7 @@ suite('RepositoryLockStatusService — файловое хранилище (issu
     const source = recordingFileSource(() => guard.tryAcquire('Помещение')?.release());
     const service = serviceWith(ws, [source], guard);
     const held = guard.tryAcquire('Захват');
-    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });
+    assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'busy', operation: 'Захват' });
     held?.release();
     assert.strictEqual(source.calls, 0);
     assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });

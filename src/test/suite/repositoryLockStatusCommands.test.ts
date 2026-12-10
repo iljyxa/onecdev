@@ -209,13 +209,18 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.deepStrictEqual(notifier.messages.map((item) => item.level), ['info', 'warning']);
   });
 
-  test('автообновление: только лог, дерево обновлено при изменениях; повтор без изменений — без обновления', async () => {
+  test('успешный фоновый опрос обновляет дерево без записей в журнал', async () => {
     const harness = await fileHarness();
-    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, () => undefined, () => time);
+    disposables.push(polling);
+    await polling.poll();
     assert.strictEqual(harness.refreshes, 1);
-    assert.ok(harness.log.some((line) => line.includes('[repository][locks]') && line.includes('ТорговыйУчет')));
-    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
+    assert.deepStrictEqual(harness.log, []);
+    time += 30_000;
+    await polling.poll();
     assert.strictEqual(harness.refreshes, 1);
+    assert.deepStrictEqual(harness.log, []);
   });
 
   test('смена снимка 1CD снимает свой захват и показывает обоих внешних держателей одной сводкой', async () => {
@@ -245,7 +250,8 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.strictEqual(foreign.user, 'Petrov');
     assert.strictEqual(notifications.length, 1);
     assert.match(notifications[0], /Потерян локальный захват.*Захвачено вне проекта/);
-    assert.ok(harness.log.some((line) => line.includes('Справочник.РолиКонтактныхЛиц (Petrov)')));
+    assert.doesNotMatch(notifications[0], /журнал/);
+    assert.deepStrictEqual(harness.log, []);
     time += 30_000;
     await polling.poll();
     assert.strictEqual(notifications.length, 1);
@@ -256,6 +262,36 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     await polling.poll();
     assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'free');
   });
+
+  for (const manual of [false, true]) {
+    test(`групповое уведомление о потере захватов: ${manual ? 'ручная' : 'фоновая'} сверка`, async () => {
+      const harness = await fileHarness();
+      const { ws } = harness;
+      const units = ['Справочник.Банки', 'Справочник.Номенклатура'];
+      for (const unit of units) {
+        ws.service.lockState.applyLock(ws.target, { anchor: unit, members: [unit], mode: 'object' });
+      }
+      const notifier = spyNotifier();
+      if (manual) {
+        await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
+      } else {
+        const polling = new RepositoryLockStatusPolling(harness.services, () => true, notifier.warning);
+        disposables.push(polling);
+        await polling.poll();
+      }
+      const warnings = notifier.messages.filter(({ level }) => level === 'warning');
+      assert.strictEqual(warnings.length, 1);
+      assert.match(warnings[0].message, /Потерян локальный захват.*2 ед\./);
+      if (manual) {
+        assert.match(warnings[0].message, /Подробности в журнале/);
+        assert.ok(harness.log.some((line) => line.includes('Потерян локальный захват')
+          && units.every((unit) => line.includes(unit))));
+      } else {
+        assert.doesNotMatch(warnings[0].message, /журнал/);
+        assert.deepStrictEqual(harness.log, []);
+      }
+    });
+  }
 
   test('временная недоступность сохраняет статус и удлиняет интервал, успешный опрос сбрасывает паузу', async () => {
     const harness = await fileHarness();
@@ -281,46 +317,71 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     await polling.poll(true);
     assert.strictEqual(harness.log.length, afterFailure);
 
+    assert.strictEqual(afterFailure, 1);
+    for (time of [90_000, 210_000]) {
+      await polling.poll();
+      assert.strictEqual(harness.log.length, afterFailure);
+    }
+
     fs.copyFileSync(captured, database);
-    time = 90_000;
+    const dumpInfo = path.join(ws.configRoot, 'ConfigDumpInfo.xml');
+    fs.renameSync(dumpInfo, dumpInfo + '.bak');
+    time = 450_000;
     await polling.poll();
-    assert.ok(harness.log.length > afterFailure);
-    const afterSuccess = harness.log.length;
-    time = 95_000;
+    assert.strictEqual(harness.log.length, afterFailure + 1);
+    assert.match(harness.log[harness.log.length - 1] ?? '', /Нет ConfigDumpInfo.xml/);
+    fs.renameSync(dumpInfo + '.bak', dumpInfo);
+    time = 750_000;
+    await polling.poll();
+    assert.strictEqual(harness.log.length, afterFailure + 1);
+
+    fs.unlinkSync(database);
+    time += 5_000;
     await polling.poll(true);
-    assert.ok(harness.log.length > afterSuccess);
+    assert.strictEqual(harness.log[harness.log.length - 1], harness.log[0]);
+    assert.strictEqual(harness.log.length, afterFailure + 2);
 
     ws.service.setConnected(ws.target, false);
     await polling.poll();
     ws.service.setConnected(ws.target, true);
-    const afterReconnect = harness.log.length;
     await polling.poll();
-    assert.ok(harness.log.length > afterReconnect);
+    assert.strictEqual(harness.log.length, afterFailure + 3);
   });
 
-  test('устаревший результат не сбрасывает фоновую паузу после ошибки', async () => {
+  test('во время импорта фон молчит, ручная команда называет операцию, а после импорта фон обновляет статусы', async () => {
     const guard = new ConfigurationOperationGuard();
-    const ws = await createLockWorkspace(undefined, { operationGuard: guard });
+    const ws = await createLockWorkspace(
+      { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' },
+      { operationGuard: guard },
+    );
     disposables.push(ws);
-    await ws.service.saveBinding(ws.target, { repoPath: path.join(ws.workspaceRoot, 'depot'), repoUser: 'Admin', repoPassword: '' });
     const harness = harnessFor(ws);
+    const notifier = spyNotifier();
     let time = 0;
-    const polling = new RepositoryLockStatusPolling(harness.services, () => true, spyNotifier().warning, () => time);
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, notifier.warning, () => time);
     disposables.push(polling);
-    await polling.poll();
-    const held = guard.tryAcquire('Помещение');
+    const inFlight = polling.poll();
+    const held = guard.tryAcquire('Импорт конфигураций');
     assert.ok(held);
-    time = 60_000;
     try {
-      await polling.poll();
-      assert.ok(harness.log.some((line) => line.includes('изменились во время обновления')));
+      await inFlight;
+      for (time of [0, 30_000, 60_000, 90_000]) {
+        await polling.poll();
+        assert.strictEqual(harness.refreshes, 0);
+        assert.deepStrictEqual(harness.log, []);
+      }
+      await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
+      assert.deepStrictEqual(notifier.messages.map(({ level }) => level), ['warning']);
+      assert.match(notifier.messages[0].message, /Импорт конфигураций/);
+      assert.strictEqual(harness.log.length, 1);
     } finally {
       held.release();
     }
-    const afterStale = harness.log.length;
-    time = 65_000;
-    await polling.poll(true);
-    assert.strictEqual(harness.log.length, afterStale);
+    time += 5_000;
+    await polling.poll();
+    assert.strictEqual(harness.refreshes, 1);
+    assert.strictEqual(harness.log.length, 1);
+    assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'foreign');
   });
 
   test('ручная успешная сверка сбрасывает фоновую паузу после ошибки', async () => {
@@ -338,9 +399,11 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     time = 5_000;
     await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier());
     const afterManual = harness.log.length;
+    fs.unlinkSync(database);
     time = 10_000;
     await polling.poll(true);
-    assert.ok(harness.log.length > afterManual);
+    assert.strictEqual(harness.log.length, afterManual + 1);
+    assert.strictEqual(harness.log[harness.log.length - 1], harness.log[0]);
   });
 
   test('возврат фокуса во время обычного прохода проверяет цель, пропущенную этим проходом', async () => {
@@ -355,10 +418,11 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     fs.cpSync(ws.configRoot, secondRoot, { recursive: true });
     roots.push(secondRoot);
     time = 5_000;
-    const afterFirst = harness.log.length;
+    const synced: string[] = [];
+    disposables.push(ws.service.lockStatus.onDidSync((target) => synced.push(target.configRoot)));
     await Promise.all([polling.poll(), polling.poll(true)]);
-    const reports = harness.log.slice(afterFirst).filter((line) => line.includes('Статусы захватов'));
-    assert.strictEqual(reports.length, 2);
+    assert.deepStrictEqual(synced, [secondRoot, ws.configRoot]);
+    assert.deepStrictEqual(harness.log, []);
   });
 
   test('остановка фонового опроса пропускает обновление дерева из текущего запроса', async () => {
@@ -388,8 +452,12 @@ suite('RepositoryLockStatusCommands — обновление и автообно
   test('автообновление не отклоняется при повреждённом env.json', async () => {
     const harness = await fileHarness();
     fs.writeFileSync(harness.ws.service.getEnvJsonPath(), '{ битый', 'utf-8');
-    await new RepositoryLockStatusPolling(harness.services, () => true, () => undefined).poll();
-    assert.ok(harness.log.some((line) => line.includes('[repository][locks]') && line.includes('env.json повреждён')));
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, () => undefined);
+    disposables.push(polling);
+    await polling.poll();
+    await polling.poll();
+    assert.strictEqual(harness.log.length, 1);
+    assert.ok(harness.log[0].includes('[repository][locks]') && harness.log[0].includes('env.json повреждён'));
   });
 
   test('регистрация: команда выполняется через vscode.commands и объявлена в package.json', async () => {
