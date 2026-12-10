@@ -263,8 +263,8 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'free');
   });
 
-  for (const manual of [false, true]) {
-    test(`групповое уведомление о потере захватов: ${manual ? 'ручная' : 'фоновая'} сверка`, async () => {
+  for (const mode of ['фоновая', 'ручная', 'сначала фоновая', 'сначала ручная'] as const) {
+    test(`групповое уведомление о потере захватов: ${mode} сверка`, async () => {
       const harness = await fileHarness();
       const { ws } = harness;
       const units = ['Справочник.Банки', 'Справочник.Номенклатура'];
@@ -272,22 +272,33 @@ suite('RepositoryLockStatusCommands — обновление и автообно
         ws.service.lockState.applyLock(ws.target, { anchor: unit, members: [unit], mode: 'object' });
       }
       const notifier = spyNotifier();
-      if (manual) {
+      if (mode === 'ручная') {
         await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
       } else {
         const polling = new RepositoryLockStatusPolling(harness.services, () => true, notifier.warning);
         disposables.push(polling);
-        await polling.poll();
+        const manual = mode === 'сначала ручная'
+          ? refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier)
+          : undefined;
+        const background = polling.poll();
+        if (mode === 'сначала фоновая') {
+          await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
+        }
+        await Promise.all([background, manual]);
       }
       const warnings = notifier.messages.filter(({ level }) => level === 'warning');
       assert.strictEqual(warnings.length, 1);
       assert.match(warnings[0].message, /Потерян локальный захват.*2 ед\./);
-      if (manual) {
+      assert.strictEqual(harness.refreshes, 1);
+      if (mode === 'ручная' || mode === 'сначала ручная') {
         assert.match(warnings[0].message, /Подробности в журнале/);
+      } else {
+        assert.doesNotMatch(warnings[0].message, /журнал/);
+      }
+      if (mode !== 'фоновая') {
         assert.ok(harness.log.some((line) => line.includes('Потерян локальный захват')
           && units.every((unit) => line.includes(unit))));
       } else {
-        assert.doesNotMatch(warnings[0].message, /журнал/);
         assert.deepStrictEqual(harness.log, []);
       }
     });

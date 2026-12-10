@@ -126,10 +126,16 @@ export async function syncTargets(
       report(described.level, described.message);
     }
     options.observe?.(target, result);
-    if (result.status === 'synced' && !presented.has(result)) {
+    if (result.status !== 'synced') {
+      continue;
+    }
+    const firstPresentation = !presented.has(result);
+    if (firstPresentation) {
       presented.add(result);
       changed ||= result.changed.length > 0;
-      recordTransitions(services, target, result, transitions, report !== undefined);
+    }
+    if (firstPresentation || report) {
+      recordTransitions(services, target, result, firstPresentation ? transitions : undefined, report !== undefined);
     }
   }
   if (changed) {
@@ -144,7 +150,7 @@ function recordTransitions(
   services: RepositoryLockStatusServices,
   target: RepositoryTarget,
   result: Extract<RepositoryLockStatusSyncResult, { status: 'synced' }>,
-  transitions: string[],
+  transitions: string[] | undefined,
   logDetails: boolean
 ): void {
   const groups = [
@@ -157,7 +163,7 @@ function recordTransitions(
     }
     const details = `${label} в «${target.displayName}»`;
     const count = `${String(units.length)} ед.`;
-    if (!logDetails && units.length > 1) {
+    if (transitions && !logDetails && units.length > 1) {
       transitions.push(`${details}: ${count}`);
       continue;
     }
@@ -169,7 +175,7 @@ function recordTransitions(
       services.outputChannel.appendLine(`${LOG_PREFIX} ${details}: ${owners.join(', ')}.`);
     }
     const summary = units.length === 1 ? owners[0] : `${count} Подробности в журнале «1С Редактор»`;
-    transitions.push(`${details}: ${summary}.`);
+    transitions?.push(`${details}: ${summary}.`);
   }
 }
 
