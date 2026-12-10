@@ -1,4 +1,3 @@
-import * as path from 'path';
 import * as vscode from 'vscode';
 import type { RepositoryService } from '../../infra/repository/RepositoryService';
 import type { SupportInfoService } from '../../infra/support/SupportInfoService';
@@ -45,7 +44,7 @@ export class BslReadonlyGuard {
         return;
       }
 
-      this.log.appendLine(`[readonly] Блокировка file:// BSL: ${path.basename(doc.fileName)}`);
+      this.log.appendLine(`[readonly] Блокировка file:// BSL: ${vscode.workspace.asRelativePath(doc.uri)}`);
 
       // Типичный случай: к моменту открытия редактор уже видим. Ставим readonly
       // синхронно, не дожидаясь события смены видимых редакторов.
@@ -96,7 +95,7 @@ export class BslReadonlyGuard {
     // восстановленный буфер уже получил свои правки. В `appliedTo` документ не попадает:
     // readonly для него ещё не применён, и следующий вызов после отката должен его применить.
     if (editor.document.isDirty) {
-      this.log.appendLine(`[readonly] Только чтение отложено до сохранения правок: ${path.basename(editor.document.fileName)}`);
+      this.log.appendLine(`[readonly] Только чтение отложено до сохранения правок: ${vscode.workspace.asRelativePath(editor.document.uri)}`);
       this.skipDirtyEmitter.fire(editor.document);
       return;
     }
