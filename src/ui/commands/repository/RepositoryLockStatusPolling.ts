@@ -4,6 +4,7 @@ import type { RepositoryLockStatusSyncResult } from '../../../infra/repository/R
 import type { RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import {
   listConnectedTargets,
+  logLockStatusResult,
   syncTargets,
   WINDOW_NOTIFIER,
   type RepositoryLockStatusServices,
@@ -16,6 +17,7 @@ const MAX_BACKOFF_MS = 300_000;
 interface PollState {
   lastCompleted: number;
   failures: number;
+  lastError?: string;
 }
 
 export class RepositoryLockStatusPolling {
@@ -24,6 +26,7 @@ export class RepositoryLockStatusPolling {
   private focusPending = false;
   private running: Promise<void> | undefined;
   private disposed = false;
+  private lastPassError: string | undefined;
 
   constructor(
     private readonly services: RepositoryLockStatusServices,
@@ -74,15 +77,20 @@ export class RepositoryLockStatusPolling {
       const due = targets.filter((target) => this.isDue(target, focused));
       await syncTargets(due, this.services, undefined, {
         observe: (target, result) => {
-          if (result.status !== 'synced') {
-            this.recordAttempt(target, result.status);
+          if (result.status === 'failed') {
+            this.recordFailure(target, result);
           }
         },
         notify: this.notify,
         isActive: () => !this.disposed && this.isTrusted(),
       });
+      this.lastPassError = undefined;
     } catch (error) {
-      this.services.outputChannel.appendLine(`[repository][locks] автообновление статусов захватов не выполнено: ${String(error)}`);
+      const reason = String(error);
+      if (reason !== this.lastPassError) {
+        this.lastPassError = reason;
+        this.services.outputChannel.appendLine(`[repository][locks] автообновление статусов захватов не выполнено: ${reason}`);
+      }
     }
   }
 
@@ -97,11 +105,14 @@ export class RepositoryLockStatusPolling {
     return this.now() - state.lastCompleted >= wait;
   }
 
-  private recordAttempt(target: RepositoryTarget, status: Exclude<RepositoryLockStatusSyncResult['status'], 'synced'>): void {
+  private recordFailure(target: RepositoryTarget, result: Extract<RepositoryLockStatusSyncResult, { status: 'failed' }>): void {
     const key = buildRepositoryScopeKey(target);
-    const previous = this.states.get(key)?.failures ?? 0;
-    const failures = status === 'failed' ? previous + 1 : previous;
-    this.states.set(key, { lastCompleted: this.now(), failures });
+    const previous = this.states.get(key);
+    const lastError = `${result.code}: ${result.reason}`;
+    this.states.set(key, { lastCompleted: this.now(), failures: (previous?.failures ?? 0) + 1, lastError });
+    if (lastError !== previous?.lastError) {
+      logLockStatusResult(this.services, target, result);
+    }
   }
 }
 

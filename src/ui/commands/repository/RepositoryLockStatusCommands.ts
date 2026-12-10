@@ -38,6 +38,8 @@ export function describeLockStatusResult(
     }
     case 'not-connected':
       return { level: 'warning', message: `Конфигурация ${name} не подключена к хранилищу.` };
+    case 'busy':
+      return { level: 'warning', message: `Не удалось обновить статусы захватов ${name}: выполняется операция «${result.operation}».` };
     case 'stale':
       return { level: 'warning', message: `Захваты ${name} изменились во время обновления статусов — повторите обновление.` };
     case 'failed':
@@ -119,14 +121,22 @@ export async function syncTargets(
     if (options.isActive?.() === false) {
       return;
     }
-    const described = logLockStatusResult(services, target, result);
+    if (report) {
+      const described = logLockStatusResult(services, target, result);
+      report(described.level, described.message);
+    }
     options.observe?.(target, result);
-    if (result.status === 'synced' && !presented.has(result)) {
+    if (result.status !== 'synced') {
+      continue;
+    }
+    const firstPresentation = !presented.has(result);
+    if (firstPresentation) {
       presented.add(result);
       changed ||= result.changed.length > 0;
-      recordTransitions(services, target, result, transitions);
     }
-    report?.(described.level, described.message);
+    if (firstPresentation || report) {
+      recordTransitions(services, target, result, firstPresentation ? transitions : undefined, report !== undefined);
+    }
   }
   if (changed) {
     refreshRepositoryUi(services);
@@ -140,7 +150,8 @@ function recordTransitions(
   services: RepositoryLockStatusServices,
   target: RepositoryTarget,
   result: Extract<RepositoryLockStatusSyncResult, { status: 'synced' }>,
-  transitions: string[]
+  transitions: string[] | undefined,
+  logDetails: boolean
 ): void {
   const groups = [
     { label: 'Потерян локальный захват', units: result.released },
@@ -150,14 +161,21 @@ function recordTransitions(
     if (units.length === 0) {
       continue;
     }
+    const details = `${label} в «${target.displayName}»`;
+    const count = `${String(units.length)} ед.`;
+    if (transitions && !logDetails && units.length > 1) {
+      transitions.push(`${details}: ${count}`);
+      continue;
+    }
     const owners = units.map((name) => {
       const info = services.repositoryService.getLockInfo(target, name);
       return info.state === 'foreign' || info.state === 'own-elsewhere' ? `${name} (${info.user})` : name;
     });
-    const details = `${label} в «${target.displayName}»`;
-    services.outputChannel.appendLine(`${LOG_PREFIX} ${details}: ${owners.join(', ')}.`);
-    const summary = units.length === 1 ? owners[0] : `${String(units.length)} ед. Подробности в журнале «1С Редактор»`;
-    transitions.push(`${details}: ${summary}.`);
+    if (logDetails) {
+      services.outputChannel.appendLine(`${LOG_PREFIX} ${details}: ${owners.join(', ')}.`);
+    }
+    const summary = units.length === 1 ? owners[0] : `${count} Подробности в журнале «1С Редактор»`;
+    transitions?.push(`${details}: ${summary}.`);
   }
 }
 

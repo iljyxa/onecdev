@@ -18,7 +18,7 @@ import type { RepositoryBinding, RepositoryTarget } from './RepositoryService';
 export interface RepositoryLockStatusServiceDeps {
   readonly workspaceRoot: string;
   readonly lockState: RepositoryLockState;
-  readonly operationGuard?: Pick<ConfigurationOperationGuard, 'isBusy' | 'generation'>;
+  readonly operationGuard?: Pick<ConfigurationOperationGuard, 'heldBy' | 'generation'>;
   isConnected(target: RepositoryTarget): boolean;
   /** Привязка с паролем из SecretStorage (пароль живёт только в памяти). */
   resolveBinding(target: RepositoryTarget): Promise<RepositoryBinding | null>;
@@ -32,6 +32,7 @@ export const DEFAULT_CRS_VERSION_HINT = '8.3.27.0';
 export type RepositoryLockStatusSyncResult =
   | ({ status: 'synced'; foreign: number; own: number; unmatched: number } & RepositoryServerLockApplyResult)
   | { status: 'not-connected' }
+  | { status: 'busy'; operation: string }
   | { status: 'stale' }
   | { status: 'failed'; code: RepositoryLockStatusErrorCode | 'no-dump-info' | 'unknown'; reason: string };
 
@@ -61,6 +62,10 @@ export class RepositoryLockStatusService {
   }
 
   syncTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
+    const operation = this.deps.operationGuard?.heldBy;
+    if (operation !== undefined) {
+      return Promise.resolve({ status: 'busy', operation });
+    }
     const key = buildRepositoryScopeKey(target);
     const current = this.inFlight.get(key);
     if (current) {
@@ -89,7 +94,7 @@ export class RepositoryLockStatusService {
   private async readTarget(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
     const { lockState, operationGuard } = this.deps;
     const generation = operationGuard?.generation;
-    if (this.disposed || operationGuard?.isBusy) {
+    if (this.disposed) {
       return { status: 'stale' };
     }
     const revision = lockState.getRevision();
