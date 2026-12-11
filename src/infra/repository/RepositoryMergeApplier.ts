@@ -14,6 +14,8 @@ import { getRepositoryMergeRoot } from './RepositoryTempCleanup';
  */
 export type MergeChoice = 'compare' | 'replace' | 'keep-local';
 
+export type MergeHashCachePatch = (entries: Readonly<Record<string, string>>, deletedFiles: readonly string[]) => void;
+
 export interface ApplyRepositoryMergeOptions {
   /** Корень рабочей области — там живёт хеш-кэш `.onecdev/cache`. */
   projectRoot: string;
@@ -22,6 +24,7 @@ export interface ApplyRepositoryMergeOptions {
   plan: MergePlan;
   choice: MergeChoice;
   backupDir: string;
+  patchHashes?: MergeHashCachePatch;
   /** Вызывается до записи с абсолютными путями — для подавления реакции watcher'а. */
   beforeWrite: (filePaths: string[]) => void;
 }
@@ -111,14 +114,18 @@ export function applyRepositoryMerge(options: ApplyRepositoryMergeOptions): Merg
     cacheDeleted.push(entry.rel);
   }
 
-  patchHashCacheEntries(
-    options.projectRoot,
-    options.target.configKind,
-    configRoot,
-    options.target.extensionName ?? '',
-    cacheEntries,
-    cacheDeleted
-  );
+  if (options.patchHashes) {
+    options.patchHashes(cacheEntries, cacheDeleted);
+  } else {
+    patchHashCacheEntries(
+      options.projectRoot,
+      options.target.configKind,
+      configRoot,
+      options.target.extensionName ?? '',
+      cacheEntries,
+      cacheDeleted
+    );
+  }
   return result;
 }
 

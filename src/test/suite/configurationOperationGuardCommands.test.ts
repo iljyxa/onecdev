@@ -68,6 +68,8 @@ import {
   DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
   type RepositoryFileSyncDeps,
 } from '../../ui/commands/repository/RepositoryFileSyncShared';
+import { createLockWorkspace, lockFixturePath } from './support/repositoryLockFixtures';
+import { createPartialDumpFixture } from './support/partialDumpFixture';
 import type { RepositoryCliRequest, RepositoryCliResult } from '../../ui/commands/repository/RepositoryCommandRunner';
 
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
@@ -121,6 +123,7 @@ function createServices(overrides: Partial<CommandServices> = {}): CommandServic
     reloadEntries: notCalled('reloadEntries'),
     refreshActionsView: notCalled('refreshActionsView'),
     repositoryService: {
+      resolveTargetByConfigRoot: () => null,
       resolveTargetByXmlPath: notCalled('repositoryService.resolveTargetByXmlPath'),
       hasBinding: notCalled('repositoryService.hasBinding'),
       isConnected: notCalled('repositoryService.isConnected'),
@@ -184,6 +187,7 @@ const depsProxy: ExtensionCommandsDeps = {
   updateExtension: (...args) => depsBox.current.updateExtension(...args),
   pickImportTargets: (...args) => depsBox.current.pickImportTargets(...args),
   pickChangedConfigurations: (...args) => depsBox.current.pickChangedConfigurations(...args),
+  get repositoryFileSync() { return depsBox.current.repositoryFileSync; },
 };
 
 /**
@@ -536,6 +540,56 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     assert.strictEqual(guard.heldBy, 'Синхронизация с хранилищем: Основная конфигурация');
     foreignLease?.release();
   });
+
+  for (const command of ['onecdev.importConfigurationFromDb', 'onecdev.importConfigurations']) {
+    test(`#281: ${command} синхронизирует собственные захваты после успешного импорта`, async () => {
+      const ws = await createLockWorkspace({ repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      const partialDump = createPartialDumpFixture(EXAMPLE_CF, CF_NAME);
+      try {
+        const guard = new ConfigurationOperationGuard();
+        let reloaded = false;
+        let clean = false;
+        servicesBox.current = createServices({
+          configurationOperationGuard: guard,
+          repositoryService: ws.service,
+          workspaceFolder: { uri: vscode.Uri.file(ws.workspaceRoot), name: 'fixture', index: 0 },
+          treeProvider: {
+            getEntries: () => [{ kind: 'cf', rootPath: ws.configRoot }],
+            refresh: () => undefined,
+          } as unknown as CommandServices['treeProvider'],
+          standaloneServerService: {
+            refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+          } as unknown as CommandServices['standaloneServerService'],
+          setTreeProcessingState: () => undefined,
+          reloadEntries: () => { reloaded = true; return Promise.resolve(); },
+          markConfigurationsClean: () => { clean = true; },
+          refreshActionsView: () => undefined,
+        });
+        depsBox.current = createDeps({
+          decompileMainConfiguration: () => {
+            assert.strictEqual(guard.isBusy, true);
+            return Promise.resolve(true);
+          },
+          repositoryFileSync: {
+            ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+            dumpToTemp: (target, request, services) => {
+              assert.ok(reloaded && clean);
+              return partialDump.dumpToTemp(target, request, services);
+            },
+            notifyInfo: () => undefined,
+          },
+        });
+        const arg = command === 'onecdev.importConfigurations' ? { mode: 'all' }
+          : { ...CF_NODE, xmlPath: path.join(ws.configRoot, 'Configuration.xml') };
+        await vscode.commands.executeCommand(command, arg);
+        assert.strictEqual(partialDump.calls.length, 1);
+        assert.strictEqual(ws.service.lockState.getImportedLocks(ws.target).length, 3);
+      } finally {
+        partialDump.disposeAll();
+        ws.dispose();
+      }
+    });
+  }
 
   test('guard свободен: cf+EVOLC выбраны все — done completed [cf, EVOLC], reloadEntries вызван 1 раз, markConfigurationsClean([[cf, cfe]])', async () => {
     const guard = new ConfigurationOperationGuard();

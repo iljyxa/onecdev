@@ -109,7 +109,7 @@ suite('Иконка захвата в хранилище (issue #186)', () => {
     [{ state: 'own', user: 'Admin', lockedAt: '2026-09-27T10:00:00', confirmed: true, syncedAt: '2026-09-27T10:00:00' },
       '-repoEditAllowed-repoLocked', 'Захвачено: Admin, 27.09.2026 10:00:00', { kind: 'codicon', name: 'unlock' }],
     [{ state: 'own-elsewhere', user: 'Admin', lockedAt: '2026-09-27T10:00:00' }, '-repoEditRestricted-repoUnlocked',
-      'Захвачено вашим пользователем Admin вне проекта, 27.09.2026 10:00:00 — синхронизируйте с базой, чтобы продолжить редактирование', { kind: 'codicon', name: 'lock' }],
+      'Захвачено вашим пользователем Admin вне проекта, 27.09.2026 10:00:00 — Выберите «Продолжить редактирование» в контекстном меню объекта.', { kind: 'codicon', name: 'lock' }],
     [{ state: 'foreign', user: 'Petrov', lockedAt: '2026-09-27T10:00:00' }, '-repoEditRestricted-repoUnlocked-repoForeignLocked',
       'Захвачено: Petrov, 27.09.2026 10:00:00', 'foreign'],
     [{ state: 'foreign', user: 'Petrov', observedAt: '2026-09-27T10:00:00' }, '-repoEditRestricted-repoUnlocked-repoForeignLocked',

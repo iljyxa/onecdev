@@ -30,7 +30,7 @@ export interface RepositoryLockStatusServiceDeps {
 export const DEFAULT_CRS_VERSION_HINT = '8.3.27.0';
 
 export type RepositoryLockStatusSyncResult =
-  | ({ status: 'synced'; foreign: number; own: number; unmatched: number } & RepositoryServerLockApplyResult)
+  | ({ status: 'synced'; foreign: number; own: number; unmatched: number; confirmedOwnElsewhere: readonly string[] } & RepositoryServerLockApplyResult)
   | { status: 'not-connected' }
   | { status: 'busy'; operation: string }
   | { status: 'stale' }
@@ -79,6 +79,15 @@ export class RepositoryLockStatusService {
     }).finally(() => { this.inFlight.delete(key); });
     this.inFlight.set(key, request);
     return request;
+  }
+
+  /** Отдельное чтение с сервера для операции, которая уже держит guard. */
+  async syncTargetUnderGuard(target: RepositoryTarget): Promise<RepositoryLockStatusSyncResult> {
+    const result = await this.readTarget(target);
+    if (result.status === 'synced') {
+      this.emitSync(target);
+    }
+    return result;
   }
 
   private emitSync(target: RepositoryTarget): void {
@@ -153,6 +162,7 @@ export class RepositoryLockStatusService {
         foreign: Object.keys(mapped.foreign).length,
         own: Object.keys(mapped.own).length,
         unmatched: mapped.unmatched,
+        confirmedOwnElsewhere: applied.ownElsewhere.filter((name) => Object.prototype.hasOwnProperty.call(mapped.own, name)),
         ...applied,
       };
     } catch (error) {

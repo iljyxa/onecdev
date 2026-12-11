@@ -27,6 +27,9 @@ import { isConfigurationTargetRequest, orderConfigurationTargets, selectConfigur
 import { pickChangedConfigurations, pickImportTargets } from './configurationTargetPickers';
 import { type ConnectExtensionDeps, connectExtension } from './connectExtension';
 
+import { resumeRepositoryLocks } from '../repository/RepositoryExistingLocks';
+import type { RepositoryFileSyncDeps } from '../repository/RepositoryFileSyncShared';
+
 interface ActionItem extends vscode.QuickPickItem {
   actionId: 'import' | 'update' | 'compileAndUpdateExt';
 }
@@ -43,6 +46,7 @@ export interface ExtensionCommandsDeps extends ConnectExtensionDeps {
   readonly updateExtension: typeof runUpdateExtension;
   readonly pickImportTargets: typeof pickImportTargets;
   readonly pickChangedConfigurations: typeof pickChangedConfigurations;
+  readonly repositoryFileSync?: RepositoryFileSyncDeps;
 }
 
 export const DEFAULT_EXTENSION_COMMANDS_DEPS: ExtensionCommandsDeps = {
@@ -54,6 +58,18 @@ export const DEFAULT_EXTENSION_COMMANDS_DEPS: ExtensionCommandsDeps = {
   pickImportTargets,
   pickChangedConfigurations,
 };
+
+async function resumeLocksAfterImport(
+  rootPath: string,
+  services: CommandServices,
+  deps?: RepositoryFileSyncDeps
+): Promise<void> {
+  const repository = services.repositoryService;
+  const target = repository.resolveTargetByConfigRoot(rootPath);
+  if (target && repository.isConnected(target)) {
+    await resumeRepositoryLocks(target, services, deps);
+  }
+}
 
 /** Регистрирует команды управления расширением 1С. */
 export function registerExtensionCommands(
@@ -164,6 +180,9 @@ export function registerExtensionCommands(
         lease.release();
         services.markConfigurationsClean(completedRootPaths);
         clearConfigurationProgress(services);
+        for (const rootPath of completedRootPaths) {
+          await resumeLocksAfterImport(rootPath, services, deps.repositoryFileSync);
+        }
       }
     }),
 
@@ -298,7 +317,7 @@ export function registerExtensionCommands(
         return;
       }
 
-      await runExclusiveConfigurationOperation(
+      const outcome = await runExclusiveConfigurationOperation(
         {
           title: `Импорт ${target.name}`,
           startMessage: 'подготовка',
@@ -308,14 +327,14 @@ export function registerExtensionCommands(
         },
         async () => {
           const ok = target.kind === 'cf'
-            ? await runDecompileMainConfiguration(
+            ? await deps.decompileMainConfiguration(
                 target.name,
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
                 createImportHooks(services, `Импорт ${target.name}`)
               )
-            : await runDecompileExtension(
+            : await deps.decompileExtension(
                 target.name,
                 target.rootPath,
                 services.workspaceFolder,
@@ -325,6 +344,9 @@ export function registerExtensionCommands(
           return ok;
         }
       );
+      if (outcome.status === 'done') {
+        await resumeLocksAfterImport(target.rootPath, services, deps.repositoryFileSync);
+      }
     }),
 
     vscode.commands.registerCommand('onecdev.updateConfigurationInDb', async (node: NodeArg) => {

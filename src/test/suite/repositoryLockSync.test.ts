@@ -4,6 +4,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { runRepositoryLockFlow, runRepositoryUpdateFlow } from '../../ui/commands/repository/RepositoryLockSync';
+import { resumeRepositoryLocks } from '../../ui/commands/repository/RepositoryExistingLocks';
+import { refreshRepositoryLockStatuses } from '../../ui/commands/repository/RepositoryLockStatusCommands';
 import { runRepositoryUnlockFlow } from '../../ui/commands/repository/RepositoryUnlockSync';
 import {
   ensureRepositoryGuardFree,
@@ -13,7 +15,7 @@ import {
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { RepositoryService, type RepositoryNodeRef, type RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
-import { buildHashSnapshot, buildScopeKey, computeFileHash, saveHashCache, loadHashCache } from '../../infra/cache/HashCache';
+import { buildHashSnapshot, buildScopeKey, computeFileHash, saveHashCache, loadHashCache, resolveHashCacheFileStem } from '../../infra/cache/HashCache';
 import { runRepositoryFullUpdate } from '../../ui/commands/repository/RepositoryFullUpdate';
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { SupportInfoService } from '../../infra/support/SupportInfoService';
@@ -2035,6 +2037,364 @@ suite('RepositoryLockSync — частичный отказ захвата (issu
       assert.strictEqual(notes.error.length, 1);
     } finally {
       fixture.disposeAll();
+    }
+  });
+});
+
+suite('#281 — пакетное продолжение собственных захватов', () => {
+  const owner = 'Справочник.Контрагенты';
+  const form = `${owner}.Форма.ФормаСписка`;
+  const currency = 'Справочник.Валюты';
+
+  test('кнопка ручной сверки выгружает пакет и сохраняет локальную правку и копию базы', async () => {
+    const h = createHarness();
+    const base = path.join(h.workspaceRoot, 'base');
+    fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+    const fixture = createPartialDumpFixture(base, h.target.displayName);
+    try {
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      const relative = 'Catalogs/Контрагенты/Ext/ObjectModule.bsl';
+      const local = path.join(h.configRoot, relative);
+      saveHashCache(h.workspaceRoot, buildHashSnapshot(buildScopeKey('cf', h.configRoot), h.configRoot));
+      fs.appendFileSync(local, '\n// Проект');
+      fs.appendFileSync(path.join(base, relative), '\n// База');
+      const warnings: string[] = [];
+      let resumed: Promise<void> | undefined;
+      const deps = baseDeps({
+        dumpToTemp: fixture.dumpToTemp.bind(fixture),
+        notifyWarning: (message) => { warnings.push(message); },
+      });
+      await refreshRepositoryLockStatuses(
+        { nodeKind: 'configuration', xmlPath: path.join(h.configRoot, 'Configuration.xml') },
+        h.services, { info: () => undefined, warning: () => undefined, error: (message) => assert.fail(message) },
+        {
+          offer: (message, action) => {
+            assert.match(message, /вне проекта — 3/);
+            action.run();
+          },
+          resume: (target, members) => { resumed = resumeRepositoryLocks(target, h.services, deps, members); },
+        }
+      );
+      assert.ok(resumed);
+      await resumed;
+      assert.deepStrictEqual(fixture.calls.map(({ names }) => [...names].sort()), [[owner, form, currency].sort()]);
+      assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
+      assert.match(fs.readFileSync(local, 'utf8'), /Проект$/);
+      const log = h.outputLines.find((line) => line.includes('Копии версий из базы:'));
+      assert.ok(log);
+      const copyPath = log.slice(log.indexOf(': ') + 2, -1);
+      assert.match(fs.readFileSync(copyPath, 'utf8'), /База$/);
+      assert.match(warnings.join(' '), /синхронизировано захватов — 3.*Локальные правки сохранены/);
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('пакет пишет хеши одним обновлением перед перечитыванием дерева', async () => {
+    const h = createHarness();
+    const base = path.join(h.workspaceRoot, 'base');
+    fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+    const fixture = createPartialDumpFixture(base, h.target.displayName);
+    try {
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      const configXml = path.join(h.configRoot, 'Configuration.xml');
+      const restored = 'Catalogs/Контрагенты.xml';
+      const deleted = 'Catalogs/Валюты/Ext/ManagerModule.bsl';
+      fs.unlinkSync(path.join(h.configRoot, restored));
+      fs.writeFileSync(configXml, removeChildObjectEntry(fs.readFileSync(configXml, 'utf8'), 'Catalog', 'Контрагенты'));
+      fs.unlinkSync(path.join(base, deleted));
+      const key = buildScopeKey('cf', h.configRoot);
+      const before = buildHashSnapshot(key, h.configRoot);
+      saveHashCache(h.workspaceRoot, before);
+      let fileNotifications = 0;
+      let reloads = 0;
+      await resumeRepositoryLocks(h.target, {
+        ...h.services,
+        reloadEntries: () => {
+          reloads += 1;
+          const hashes = loadHashCache(h.workspaceRoot, key).files;
+          assert.strictEqual(hashes[restored], computeFileHash(path.join(base, restored)));
+          assert.strictEqual(hashes[deleted], undefined);
+          assert.strictEqual(hashes['Configuration.xml'], computeFileHash(configXml));
+        },
+      }, baseDeps({
+        dumpToTemp: fixture.dumpToTemp.bind(fixture),
+        onChangedFiles: (files) => {
+          if (files.length > 0) {
+            fileNotifications += 1;
+            assert.deepStrictEqual(loadHashCache(h.workspaceRoot, key).files, before.files);
+          }
+        },
+      }));
+      assert.ok(fileNotifications > 1);
+      assert.strictEqual(reloads, 1);
+      assert.match(fs.readFileSync(configXml, 'utf8'), /<Catalog>Контрагенты<\/Catalog>/);
+      assert.strictEqual(fs.existsSync(path.join(h.configRoot, deleted)), false);
+      assert.strictEqual(h.repositoryService.lockState.getImportedLocks(h.target).length, 3);
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const blockedFile of ['хеш-кэш', 'состояние захватов']) {
+    test(`сбой записи (${blockedFile}) оставляет редактирование закрытым`, async () => {
+      const h = createHarness();
+      const base = path.join(h.workspaceRoot, 'base');
+      fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+      const fixture = createPartialDumpFixture(base, h.target.displayName);
+      const repository = h.repositoryService;
+      const key = buildScopeKey('cf', h.configRoot);
+      const file = 'Catalogs/Валюты.xml';
+      let blocked = false;
+      const subscription = repository.lockStatus.onDidSync(() => {
+        if (blockedFile === 'состояние захватов' && !blocked
+          && loadHashCache(h.workspaceRoot, key).files[file] === computeFileHash(path.join(base, file))) {
+          const stateFile = path.join(h.workspaceRoot, '.onecdev', 'repository', 'state.json');
+          fs.unlinkSync(stateFile);
+          fs.mkdirSync(stateFile);
+          blocked = true;
+        }
+      });
+      try {
+        fs.appendFileSync(path.join(base, file), '\n<!-- Из базы -->');
+        saveHashCache(h.workspaceRoot, buildHashSnapshot(key, h.configRoot));
+        await repository.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+        const messages: string[] = [];
+        await resumeRepositoryLocks(h.target, h.services, baseDeps({
+          dumpToTemp: fixture.dumpToTemp.bind(fixture),
+          onChangedFiles: (files) => {
+            if (blockedFile === 'хеш-кэш' && files.includes(path.join(h.configRoot, file))) {
+              const cacheFile = `${resolveHashCacheFileStem(h.workspaceRoot, key)}.json`;
+              fs.unlinkSync(cacheFile);
+              fs.mkdirSync(cacheFile);
+              blocked = true;
+            }
+          },
+          notifyError: (message) => { messages.push(message); },
+          notifyWarning: (message) => { messages.push(message); },
+        }));
+        assert.strictEqual(blocked, true);
+        assert.strictEqual(messages.length, 1);
+        assert.strictEqual(repository.isLocked(h.target, currency), false);
+        assert.deepStrictEqual(repository.lockState.getImportedLocks(h.target), []);
+      } finally {
+        subscription.dispose();
+        fixture.disposeAll();
+        fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('освобождённые во время слияния захваты остаются закрытыми и не меняют файлы', async () => {
+    const h = createHarness();
+    const base = path.join(h.workspaceRoot, 'base');
+    fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+    const fixture = createPartialDumpFixture(base, h.target.displayName);
+    try {
+      const database = path.join(h.workspaceRoot, '1cv8ddb.1CD');
+      fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+      await h.repositoryService.saveBinding(h.target, { repoPath: database, repoUser: 'Admin', repoPassword: '' });
+      const cacheKey = buildScopeKey('cf', h.configRoot);
+      saveHashCache(h.workspaceRoot, buildHashSnapshot(cacheKey, h.configRoot));
+      for (const file of ['Catalogs/Валюты.xml', 'Catalogs/Контрагенты.xml']) {
+        fs.appendFileSync(path.join(base, file), '\n<!-- Из базы -->');
+      }
+      const warnings: string[] = [];
+      await resumeRepositoryLocks(h.target, h.services, baseDeps({
+        dumpToTemp: fixture.dumpToTemp.bind(fixture),
+        onChangedFiles: (files) => {
+          if (files.includes(path.join(h.configRoot, 'Catalogs/Валюты.xml'))) {
+            fs.copyFileSync(scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', '1cv8ddb.1CD'), database);
+          }
+        },
+        notifyWarning: (message) => { warnings.push(message); },
+      }));
+      assert.doesNotMatch(fs.readFileSync(path.join(h.configRoot, 'Catalogs/Контрагенты.xml'), 'utf8'), /Из базы/);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, owner), false);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, currency), false);
+      assert.match(warnings.join(' '), /Не удалось синхронизировать — 3/);
+      assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files['Catalogs/Валюты.xml'], computeFileHash(path.join(base, 'Catalogs/Валюты.xml')));
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('смена захватов во время выгрузки и отметка привязки оставляют проблемные единицы закрытыми', async () => {
+    const h = createHarness();
+    const fixture = createPartialDumpFixture(EXAMPLE_CF, h.target.displayName);
+    try {
+      const database = path.join(h.workspaceRoot, '1cv8ddb.1CD');
+      fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+      await h.repositoryService.saveBinding(h.target, { repoPath: database, repoUser: 'Admin', repoPassword: '' });
+      const state = h.repositoryService.lockState;
+      state.recordUnmarkedLocks(h.target, [currency]);
+      const warnings: string[] = [];
+      await resumeRepositoryLocks(h.target, h.services, baseDeps({
+        dumpToTemp: async (target, request, services) => {
+          assert.deepStrictEqual(request, { mode: 'partial', fullNames: [owner, form] });
+          const dump = await fixture.dumpToTemp(target, request, services);
+          fs.copyFileSync(scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', '1cv8ddb.1CD'), database);
+          return dump;
+        },
+        notifyWarning: (message) => { warnings.push(message); },
+      }));
+      assert.strictEqual(h.repositoryService.isLocked(h.target, owner), false);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, currency), false);
+      assert.match(warnings.join(' '), /Не удалось синхронизировать — 3/);
+      assert.ok(h.outputLines.some((line) => line.includes(currency) && line.includes('в текущей базе')));
+      assert.ok(h.outputLines.some((line) => line.includes(owner) && line.includes('больше не подтверждён')));
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const change of ['сверка недоступна', 'появилась отметка привязки']) {
+    test(`${change} после выгрузки: захват не регистрируется`, async () => {
+      const h = createHarness();
+      const fixture = createPartialDumpFixture(EXAMPLE_CF, h.target.displayName);
+      try {
+        const database = path.join(h.workspaceRoot, '1cv8ddb.1CD');
+        fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+        await h.repositoryService.saveBinding(h.target, { repoPath: database, repoUser: 'Admin', repoPassword: '' });
+        const state = h.repositoryService.lockState;
+        state.applyLock(h.target, { anchor: form, members: [form, currency], mode: 'object' });
+        const warnings: string[] = [];
+        await resumeRepositoryLocks(h.target, h.services, baseDeps({
+          dumpToTemp: async (target, request, services) => {
+            const dump = await fixture.dumpToTemp(target, request, services);
+            if (change === 'сверка недоступна') {
+              fs.unlinkSync(database);
+            } else {
+              state.recordUnmarkedLocks(target, [owner]);
+            }
+            return dump;
+          },
+          notifyWarning: (message) => { warnings.push(message); },
+        }));
+        assert.strictEqual(h.repositoryService.isLocked(h.target, owner), false);
+        assert.match(warnings.join(' '), /Не удалось синхронизировать — 1/);
+        assert.ok(h.outputLines.some((line) => line.includes(owner) && line.includes('больше не подтверждён')));
+      } finally {
+        fixture.disposeAll();
+        fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('при отказе общей выгрузки продолжает исправный объект и сообщает о двух разных сбоях', async () => {
+    const h = createHarness();
+    const fixture = createPartialDumpFixture(EXAMPLE_CF, h.target.displayName);
+    const empty = makeTempDump({});
+    try {
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      const warnings: string[] = [];
+      const affected: string[] = [];
+      const calls: string[][] = [];
+      const deps = baseDeps({
+        dumpToTemp: async (target, request, services) => {
+          assert.strictEqual(request.mode, 'partial');
+          const names = [...request.fullNames];
+          calls.push(names);
+          if (names.length > 1 || names.includes(form)) {
+            throw new Error('Выгрузка отклонена');
+          }
+          if (names.includes(currency)) {
+            return { ok: true, ...empty };
+          }
+          return fixture.dumpToTemp(target, request, services);
+        },
+        notifyWarning: (message) => { warnings.push(message); },
+        onAffectedUnits: (units) => { affected.push(...units); },
+      });
+      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.deepStrictEqual(calls[0].sort(), [owner, form, currency].sort());
+      assert.deepStrictEqual(calls.slice(1).flat().sort(), [owner, form, currency].sort());
+      assert.deepStrictEqual(h.repositoryService.lockState.getImportedLocks(h.target), [owner]);
+      assert.deepStrictEqual(affected, [owner]);
+      assert.match(warnings.join(' '), /синхронизировано захватов — 1.*Не удалось синхронизировать — 2/);
+      assert.ok(h.outputLines.some((line) => line.includes(form) && line.includes('Выгрузка отклонена')));
+      assert.ok(h.outputLines.some((line) => line.includes(currency) && /выгруз/i.test(line)));
+    } finally {
+      empty.dispose();
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('повторный запуск оставляет уже зарегистрированные захваты и отбрасывает сведения старого опроса', async () => {
+    const h = createHarness();
+    try {
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      const state = h.repositoryService.lockState;
+      state.applyLock(h.target, { anchor: owner, members: [owner, form, currency], mode: 'object', imported: true });
+      const unknown = 'Справочник.УстаревшийЗахват';
+      state.applyReportedOwnLocks(h.target, { fullNames: [unknown], user: 'Admin', observedAt: '2026-12-10T00:00:00' });
+      const warnings: string[] = [];
+      await resumeRepositoryLocks(h.target, h.services, baseDeps({
+        notifyWarning: (message) => { warnings.push(message); },
+      }), [owner]);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, unknown), false);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, owner), true);
+      assert.match(warnings.join(' '), /Не удалось синхронизировать — 1/);
+      assert.ok(h.outputLines.some((line) => line.includes(unknown) && line.includes('сервер не подтвердил')));
+    } finally {
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('без кандидатов операция завершается тихо, сбой сверки сообщается в журнале и уведомлении', async () => {
+    const h = createHarness();
+    const errors: string[] = [];
+    const deps = baseDeps({ notifyError: (message) => { errors.push(message); } });
+    try {
+      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.strictEqual(errors.length, 0);
+      await resumeRepositoryLocks(h.target, h.services, deps, [owner]);
+      assert.match(errors.pop() ?? '', /не удалось подтвердить актуальное состояние/);
+      await h.repositoryService.saveBinding(h.target, { repoPath: path.join(h.workspaceRoot, 'missing'), repoUser: 'Admin', repoPassword: '' });
+      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.match(errors.pop() ?? '', /1cv8ddb/);
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      h.repositoryService.lockState.applyLock(h.target, { anchor: owner, members: [owner, form, currency], mode: 'object' });
+      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.strictEqual(errors.length, 0);
+    } finally {
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('полное обновление регистрирует захваты после замены файлов', async () => {
+    const h = createHarness();
+    const fixture = createPartialDumpFixture(EXAMPLE_CF, h.target.displayName);
+    const full = path.join(h.workspaceRoot, 'full');
+    fs.cpSync(EXAMPLE_CF, full, { recursive: true });
+    try {
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      let disposed = false;
+      const scanner = new UnloadedChangesScanner(h.workspaceRoot);
+      await runRepositoryFullUpdate(h.target, {
+        ...h.services,
+        scanUnloadedChanges: (entry) => scanner.scan(entry),
+        markConfigurationsClean: () => undefined,
+      }, baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        dumpToTemp: (target, request, services) => {
+          if (request.mode === 'full') {
+            return Promise.resolve({ ok: true, dir: full, dispose: () => { disposed = true; } });
+          }
+          assert.strictEqual(h.reloadCalls, 1);
+          return fixture.dumpToTemp(target, request, services);
+        },
+      }), { confirm: () => Promise.resolve(true), saveHashCache });
+      assert.strictEqual(disposed, true);
+      assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
     }
   });
 });

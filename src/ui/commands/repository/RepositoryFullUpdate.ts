@@ -11,6 +11,7 @@ import { inspectRepositoryReplacement } from '../../../infra/repository/Reposito
 import { resolveObjectScope } from '../../../infra/repository/RepositoryObjectScope';
 import type { RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import type { CommandServices } from '../_shared';
+import { resumeRepositoryLocks } from './RepositoryExistingLocks';
 import { buildRepositoryUpdateRequest } from './RepositoryCommandRunner';
 import {
   ensureRepositoryGuardFree,
@@ -91,6 +92,9 @@ export async function runRepositoryFullUpdate(
         return;
       }
       await applyFullDump(target, dump.dir, services, deps, fullUpdateDeps);
+      if (services.repositoryService.isConnected(target)) {
+        await resumeRepositoryLocks(target, services, deps);
+      }
     } finally {
       dump.dispose();
     }
