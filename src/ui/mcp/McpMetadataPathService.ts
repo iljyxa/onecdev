@@ -470,7 +470,7 @@ export class McpMetadataPathService {
     return parsedTag;
   }
 
-  private resolveIndexedNode(pathValue: string, configuration?: string): IndexedNode {
+  resolveIndexedNode(pathValue: string, configuration?: string): IndexedNode {
     const parsed = parseCanonicalPath(pathValue);
     const index = this.buildIndex(configuration);
     const result = this.locateParsed(parsed, index);

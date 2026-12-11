@@ -7,7 +7,7 @@
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
-import { resolveTemplateXmlByCanonical } from '../McpPathResolvers';
+import { resolveMxlContentPath, resolveTemplateXmlByCanonical } from '../McpPathResolvers';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 export function registerTemplateTools(server: McpServer, deps: McpRegistrationDeps): void {
@@ -31,7 +31,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveTemplateXmlByCanonical(paths, canonical, configuration);
+      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
       return services.mxlTemplateService.info({ ...rest, templatePath });
     })
   );
@@ -52,7 +52,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveTemplateXmlByCanonical(paths, canonical, configuration);
+      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
       return services.mxlTemplateService.validate({ ...rest, templatePath });
     })
   );
@@ -64,7 +64,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       description: [
         'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL.',
         'Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ".',
-        'Принимает канонический путь существующего макета: Справочники.X.Макет.Y.',
+        'Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
       ].join(' '),
       inputSchema: z.object({
         path: z.string(),
@@ -76,8 +76,9 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       },
     },
     (args) => gate.wrap(() => {
-      gate.assertNodeContentEditable(paths.resolveNode(args.path, args.configuration));
-      const outputPath = resolveTemplateXmlByCanonical(paths, args.path, args.configuration);
+      const target = paths.resolveIndexedNode(args.path, args.configuration);
+      gate.assertNodeContentEditable(target.node);
+      const outputPath = resolveMxlContentPath(target, args.path);
       // args.definition имеет тип any (z.any()); сервис нормализует данные внутри.
       const result = services.mxlTemplateService.compile({ ...args, outputPath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
@@ -100,7 +101,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration }) => gate.wrap(() => {
-      const templatePath = resolveTemplateXmlByCanonical(paths, canonical, configuration);
+      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
       return services.mxlTemplateService.decompile({ templatePath });
     })
   );
