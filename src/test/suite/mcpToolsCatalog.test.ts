@@ -319,7 +319,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_mxl',
     title: 'Скомпилировать MXL-макет',
-    description: 'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL. Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ". Принимает канонический путь существующего макета: Справочники.X.Макет.Y.',
+    description: 'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL. Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ". Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {

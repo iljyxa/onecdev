@@ -1,0 +1,173 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import * as vscode from 'vscode';
+import { ConfigurationScaffoldService, MetadataXmlCreator, MxlTemplateService } from '../../infra/xml';
+import type { MxlCompileResult, MxlDefinition, MxlInfoResult, MxlValidationResult } from '../../infra/xml';
+import { McpMetadataPathService } from '../../ui/mcp/McpMetadataPathService';
+import { resolveTemplateXmlByCanonical } from '../../ui/mcp/McpPathResolvers';
+import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
+import type { McpCommandServices, McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
+import { registerTemplateTools } from '../../ui/mcp/registration/McpTemplateTools';
+import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
+import { diffSnapshots, snapshotTree } from './support/fsSnapshot';
+
+const REPO_ROOT = path.resolve(__dirname, '../../..');
+const OWNER = 'Контрагенты';
+const TEMPLATE = 'Печать';
+const DEFINITION: MxlDefinition = {
+  columns: 5,
+  areas: [{ name: 'Шапка', rows: [{ cells: [{ col: 1, param: 'Номер' }] }, { empty: 1 }] }],
+};
+
+suite('MCP-инструменты MXL (#285)', () => {
+  for (const kind of ['Template', 'CommonTemplate'] as const) {
+    suite(kind, () => {
+      const canonical = kind === 'Template' ? `Справочники.${OWNER}.Макет.${TEMPLATE}` : `ОбщиеМакеты.${TEMPLATE}`;
+      let temp: string;
+      let root: string;
+      let descriptor: string;
+      let body: string;
+      let tree: MetadataTreeProvider | undefined;
+      let server: McpServer | undefined;
+      let client: Client | undefined;
+      let paths: McpMetadataPathService;
+      let changed: string[][];
+
+      setup(async () => {
+        temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-mxl-')));
+        root = path.join(temp, 'cf');
+        new ConfigurationScaffoldService().createConfiguration({ name: 'Тест', outputDir: root });
+        const creator = new MetadataXmlCreator();
+        const ownerXml = path.join(root, 'Catalogs', `${OWNER}.xml`);
+        const templatesDir = kind === 'Template'
+          ? path.join(root, 'Catalogs', OWNER, 'Templates')
+          : path.join(root, 'CommonTemplates');
+        descriptor = path.join(templatesDir, `${TEMPLATE}.xml`);
+        body = path.join(templatesDir, TEMPLATE, 'Ext', 'Template.xml');
+
+        if (kind === 'Template') {
+          const owner = creator.addRootObject({ configRoot: root, kind: 'Catalog', name: OWNER });
+          assert.ok(owner.success, owner.errors.join('\n'));
+        }
+        const template = kind === 'Template'
+          ? creator.addChildElement({
+            ownerObjectXmlPath: ownerXml, childTag: 'Template', name: TEMPLATE, templateType: 'SpreadsheetDocument',
+          })
+          : creator.addRootObject({
+            configRoot: root, kind: 'CommonTemplate', name: TEMPLATE, templateType: 'SpreadsheetDocument',
+          });
+        assert.ok(template.success, template.errors.join('\n'));
+        assert.ok(fs.existsSync(descriptor), descriptor);
+
+        const mxlTemplateService = new MxlTemplateService();
+        mxlTemplateService.compile({ outputPath: body, definition: DEFINITION });
+        tree = new MetadataTreeProvider([{ rootPath: root, kind: 'cf' }], vscode.Uri.file(REPO_ROOT), path.join(temp, 'cache'));
+        changed = [];
+        const services = {
+          treeProvider: tree,
+          mxlTemplateService,
+          repositoryService: { isEditRestricted: () => false },
+          suppressConfigurationReloadForFiles: () => undefined,
+          markChangedConfigurationByFiles: (files: string[]) => changed.push(files),
+          refreshActionsView: () => undefined,
+        } as unknown as McpCommandServices;
+        paths = new McpMetadataPathService(tree);
+        const gate = new McpMutationGate(services);
+        server = new McpServer({ name: 'mxl-test', version: '1.0.0' });
+        registerTemplateTools(server, { services, paths, gate } as McpRegistrationDeps);
+        client = new Client({ name: 'mxl-test-client', version: '1.0.0' });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        await server.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      teardown(async () => {
+        await client?.close();
+        await server?.close();
+        tree?.dispose();
+        client = undefined;
+        server = undefined;
+        tree = undefined;
+        fs.rmSync(temp, { recursive: true, force: true });
+      });
+
+      async function call(tool: string, args: Record<string, unknown> = {}) {
+        assert.ok(client);
+        return await client.callTool({ name: tool, arguments: { path: canonical, ...args } });
+      }
+
+      async function read<T>(tool: string, args?: Record<string, unknown>): Promise<T> {
+        const result = await call(tool, args);
+        const content = result.content as { type: 'text'; text: string }[];
+        assert.ok(!result.isError, content[0].text);
+        return JSON.parse(content[0].text) as T;
+      }
+
+      test('info читает размеры и именованную область из тела макета', async () => {
+        const info = await read<MxlInfoResult>('onecdev_mxl_info');
+        assert.strictEqual(info.templatePath, body);
+        assert.strictEqual(info.rows, 2);
+        assert.strictEqual(info.columns, 5);
+        assert.deepStrictEqual(info.areas.map(({ name, params }) => ({ name, params })), [{ name: 'Шапка', params: ['Номер'] }]);
+      });
+
+      test('резолвер дескриптора по тому же канону возвращает файл описания макета', () => {
+        assert.strictEqual(resolveTemplateXmlByCanonical(paths, canonical), descriptor);
+      });
+
+      test('validate проверяет тело макета', async () => {
+        const result = await read<MxlValidationResult>('onecdev_validate_mxl');
+        assert.strictEqual(result.templatePath, body);
+        assert.strictEqual(result.errors, 0, result.lines.join('\n'));
+      });
+
+      test('decompile возвращает DSL с данными тела макета', async () => {
+        const result = await read<MxlDefinition>('onecdev_decompile_mxl');
+        assert.strictEqual(result.columns, 5);
+        assert.strictEqual(result.areas[0].name, 'Шапка');
+        assert.strictEqual(result.areas[0].rows[0].cells?.[0].param, 'Номер');
+      });
+
+      test('compile меняет только Ext/Template.xml и передаёт этот путь шлюзу', async () => {
+        const originalDescriptor = fs.readFileSync(descriptor);
+        const before = snapshotTree(root);
+        const result = await read<MxlCompileResult>('onecdev_compile_mxl', { definition: { ...DEFINITION, columns: 7 } });
+        assert.deepStrictEqual(result.changedFiles, [body]);
+        assert.deepStrictEqual(changed, [[body]]);
+        assert.deepStrictEqual(diffSnapshots(before, snapshotTree(root)), [path.relative(root, body)]);
+        assert.deepStrictEqual(fs.readFileSync(descriptor), originalDescriptor);
+        assert.strictEqual((await read<MxlInfoResult>('onecdev_mxl_info')).columns, 7);
+      });
+
+      test('отсутствие тела даёт явную ошибку во всех инструментах', async () => {
+        fs.unlinkSync(body);
+        const before = snapshotTree(root);
+        for (const tool of ['onecdev_mxl_info', 'onecdev_validate_mxl', 'onecdev_decompile_mxl', 'onecdev_compile_mxl']) {
+          const result = await call(tool, tool === 'onecdev_compile_mxl' ? { definition: DEFINITION } : {});
+          assert.strictEqual(result.isError, true, tool);
+          const content = result.content as { type: 'text'; text: string }[];
+          assert.match(content[0].text, /не найдено содержимое макета/i);
+          assert.ok(content[0].text.includes(body), content[0].text);
+        }
+        assert.deepStrictEqual(diffSnapshots(before, snapshotTree(root)), []);
+        assert.deepStrictEqual(changed, []);
+      });
+
+      test('compile отклоняет макет другого типа без записи', async () => {
+        const xml = fs.readFileSync(descriptor, 'utf8');
+        fs.writeFileSync(descriptor, xml.replace('SpreadsheetDocument', 'DataCompositionSchema'));
+        const before = snapshotTree(root);
+        const result = await call('onecdev_compile_mxl', { definition: DEFINITION });
+        assert.strictEqual(result.isError, true);
+        assert.match((result.content as { text: string }[])[0].text, /должен иметь тип «Табличный документ»/);
+        assert.deepStrictEqual(diffSnapshots(before, snapshotTree(root)), []);
+        assert.deepStrictEqual(changed, []);
+      });
+    });
+  }
+});

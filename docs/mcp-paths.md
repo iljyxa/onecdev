@@ -594,9 +594,9 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_validate_metadata` | Валидирует XML объекта (поддерживает массив `paths`). | `Справочники.X` или массив |
 | `onecdev_subsystem_info` | Свойства подсистемы, состав, дерево, CommandInterface. | `Подсистема.X.Y` |
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
-| `onecdev_mxl_info` | Сводка MXL: области, параметры, текст, статистика. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
-| `onecdev_validate_mxl` | Валидирует Template.xml табличного документа. | как `mxl_info` |
-| `onecdev_compile_mxl` | Перезаписывает MXL из JSON DSL. | `Справочники.X.Макет.Y` |
+| `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
+| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа. | как `mxl_info` |
+| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. | как `mxl_info` |
 | `onecdev_decompile_mxl` | Возвращает JSON DSL по существующему MXL. | как `mxl_info` |
 | `onecdev_skd_info` | Сводка СКД: наборы, поля, итоги, параметры, варианты. | `Отчеты.X.Макет.ОсновнаяСхема` |
 | `onecdev_validate_skd` | Валидирует СКД Template.xml; вариант без `dcsset:settings` — ошибка. | как `skd_info` |

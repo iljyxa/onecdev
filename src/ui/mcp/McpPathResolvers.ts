@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import {
   canonicalChildPath,
@@ -6,6 +7,8 @@ import {
   type ParsedCanonicalPath,
 } from '../../domain/CanonicalNames';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
+import { getObjectLocationFromXml } from '../../infra/fs/MetaPathResolver';
+import { readTemplateTypeFromXml } from '../../infra/xml/TemplateXml';
 import { resolveFormBodyFromNode, resolveObjectFormNodeParts } from '../tree/formNodePaths';
 import type { MetadataNode } from '../tree/TreeNode';
 import type { McpMetadataPathService } from './McpMetadataPathService';
@@ -76,7 +79,27 @@ export function resolveTemplateXmlByCanonical(
   canonical: string,
   configuration?: string,
 ): string {
-  const node = paths.resolveNode(canonical, configuration);
+  return requireTemplateDescriptorPath(paths.resolveNode(canonical, configuration), canonical);
+}
+
+/** Возвращает существующее тело MXL для чтения и перезаписи. */
+export function resolveMxlContentPath(node: MetadataNode, canonical: string): string {
+  const descriptor = requireTemplateDescriptorPath(node, canonical);
+  const ownerXmlPath = node.metaContext?.ownerObjectXmlPath;
+  const templateDir = ownerXmlPath
+    ? path.join(getObjectLocationFromXml(ownerXmlPath).objectDir, 'Templates', node.textLabel)
+    : getObjectLocationFromXml(descriptor).objectDir;
+  const content = path.join(templateDir, 'Ext', 'Template.xml');
+  if (!fs.statSync(content, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Не найдено содержимое макета "${canonical}": ${content}`);
+  }
+  if (readTemplateTypeFromXml(descriptor) !== 'SpreadsheetDocument') {
+    throw new Error(`Макет "${canonical}" должен иметь тип «Табличный документ».`);
+  }
+  return content;
+}
+
+function requireTemplateDescriptorPath(node: MetadataNode, canonical: string): string {
   if (node.nodeKind !== 'Template' && node.nodeKind !== 'CommonTemplate') {
     throw new Error(
       `Путь "${canonical}" должен указывать на макет (Справочники.X.Макет.Y или ОбщиеМакеты.X), ` +
