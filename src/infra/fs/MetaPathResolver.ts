@@ -1,3 +1,4 @@
+import { ok } from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CONFIGURATION_MODULE_FILES } from '../../domain/CanonicalNames';
@@ -125,6 +126,16 @@ export class MetaPathResolver {
   /** Тело формы объекта по XML владельца и имени формы. */
   resolveChildFormXml(ownerObjectXmlPath: string, formName: string): string {
     return this.resolveFormXmlByDescriptor(this.resolveChildFormDescriptor(ownerObjectXmlPath, formName));
+  }
+
+  /** Общий макет лежит в каталоге категории при обеих раскладках дескриптора. */
+  resolveTemplateContentXml(configurationXmlPath: string, templateName: string, ownerXmlPath?: string): string {
+    const commonTemplateFolder = getMetaFolder('CommonTemplate');
+    ok(commonTemplateFolder, 'В реестре метаданных отсутствует каталог общих макетов.');
+    const templatesDir = ownerXmlPath
+      ? path.join(getObjectLocationFromXml(ownerXmlPath).objectDir, 'Templates')
+      : path.join(path.dirname(configurationXmlPath), commonTemplateFolder);
+    return path.join(templatesDir, templateName, 'Ext', 'Template.xml');
   }
 
   private kindLabel(kind: string): string {
@@ -324,6 +335,11 @@ export function resolveChildFormDescriptor(ownerObjectXmlPath: string, formName:
 /** Тело формы объекта — см. {@link MetaPathResolver.resolveChildFormXml}. */
 export function resolveChildFormXml(ownerObjectXmlPath: string, formName: string): string {
   return singleton.resolveChildFormXml(ownerObjectXmlPath, formName);
+}
+
+/** Тело общего макета или макета объекта — см. {@link MetaPathResolver.resolveTemplateContentXml}. */
+export function resolveTemplateContentXml(configurationXmlPath: string, templateName: string, ownerXmlPath?: string): string {
+  return singleton.resolveTemplateContentXml(configurationXmlPath, templateName, ownerXmlPath);
 }
 
 export function getFormModulePathForChild(node: NodeLike): string | null {

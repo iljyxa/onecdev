@@ -31,7 +31,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveMxlContentPath(paths.resolveNode(canonical, configuration), canonical);
+      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
       return services.mxlTemplateService.info({ ...rest, templatePath });
     })
   );
@@ -52,7 +52,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveMxlContentPath(paths.resolveNode(canonical, configuration), canonical);
+      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
       return services.mxlTemplateService.validate({ ...rest, templatePath });
     })
   );
@@ -76,9 +76,9 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       },
     },
     (args) => gate.wrap(() => {
-      const node = paths.resolveNode(args.path, args.configuration);
-      gate.assertNodeContentEditable(node);
-      const outputPath = resolveMxlContentPath(node, args.path);
+      const target = paths.resolveIndexedNode(args.path, args.configuration);
+      gate.assertNodeContentEditable(target.node);
+      const outputPath = resolveMxlContentPath(target, args.path);
       // args.definition имеет тип any (z.any()); сервис нормализует данные внутри.
       const result = services.mxlTemplateService.compile({ ...args, outputPath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
@@ -101,7 +101,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration }) => gate.wrap(() => {
-      const templatePath = resolveMxlContentPath(paths.resolveNode(canonical, configuration), canonical);
+      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
       return services.mxlTemplateService.decompile({ templatePath });
     })
   );

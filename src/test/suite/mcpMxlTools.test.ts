@@ -6,6 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import * as vscode from 'vscode';
+import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
+import { RepositoryService } from '../../infra/repository/RepositoryService';
 import { ConfigurationScaffoldService, MetadataXmlCreator, MxlTemplateService } from '../../infra/xml';
 import type { MxlCompileResult, MxlDefinition, MxlInfoResult, MxlValidationResult } from '../../infra/xml';
 import { McpMetadataPathService } from '../../ui/mcp/McpMetadataPathService';
@@ -15,19 +17,24 @@ import type { McpCommandServices, McpRegistrationDeps } from '../../ui/mcp/regis
 import { registerTemplateTools } from '../../ui/mcp/registration/McpTemplateTools';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { diffSnapshots, snapshotTree } from './support/fsSnapshot';
+import { createMapSecretStore } from './support/repositoryLockFixtures';
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const OWNER = 'Контрагенты';
-const TEMPLATE = 'Печать';
+const CASES = [
+  { kind: 'Template', name: 'Печать', configDir: 'cf' },
+  { kind: 'CommonTemplate', name: 'Печать', configDir: 'cf' },
+  { kind: 'CommonTemplate', name: 'CommonTemplates', configDir: 'CommonTemplates' },
+] as const;
 const DEFINITION: MxlDefinition = {
   columns: 5,
   areas: [{ name: 'Шапка', rows: [{ cells: [{ col: 1, param: 'Номер' }] }, { empty: 1 }] }],
 };
 
 suite('MCP-инструменты MXL (#285)', () => {
-  for (const kind of ['Template', 'CommonTemplate'] as const) {
-    suite(kind, () => {
-      const canonical = kind === 'Template' ? `Справочники.${OWNER}.Макет.${TEMPLATE}` : `ОбщиеМакеты.${TEMPLATE}`;
+  for (const { kind, name, configDir } of CASES) {
+    suite(`${kind} ${name}`, () => {
+      const canonical = kind === 'Template' ? `Справочники.${OWNER}.Макет.${name}` : `ОбщиеМакеты.${name}`;
       let temp: string;
       let root: string;
       let descriptor: string;
@@ -40,15 +47,15 @@ suite('MCP-инструменты MXL (#285)', () => {
 
       setup(async () => {
         temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-mxl-')));
-        root = path.join(temp, 'cf');
+        root = path.join(temp, configDir);
         new ConfigurationScaffoldService().createConfiguration({ name: 'Тест', outputDir: root });
         const creator = new MetadataXmlCreator();
         const ownerXml = path.join(root, 'Catalogs', `${OWNER}.xml`);
         const templatesDir = kind === 'Template'
           ? path.join(root, 'Catalogs', OWNER, 'Templates')
           : path.join(root, 'CommonTemplates');
-        descriptor = path.join(templatesDir, `${TEMPLATE}.xml`);
-        body = path.join(templatesDir, TEMPLATE, 'Ext', 'Template.xml');
+        descriptor = path.join(templatesDir, `${name}.xml`);
+        body = path.join(templatesDir, name, 'Ext', 'Template.xml');
 
         if (kind === 'Template') {
           const owner = creator.addRootObject({ configRoot: root, kind: 'Catalog', name: OWNER });
@@ -56,10 +63,10 @@ suite('MCP-инструменты MXL (#285)', () => {
         }
         const template = kind === 'Template'
           ? creator.addChildElement({
-            ownerObjectXmlPath: ownerXml, childTag: 'Template', name: TEMPLATE, templateType: 'SpreadsheetDocument',
+            ownerObjectXmlPath: ownerXml, childTag: 'Template', name, templateType: 'SpreadsheetDocument',
           })
           : creator.addRootObject({
-            configRoot: root, kind: 'CommonTemplate', name: TEMPLATE, templateType: 'SpreadsheetDocument',
+            configRoot: root, kind: 'CommonTemplate', name, templateType: 'SpreadsheetDocument',
           });
         assert.ok(template.success, template.errors.join('\n'));
         assert.ok(fs.existsSync(descriptor), descriptor);
@@ -71,7 +78,7 @@ suite('MCP-инструменты MXL (#285)', () => {
         const services = {
           treeProvider: tree,
           mxlTemplateService,
-          repositoryService: { isEditRestricted: () => false },
+          repositoryService: new RepositoryService(temp, new ProjectSecretStorage(createMapSecretStore(), temp)),
           suppressConfigurationReloadForFiles: () => undefined,
           markChangedConfigurationByFiles: (files: string[]) => changed.push(files),
           refreshActionsView: () => undefined,

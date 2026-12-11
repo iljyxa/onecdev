@@ -1,3 +1,4 @@
+import { ok } from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -7,7 +8,7 @@ import {
   type ParsedCanonicalPath,
 } from '../../domain/CanonicalNames';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
-import { getObjectLocationFromXml } from '../../infra/fs/MetaPathResolver';
+import { resolveTemplateContentXml } from '../../infra/fs/MetaPathResolver';
 import { readTemplateTypeFromXml } from '../../infra/xml/TemplateXml';
 import { resolveFormBodyFromNode, resolveObjectFormNodeParts } from '../tree/formNodePaths';
 import type { MetadataNode } from '../tree/TreeNode';
@@ -83,13 +84,13 @@ export function resolveTemplateXmlByCanonical(
 }
 
 /** Возвращает существующее тело MXL для чтения и перезаписи. */
-export function resolveMxlContentPath(node: MetadataNode, canonical: string): string {
+export function resolveMxlContentPath(
+  { node, root }: { node: MetadataNode; root: MetadataNode },
+  canonical: string,
+): string {
   const descriptor = requireTemplateDescriptorPath(node, canonical);
-  const ownerXmlPath = node.metaContext?.ownerObjectXmlPath;
-  const templateDir = ownerXmlPath
-    ? path.join(getObjectLocationFromXml(ownerXmlPath).objectDir, 'Templates', node.textLabel)
-    : getObjectLocationFromXml(descriptor).objectDir;
-  const content = path.join(templateDir, 'Ext', 'Template.xml');
+  ok(root.xmlPath, `Не найден Configuration.xml для макета "${canonical}".`);
+  const content = resolveTemplateContentXml(root.xmlPath, node.textLabel, node.metaContext?.ownerObjectXmlPath);
   if (!fs.statSync(content, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Не найдено содержимое макета "${canonical}": ${content}`);
   }
