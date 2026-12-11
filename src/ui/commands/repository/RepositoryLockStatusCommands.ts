@@ -2,6 +2,9 @@ import * as vscode from 'vscode';
 import type { RepositoryLockStatusSyncResult } from '../../../infra/repository/RepositoryLockStatusService';
 import type { RepositoryNodeRef, RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import type { CommandServices } from '../_shared';
+import { buildRepositoryScopeKey } from '../../../infra/repository/RepositoryLockState';
+import { resumeRepositoryLocks } from './RepositoryExistingLocks';
+import { showNotification, type NotificationAction } from './RepositoryFileSyncDialogs';
 import { resolveRepositoryTarget } from './RepositoryCommandRunner';
 import { refreshRepositoryUi } from './RepositoryDatabaseSync';
 
@@ -51,7 +54,8 @@ export function describeLockStatusResult(
 export async function refreshRepositoryLockStatuses(
   node: RepositoryNodeRef | undefined,
   services: RepositoryLockStatusServices,
-  notifier: RepositoryLockStatusNotifier
+  notifier: RepositoryLockStatusNotifier,
+  continuation?: LockStatusContinuation
 ): Promise<void> {
   let targets: RepositoryTarget[];
   if (node) {
@@ -68,7 +72,7 @@ export async function refreshRepositoryLockStatuses(
       return;
     }
   }
-  await syncTargets(targets, services, (level, message) => notifier[level](message), { notify: notifier.warning });
+  await syncTargets(targets, services, (level, message) => notifier[level](message), { notify: notifier.warning, continuation });
 }
 
 /* c8 ignore start -- тонкая обёртка над vscode.window: сама логика команды проверяется с внедрённым notifier */
@@ -78,6 +82,14 @@ export const WINDOW_NOTIFIER: RepositoryLockStatusNotifier = {
   warning: (message) => { void vscode.window.showWarningMessage(message); },
   error: (message) => { void vscode.window.showErrorMessage(message); },
 };
+export function createLockStatusContinuation(services: CommandServices): LockStatusContinuation {
+  return {
+    offer: (message, action) => showNotification(
+      (text, ...items) => vscode.window.showWarningMessage(text, ...items), message, [action]
+    ),
+    resume: (target, members) => { void resumeRepositoryLocks(target, services, undefined, members); },
+  };
+}
 /* c8 ignore stop */
 
 export function registerRepositoryLockStatusCommands(
@@ -87,7 +99,7 @@ export function registerRepositoryLockStatusCommands(
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.repository.refreshLocks', (node?: RepositoryNodeRef) =>
-      refreshRepositoryLockStatuses(node, services, notifier))
+      refreshRepositoryLockStatuses(node, services, notifier, createLockStatusContinuation(services)))
   );
 }
 
@@ -98,7 +110,13 @@ export function listConnectedTargets(services: RepositoryLockStatusServices): Re
     .filter((target): target is RepositoryTarget => target !== null && repositoryService.isConnected(target));
 }
 
+export interface LockStatusContinuation {
+  offer(message: string, action: NotificationAction): void;
+  resume(target: RepositoryTarget, members: readonly string[]): void;
+}
+
 interface LockStatusReport {
+  continuation?: LockStatusContinuation;
   notify(message: string): void;
   observe?(target: RepositoryTarget, result: RepositoryLockStatusSyncResult): void;
   isActive?(): boolean;
@@ -106,6 +124,7 @@ interface LockStatusReport {
 
 // Ручной и фоновый вызов могут получить один результат совместного запроса.
 const presented = new WeakSet<RepositoryLockStatusSyncResult>();
+const offered = new WeakMap<RepositoryLockStatusServices['repositoryService'], Map<string, string>>();
 
 /** Опрос целей по очереди с одним обновлением интерфейса и сводкой переходов. */
 export async function syncTargets(
@@ -129,6 +148,9 @@ export async function syncTargets(
     if (result.status !== 'synced') {
       continue;
     }
+    if (options.continuation) {
+      offerOwnLocks(services, target, result.ownElsewhere, options.continuation, report !== undefined);
+    }
     const firstPresentation = !presented.has(result);
     if (firstPresentation) {
       presented.add(result);
@@ -146,6 +168,33 @@ export async function syncTargets(
   }
 }
 
+function offerOwnLocks(
+  services: RepositoryLockStatusServices,
+  target: RepositoryTarget,
+  members: readonly string[],
+  continuation: LockStatusContinuation,
+  manual: boolean
+): void {
+  let states = offered.get(services.repositoryService);
+  if (!states) {
+    states = new Map();
+    offered.set(services.repositoryService, states);
+  }
+  const key = buildRepositoryScopeKey(target);
+  if (members.length === 0) {
+    states.delete(key);
+    return;
+  }
+  const signature = JSON.stringify(members);
+  if (manual || states.get(key) !== signature) {
+    states.set(key, signature);
+    continuation.offer(`«${target.displayName}»: собственных захватов вне проекта — ${String(members.length)}.`, {
+      label: 'Продолжить редактирование для всех',
+      run: () => continuation.resume(target, members),
+    });
+  }
+}
+
 function recordTransitions(
   services: RepositoryLockStatusServices,
   target: RepositoryTarget,
@@ -155,7 +204,7 @@ function recordTransitions(
 ): void {
   const groups = [
     { label: 'Потерян локальный захват', units: result.released },
-    { label: 'Захвачено вне проекта', units: result.acquiredElsewhere },
+    { label: 'Захвачено вне проекта', units: result.acquiredElsewhere.filter((name) => !result.ownElsewhere.includes(name)) },
   ];
   for (const { label, units } of groups) {
     if (units.length === 0) {
@@ -203,7 +252,7 @@ function logSyncDetails(
 ): void {
   if (result.ownElsewhere.length > 0) {
     services.outputChannel.appendLine(`${LOG_PREFIX} ${target.displayName}: захвачены вашим пользователем вне проекта `
-      + `(синхронизируйте с базой, чтобы продолжить редактирование): ${result.ownElsewhere.join(', ')}`);
+      + `${result.ownElsewhere.join(', ')}. Выберите «Продолжить редактирование» в контекстном меню объекта.`);
   }
   if (result.unconfirmed.length > 0) {
     services.outputChannel.appendLine(`${LOG_PREFIX}[warn] ${target.displayName}: локальные захваты не подтверждены сервером: `

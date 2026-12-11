@@ -78,20 +78,20 @@ function harnessFor(ws: LockWorkspace, roots: string[] = [ws.configRoot]): Harne
 
 suite('RepositoryLockStatusCommands — описание исхода (issue #6)', () => {
   test('synced: счётчики, вне проекта и неподтверждённые', () => {
-    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 5, own: 3, unmatched: 2, changed: ['a'], ownElsewhere: ['Справочник.А'], unconfirmed: ['Справочник.Б'], released: [], acquiredElsewhere: [] };
+    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 5, own: 3, unmatched: 2, changed: ['a'], ownElsewhere: ['Справочник.А'], confirmedOwnElsewhere: [], unconfirmed: ['Справочник.Б'], released: [], acquiredElsewhere: [] };
     const described = describeLockStatusResult(TARGET, result);
     assert.strictEqual(described.level, 'info');
     for (const part of ['ТорговыйУчет', 'чужих — 5', 'своих — 3', 'не найдено в выгрузке — 2', 'вне проекта — 1', 'не подтверждено сервером — 1']) {
       assert.ok(described.message.includes(part), `${part} в «${described.message}»`);
     }
-    const plain = describeLockStatusResult(TARGET, { ...result, unmatched: 0, ownElsewhere: [], unconfirmed: [] }).message;
+    const plain = describeLockStatusResult(TARGET, { ...result, unmatched: 0, ownElsewhere: [], confirmedOwnElsewhere: [], unconfirmed: [] }).message;
     assert.ok(!plain.includes('не найдено') && !plain.includes('вне проекта') && !plain.includes('не подтверждено'), plain);
   });
 
   test('logLockStatusResult: описание и подробности synced — в журнал, возвращает описание (issue #106)', () => {
     const log: string[] = [];
     const services = { outputChannel: { appendLine: (line: string) => log.push(line) } as unknown as vscode.OutputChannel };
-    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 1, own: 2, unmatched: 0, changed: [], ownElsewhere: ['Справочник.А'], unconfirmed: ['Справочник.Б'], released: [], acquiredElsewhere: [] };
+    const result: RepositoryLockStatusSyncResult = { status: 'synced', foreign: 1, own: 2, unmatched: 0, changed: [], ownElsewhere: ['Справочник.А'], confirmedOwnElsewhere: [], unconfirmed: ['Справочник.Б'], released: [], acquiredElsewhere: [] };
     const described = logLockStatusResult(services, TARGET, result);
     assert.deepStrictEqual(described, describeLockStatusResult(TARGET, result));
     assert.strictEqual(log.length, 3);
@@ -161,6 +161,40 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.ok(harness.log.some((line) => line.includes('[repository][locks]') && line.includes('вне проекта')));
     await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
     assert.strictEqual(harness.refreshes, 1);
+  });
+
+  test('#281: ручная сверка повторно предлагает продолжить все захваты, фоновая — только при изменении списка', async () => {
+    const harness = await fileHarness();
+    const offered: string[] = [];
+    const continued: RepositoryTarget[] = [];
+    const offer = (message: string, action: { label: string; run: () => void }): void => {
+      assert.match(message, /вне проекта — 3/);
+      assert.strictEqual(action.label, 'Продолжить редактирование для всех');
+      offered.push(message);
+      action.run();
+    };
+    const resume = (target: RepositoryTarget): void => { continued.push(target); };
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, () => undefined, () => time, { offer, resume });
+    disposables.push(polling);
+    await polling.poll();
+    time += 30_000;
+    await polling.poll();
+    assert.strictEqual(offered.length, 1);
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier(), { offer, resume });
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier(), { offer, resume });
+    assert.strictEqual(offered.length, 3);
+    assert.deepStrictEqual(continued.map((target) => target.configRoot), Array(3).fill(harness.ws.configRoot));
+    const state = harness.ws.service.lockState;
+    const members = state.getOwnLocksOutsideProject(harness.ws.target);
+    state.applyLock(harness.ws.target, { anchor: members[0], members });
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, spyNotifier(), { offer, resume });
+    assert.strictEqual(offered.length, 3);
+
+    state.applyUnlock(harness.ws.target, { anchor: members[0], members, recursive: false, isRoot: false });
+    time += 30_000;
+    await polling.poll();
+    assert.strictEqual(offered.length, 4);
   });
 
   test('неподтверждённый локальный захват — предупреждение в логе', async () => {

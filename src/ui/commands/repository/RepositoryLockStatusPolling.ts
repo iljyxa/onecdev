@@ -1,12 +1,15 @@
 import * as vscode from 'vscode';
 import { buildRepositoryScopeKey } from '../../../infra/repository/RepositoryLockState';
 import type { RepositoryLockStatusSyncResult } from '../../../infra/repository/RepositoryLockStatusService';
+import type { CommandServices } from '../_shared';
 import type { RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import {
+  createLockStatusContinuation,
   listConnectedTargets,
   logLockStatusResult,
   syncTargets,
   WINDOW_NOTIFIER,
+  type LockStatusContinuation,
   type RepositoryLockStatusServices,
 } from './RepositoryLockStatusCommands';
 
@@ -33,6 +36,7 @@ export class RepositoryLockStatusPolling {
     private readonly isTrusted: () => boolean,
     private readonly notify: (message: string) => void,
     private readonly now: () => number = Date.now,
+    private readonly continuation?: LockStatusContinuation,
   ) {
     this.syncSubscription = services.repositoryService.lockStatus.onDidSync((target) => {
       this.states.set(buildRepositoryScopeKey(target), { lastCompleted: this.now(), failures: 0 });
@@ -82,6 +86,7 @@ export class RepositoryLockStatusPolling {
           }
         },
         notify: this.notify,
+        continuation: this.continuation,
         isActive: () => !this.disposed && this.isTrusted(),
       });
       this.lastPassError = undefined;
@@ -119,9 +124,11 @@ export class RepositoryLockStatusPolling {
 /* c8 ignore start -- привязка тестируемого опроса к жизненному циклу окна VS Code */
 export function registerRepositoryLockStatusPolling(
   context: vscode.ExtensionContext,
-  services: RepositoryLockStatusServices
+  services: CommandServices
 ): void {
-  const polling = new RepositoryLockStatusPolling(services, () => vscode.workspace.isTrusted, WINDOW_NOTIFIER.warning);
+  const polling = new RepositoryLockStatusPolling(
+    services, () => vscode.workspace.isTrusted, WINDOW_NOTIFIER.warning, Date.now, createLockStatusContinuation(services)
+  );
   const timer = setInterval(() => { void polling.poll(); }, MIN_FOCUS_INTERVAL_MS);
   context.subscriptions.push(
     vscode.workspace.onDidGrantWorkspaceTrust(() => { void polling.poll(); }),

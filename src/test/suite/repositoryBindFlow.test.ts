@@ -335,7 +335,8 @@ suite('completeRepositoryBind — завершение подключения к
     const listed = all.slice(0, MAX_LISTED_OWN_ELSEWHERE).map((fullName) => formatOwnElsewhereName(fullName, ws.target));
     assert.ok(!warning.includes(getRootLockName(ws.target)));
     assert.ok(warning.includes(`${listed.join(', ')} и ещё ${String(all.length - MAX_LISTED_OWN_ELSEWHERE)} (см. журнал)`), warning);
-    assert.ok(harness.log.some((line) => line.includes('вне проекта') && line.endsWith(all.join(', '))));
+    assert.ok(harness.log.some((line) => line.includes('вне проекта') && line.includes(all.join(', '))
+      && line.endsWith('Выберите «Продолжить редактирование» в контекстном меню объекта.')));
   });
 });
 
