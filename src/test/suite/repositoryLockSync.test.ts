@@ -15,7 +15,7 @@ import {
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { RepositoryService, type RepositoryNodeRef, type RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
-import { buildHashSnapshot, buildScopeKey, computeFileHash, saveHashCache, loadHashCache } from '../../infra/cache/HashCache';
+import { buildHashSnapshot, buildScopeKey, computeFileHash, saveHashCache, loadHashCache, resolveHashCacheFileStem } from '../../infra/cache/HashCache';
 import { runRepositoryFullUpdate } from '../../ui/commands/repository/RepositoryFullUpdate';
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { SupportInfoService } from '../../infra/support/SupportInfoService';
@@ -2085,6 +2085,137 @@ suite('#281 — пакетное продолжение собственных �
       const copyPath = log.slice(log.indexOf(': ') + 2, -1);
       assert.match(fs.readFileSync(copyPath, 'utf8'), /База$/);
       assert.match(warnings.join(' '), /синхронизировано захватов — 3.*Локальные правки сохранены/);
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('пакет пишет хеши одним обновлением перед перечитыванием дерева', async () => {
+    const h = createHarness();
+    const base = path.join(h.workspaceRoot, 'base');
+    fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+    const fixture = createPartialDumpFixture(base, h.target.displayName);
+    try {
+      await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      const configXml = path.join(h.configRoot, 'Configuration.xml');
+      const restored = 'Catalogs/Контрагенты.xml';
+      const deleted = 'Catalogs/Валюты/Ext/ManagerModule.bsl';
+      fs.unlinkSync(path.join(h.configRoot, restored));
+      fs.writeFileSync(configXml, removeChildObjectEntry(fs.readFileSync(configXml, 'utf8'), 'Catalog', 'Контрагенты'));
+      fs.unlinkSync(path.join(base, deleted));
+      const key = buildScopeKey('cf', h.configRoot);
+      const before = buildHashSnapshot(key, h.configRoot);
+      saveHashCache(h.workspaceRoot, before);
+      let fileNotifications = 0;
+      let reloads = 0;
+      await resumeRepositoryLocks(h.target, {
+        ...h.services,
+        reloadEntries: () => {
+          reloads += 1;
+          const hashes = loadHashCache(h.workspaceRoot, key).files;
+          assert.strictEqual(hashes[restored], computeFileHash(path.join(base, restored)));
+          assert.strictEqual(hashes[deleted], undefined);
+          assert.strictEqual(hashes['Configuration.xml'], computeFileHash(configXml));
+        },
+      }, baseDeps({
+        dumpToTemp: fixture.dumpToTemp.bind(fixture),
+        onChangedFiles: (files) => {
+          if (files.length > 0) {
+            fileNotifications += 1;
+            assert.deepStrictEqual(loadHashCache(h.workspaceRoot, key).files, before.files);
+          }
+        },
+      }));
+      assert.ok(fileNotifications > 1);
+      assert.strictEqual(reloads, 1);
+      assert.match(fs.readFileSync(configXml, 'utf8'), /<Catalog>Контрагенты<\/Catalog>/);
+      assert.strictEqual(fs.existsSync(path.join(h.configRoot, deleted)), false);
+      assert.strictEqual(h.repositoryService.lockState.getImportedLocks(h.target).length, 3);
+    } finally {
+      fixture.disposeAll();
+      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const blockedFile of ['хеш-кэш', 'состояние захватов']) {
+    test(`сбой записи (${blockedFile}) оставляет редактирование закрытым`, async () => {
+      const h = createHarness();
+      const base = path.join(h.workspaceRoot, 'base');
+      fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+      const fixture = createPartialDumpFixture(base, h.target.displayName);
+      const repository = h.repositoryService;
+      const key = buildScopeKey('cf', h.configRoot);
+      const file = 'Catalogs/Валюты.xml';
+      let blocked = false;
+      const subscription = repository.lockStatus.onDidSync(() => {
+        if (blockedFile === 'состояние захватов' && !blocked
+          && loadHashCache(h.workspaceRoot, key).files[file] === computeFileHash(path.join(base, file))) {
+          const stateFile = path.join(h.workspaceRoot, '.onecdev', 'repository', 'state.json');
+          fs.unlinkSync(stateFile);
+          fs.mkdirSync(stateFile);
+          blocked = true;
+        }
+      });
+      try {
+        fs.appendFileSync(path.join(base, file), '\n<!-- Из базы -->');
+        saveHashCache(h.workspaceRoot, buildHashSnapshot(key, h.configRoot));
+        await repository.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+        const messages: string[] = [];
+        await resumeRepositoryLocks(h.target, h.services, baseDeps({
+          dumpToTemp: fixture.dumpToTemp.bind(fixture),
+          onChangedFiles: (files) => {
+            if (blockedFile === 'хеш-кэш' && files.includes(path.join(h.configRoot, file))) {
+              const cacheFile = `${resolveHashCacheFileStem(h.workspaceRoot, key)}.json`;
+              fs.unlinkSync(cacheFile);
+              fs.mkdirSync(cacheFile);
+              blocked = true;
+            }
+          },
+          notifyError: (message) => { messages.push(message); },
+          notifyWarning: (message) => { messages.push(message); },
+        }));
+        assert.strictEqual(blocked, true);
+        assert.strictEqual(messages.length, 1);
+        assert.strictEqual(repository.isLocked(h.target, currency), false);
+        assert.deepStrictEqual(repository.lockState.getImportedLocks(h.target), []);
+      } finally {
+        subscription.dispose();
+        fixture.disposeAll();
+        fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('освобождённые во время слияния захваты остаются закрытыми и не меняют файлы', async () => {
+    const h = createHarness();
+    const base = path.join(h.workspaceRoot, 'base');
+    fs.cpSync(EXAMPLE_CF, base, { recursive: true });
+    const fixture = createPartialDumpFixture(base, h.target.displayName);
+    try {
+      const database = path.join(h.workspaceRoot, '1cv8ddb.1CD');
+      fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+      await h.repositoryService.saveBinding(h.target, { repoPath: database, repoUser: 'Admin', repoPassword: '' });
+      const cacheKey = buildScopeKey('cf', h.configRoot);
+      saveHashCache(h.workspaceRoot, buildHashSnapshot(cacheKey, h.configRoot));
+      for (const file of ['Catalogs/Валюты.xml', 'Catalogs/Контрагенты.xml']) {
+        fs.appendFileSync(path.join(base, file), '\n<!-- Из базы -->');
+      }
+      const warnings: string[] = [];
+      await resumeRepositoryLocks(h.target, h.services, baseDeps({
+        dumpToTemp: fixture.dumpToTemp.bind(fixture),
+        onChangedFiles: (files) => {
+          if (files.includes(path.join(h.configRoot, 'Catalogs/Валюты.xml'))) {
+            fs.copyFileSync(scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', '1cv8ddb.1CD'), database);
+          }
+        },
+        notifyWarning: (message) => { warnings.push(message); },
+      }));
+      assert.doesNotMatch(fs.readFileSync(path.join(h.configRoot, 'Catalogs/Контрагенты.xml'), 'utf8'), /Из базы/);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, owner), false);
+      assert.strictEqual(h.repositoryService.isLocked(h.target, currency), false);
+      assert.match(warnings.join(' '), /Не удалось синхронизировать — 3/);
+      assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files['Catalogs/Валюты.xml'], computeFileHash(path.join(base, 'Catalogs/Валюты.xml')));
     } finally {
       fixture.disposeAll();
       fs.rmSync(h.workspaceRoot, { recursive: true, force: true });

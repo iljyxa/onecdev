@@ -197,6 +197,32 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.strictEqual(offered.length, 4);
   });
 
+  test('#281: фоновая сверка предлагает захваты после подтверждения того же списка', async () => {
+    const { ws, services } = await fileHarness();
+    const dumpInfo = path.join(ws.configRoot, 'ConfigDumpInfo.xml');
+    const original = fs.readFileSync(dumpInfo, 'utf8');
+    const originalResult = await ws.service.lockStatus.syncTarget(ws.target);
+    assert.ok(originalResult.status === 'synced');
+    const unmarked = originalResult.confirmedOwnElsewhere[0];
+    ws.service.lockState.recordUnmarkedLocks(ws.target, [unmarked]);
+    fs.writeFileSync(dumpInfo, original.replace(/ id="[^"]+"/g, ''));
+    const offered: string[] = [];
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(services, () => true, () => undefined, () => time, {
+      offer: (message) => { offered.push(message); },
+      resume: () => undefined,
+    });
+    disposables.push(polling);
+    await polling.poll();
+    assert.deepStrictEqual(offered, []);
+    assert.deepStrictEqual(ws.service.lockState.getOwnLocksOutsideProject(ws.target).sort(), [...originalResult.ownElsewhere].sort());
+    fs.writeFileSync(dumpInfo, original);
+    time += 30_000;
+    await polling.poll();
+    assert.strictEqual(offered.length, 1);
+    assert.match(offered[0], /вне проекта — 2/);
+  });
+
   test('неподтверждённый локальный захват — предупреждение в логе', async () => {
     const harness = await fileHarness();
     const unknown = 'Справочник.ЛокальныйОбъект';

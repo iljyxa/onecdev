@@ -1,3 +1,4 @@
+import { patchHashCacheEntries } from '../../../infra/cache/HashCache';
 import { describeFsError } from '../../../infra/fs/PathRemoval';
 import { getRepositoryUnitAncestors } from '../../../infra/repository/RepositoryObjectNames';
 import type { RepositoryTarget } from '../../../infra/repository/RepositoryService';
@@ -6,7 +7,9 @@ import {
   applyMergeWithPostMutation,
   buildOperationBackupDir,
   DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  finishPostMutation,
   isObjectMissingInProject,
+  loadBaseHashes,
   planMergeSources,
   reportFlowError,
   resolveMergeScope,
@@ -15,6 +18,7 @@ import {
   type DumpScopeEntry,
   type RepositoryFileSyncDeps,
   type RepositoryFileSyncServices,
+  type RepositoryMergeBatch,
 } from './RepositoryFileSyncShared';
 
 interface ImportedLocks {
@@ -35,7 +39,9 @@ export async function importExistingLocks(
     throw new Error(`Не удалось выгрузить существующие захваты из базы: ${dump.reason}`);
   }
   try {
-    return await applyExistingLockDump(target, anchor, members, dump.dir, services, deps);
+    const keptLocal = await mergeExistingLockDump(target, members, dump.dir, services, deps);
+    registerImportedLocks(target, anchor, members, services);
+    return { adopted: members, keptLocal };
   } finally {
     dump.dispose();
   }
@@ -53,14 +59,14 @@ function dumpExistingLocks(
   }, services);
 }
 
-async function applyExistingLockDump(
+async function mergeExistingLockDump(
   target: RepositoryTarget,
-  anchor: string,
   members: readonly string[],
   dumpDir: string,
   services: RepositoryFileSyncServices,
-  deps: RepositoryFileSyncDeps
-): Promise<ImportedLocks> {
+  deps: RepositoryFileSyncDeps,
+  batch?: RepositoryMergeBatch
+): Promise<number> {
   const snapshots = services.repositoryService.snapshots;
   const entries = members.map((fullName): DumpScopeEntry => {
     const scope = resolveMergeScope(target, fullName, dumpDir, 'unit');
@@ -72,7 +78,7 @@ async function applyExistingLockDump(
   // Эталон при освобождении получаем после отмены захвата в базе. Снимок от
   // предыдущего захвата и текущая выгрузка могут содержать другие версии объекта.
   members.forEach((name) => { snapshots.discard(target, name); });
-  const planned = planMergeSources(services, deps, target, [{ dir: dumpDir, entries }]);
+  const planned = planMergeSources(services, deps, target, [{ dir: dumpDir, entries }], batch?.baseHashes);
   if (planned.some(({ plan }) => plan.skipped.length > 0)) {
     throw new Error('Выгрузка существующих захватов из базы неполная.');
   }
@@ -87,17 +93,21 @@ async function applyExistingLockDump(
     childObjects: { added: members.filter((name) =>
       getRepositoryUnitAncestors(name).length === 0 && isObjectMissingInProject(target, name)), removed: [] },
     onChangedFiles: deps.onChangedFiles,
-  });
-  services.repositoryService.lockState.applyLock(target, {
-    anchor,
-    members,
-    mode: 'object',
-    imported: true,
+    batch,
   });
   if (merge.repositoryCopies.length > 0) {
     services.outputChannel.appendLine(`[repository][file-sync] Копии версий из базы: ${merge.repositoryCopies.map((copy) => copy.repositoryPath).join(', ')}.`);
   }
-  return { adopted: members, keptLocal: merge.keptLocalFiles.length };
+  return merge.keptLocalFiles.length;
+}
+
+function registerImportedLocks(
+  target: RepositoryTarget,
+  anchor: string,
+  members: readonly string[],
+  services: RepositoryFileSyncServices
+): void {
+  services.repositoryService.lockState.applyLock(target, { anchor, members, mode: 'object', imported: true });
 }
 
 interface BatchResult {
@@ -141,7 +151,7 @@ export async function resumeRepositoryLocks(
         return false;
       });
       if (eligible.length > 0) {
-        await importBatch(target, eligible, result, services, deps);
+        await syncEligibleLocks(target, eligible, result, services, deps);
       }
       return result;
     });
@@ -154,11 +164,104 @@ export async function resumeRepositoryLocks(
   }
 }
 
+async function syncEligibleLocks(
+  target: RepositoryTarget,
+  members: readonly string[],
+  result: BatchResult,
+  services: RepositoryFileSyncServices,
+  deps: RepositoryFileSyncDeps
+): Promise<void> {
+  const batch = createMergeBatch(target, services);
+  const merged: string[] = [];
+  try {
+    await importBatch(target, members, result, merged, batch, services, deps);
+  } finally {
+    await batch.finish();
+  }
+
+  if (merged.length === 0) {
+    return;
+  }
+  // Запись кэша и слияние последующих единиц могли занять время. Открываем
+  // редактирование только после записи базовой линии и итоговой сверки.
+  const confirmed = await confirmCurrentOwnLocks(target, services);
+  for (const member of merged) {
+    if (!confirmed.includes(member)) {
+      result.failed.set(member, 'захват больше не подтверждён для текущей базы');
+      continue;
+    }
+    try {
+      registerImportedLocks(target, member, [member], services);
+      result.adopted.push(member);
+    } catch (error) {
+      result.failed.set(member, describeFsError(error));
+    }
+  }
+}
+
+function createMergeBatch(
+  target: RepositoryTarget,
+  services: RepositoryFileSyncServices
+): RepositoryMergeBatch & { finish(): Promise<void> } {
+  const baseHashes = loadBaseHashes(services, target);
+  const changed = new Map<string, string>();
+  const deleted = new Set<string>();
+  const changedFiles: string[] = [];
+  const keptDivergentFiles: string[] = [];
+  let structural = false;
+  return {
+    baseHashes,
+    patch: (entries, removed) => {
+      Object.assign(baseHashes, entries);
+      for (const [file, hash] of Object.entries(entries)) {
+        changed.set(file, hash);
+        deleted.delete(file);
+      }
+      for (const file of removed) {
+        Reflect.deleteProperty(baseHashes, file);
+        changed.delete(file);
+        deleted.add(file);
+      }
+    },
+    recordMutation: (request) => {
+      changedFiles.push(...request.changedFiles);
+      keptDivergentFiles.push(...request.keptDivergentFiles);
+      structural ||= request.structural;
+    },
+    finish: async () => {
+      if (changed.size + deleted.size > 0) {
+        patchHashCacheEntries(
+          services.workspaceFolder.uri.fsPath,
+          target.configKind,
+          target.configRoot,
+          target.extensionName ?? '',
+          Object.fromEntries(changed),
+          [...deleted]
+        );
+      }
+      // Перечитывание дерева запускает детектор изменений, которому нужны уже записанные хеши.
+      await finishPostMutation(services, { changedFiles, keptDivergentFiles, structural });
+    },
+  };
+}
+
+async function confirmCurrentOwnLocks(
+  target: RepositoryTarget,
+  services: RepositoryFileSyncServices
+): Promise<readonly string[]> {
+  const repository = services.repositoryService;
+  const latest = await repository.lockStatus.syncTargetUnderGuard(target);
+  const unmarked = new Set(repository.lockState.getUnmarkedLocks(target));
+  return latest.status === 'synced' ? latest.confirmedOwnElsewhere.filter((name) => !unmarked.has(name)) : [];
+}
+
 /** При отказе общей выгрузки Конфигуратор может выгрузить исправные единицы по отдельности. */
 async function importBatch(
   target: RepositoryTarget,
   members: readonly string[],
   result: BatchResult,
+  merged: string[],
+  batch: RepositoryMergeBatch,
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps
 ): Promise<void> {
@@ -170,25 +273,21 @@ async function importBatch(
       return;
     }
     for (const member of members) {
-      await importBatch(target, [member], result, services, deps);
+      await importBatch(target, [member], result, merged, batch, services, deps);
     }
     return;
   }
   try {
-    const repository = services.repositoryService;
-    // Состояние из предыдущего опроса может быть уже неактуально, пока Конфигуратор выгружает файлы.
-    const latest = await repository.lockStatus.syncTargetUnderGuard(target);
-    const confirmed = new Set(latest.status === 'synced' ? latest.confirmedOwnElsewhere : []);
-    const unmarked = new Set(repository.lockState.getUnmarkedLocks(target));
     for (const member of members) {
-      if (!confirmed.has(member) || unmarked.has(member)) {
+      // Пока сливалась предыдущая единица, захват мог измениться на сервере.
+      const confirmed = await confirmCurrentOwnLocks(target, services);
+      if (!confirmed.includes(member)) {
         result.failed.set(member, 'захват больше не подтверждён для текущей базы');
         continue;
       }
       try {
-        const { keptLocal } = await applyExistingLockDump(target, member, [member], dump.dir, services, deps);
-        result.adopted.push(member);
-        result.keptLocal += keptLocal;
+        result.keptLocal += await mergeExistingLockDump(target, [member], dump.dir, services, deps, batch);
+        merged.push(member);
       } catch (error) {
         result.failed.set(member, describeFsError(error));
       }

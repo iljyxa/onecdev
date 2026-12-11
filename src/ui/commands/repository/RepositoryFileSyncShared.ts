@@ -11,6 +11,7 @@ import {
   buildMergeBackupDir,
   type MergeApplyResult,
   type MergeChoice,
+  type MergeHashCachePatch,
 } from '../../../infra/repository/RepositoryMergeApplier';
 import {
   collectMergeFileStates,
@@ -373,9 +374,9 @@ export function planMergeSources(
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps,
   target: RepositoryTarget,
-  sources: readonly DumpMergeSource[]
+  sources: readonly DumpMergeSource[],
+  baseHashes: Readonly<Record<string, string>> = loadBaseHashes(services, target)
 ): PlannedMergeSource[] {
-  const baseHashes = loadBaseHashes(services, target);
   const snapshotHashes: Record<string, string> = {};
   for (const source of sources) {
     for (const entry of source.entries) {
@@ -417,6 +418,12 @@ export async function resolveConflictChoice(
   });
 }
 
+export interface RepositoryMergeBatch {
+  readonly baseHashes: Readonly<Record<string, string>>;
+  patch: MergeHashCachePatch;
+  recordMutation(request: PostMutationRequest): void;
+}
+
 export interface MergeApplicationRequest {
   target: RepositoryTarget;
   sources: readonly PlannedMergeSource[];
@@ -427,6 +434,7 @@ export interface MergeApplicationRequest {
   /** Новый ConfigDumpInfo.xml: заменяет проектный после применения всех владельцев. */
   configDumpInfoSource?: string;
   onChangedFiles?: RepositoryFileSyncDeps['onChangedFiles'];
+  batch?: RepositoryMergeBatch;
 }
 
 export interface MergeApplicationResult {
@@ -489,6 +497,7 @@ export async function applyMergeWithPostMutation(
       plan: source.plan,
       choice: request.choice,
       backupDir: request.backupDir,
+      patchHashes: request.batch?.patch,
       beforeWrite: (filePaths) => services.suppressConfigurationReloadForFiles(filePaths),
     });
     merge.writtenFiles.push(...result.writtenFiles);
@@ -499,7 +508,7 @@ export async function applyMergeWithPostMutation(
     merge.repositoryCopies.push(...result.repositoryCopies);
   }
   const changedFiles = [...merge.writtenFiles, ...merge.deletedFiles];
-  const childObjectsChanged = syncChildObjectsAfterMerge(services, target, request.childObjects);
+  const childObjectsChanged = syncChildObjectsAfterMerge(services, target, request.childObjects, request.batch);
   changedFiles.push(...childObjectsChanged);
   request.onChangedFiles?.(childObjectsChanged);
   if (request.configDumpInfoSource && fs.existsSync(request.configDumpInfoSource)) {
@@ -508,14 +517,19 @@ export async function applyMergeWithPostMutation(
     fs.copyFileSync(request.configDumpInfoSource, projectDumpInfo);
     request.onChangedFiles?.([projectDumpInfo]);
   }
-  await finishPostMutation(services, {
+  const mutation: PostMutationRequest = {
     changedFiles,
     keptDivergentFiles: merge.keptLocalFiles,
     structural: created
       || merge.deletedFiles.length > 0
       || childObjectsChanged.length > 0
       || changedFiles.some((filePath) => isConfigurationXml(target, filePath)),
-  });
+  };
+  if (request.batch) {
+    request.batch.recordMutation(mutation);
+  } else {
+    await finishPostMutation(services, mutation);
+  }
   return { merge, changedFiles };
 }
 
@@ -527,7 +541,8 @@ export async function applyMergeWithPostMutation(
 function syncChildObjectsAfterMerge(
   services: RepositoryFileSyncServices,
   target: RepositoryTarget,
-  changes: MergeApplicationRequest['childObjects']
+  changes: MergeApplicationRequest['childObjects'],
+  batch?: RepositoryMergeBatch
 ): string[] {
   if (!changes) {
     return [];
@@ -538,18 +553,23 @@ function syncChildObjectsAfterMerge(
   if ((added.length === 0 && removed.length === 0) || !fs.existsSync(configXmlPath)) {
     return [];
   }
-  const wasClean = loadBaseHashes(services, target)['Configuration.xml'] === computeFileHash(configXmlPath);
+  const baseHashes = batch?.baseHashes ?? loadBaseHashes(services, target);
+  const wasClean = baseHashes['Configuration.xml'] === computeFileHash(configXmlPath);
   services.suppressConfigurationReloadForFiles([configXmlPath]);
   const result = syncConfigurationChildObjects(target.configRoot, { added, removed });
   result.warnings.forEach((warning) => logFileSync(services, `ChildObjects: ${warning}`));
   if (result.changedFiles.length > 0 && wasClean) {
-    patchHashCacheForFiles(
-      services.workspaceFolder.uri.fsPath,
-      target.configKind,
-      target.configRoot,
-      target.extensionName ?? '',
-      ['Configuration.xml']
-    );
+    if (batch) {
+      batch.patch({ 'Configuration.xml': computeFileHash(configXmlPath) }, []);
+    } else {
+      patchHashCacheForFiles(
+        services.workspaceFolder.uri.fsPath,
+        target.configKind,
+        target.configRoot,
+        target.extensionName ?? '',
+        ['Configuration.xml']
+      );
+    }
   }
   return result.changedFiles;
 }

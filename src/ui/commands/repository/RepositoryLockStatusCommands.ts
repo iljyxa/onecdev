@@ -149,7 +149,9 @@ export async function syncTargets(
       continue;
     }
     if (options.continuation) {
-      offerOwnLocks(services, target, result.ownElsewhere, options.continuation, report !== undefined);
+      const unmarked = new Set(services.repositoryService.lockState.getUnmarkedLocks(target));
+      const eligible = result.confirmedOwnElsewhere.filter((name) => !unmarked.has(name));
+      offerOwnLocks(services, target, eligible, options.continuation, report !== undefined);
     }
     const firstPresentation = !presented.has(result);
     if (firstPresentation) {
