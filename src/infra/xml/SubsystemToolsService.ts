@@ -138,17 +138,20 @@ export class SubsystemToolsService {
       issues.push({ severity, message });
     };
 
+    let checks = 1;
     const syntax = XMLValidator.validate(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
-      return buildValidationResult(subsystemPath, '', issues, maxErrors, null);
+      return buildValidationResult(subsystemPath, '', issues, maxErrors, checks, null);
     }
     push('ok', 'XML корректно разобран.');
+    checks += 1;
     if (!/<MetaDataObject\b/.test(xml) || !/<Subsystem\b/.test(xml)) {
       push('error', 'Ожидается структура MetaDataObject/Subsystem.');
-      return buildValidationResult(subsystemPath, '', issues, maxErrors, null);
+      return buildValidationResult(subsystemPath, '', issues, maxErrors, checks, null);
     }
 
+    checks += 1;
     const uuid = /<Subsystem\b[^>]*\buuid="([^"]+)"/.exec(xml)?.[1] ?? '';
     if (!UUID_RE.test(uuid)) {
       push('error', 'У Subsystem отсутствует корректный uuid.');
@@ -157,6 +160,7 @@ export class SubsystemToolsService {
     }
 
     const subsystem = this.subsystemXmlService.readSubsystem(subsystemPath);
+    checks += 1;
     if (!IDENTIFIER_RE.test(subsystem.name)) {
       push('error', `Имя подсистемы недопустимо: ${subsystem.name || '<пусто>'}.`);
     } else {
@@ -164,22 +168,26 @@ export class SubsystemToolsService {
     }
 
     for (const prop of ['Name', 'Synonym', 'Comment', 'IncludeHelpInContents', 'IncludeInCommandInterface', 'UseOneCommand', 'Explanation', 'Picture', 'Content']) {
+      checks += 1;
       if (!new RegExp(`<${prop}(?:>|\\s|/)`).test(xml)) {
         push('error', `Отсутствует обязательное свойство ${prop}.`);
       }
     }
     for (const prop of ['IncludeHelpInContents', 'IncludeInCommandInterface', 'UseOneCommand']) {
+      checks += 1;
       const value = extractSimpleTagText(xml, prop);
       if (value !== 'true' && value !== 'false') {
         push('error', `${prop} должен быть true/false.`);
       }
     }
 
+    checks += 1;
     const duplicatedContent = findDuplicates(subsystem.contentRefs);
     for (const ref of duplicatedContent) {
       push('warning', `Content содержит дубль: ${ref}.`);
     }
     for (const ref of subsystem.contentRefs) {
+      checks += 1;
       const type = ref.split('.')[0] ?? '';
       if (!/^[A-Za-z]+\..+/.test(ref) && !UUID_RE.test(ref)) {
         push('error', `Content содержит неверную ссылку: ${ref}.`);
@@ -190,11 +198,13 @@ export class SubsystemToolsService {
       }
     }
 
+    checks += 1;
     const duplicatedChildren = findDuplicates(subsystem.childSubsystems);
     for (const child of duplicatedChildren) {
       push('error', `ChildObjects содержит дубль подсистемы: ${child}.`);
     }
     for (const child of subsystem.childSubsystems) {
+      checks += 1;
       if (!child) {
         push('error', 'ChildObjects содержит пустую подсистему.');
         continue;
@@ -205,9 +215,11 @@ export class SubsystemToolsService {
         push('warning', `Файл дочерней подсистемы не найден: ${child}.`);
       }
     }
+    checks += 1;
     if (subsystem.pictureRef && !subsystem.pictureRef.startsWith('CommonPicture.')) {
       push('warning', `Картинка "${subsystem.pictureRef}" обычно должна ссылаться на CommonPicture.*.`);
     }
+    checks += 1;
     if (subsystem.useOneCommand && subsystem.contentRefs.length !== 1) {
       push('warning', `UseOneCommand=true, но в Content ${String(subsystem.contentRefs.length)} объектов.`);
     }
@@ -219,6 +231,7 @@ export class SubsystemToolsService {
         detailed: options.detailed,
         maxErrors,
       });
+      checks += ciResult.checks;
       for (const issue of ciResult.issues) {
         if (issue.severity !== 'ok') {
           push(issue.severity, `CommandInterface: ${issue.message}`);
@@ -228,7 +241,7 @@ export class SubsystemToolsService {
       push('ok', 'CommandInterface.xml не задан.');
     }
 
-    return buildValidationResult(subsystemPath, subsystem.name, issues, maxErrors, ciResult);
+    return buildValidationResult(subsystemPath, subsystem.name, issues, maxErrors, checks, ciResult);
   }
 
   compile(options: SubsystemCompileOptions): SubsystemCompileResult {
@@ -472,6 +485,7 @@ function buildValidationResult(
   name: string,
   issues: readonly SubsystemValidationIssue[],
   maxErrors: number,
+  checks: number,
   commandInterface: CommandInterfaceValidationResult | null
 ): SubsystemValidationResult {
   const limited = limitErrors(issues, maxErrors);
@@ -482,8 +496,8 @@ function buildValidationResult(
     const prefix = issue.severity === 'error' ? '[ERROR]' : issue.severity === 'warning' ? '[WARN] ' : '[OK]   ';
     lines.push(`${prefix} ${issue.message}`);
   }
-  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(limited.length)} checks) ===`);
-  return { subsystemPath, name, errors, warnings, checks: limited.length, issues: limited, lines, commandInterface };
+  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(checks)} checks) ===`);
+  return { subsystemPath, name, errors, warnings, checks, issues: limited, lines, commandInterface };
 }
 
 function findDuplicates(items: readonly string[]): string[] {

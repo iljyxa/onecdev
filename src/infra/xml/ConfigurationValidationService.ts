@@ -55,26 +55,35 @@ export class ConfigurationValidationService {
     const configXmlPath = resolveConfigXmlPath(options.configPath);
     const issues: ValidationIssue[] = [];
     const maxErrors = options.maxErrors ?? 30;
-    const ok = (message: string) => {
-      if (options.detailed) {
+    let checks = 0;
+    const ok = (message?: string) => {
+      checks += 1;
+      if (options.detailed && message !== undefined) {
         issues.push({ severity: 'ok', message });
       }
     };
-    const warn = (message: string) => issues.push({ severity: 'warning', message });
+    const warn = (message: string) => {
+      checks += 1;
+      issues.push({ severity: 'warning', message });
+    };
     const error = (message: string) => {
+      checks += 1;
       if (issues.filter((item) => item.severity === 'error').length < maxErrors) {
         issues.push({ severity: 'error', message });
       }
     };
 
     const xml = safeRead(configXmlPath, error);
+    if (xml !== null) {
+      ok();
+    }
     if (!xml) {
-      return buildResult(configXmlPath, issues);
+      return buildResult(configXmlPath, issues, checks);
     }
 
     if (!/<MetaDataObject\b/.test(xml)) {
       error('Корневой элемент MetaDataObject не найден.');
-      return buildResult(configXmlPath, issues);
+      return buildResult(configXmlPath, issues, checks);
     }
     ok('Корневой элемент MetaDataObject найден.');
 
@@ -84,7 +93,7 @@ export class ConfigurationValidationService {
       ok('Configuration.xml прочитан.');
     } catch (readError) {
       error(readError instanceof Error ? readError.message : String(readError));
-      return buildResult(configXmlPath, issues);
+      return buildResult(configXmlPath, issues, checks);
     }
 
     const uuid = /<Configuration\b[^>]*uuid=(["'])([^"']+)\1/.exec(xml)?.[2] ?? '';
@@ -103,13 +112,13 @@ export class ConfigurationValidationService {
     validateEnumProperties(xml, ok, warn);
     validateDefaultLanguage(configXmlPath, xml, ok, warn, error);
     validateChildObjects(configXmlPath, info.childObjects, ok, warn, error);
-    return buildResult(configXmlPath, issues);
+    return buildResult(configXmlPath, issues, checks);
   }
 }
 
 function validateEnumProperties(
   xml: string,
-  ok: (message: string) => void,
+  ok: (message?: string) => void,
   warn: (message: string) => void
 ): void {
   for (const [key, allowed] of Object.entries(VALID_ENUM_VALUES)) {
@@ -125,8 +134,13 @@ function validateEnumProperties(
   }
   for (const key of ['CompatibilityMode', 'ConfigurationExtensionCompatibilityMode']) {
     const value = extractSimpleTag(xml, key);
-    if (value && !/^Version8_\d+(_\d+)*$|^Version8_5_1$|^DontUse$/.test(value)) {
+    if (!value) {
+      continue;
+    }
+    if (!/^Version8_\d+(_\d+)*$|^Version8_5_1$|^DontUse$/.test(value)) {
       warn(`${key}: неизвестный режим совместимости "${value}".`);
+    } else {
+      ok();
     }
   }
 }
@@ -188,16 +202,16 @@ function safeRead(filePath: string, error: (message: string) => void): string | 
   }
 }
 
-function buildResult(configXmlPath: string, issues: ValidationIssue[]): ConfigurationValidationResult {
+function buildResult(configXmlPath: string, issues: ValidationIssue[], checks: number): ConfigurationValidationResult {
   const errors = issues.filter((item) => item.severity === 'error').length;
   const warnings = issues.filter((item) => item.severity === 'warning').length;
   const lines = issues.map((issue) => `[${issue.severity.toUpperCase()}] ${issue.message}`);
-  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(issues.length)} checks) ===`);
+  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(checks)} checks) ===`);
   return {
     configXmlPath,
     errors,
     warnings,
-    checks: issues.length,
+    checks,
     issues,
     lines,
   };

@@ -182,44 +182,49 @@ export class CommandInterfaceService {
       }
     };
 
+    let checks = 1;
     const syntax = XMLValidator.validate(xml);
     if (syntax !== true) {
       add('error', `XML не разобран: ${syntax.err.msg}`);
-      return buildValidationResult(ciPath, issues, maxErrors);
+      return buildValidationResult(ciPath, issues, maxErrors, checks);
     }
     add('ok', 'XML корректно разобран.');
+    checks += 1;
     if (!/<CommandInterface\b/.test(xml)) {
       add('error', 'Корневой элемент должен быть <CommandInterface>.');
-      return buildValidationResult(ciPath, issues, maxErrors);
+      return buildValidationResult(ciPath, issues, maxErrors, checks);
     }
+    checks += 1;
     if (!xml.includes(`xmlns="${CI_NS}"`)) {
       add('error', `Неверное пространство имён CommandInterface, ожидается ${CI_NS}.`);
     } else {
       add('ok', 'Пространство имён CommandInterface корректно.');
     }
+    checks += 1;
     if (!/\bversion="[^"]+"/.test(xml)) {
       add('warning', 'У CommandInterface нет атрибута version.');
     }
 
     const parsed = parseCommandInterface(xml);
-    validateSectionOrder(parsed.sections, issues, options.detailed === true);
-    validateVisibility(parsed.visibility, issues, options.detailed === true);
-    validatePlacement(parsed.placement, issues, options.detailed === true);
-    validateOrder(parsed.order, issues, options.detailed === true);
-    validateSimpleList('SubsystemsOrder', parsed.subsystemsOrder, (item) => item.startsWith('Subsystem.'), issues, options.detailed === true);
-    validateSimpleList('GroupsOrder', parsed.groupsOrder, () => true, issues, options.detailed === true);
+    checks += validateSectionOrder(parsed.sections, issues, options.detailed === true);
+    checks += validateVisibility(parsed.visibility, issues, options.detailed === true);
+    checks += validatePlacement(parsed.placement, issues, options.detailed === true);
+    checks += validateOrder(parsed.order, issues, options.detailed === true);
+    checks += validateSimpleList('SubsystemsOrder', parsed.subsystemsOrder, (item) => item.startsWith('Subsystem.'), issues, options.detailed === true);
+    checks += validateSimpleList('GroupsOrder', parsed.groupsOrder, () => true, issues, options.detailed === true);
 
     for (const command of [
       ...parsed.visibility.map((item) => item.command),
       ...parsed.placement.map((item) => item.command),
       ...parsed.order.map((item) => item.command),
     ]) {
+      checks += 1;
       if (!isValidCommandRef(command)) {
         add('warning', `Нераспознанный формат ссылки команды: ${command}`);
       }
     }
 
-    return buildValidationResult(ciPath, issues, maxErrors);
+    return buildValidationResult(ciPath, issues, maxErrors, checks);
   }
 
   private setVisibility(xml: string, commands: readonly string[], visible: boolean): { xml: string; added: number; modified: number; lines: string[] } {
@@ -424,7 +429,7 @@ function buildInfoLines(ciPath: string, parsed: ParsedCommandInterface): string[
   return lines;
 }
 
-function buildValidationResult(ciPath: string, issues: CommandInterfaceValidationIssue[], maxErrors: number): CommandInterfaceValidationResult {
+function buildValidationResult(ciPath: string, issues: CommandInterfaceValidationIssue[], maxErrors: number, checks: number): CommandInterfaceValidationResult {
   const limited = limitErrors(issues, maxErrors);
   const errors = limited.filter((issue) => issue.severity === 'error').length;
   const warnings = limited.filter((issue) => issue.severity === 'warning').length;
@@ -433,18 +438,21 @@ function buildValidationResult(ciPath: string, issues: CommandInterfaceValidatio
     const prefix = issue.severity === 'error' ? '[ERROR]' : issue.severity === 'warning' ? '[WARN] ' : '[OK]   ';
     lines.push(`${prefix} ${issue.message}`);
   }
-  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(limited.length)} checks) ===`);
-  return { ciPath, errors, warnings, checks: limited.length, issues: limited, lines };
+  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(checks)} checks) ===`);
+  return { ciPath, errors, warnings, checks, issues: limited, lines };
 }
 
-function validateSectionOrder(sections: readonly CommandInterfaceSection[], issues: CommandInterfaceValidationIssue[], detailed: boolean): void {
+function validateSectionOrder(sections: readonly CommandInterfaceSection[], issues: CommandInterfaceValidationIssue[], detailed: boolean): number {
+  let checks = 0;
   let previous = -1;
   const seen = new Set<string>();
   for (const section of sections) {
     const index = SECTION_ORDER.indexOf(section);
+    checks += 1;
     if (index < previous) {
       issues.push({ severity: 'error', message: `Раздел ${section} расположен не по порядку.` });
     }
+    checks += 1;
     if (seen.has(section)) {
       issues.push({ severity: 'error', message: `Раздел ${section} продублирован.` });
     }
@@ -454,15 +462,19 @@ function validateSectionOrder(sections: readonly CommandInterfaceSection[], issu
   if (detailed) {
     issues.push({ severity: 'ok', message: `Разделы CommandInterface: ${String(sections.length)}.` });
   }
+  return checks;
 }
 
-function validateVisibility(items: readonly { readonly command: string; readonly common: string }[], issues: CommandInterfaceValidationIssue[], detailed: boolean): void {
+function validateVisibility(items: readonly { readonly command: string; readonly common: string }[], issues: CommandInterfaceValidationIssue[], detailed: boolean): number {
+  let checks = 1;
   const names = items.map((item) => item.command);
   pushDuplicateWarnings('CommandsVisibility', names, issues);
   for (const item of items) {
+    checks += 1;
     if (!item.command) {
       issues.push({ severity: 'error', message: 'CommandsVisibility содержит Command без name.' });
     }
+    checks += 1;
     if (item.common !== 'true' && item.common !== 'false') {
       issues.push({ severity: 'error', message: `CommandsVisibility[${item.command}]: xr:Common должен быть true/false.` });
     }
@@ -470,13 +482,17 @@ function validateVisibility(items: readonly { readonly command: string; readonly
   if (detailed) {
     issues.push({ severity: 'ok', message: `CommandsVisibility: ${String(items.length)} записей.` });
   }
+  return checks;
 }
 
-function validatePlacement(items: readonly { readonly command: string; readonly group: string; readonly placement: string }[], issues: CommandInterfaceValidationIssue[], detailed: boolean): void {
+function validatePlacement(items: readonly { readonly command: string; readonly group: string; readonly placement: string }[], issues: CommandInterfaceValidationIssue[], detailed: boolean): number {
+  let checks = 0;
   for (const item of items) {
+    checks += 1;
     if (!item.command || !item.group) {
       issues.push({ severity: 'error', message: `CommandsPlacement содержит неполную запись для ${item.command || '<без имени>'}.` });
     }
+    checks += 1;
     if (item.placement && item.placement !== 'Auto') {
       issues.push({ severity: 'warning', message: `CommandsPlacement[${item.command}]: Placement=${item.placement}, обычно ожидается Auto.` });
     }
@@ -484,10 +500,13 @@ function validatePlacement(items: readonly { readonly command: string; readonly 
   if (detailed) {
     issues.push({ severity: 'ok', message: `CommandsPlacement: ${String(items.length)} записей.` });
   }
+  return checks;
 }
 
-function validateOrder(items: readonly { readonly command: string; readonly group: string }[], issues: CommandInterfaceValidationIssue[], detailed: boolean): void {
+function validateOrder(items: readonly { readonly command: string; readonly group: string }[], issues: CommandInterfaceValidationIssue[], detailed: boolean): number {
+  let checks = 0;
   for (const item of items) {
+    checks += 1;
     if (!item.command || !item.group) {
       issues.push({ severity: 'error', message: `CommandsOrder содержит неполную запись для ${item.command || '<без имени>'}.` });
     }
@@ -495,11 +514,14 @@ function validateOrder(items: readonly { readonly command: string; readonly grou
   if (detailed) {
     issues.push({ severity: 'ok', message: `CommandsOrder: ${String(items.length)} записей.` });
   }
+  return checks;
 }
 
-function validateSimpleList(name: string, items: readonly string[], predicate: (item: string) => boolean, issues: CommandInterfaceValidationIssue[], detailed: boolean): void {
+function validateSimpleList(name: string, items: readonly string[], predicate: (item: string) => boolean, issues: CommandInterfaceValidationIssue[], detailed: boolean): number {
+  let checks = 1;
   pushDuplicateWarnings(name, items, issues);
   for (const item of items) {
+    checks += 1;
     if (!item || !predicate(item)) {
       issues.push({ severity: 'error', message: `${name}: неверное значение "${item}".` });
     }
@@ -507,6 +529,7 @@ function validateSimpleList(name: string, items: readonly string[], predicate: (
   if (detailed) {
     issues.push({ severity: 'ok', message: `${name}: ${String(items.length)} записей.` });
   }
+  return checks;
 }
 
 function pushDuplicateWarnings(section: string, values: readonly string[], issues: CommandInterfaceValidationIssue[]): void {
