@@ -7,7 +7,7 @@
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
-import { resolveMxlContentPath, resolveTemplateXmlByCanonical } from '../McpPathResolvers';
+import { resolveTypedTemplateContentPath } from '../McpPathResolvers';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 export function registerTemplateTools(server: McpServer, deps: McpRegistrationDeps): void {
@@ -31,7 +31,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
+      const templatePath = resolveTypedTemplateContentPath(paths.resolveIndexedNode(canonical, configuration), canonical, 'SpreadsheetDocument');
       return services.mxlTemplateService.info({ ...rest, templatePath });
     })
   );
@@ -52,7 +52,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
+      const templatePath = resolveTypedTemplateContentPath(paths.resolveIndexedNode(canonical, configuration), canonical, 'SpreadsheetDocument');
       return services.mxlTemplateService.validate({ ...rest, templatePath });
     })
   );
@@ -78,7 +78,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     (args) => gate.wrap(() => {
       const target = paths.resolveIndexedNode(args.path, args.configuration);
       gate.assertNodeContentEditable(target.node);
-      const outputPath = resolveMxlContentPath(target, args.path);
+      const outputPath = resolveTypedTemplateContentPath(target, args.path, 'SpreadsheetDocument');
       // args.definition имеет тип any (z.any()); сервис нормализует данные внутри.
       const result = services.mxlTemplateService.compile({ ...args, outputPath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
@@ -101,7 +101,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration }) => gate.wrap(() => {
-      const templatePath = resolveMxlContentPath(paths.resolveIndexedNode(canonical, configuration), canonical);
+      const templatePath = resolveTypedTemplateContentPath(paths.resolveIndexedNode(canonical, configuration), canonical, 'SpreadsheetDocument');
       return services.mxlTemplateService.decompile({ templatePath });
     })
   );
@@ -124,7 +124,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveTemplateXmlByCanonical(paths, canonical, configuration);
+      const templatePath = resolveTypedTemplateContentPath(paths.resolveIndexedNode(canonical, configuration), canonical, 'DataCompositionSchema');
       return services.dataCompositionSchemaService.info({ ...rest, templatePath });
     })
   );
@@ -145,7 +145,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       }),
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      const templatePath = resolveTemplateXmlByCanonical(paths, canonical, configuration);
+      const templatePath = resolveTypedTemplateContentPath(paths.resolveIndexedNode(canonical, configuration), canonical, 'DataCompositionSchema');
       return services.dataCompositionSchemaService.validate({ ...rest, templatePath });
     })
   );
@@ -169,8 +169,9 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       },
     },
     (args) => gate.wrap(() => {
-      gate.assertNodeContentEditable(paths.resolveNode(args.path, args.configuration));
-      const outputPath = resolveTemplateXmlByCanonical(paths, args.path, args.configuration);
+      const target = paths.resolveIndexedNode(args.path, args.configuration);
+      gate.assertNodeContentEditable(target.node);
+      const outputPath = resolveTypedTemplateContentPath(target, args.path, 'DataCompositionSchema');
       const result = services.dataCompositionSchemaService.compile({ ...args, outputPath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
       gate.afterMutationIfSucceeded(result.changedFiles);
@@ -231,8 +232,9 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       },
     },
     ({ path: canonical, configuration, ...rest }) => gate.wrap(() => {
-      gate.assertNodeContentEditable(paths.resolveNode(canonical, configuration));
-      const templatePath = resolveTemplateXmlByCanonical(paths, canonical, configuration);
+      const target = paths.resolveIndexedNode(canonical, configuration);
+      gate.assertNodeContentEditable(target.node);
+      const templatePath = resolveTypedTemplateContentPath(target, canonical, 'DataCompositionSchema');
       const result = services.dataCompositionSchemaService.edit({ ...rest, templatePath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
       gate.afterMutationIfSucceeded(result.changedFiles);
