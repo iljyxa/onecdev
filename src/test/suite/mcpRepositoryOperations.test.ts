@@ -1,7 +1,13 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as path from 'path';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { setTimeout as delay } from 'timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as vscode from 'vscode';
 import { buildScopeKey, computeFileHash, saveHashCache } from '../../infra/cache/HashCache';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
@@ -47,6 +53,11 @@ suite('MCP-операции хранилища (#191)', () => {
   let prompts: string[];
   let notificationActions: NotificationAction[];
   let openedDiffs: MergeDiffPair[];
+  let registration: McpRegistrationDeps;
+  let repositoryDeps: NonNullable<Parameters<typeof registerRepositoryOperations>[2]>;
+  let beforeCli: () => Promise<void>;
+  let beforeConfirmation: () => Promise<void>;
+  let onRefresh: () => void;
   let handlers: Map<string, (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<CallToolResult>>;
 
   setup(async () => {
@@ -64,7 +75,7 @@ suite('MCP-операции хранилища (#191)', () => {
       outputChannel: { appendLine: () => undefined },
       suppressConfigurationReloadForFiles: () => undefined,
       markChangedConfigurationByFiles: () => undefined,
-      refreshActionsView: () => undefined,
+      refreshActionsView: () => onRefresh(),
       reloadEntries: () => Promise.resolve(),
     } as unknown as McpCommandServices;
     gate = new McpMutationGate(services);
@@ -73,6 +84,9 @@ suite('MCP-операции хранилища (#191)', () => {
     prompts = [];
     notificationActions = [];
     openedDiffs = [];
+    beforeCli = () => Promise.resolve();
+    beforeConfirmation = () => Promise.resolve();
+    onRefresh = () => undefined;
     sync = false;
     confirm = undefined;
     request = new AbortController();
@@ -84,16 +98,18 @@ suite('MCP-операции хранилища (#191)', () => {
         handlers.set(name, handler);
       },
     };
-    registerRepositoryOperations(server as never, {
+    registration = {
       services, paths: new McpMetadataPathService(tree), gate,
-    } as McpRegistrationDeps, {
+    } as McpRegistrationDeps;
+    repositoryDeps = {
       flow: {
         ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
-        runRepositoryCli: ({ command, extraArgs }) => {
+        runRepositoryCli: async ({ command, extraArgs }) => {
           assert.strictEqual(guard.isBusy, true);
           const objects = fs.readFileSync(extraArgs[extraArgs.indexOf('-ObjectsFile') + 1], 'utf-8');
           calls.push({ command, flags: extraArgs, objects });
-          return Promise.resolve(cliResult);
+          await beforeCli();
+          return cliResult;
         },
         dumpToTemp: (target, request, services) => dump.dumpToTemp(target, request, services),
         notifyInfo: (_message, actions) => {
@@ -107,16 +123,18 @@ suite('MCP-операции хранилища (#191)', () => {
         getDirtyFilePaths: () => [],
         isFileSyncEnabled: () => sync,
       },
-      confirmOperation: (message, button) => {
+      confirmOperation: async (message, button) => {
         assert.strictEqual(guard.isBusy, false);
         assert.strictEqual(calls.length, 0);
         prompts.push(message);
         if (cancelWhileConfirming) {
           request.abort();
         }
-        return Promise.resolve(confirm ?? button === 'Захватить');
+        await beforeConfirmation();
+        return confirm ?? button === 'Захватить';
       },
-    });
+    };
+    registerRepositoryOperations(server as never, registration, repositoryDeps);
   });
 
   teardown(() => {
@@ -138,10 +156,100 @@ suite('MCP-операции хранилища (#191)', () => {
   }
 
   async function ok<T = OperationOutput>(tool: string, args: Record<string, unknown>): Promise<T> {
-    const result = await invoke(tool, args);
-    assert.notStrictEqual(result.isError, true, textOf(result));
-    return JSON.parse(textOf(result)) as T;
+    return operationResult(await invoke(tool, args)) as T;
   }
+
+  function operationResult(result: CallToolResult): unknown {
+    assert.notStrictEqual(result.isError, true, textOf(result));
+    return JSON.parse(textOf(result)) as unknown;
+  }
+
+  async function invokeHttp<T = OperationOutput>(client: Client, tool: string, args: Record<string, unknown>): Promise<T> {
+    const result = await client.callTool({ name: `onecdev_repository_${tool}`, arguments: args });
+    return operationResult(CallToolResultSchema.parse(result)) as T;
+  }
+
+  async function withHttpClients(testRun: (connect: () => Promise<Client>) => Promise<void>): Promise<void> {
+    const sessions = new Map<string, StreamableHTTPServerTransport>();
+    const clients: Client[] = [];
+    const httpServer = http.createServer((req, res) => {
+      void (async () => {
+        const sessionId = req.headers['mcp-session-id'];
+        if (typeof sessionId === 'string') {
+          const transport = sessions.get(sessionId);
+          assert.ok(transport);
+          await transport.handleRequest(req, res);
+          return;
+        }
+        const server = new McpServer({ name: 'onecdev', version: 'test' });
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => String(sessions.size + 1),
+          onsessioninitialized: (id) => { sessions.set(id, transport); },
+        });
+        registerRepositoryOperations(server, registration, repositoryDeps);
+        await server.connect(transport);
+        await transport.handleRequest(req, res);
+      })().catch((error: unknown) => { res.destroy(error instanceof Error ? error : undefined); });
+    });
+    await new Promise<void>((resolve, reject) => {
+      httpServer.once('error', reject);
+      httpServer.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const address = httpServer.address();
+      assert.ok(address && typeof address !== 'string');
+      const endpoint = new URL(`http://127.0.0.1:${String(address.port)}/mcp`);
+      await testRun(async () => {
+        const client = new Client({ name: 'onecdev-repository-test', version: 'test' });
+        clients.push(client);
+        await client.connect(new StreamableHTTPClientTransport(endpoint));
+        return client;
+      });
+    } finally {
+      await Promise.all(clients.map((client) => client.close()));
+      await Promise.all([...sessions.values()].map((transport) => transport.close()));
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeAllConnections();
+      });
+    }
+  }
+
+  test('Streamable HTTP возвращает результат захвата и освобождения в одной сессии (#284)', async () => {
+    beforeConfirmation = () => delay(150);
+    beforeCli = () => delay(150);
+    const args = { path: CATALOG };
+    await withHttpClients(async (connect) => {
+      const client = await connect();
+      for (const [tool, state] of [['lock', 'own'], ['unlock', 'free']]) {
+        const result = await invokeHttp(client, tool, args);
+        assert.strictEqual(result.outcome, 'done');
+        const status = await invokeHttp<{ items: { state: string }[] }>(client, 'status', args);
+        assert.strictEqual(status.items[0].state, state);
+      }
+      assert.strictEqual(prompts.length, 1);
+      assert.strictEqual(calls.length, 2);
+    });
+  });
+
+  test('Streamable HTTP уточняет состояние после обрыва при освобождении (#284)', async () => {
+    const args = { path: 'Справочники.Товары' };
+    workspace.service.setLocked(workspace.target, ['Справочник.Товары'], true);
+    const finished = new Promise<void>((resolve) => { onRefresh = resolve; });
+    await withHttpClients(async (connect) => {
+      const client = await connect();
+      beforeCli = () => client.close();
+      await assert.rejects(client.callTool({ name: 'onecdev_repository_unlock', arguments: args }), /Connection closed/);
+      await finished;
+      const reconnected = await connect();
+      const status = await invokeHttp<{ items: { state: string }[]; warnings: string[] }>(
+        reconnected, 'status', { ...args, refresh: true },
+      );
+      assert.strictEqual(status.items[0].state, 'free');
+      assert.deepStrictEqual(status.warnings, []);
+      assert.strictEqual(calls.length, 1);
+    });
+  });
 
   async function rejects(tool: string, args: Record<string, unknown>, expected: RegExp): Promise<void> {
     const result = await invoke(tool, args);
