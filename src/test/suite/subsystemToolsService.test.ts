@@ -126,6 +126,40 @@ suite('SubsystemToolsService и CommandInterfaceService', () => {
     assert.strictEqual(subsystemService.validate(subsystem).checks, baseChecks + 2);
   });
 
+  test('распознаёт ссылки на команды с именами на кириллице и латинице', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-command-refs-'));
+    try {
+      const service = new CommandInterfaceService();
+      const invalid = 'CommonCommand.Открыть-Справку';
+      const { ciPath } = service.edit({
+        ciPath: root,
+        createIfMissing: true,
+        operations: [{
+          operation: 'hide',
+          value: [
+            'Catalog.Контрагенты.Command.ОткрытьКарточку',
+            'CommonCommand.ОткрытьСправку',
+            'Catalog.Контрагенты.StandardCommand.Создать',
+            'Catalog.Products.Command.Open_2',
+            'CommonCommand.Help',
+            'Catalog.Products.StandardCommand.Create',
+            '0:12345678-1234-1234-1234-123456789abc',
+            invalid,
+          ],
+        }],
+      });
+
+      const result = service.validate({ ciPath });
+      assert.strictEqual(result.errors, 0);
+      assert.deepStrictEqual(result.issues, [{
+        severity: 'warning',
+        message: `Нераспознанный формат ссылки команды: ${invalid}`,
+      }]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   // Issue #24: повтор той же правки — не изменение. Раньше каждый повтор дописывал лишний
   // `\t` перед секцией (правка не была идемпотентной даже на LF), а на CRLF-файле секции,
   // собранные с `\n`, давали побайтовое отличие только в EOL — файл попадал в changedFiles.

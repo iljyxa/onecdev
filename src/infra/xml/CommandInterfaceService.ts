@@ -625,9 +625,7 @@ function normalizeCommandRef(command: string): string {
 }
 
 function isValidCommandRef(command: string): boolean {
-  return /^[A-Za-z]+\.[^\s.]+\.StandardCommand\.\w+$/.test(command) ||
-    /^[A-Za-z]+\.[^\s.]+\.Command\.\w+$/.test(command) ||
-    /^CommonCommand\.\w+$/.test(command) ||
+  return /^(?:[A-Za-z]+\.[^\s.]+\.(?:StandardCommand|Command)|CommonCommand)\.[\p{L}_][\p{L}\p{Nd}_]*$/u.test(command) ||
     /^0:[0-9a-fA-F-]{36}$/.test(command);
 }
 
