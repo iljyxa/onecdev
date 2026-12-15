@@ -76,15 +76,17 @@ suite('SubsystemToolsService и CommandInterfaceService', () => {
   test('редактирует и валидирует CommandInterface.xml', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ci-tools-'));
     new ConfigurationScaffoldService().createConfiguration({ name: 'Конфигурация', outputDir: root });
-    const subsystem = new SubsystemToolsService().compile({
+    const subsystemService = new SubsystemToolsService();
+    const subsystem = subsystemService.compile({
       outputDir: root,
       definition: { name: 'Продажи', synonym: 'Продажи' },
     });
 
+    const baseChecks = subsystemService.validate(subsystem).checks;
     const subsystemHome = path.join(path.dirname(subsystem.subsystemPath), 'Продажи');
     const ciService = new CommandInterfaceService();
     const edit = ciService.edit({
-      ciPath: subsystemHome,
+      ciPath: path.join(subsystemHome, 'CommandInterface.xml'),
       createIfMissing: true,
       operations: [
         { operation: 'hide', value: ['Catalog.Товары.StandardCommand.Create'] },
@@ -103,6 +105,25 @@ suite('SubsystemToolsService и CommandInterfaceService', () => {
 
     const validation = ciService.validate({ ciPath: subsystemHome, detailed: true });
     assert.strictEqual(validation.errors, 0);
+    assert.strictEqual(validation.checks, 27);
+    const quiet = subsystemService.validate(subsystem);
+    assert.strictEqual(quiet.commandInterface?.checks, validation.checks);
+    assert.strictEqual(quiet.checks, baseChecks + validation.checks);
+
+    const xml = fs.readFileSync(edit.ciPath, 'utf-8');
+    fs.writeFileSync(edit.ciPath, xml.replace(/xmlns="[^"]+"/, 'xmlns="invalid"')
+      .replace('<xr:Common>false</xr:Common>', '<xr:Common>invalid</xr:Common>'));
+    const broken = subsystemService.validate(subsystem);
+    const limited = subsystemService.validate({ ...subsystem, detailed: true, maxErrors: 1 });
+    assert.strictEqual(broken.commandInterface?.errors, 2);
+    assert.strictEqual(limited.commandInterface?.errors, 1);
+    assert.strictEqual(limited.commandInterface.checks, validation.checks);
+    assert.strictEqual(limited.checks, quiet.checks);
+
+    fs.writeFileSync(edit.ciPath, '<Invalid');
+    assert.strictEqual(subsystemService.validate(subsystem).checks, baseChecks + 1);
+    fs.writeFileSync(edit.ciPath, '<Invalid/>');
+    assert.strictEqual(subsystemService.validate(subsystem).checks, baseChecks + 2);
   });
 
   // Issue #24: повтор той же правки — не изменение. Раньше каждый повтор дописывал лишний

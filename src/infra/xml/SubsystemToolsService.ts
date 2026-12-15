@@ -224,7 +224,6 @@ export class SubsystemToolsService {
       push('warning', `UseOneCommand=true, но в Content ${String(subsystem.contentRefs.length)} объектов.`);
     }
 
-    checks += 1;
     let ciResult: CommandInterfaceValidationResult | null = null;
     if (subsystem.commandInterfacePath) {
       ciResult = this.commandInterfaceService.validate({
@@ -232,6 +231,7 @@ export class SubsystemToolsService {
         detailed: options.detailed,
         maxErrors,
       });
+      checks += ciResult.checks;
       for (const issue of ciResult.issues) {
         if (issue.severity !== 'ok') {
           push(issue.severity, `CommandInterface: ${issue.message}`);
