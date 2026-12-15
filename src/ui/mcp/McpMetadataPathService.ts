@@ -322,10 +322,12 @@ export class McpMetadataPathService {
     readonly configuration?: string;
     readonly parentPath?: string;
     readonly kind?: string;
+    readonly query?: string;
     readonly limit?: number;
   } = {}): McpMetadataPathSummary[] {
     const limit = clampLimit(options.limit);
     const kindFilter = options.kind ? resolveMetaKindFromInput(options.kind) : undefined;
+    const query = normalize(options.query ?? '');
     const index = this.buildIndex(options.configuration);
 
     let parentPath: string | undefined;
@@ -345,7 +347,8 @@ export class McpMetadataPathService {
         if (kindFilter && item.node.nodeKind !== kindFilter) {
           return false;
         }
-        return item.canonicalPath.length > 0;
+        return item.canonicalPath.length > 0
+          && (query.length === 0 || normalize(item.canonicalPath).includes(query));
       })
       .slice(0, limit)
       .map((item) => this.summarize(item));
