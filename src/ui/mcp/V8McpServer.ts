@@ -145,6 +145,7 @@ export class V8McpServer implements vscode.Disposable {
     if (adopted || !httpServer) {
       return;
     }
+    this.services.outputChannel.appendLine(`[mcp] ${new Date().toISOString()} Остановка сервера`);
     // closeAllConnections принудительно рвёт долгоживущие соединения (SSE),
     // иначе httpServer.close() ждёт естественного завершения потока и порт
     // не освобождается (Node >= 18.2, гарантирован @types/node).
@@ -243,13 +244,22 @@ export class V8McpServer implements vscode.Disposable {
         return;
       }
       const sessionId = getHeaderString(req, 'mcp-session-id');
-      const existingSession = sessionId ? this.sessions.get(sessionId) : undefined;
-      if (existingSession) {
-        await existingSession.transport.handleRequest(req, res);
-        return;
-      }
       if (sessionId) {
-        this.writeJsonRpcError(res, 404, -32001, 'Session not found');
+        const existingSession = this.sessions.get(sessionId);
+        if (!existingSession) {
+          this.writeJsonRpcError(res, 404, -32001, 'Session not found');
+          return;
+        }
+        const startedAt = performance.now();
+        res.once('close', () => {
+          if (!res.writableFinished) {
+            const elapsed = Math.round(performance.now() - startedAt);
+            this.services.outputChannel.appendLine(
+              `[mcp] ${new Date().toISOString()} ${String(req.method)} /mcp: ответ прерван через ${String(elapsed)} мс, сессия ${sessionId}`,
+            );
+          }
+        });
+        await existingSession.transport.handleRequest(req, res);
         return;
       }
       if (req.method !== 'POST') {

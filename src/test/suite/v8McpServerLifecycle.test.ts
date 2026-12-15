@@ -94,16 +94,16 @@ function waitUntilTrue(check: () => boolean | Promise<boolean>, timeoutMs: numbe
  * `V8McpServer`) и лишь РЕГИСТРИРУЕТ схемы инструментов — ни один handler
  * здесь не вызывается, поэтому реальные бизнес-сервисы избыточны.
  */
-function createMinimalServices(): CommandServices {
+function createMinimalServices(log: string[] = []): CommandServices {
   const treeProvider = { getAutomationRoots: () => [], getEntries: () => [] };
   return {
     treeProvider,
-    outputChannel: { appendLine: () => undefined },
+    outputChannel: { appendLine: (line: string) => log.push(line) },
   } as unknown as CommandServices;
 }
 
-function createServer(projectRoot: string, version = '0.4.1-test'): V8McpServer {
-  return new V8McpServer(createMinimalServices(), new ConfigurationXmlEditor(), projectRoot, version);
+function createServer(projectRoot: string, version = '0.4.1-test', log?: string[]): V8McpServer {
+  return new V8McpServer(createMinimalServices(log), new ConfigurationXmlEditor(), projectRoot, version);
 }
 
 function httpGet(port: number, urlPath: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
@@ -356,10 +356,22 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
     assert.ok(released, 'после POST /shutdown порт должен реально освободиться');
   });
 
+  test('POST /mcp с неизвестной сессией возвращает 404', async () => {
+    const port = await reserveFreePort();
+    const server = createServer('/tmp/onecdev-fixture/project-unknown-session');
+    spawnedServers.push(server);
+    await server.start({ host: HOST, port });
+
+    const response = await httpPost(port, '/mcp', { 'mcp-session-id': 'unknown' });
+    assert.strictEqual(response.status, 404);
+    assert.match(response.body, /"code":-32001/);
+  });
+
   test('closeAllConnections: stop() резолвится быстро и освобождает порт при открытом SSE-потоке', async function () {
     this.timeout(10000);
     const port = await reserveFreePort();
-    const server = createServer('/tmp/onecdev-fixture/project-sse');
+    const log: string[] = [];
+    const server = createServer('/tmp/onecdev-fixture/project-sse', undefined, log);
     spawnedServers.push(server);
     await server.start({ host: HOST, port });
 
@@ -415,6 +427,11 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
 
     const socketReallyClosed = await waitUntilTrue(() => socketClosed, 2000);
     assert.ok(socketReallyClosed, 'stop() обязан принудительно закрыть сокет открытого SSE-потока (closeAllConnections)');
+    await client.close();
+    assert.ok(log.some((line) => line.includes('Остановка сервера')), log.join('\n'));
+    const interrupted = log.filter((line) => line.includes('ответ прерван'));
+    assert.strictEqual(interrupted.length, 1, log.join('\n'));
+    assert.match(interrupted[0], new RegExp(`GET /mcp: ответ прерван через \\d+ мс, сессия ${sessionId}`));
 
     const released = await waitUntilTrue(() => canBindPort(port), 3000);
     assert.ok(released, 'после stop() порт должен реально освободиться, несмотря на ранее открытый SSE-поток');
