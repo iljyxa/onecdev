@@ -105,6 +105,19 @@ suite('McpMetadataPathService — каноническая навигация', 
     assert.deepStrictEqual(found.map((item) => item.path), ['Обработки.ев_РедакторСхемыПроцессов']);
   });
 
+  test('list — фильтрует канонический путь по query до применения limit', () => {
+    const service = new McpMetadataPathService(createProvider());
+    const parentPath = 'Справочники.Пользователи';
+    const filter = { parentPath, query: ' пОЛЬЗОВАТЕЛИ.дОПОЛНИТЕЛЬНЫЕ ', limit: 1 };
+    const expected = [`${parentPath}.ДополнительныеРеквизиты`];
+
+    assert.deepStrictEqual(service.list(filter).map((item) => item.path), expected);
+    assert.deepStrictEqual(service.list({ ...filter, kind: 'TabularSection' }).map((item) => item.path), expected);
+    assert.deepStrictEqual(service.list({ ...filter, kind: 'Attribute' }), []);
+    assert.deepStrictEqual(service.list({ ...filter, query: 'НетСовпадений' }), []);
+    assert.deepStrictEqual(service.list({ ...filter, query: ' ' }), service.list({ parentPath, limit: 1 }));
+  });
+
   // ── resolveAddTarget: канонические формы ────────────────────────────────
 
   test('resolveAddTarget — прямой реквизит к существующему объекту', () => {
