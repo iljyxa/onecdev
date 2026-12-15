@@ -83,10 +83,11 @@ export function resolveTemplateXmlByCanonical(
   return requireTemplateDescriptorPath(paths.resolveNode(canonical, configuration), canonical);
 }
 
-/** Возвращает существующее тело MXL для чтения и перезаписи. */
-export function resolveMxlContentPath(
+/** Возвращает существующий XML содержимого макета для чтения и перезаписи. */
+export function resolveTypedTemplateContentPath(
   { node, root }: { node: MetadataNode; root: MetadataNode },
   canonical: string,
+  expectedType: 'SpreadsheetDocument' | 'DataCompositionSchema',
 ): string {
   const descriptor = requireTemplateDescriptorPath(node, canonical);
   ok(root.xmlPath, `Не найден Configuration.xml для макета "${canonical}".`);
@@ -94,8 +95,9 @@ export function resolveMxlContentPath(
   if (!fs.statSync(content, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Не найдено содержимое макета "${canonical}": ${content}`);
   }
-  if (readTemplateTypeFromXml(descriptor) !== 'SpreadsheetDocument') {
-    throw new Error(`Макет "${canonical}" должен иметь тип «Табличный документ».`);
+  if (readTemplateTypeFromXml(descriptor) !== expectedType) {
+    const typeLabel = expectedType === 'SpreadsheetDocument' ? 'Табличный документ' : 'Схема компоновки данных';
+    throw new Error(`Макет "${canonical}" должен иметь тип «${typeLabel}».`);
   }
   return content;
 }
