@@ -40,6 +40,39 @@ suite('SubsystemToolsService и CommandInterfaceService', () => {
     assert.strictEqual(validation.errors, 0);
   });
 
+  test('считает проверки подсистемы независимо от режима вывода', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-subsystem-checks-'));
+    try {
+      const service = new SubsystemToolsService();
+      const { subsystemPath } = service.compile({
+        outputDir: root,
+        definition: { name: 'Продажи', content: ['Catalog.Товары'] },
+      });
+      const quiet = service.validate({ subsystemPath });
+      const detailed = service.validate({ subsystemPath, detailed: true });
+      assert.deepStrictEqual(quiet.issues, []);
+      assert.ok(detailed.issues.length > 0);
+      assert.ok(quiet.checks > detailed.issues.length);
+      assert.strictEqual(quiet.checks, detailed.checks);
+
+      const xml = fs.readFileSync(subsystemPath, 'utf-8');
+      fs.writeFileSync(subsystemPath, xml.replace(/uuid="[^"]+"/, 'uuid="invalid"')
+        .replace('<Name>Продажи</Name>', '<Name>123</Name>'));
+      const broken = service.validate({ subsystemPath });
+      const limited = service.validate({ subsystemPath, detailed: true, maxErrors: 1 });
+      assert.strictEqual(broken.errors, 2);
+      assert.strictEqual(limited.issues.filter((issue) => issue.severity === 'error').length, 1);
+      assert.strictEqual(limited.checks, broken.checks);
+
+      fs.writeFileSync(subsystemPath, '<Invalid');
+      assert.strictEqual(service.validate({ subsystemPath }).checks, 1);
+      fs.writeFileSync(subsystemPath, '<Invalid/>');
+      assert.strictEqual(service.validate({ subsystemPath }).checks, 2);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('редактирует и валидирует CommandInterface.xml', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ci-tools-'));
     new ConfigurationScaffoldService().createConfiguration({ name: 'Конфигурация', outputDir: root });

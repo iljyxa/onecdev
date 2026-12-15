@@ -34,6 +34,54 @@ suite('configurationScaffoldService', () => {
     assert.strictEqual(validation.errors, 0);
   });
 
+  test('считает проверки конфигурации независимо от режима вывода', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cf-checks-'));
+    try {
+      new ConfigurationScaffoldService().createConfiguration({
+        name: 'Конфигурация', outputDir: root, compatibilityMode: 'Version8_3_24',
+      });
+      const configXmlPath = path.join(root, 'Configuration.xml');
+      const service = new ConfigurationValidationService();
+      const quiet = service.validate({ configPath: root });
+      const detailed = service.validate({ configPath: root, detailed: true });
+      assert.deepStrictEqual(quiet.issues, []);
+      assert.ok(detailed.issues.length > 0);
+      assert.ok(quiet.checks > 0);
+      assert.strictEqual(quiet.checks, detailed.checks);
+
+      fs.unlinkSync(path.join(root, 'Languages', 'Русский.xml'));
+      const broken = service.validate({ configPath: root });
+      const limited = service.validate({ configPath: root, detailed: true, maxErrors: 1 });
+      assert.strictEqual(broken.errors, 2);
+      assert.strictEqual(limited.issues.filter((issue) => issue.severity === 'error').length, 1);
+      assert.strictEqual(limited.checks, broken.checks);
+
+      const xml = fs.readFileSync(configXmlPath, 'utf-8');
+      fs.writeFileSync(configXmlPath, xml.replace('Version8_3_24', 'Unknown'));
+      const unknownMode = service.validate({ configPath: root });
+      assert.strictEqual(unknownMode.warnings, 1);
+      assert.strictEqual(unknownMode.checks, broken.checks);
+
+      fs.writeFileSync(configXmlPath, '<Invalid/>');
+      const invalid = service.validate({ configPath: root });
+      assert.strictEqual(invalid.errors, 1);
+      assert.strictEqual(invalid.checks, 2);
+
+      fs.writeFileSync(configXmlPath, '<MetaDataObject><?xml');
+      const malformed = service.validate({ configPath: root });
+      assert.strictEqual(malformed.errors, 1);
+      assert.strictEqual(malformed.checks, 3);
+
+      fs.rmSync(configXmlPath);
+      fs.mkdirSync(configXmlPath);
+      const unreadable = service.validate({ configPath: root });
+      assert.strictEqual(unreadable.errors, 1);
+      assert.strictEqual(unreadable.checks, 1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('создаёт CFE-расширение с ролью и наследует режим совместимости из CF', () => {
     const cfRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cf-base-'));
     const cfeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cfe-init-'));
