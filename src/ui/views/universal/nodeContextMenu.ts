@@ -115,6 +115,13 @@ export function collectNodeActions(node: MetadataNode, ctx: NodeMenuContext): No
   };
   const isRoot = Boolean(node.xmlPath) && ROOT_WITH_XML.test(ctxValue);
 
+  if (node.model.externalKind) {
+    add('open', 'onecdev.openXmlFile', 'Открыть исходник', codicon('file-code'));
+    if (node.model.externalKind === 'object') {
+      add('check', 'onecdev.externalObject.validate', 'Валидировать XML-исходники', codicon('check'));
+    }
+    return actions;
+  }
   addOpenActions(node, isRoot, add);
   addEditActions(node, ctxValue, ctx, add);
 

@@ -472,6 +472,9 @@ export class Container {
 
   /** Перечитывает список конфигураций в рабочей области */
   reloadEntries(): void {
+    void this.treeProvider.reloadExternalObjects().catch((error: unknown) => {
+      this.outputChannel.appendLine(`Не удалось прочитать внешние объекты: ${String(error)}`);
+    });
     const startedAt = performance.now();
     const rootPath = this.workspaceFolder.uri.fsPath;
     const entries = this.measurePhase('поиск конфигураций', () => findConfigurations(rootPath), (found) =>

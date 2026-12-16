@@ -47,6 +47,7 @@ export type AddMetadataTarget =
  */
 export interface TreeNodeModel {
   label: string;
+  externalKind?: 'object' | 'source';
   nodeKind: NodeKind;
   xmlPath?: string;
   /** Файл или каталог, по которому VS Code показывает git-декорации узла */
