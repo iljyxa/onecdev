@@ -1,3 +1,5 @@
+import { discoverExternalObjects, type ProjectExternalObject } from '../../infra/xml/external/externalProject';
+import { externalRoots } from './nodeBuilders/externalObjects';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ConfigEntry } from '../../infra/fs/ConfigLocator';
@@ -31,6 +33,18 @@ const REPOSITORY_CONTEXT_SUFFIX_RE = /-repo(?:Connected|Disconnected|EditRestric
 export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNode>, vscode.Disposable {
   private readonly onDidChangeTreeDataEmitter = new vscode.EventEmitter<MetadataNode | undefined | null>();
   readonly onDidChangeTreeData = this.onDidChangeTreeDataEmitter.event;
+
+  private externalObjects: ProjectExternalObject[] = [];
+  private externalRevision = 0;
+
+  async reloadExternalObjects(): Promise<void> {
+    const revision = ++this.externalRevision;
+    const objects = await discoverExternalObjects(this.projectRoot);
+    if (revision === this.externalRevision) {
+      this.externalObjects = objects;
+      this.refresh();
+    }
+  }
 
   private roots: MetadataNode[] = [];
   private parentByNode = new WeakMap<MetadataNode, MetadataNode>();
@@ -440,6 +454,7 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     this.roots = [
       ...configRoots,
       this.buildExtensionsRoot(extensionRoots),
+      ...externalRoots(this.externalObjects, this.parentByNode),
     ];
 
     this.setStatusMessage?.(undefined);

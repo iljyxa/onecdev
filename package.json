@@ -357,6 +357,11 @@
         "icon": "$(new-file)"
       },
       {
+        "command": "onecdev.externalObject.import",
+        "title": "EPF/ERF: добавить внешний объект в проект",
+        "icon": "$(add)"
+      },
+      {
         "command": "onecdev.externalObject.validate",
         "title": "EPF/ERF: валидировать XML-исходники",
         "icon": "$(verified)"

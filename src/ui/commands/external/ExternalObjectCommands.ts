@@ -1,3 +1,4 @@
+import { importExternalObject } from '../../../infra/xml/external/externalProject';
 import * as vscode from 'vscode';
 import type { MetadataNode } from '../../tree/TreeNode';
 import type { CommandServices } from '../_shared';
@@ -7,6 +8,13 @@ export function registerExternalObjectCommands(
   services: CommandServices
 ): void {
   context.subscriptions.push(
+    vscode.commands.registerCommand('onecdev.externalObject.import', async (uri?: vscode.Uri) => {
+      const selected = uri ? [uri] : await vscode.window.showOpenDialog({
+        title: 'Выберите EPF, ERF или корневой XML внешнего объекта',
+        filters: { 'Внешние объекты': ['epf', 'erf', 'xml'] },
+      });
+      await addExternalObject(services, selected);
+    }),
     vscode.commands.registerCommand('onecdev.help.add', async (node: MetadataNode | undefined) => {
       await addHelp(node, services);
     }),
@@ -229,4 +237,26 @@ function afterStandaloneMutation(changedFiles: readonly string[], services: Comm
   services.markChangedConfigurationByFiles([...changedFiles]);
   services.treeProvider.refresh();
   services.refreshActionsView();
+}
+
+async function addExternalObject(
+  services: Pick<CommandServices, 'workspaceFolder' | 'treeProvider'>,
+  selected: readonly vscode.Uri[] | undefined
+): Promise<void> {
+  if (!selected?.length) {return;}
+  try {
+    const xml = await vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification, title: 'Добавление внешнего объекта', cancellable: true,
+    }, (_, token) => importExternalObject(services.workspaceFolder.uri.fsPath, selected[0].fsPath, token));
+    if (xml) {
+      try {
+        await services.treeProvider.reloadExternalObjects();
+        await vscode.window.showTextDocument(vscode.Uri.file(xml));
+      } catch (error) {
+        void vscode.window.showWarningMessage(`Объект добавлен в ${xml}, но не удалось обновить навигатор или открыть XML: ${String(error)}`);
+      }
+    }
+  } catch (error) {
+    void vscode.window.showErrorMessage(`Не удалось добавить внешний объект: ${String(error)}`);
+  }
 }
