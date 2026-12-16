@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { XMLValidator } from 'fast-xml-parser';
 import { type CancellationLike, resolveV8ExecutablePath, runProcess } from '../../process';
+import { readProjectPlatformHint } from '../../environment/ProjectEnvironmentService';
 import { validateName } from './externalObjectShared';
 import { runValidation } from './externalObjectValidation';
 
@@ -10,7 +11,7 @@ export interface ProjectExternalObject {
   kind: 'epf' | 'erf';
   name: string;
   xml: string;
-  files: string[];
+  files: { label: string; file: string }[];
 }
 
 async function entries(dir: string) {
@@ -50,8 +51,12 @@ export async function discoverExternalObjects(root: string): Promise<ProjectExte
       const xml = path.join(dir, name + '.xml');
       if (!entry.isDirectory() || !(await fs.lstat(xml).catch(() => undefined))?.isFile()) {continue;}
       // Ошибка чтения одного комплекта не должна скрывать остальные объекты проекта.
-      const files = await sourceFiles(path.join(dir, name)).catch(() => undefined);
-      if (files) {result.push({ kind, name, xml, files });}
+      const source = path.join(dir, name);
+      const paths = await sourceFiles(source).catch(() => undefined);
+      if (paths) {
+        const files = paths.map(file => ({ label: path.relative(source, file), file }));
+        result.push({ kind, name, xml, files });
+      }
     }
   }
   return result;
@@ -92,7 +97,7 @@ async function ensureDirectory(dir: string) {
   if (!(await fs.lstat(dir)).isDirectory()) {throw new Error(`Ожидался каталог без ссылок: ${dir}`);}
 }
 
-export async function importExternalObject(root: string, input: string, token?: CancellationLike, platform = ''): Promise<string | undefined> {
+export async function importExternalObject(root: string, input: string, token?: CancellationLike, platform?: string): Promise<string | undefined> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'onecdev-external-'));
   try {
     const ext = path.extname(input);
@@ -100,7 +105,7 @@ export async function importExternalObject(root: string, input: string, token?: 
     let xml = input;
     if (/^\.(epf|erf)$/i.test(ext)) {
       xml = path.join(tmp, 'source.xml');
-      await convert(tmp, input, xml, token, platform);
+      await convert(tmp, input, xml, token, platform ?? readProjectPlatformHint(root));
     }
     if (token?.isCancellationRequested) {return undefined;}
     if (XMLValidator.validate(await fs.readFile(xml, 'utf8')) !== true) {throw new Error('Некорректный XML');}
@@ -124,10 +129,18 @@ export async function importExternalObject(root: string, input: string, token?: 
     const base = path.join(src, kind);
     await ensureDirectory(src);
     await ensureDirectory(base);
-    if ((await entries(base)).some(e => e.name.toLowerCase() === name.toLowerCase())) {
-      throw new Error(`Объект уже существует: ${name}`);
+    // Единое имя резерва для всех вариантов регистра, в том числе в разных окнах VS Code.
+    const key = name.toLowerCase();
+    const reservation = path.join(base, `.${key}.import`);
+    await fs.mkdir(reservation);
+    try {
+      if ((await entries(base)).some(e => e.name.toLowerCase() === key)) {
+        throw new Error(`Объект уже существует: ${name}`);
+      }
+      return await publishExternalObject(stage, path.join(base, name), name, token);
+    } finally {
+      await fs.rmdir(reservation);
     }
-    return await publishExternalObject(stage, path.join(base, name), name, token);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

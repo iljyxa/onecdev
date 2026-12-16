@@ -1,4 +1,3 @@
-import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ProjectExternalObject } from '../../../infra/xml/external/externalProject';
 import { MetadataNode } from '../TreeNode';
@@ -19,9 +18,8 @@ export function externalRoots(objects: ProjectExternalObject[], parents: WeakMap
   const roots: MetadataNode[] = [];
   for (const kind of ['epf', 'erf'] as const) {
     const children = objects.filter(o => o.kind === kind).map(o => {
-      const dir = path.join(path.dirname(o.xml), o.name);
-      const files = o.files.map(file => {
-        const node = externalNode(path.relative(dir, file), [], parents, file);
+      const files = o.files.map(({ label, file }) => {
+        const node = externalNode(label, [], parents, file);
         node.model.externalKind = 'source';
         return node;
       });

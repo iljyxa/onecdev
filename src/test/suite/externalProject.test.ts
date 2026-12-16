@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { registerExternalObjectCommands } from '../../ui/commands/external/ExternalObjectCommands';
 import type { CommandServices } from '../../ui/commands/_shared';
+import { readProjectPlatformHint } from '../../infra/environment/ProjectEnvironmentService';
 import { FormAddService } from '../../infra/xml/form/FormAddService';
 import { ExternalObjectService } from '../../infra/xml';
 import { conversionSteps, discoverExternalObjects, importExternalObject, publishExternalObject, runConversionSteps } from '../../infra/xml/external/externalProject';
@@ -45,7 +46,7 @@ suite('ExternalProject', () => {
       const files = tree.getChildren(owner);
       assert.ok(files.some(f => f.xmlPath?.endsWith(i ? 'Template.xml' : path.join('Form', 'Module.bsl'))));
       assert.ok(files.some(f => f.xmlPath?.endsWith(i ? 'ОсновнаяСхемаКомпоновкиДанных.xml' : 'Form.xml')));
-      assert.ok(files.some(f => f.xmlPath?.endsWith('ObjectModule.bsl')));
+      assert.ok(files.some(f => f.textLabel === path.join('Ext', 'ObjectModule.bsl')));
       assert.strictEqual(files[0].command?.command, 'onecdev.openXmlFile');
       assert.deepStrictEqual(actions(files[0]), ['onecdev.openXmlFile']);
     }
@@ -61,6 +62,24 @@ suite('ExternalProject', () => {
     await assert.rejects(importExternalObject(root, source),/существует/);
     assert.deepStrictEqual(fs.readdirSync(dir), []);
     assert.deepStrictEqual(await discoverExternalObjects(root), []);
+  });
+
+  test('параллельные импорты резервируют имя без учёта регистра', async () => {
+    const other = service.createExternalDataProcessor({ name: 'пример', outputDir: path.join(root, 'other') });
+    const results = await Promise.allSettled([source, other.rootPath].map(file => importExternalObject(root, file)));
+    assert.strictEqual(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.strictEqual(fs.readdirSync(path.join(root, 'src/epf')).length, 1);
+  });
+
+  test('конвертация учитывает путь и версию проекта, XML не требует платформы', async () => {
+    const env = path.join(root, 'env.json');
+    assert.strictEqual(readProjectPlatformHint(root), '');
+    fs.writeFileSync(env, JSON.stringify({ default: { '--v8version': '8.3.99.9876' } }));
+    assert.ok(readProjectPlatformHint(root).includes('8.3.99.9876'));
+    const missing = path.join(root, 'нет-платформы');
+    fs.writeFileSync(env, '\uFEFF' + JSON.stringify({ default: { '--v8version': '8.3.99.9876', '--path': missing } }));
+    await assert.rejects(importExternalObject(root, 'Тест.epf'), /нет-платформы/);
+    assert.ok(await importExternalObject(root, source));
   });
 
   test('отмена, неверный XML и ошибка платформы не меняют проект', async () => {

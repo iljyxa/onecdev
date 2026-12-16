@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   type InstalledOnecPlatform,
   scanInstalledOnecPlatforms,
+  resolveV8PathHintFromVersion,
 } from '../process';
 import {
   type InfoBaseRegistryScanResult,
@@ -10,7 +11,7 @@ import {
   type RegisteredInfoBase,
 } from './InfoBaseRegistryService';
 import type { ProjectSecretStorage } from './ProjectSecretStorage';
-import { writeJsonPreservingStyle } from '../fs/JsonTextFile';
+import { parseJsonObjectText, writeJsonPreservingStyle } from '../fs/JsonTextFile';
 
 export interface ProjectLaunchSettings {
   readonly ibConnection: string;
@@ -265,6 +266,14 @@ function ensureCurrentPlatformInList(
     },
     ...platforms,
   ];
+}
+
+// Конвертация внешних файлов не требует пароля и не должна мигрировать настройки базы.
+export function readProjectPlatformHint(root: string): string {
+  const file = path.join(root, 'env.json');
+  if (!fs.existsSync(file)) {return '';}
+  const defaults = getDefaultSection(parseJsonObjectText(fs.readFileSync(file, 'utf8'), 'env.json', file));
+  return asString(defaults['--path']).trim() || resolveV8PathHintFromVersion(asString(defaults['--v8version']));
 }
 
 function getDefaultSection(env: Record<string, unknown>): Record<string, unknown> {
