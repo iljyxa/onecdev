@@ -68,10 +68,14 @@ export function parameters(source: string, cursor: number): string[] {
 
 // При поиске оператора пропускаем комментарии целиком. Внутри строк
 // последовательность // (например, в URL) не открывает комментарий.
-function isConcatenated(before: string, after: string): boolean {
+function hasUnsafeBoundary(before: string, after: string): boolean {
   let last = '';
+  let wrappers = 0;
   for (const [part] of before.matchAll(/\/\/[^\r\n]*|"(?:""|[^"])*"|\S/g)) {
-    if (!part.startsWith('//')) {
+    if (part === '(') {
+      wrappers++;
+    } else if (!part.startsWith('//')) {
+      wrappers = 0;
       last = part;
     }
   }
@@ -79,11 +83,13 @@ function isConcatenated(before: string, after: string): boolean {
     return true;
   }
   for (const [part] of after.matchAll(/\/\/[^\r\n]*|\S/g)) {
-    if (!part.startsWith('//')) {
-      return part === '+';
+    if (part === ')') {
+      wrappers--;
+    } else if (!part.startsWith('//')) {
+      return wrappers !== 0 || part === '+';
     }
   }
-  return false;
+  return wrappers !== 0;
 }
 
 export function formatQuery(source: string, cursor: number, unit: string) {
@@ -97,7 +103,7 @@ export function formatQuery(source: string, cursor: number, unit: string) {
   }
   const end = start + literal[1].length;
   const before = source.slice(0, start - 1);
-  if (isConcatenated(before, source.slice(end + 1))) {
+  if (hasUnsafeBoundary(before, source.slice(end + 1))) {
     return;
   }
   const query = decode(literal[1]);

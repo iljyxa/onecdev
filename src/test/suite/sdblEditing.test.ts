@@ -1,8 +1,9 @@
+import { queryIndent } from '../../ui/commands/SdblCommands';
 import { registerSdblCommands } from '../../ui/commands/CommandRegistry';
 import { buildBslAnalyzerDocumentOptions } from '../../lsp/LspManager';
 import * as assert from 'assert';
 import * as vscode from 'vscode';
-import { formatQuery, continuation, parameters } from '../../lsp/SdblEditing';
+import { formatQuery, continuation, parameters } from '../../infra/sdbl/SdblEditing';
 
 suite('Редактирование SDBL (#258)', () => {
   test('секции, вложенные запятые, кавычки, комментарии и CRLF', () => {
@@ -36,7 +37,21 @@ suite('Редактирование SDBL (#258)', () => {
     assert.strictEqual(formatQuery(source, source.indexOf('Б ИЗ'), '  ')?.text, 'ВЫБРАТЬ\n|  А,\n|  Б\n|ИЗ\n|  Т');
   });
 
+  test('скобки не скрывают конкатенацию и неопределённые границы', () => {
+    const query = '"ВЫБРАТЬ А ИЗ Т "';
+    for (const source of [
+      '(' + query + ') + "ГДЕ А"',
+      'Начало + ((' + query + '))',
+      '((' + query + ') // часть\n) + Конец',
+      '(' + query, query + ');', '(' + query + ';',
+    ]) {
+      assert.strictEqual(formatQuery(source, source.indexOf('ИЗ'), '  '), undefined, source);
+    }
+    assert.ok(formatQuery('З = (' + query + ');', 8, '  '));
+  });
+
   test('Enter и параметры ограничены текущим литералом', () => {
+    assert.strictEqual(queryIndent({ tabSize: 'auto', insertSpaces: 'auto' }), '    ');
     assert.strictEqual(continuation('  З = "ВЫБРАТЬ\n', '  '), '  |  ');
     assert.strictEqual(continuation('З = "ВЫБРАТЬ\n  |    А,\n', '  '), '  |    ');
     assert.strictEqual(continuation('З = "текст\n', '  '), undefined);
@@ -68,6 +83,27 @@ suite('Редактирование SDBL (#258)', () => {
       }
     } finally {
       cancel.dispose();
+    }
+  });
+
+  test('вставка подсказки заменяет весь префикс после & вместе с Ё', async () => {
+    const registration = registerSdblCommands('test.parameterRange');
+    try {
+      for (const prefix of ['Ё', 'Ёл', 'ё']) {
+        const content = 'З = "ВЫБРАТЬ &Ёлка, &' + prefix + '";';
+        const doc = await vscode.workspace.openTextDocument({language: 'bsl', content});
+        const cursor = doc.positionAt(content.lastIndexOf('"'));
+        const list = await vscode.commands.executeCommand<vscode.CompletionList>(
+          'vscode.executeCompletionItemProvider', doc.uri, cursor);
+        const item = list.items.find(i => i.label === 'Ёлка');
+        assert.ok(item?.range && typeof item.label === 'string');
+        const range = item.range instanceof vscode.Range ? item.range : item.range.replacing;
+        assert.strictEqual(doc.getText(range), prefix);
+        assert.strictEqual(content.slice(0, doc.offsetAt(range.start)) + item.label +
+          content.slice(doc.offsetAt(range.end)), 'З = "ВЫБРАТЬ &Ёлка, &Ёлка";');
+      }
+    } finally {
+      registration.dispose();
     }
   });
 

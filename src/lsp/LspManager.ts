@@ -10,7 +10,7 @@ import { BslAnalyzerService, type BslAnalyzerBinary } from './analyzer/BslAnalyz
 import { BslAnalyzerStatusBar } from './analyzer/BslAnalyzerStatusBar';
 import { registerBslDocumentSymbols } from './BslDocumentSymbolProvider';
 import { FallbackDocumentSymbols } from './FallbackDocumentSymbols';
-import { continuation } from './SdblEditing';
+import { continuation } from '../infra/sdbl/SdblEditing';
 
 export type LspMode = 'bsl-analyzer' | 'off';
 
@@ -413,7 +413,7 @@ export class LspManager implements vscode.Disposable {
   }
 }
 
-export function getFormattingOptions(editor: vscode.TextEditor | undefined): vscode.FormattingOptions {
+function getFormattingOptions(editor: vscode.TextEditor | undefined): vscode.FormattingOptions {
   return {
     tabSize: asNumber(editor?.options.tabSize, 4),
     insertSpaces: asBoolean(editor?.options.insertSpaces, true),

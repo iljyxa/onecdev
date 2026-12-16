@@ -1,6 +1,9 @@
 import * as vscode from 'vscode';
-import { formatQuery, parameters } from '../../lsp/SdblEditing';
-import { getFormattingOptions } from '../../lsp/LspManager';
+import { formatQuery, parameters } from '../../infra/sdbl/SdblEditing';
+
+export function queryIndent({ insertSpaces, tabSize }: vscode.TextEditorOptions): string {
+  return insertSpaces === false ? '\t' : ' '.repeat(typeof tabSize === 'number' ? tabSize : 4);
+}
 
 export function registerSdblCommands(id: string): vscode.Disposable {
   return vscode.Disposable.from(
@@ -9,21 +12,25 @@ export function registerSdblCommands(id: string): vscode.Disposable {
       if (doc.languageId !== 'bsl') {
         return;
       }
-      const options = getFormattingOptions(editor);
-      const change = formatQuery(doc.getText(), doc.offsetAt(editor.selection.active),
-        options.insertSpaces ? ' '.repeat(options.tabSize) : '\t');
+      const change = formatQuery(doc.getText(), doc.offsetAt(editor.selection.active), queryIndent(editor.options));
       if (change) {
         edit.replace(new vscode.Range(doc.positionAt(change.start), doc.positionAt(change.end)), change.text);
       }
     }),
     vscode.languages.registerCompletionItemProvider('bsl', {
       provideCompletionItems(doc, position) {
-        if (!/&[\p{L}\d_]*$/u.test(doc.lineAt(position).text.slice(0, position.character))) {
+        const prefix = /&[\p{L}\d_]*$/u.exec(doc.lineAt(position).text.slice(0, position.character));
+        if (!prefix) {
           return [];
         }
         const offset = doc.offsetAt(position);
-        return parameters(doc.getText(), offset).map(name =>
-          new vscode.CompletionItem(name, vscode.CompletionItemKind.Variable));
+        // Стандартный wordPattern языка BSL не включает Ё и ё.
+        const range = new vscode.Range(position.with({ character: prefix.index + 1 }), position);
+        return parameters(doc.getText(), offset).map(name => {
+          const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Variable);
+          item.range = range;
+          return item;
+        });
       },
     }, '&'),
   );
