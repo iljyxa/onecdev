@@ -104,6 +104,11 @@
     },
     "commands": [
       {
+        "command": "onecdev.formatQuery",
+        "title": "1С: Форматировать текущий запрос",
+        "enablement": "editorLangId == bsl && !editorReadonly"
+      },
+      {
         "command": "onecdev.bslTemplates.run",
         "title": "1С: Выполнить шаблон BSL"
       },

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { registerSdblCommands } from './ui/commands/CommandRegistry';
 import { Container } from './Container';
 import { registerBslDocumentSymbols } from './lsp/BslDocumentSymbolProvider';
 import { registerBslSurroundCommands } from './ui/commands/snippets/BslSurroundCommands';
@@ -16,6 +17,7 @@ export interface ExtensionApi {
 }
 
 export function activate(context: vscode.ExtensionContext): ExtensionApi | undefined {
+  context.subscriptions.push(registerSdblCommands('onecdev.formatQuery'));
   Container.bootstrapBslTemplates(context);
   registerBslSurroundCommands(context, () => container?.lspManager);
 

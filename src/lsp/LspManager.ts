@@ -10,6 +10,7 @@ import { BslAnalyzerService, type BslAnalyzerBinary } from './analyzer/BslAnalyz
 import { BslAnalyzerStatusBar } from './analyzer/BslAnalyzerStatusBar';
 import { registerBslDocumentSymbols } from './BslDocumentSymbolProvider';
 import { FallbackDocumentSymbols } from './FallbackDocumentSymbols';
+import { continuation } from '../infra/sdbl/SdblEditing';
 
 export type LspMode = 'bsl-analyzer' | 'off';
 
@@ -22,9 +23,23 @@ const BSL_DOCUMENT_SELECTOR: { scheme: string; language: string }[] = [
  * и следит за файлами сам, поэтому события клиента — лишний JSON-RPC-трафик на каждую
  * выгрузку во временный каталог операции.
  */
-export function buildBslAnalyzerDocumentOptions(): Pick<LanguageClientOptions, 'documentSelector' | 'synchronize' | 'revealOutputChannelOn'> {
+export function buildBslAnalyzerDocumentOptions(): Pick<LanguageClientOptions, 'documentSelector' | 'synchronize' | 'revealOutputChannelOn' | 'middleware'> {
   return {
     documentSelector: BSL_DOCUMENT_SELECTOR,
+    middleware: {
+      provideOnTypeFormattingEdits(doc, position, ch, options, token, next) {
+        if (ch === '\n' && position.line > 0) {
+          const line = doc.lineAt(position.line);
+          const prefix = doc.getText(new vscode.Range(0, 0, position.line, 0));
+          const value = continuation(prefix, options.insertSpaces ? ' '.repeat(options.tabSize) : '\t');
+          if (value !== undefined) {
+            const range = new vscode.Range(line.range.start, line.range.start.translate(0, line.firstNonWhitespaceCharacterIndex));
+            return [vscode.TextEdit.replace(range, value)];
+          }
+        }
+        return next(doc, position, ch, options, token);
+      },
+    },
     // По умолчанию (Error) клиент показывает уведомление на КАЖДЫЙ неудачный запрос, а фоновые
     // (documentHighlight, hover, semanticTokens) идут на каждое движение курсора: при рассинхроне
     // текста у сервера это поток всплывающих окон (#105). Ошибки остаются в канале «BSL Analyzer».
