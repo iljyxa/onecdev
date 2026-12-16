@@ -84,3 +84,4 @@ export function registerCommands(
 }
 
 export { registerBslTemplateCommands } from './snippets/BslTemplateCommands';
+export { registerSdblCommands } from './SdblCommands';
