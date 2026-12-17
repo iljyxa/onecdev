@@ -1,9 +1,11 @@
+import { fileProgress } from '../../../domain/ConfigurationProgress';
+import type { OperationProgress, ReportProgress } from '../../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { collectSnapshotProjectFiles, syncDirectorySnapshot } from '../../../infra/agent/DirectorySnapshot';
-import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
-import { saveMetadataCacheForEntry } from '../../../infra/cache/MetadataCache';
+import { collectSnapshotProjectFilesAsync, syncDirectorySnapshotAsync } from '../../../infra/agent/DirectorySnapshot';
+import { buildHashSnapshotAsync, buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
+import { saveMetadataCacheForEntryAsync } from '../../../infra/cache/MetadataCache';
 import { describeFsError } from '../../../infra/fs/PathRemoval';
 import { resolveXmlPathByFullName } from '../../../infra/repository/RepositoryDumpPlan';
 import { expandSubordinateUnits } from '../../../infra/repository/RepositoryDumpRounds';
@@ -18,6 +20,7 @@ import {
   finishPostMutation,
   reportCliOutcome,
   reportFlowError,
+  repositoryProgress,
   runRepositoryExclusive,
   type RepositoryFileSyncDeps,
   type RepositoryFileSyncServices,
@@ -52,64 +55,85 @@ export async function runRepositoryFullUpdate(
   target: RepositoryTarget,
   services: RepositoryFullUpdateServices,
   deps: RepositoryFileSyncDeps,
-  fullUpdateDeps: RepositoryFullUpdateDeps = DEFAULT_FULL_UPDATE_DEPS
+  fullUpdateDeps: RepositoryFullUpdateDeps = DEFAULT_FULL_UPDATE_DEPS,
+  report?: ReportProgress
 ): Promise<void> {
   const label = `Обновление «${target.displayName}» из хранилища`;
   if (!ensureRepositoryGuardFree(services, deps, label)) {
     return;
   }
+  const progress = repositoryProgress(services, report);
+  const steps = services.repositoryService.isConnected(target) ? 8 : 7;
+  const phase = (step: number, name: string): OperationProgress => ({
+    operation: REPOSITORY_FULL_UPDATE_TITLE, target: target.displayName, step, steps, phase: name,
+  });
+  let applied = '';
+  let disposeDump: (() => void) | undefined;
   try {
+    const inspected = fileProgress(progress.report, phase(1, 'Проверка локальных изменений'));
     const changes = await inspectRepositoryReplacement(
-      target, services.workspaceFolder.uri.fsPath, services.repositoryService, services.scanUnloadedChanges, deps.getDirtyFilePaths()
+      target, services.workspaceFolder.uri.fsPath, services.repositoryService,
+      entry => services.scanUnloadedChanges(entry, inspected), deps.getDirtyFilePaths()
     );
     if (!await fullUpdateDeps.confirm(describeReplacement(changes))) {
       return;
     }
     const leased = await runRepositoryExclusive(services, deps, label, async () => {
-      const cli = await deps.runRepositoryCli(buildRepositoryUpdateRequest(target, undefined, target.displayName, { force: true }), services);
+      progress.report(phase(2, 'Обновление базы из хранилища'));
+      const cli = await deps.runRepositoryCli({
+        ...buildRepositoryUpdateRequest(target, undefined, target.displayName, { force: true }), externalProgress: true,
+      }, services);
       if (cli.status !== 'done') {
-        return { cli };
+        reportCliOutcome(cli, label, deps);
+        return false;
       }
-      return { dump: await acquireFullDump(target, services, deps) };
-    });
-    if (!leased.acquired) {
-      return;
-    }
-    const { cli, dump } = leased.value;
-    if (cli) {
-      reportCliOutcome(cli, label, deps);
-      return;
-    }
-    if (!dump.ok) {
-      deps.notifyError(`«${target.displayName}»: база уже обновлена, файлы проекта остались прежними. ` +
-        `Выгрузка не выполнена (${dump.reason}). Выполните «Импортировать из базы».`);
-      return;
-    }
-    try {
+      applied = 'база уже обновлена, файлы проекта остались прежними';
+      const dumpPhase = phase(3, 'Выгрузка из базы');
+      progress.report(dumpPhase);
+      const dump = await acquireFullDump(target, services, deps, event => {
+        progress.report({ ...dumpPhase, percent: event.percent });
+      });
+      if (!dump.ok) {
+        deps.notifyError(`«${target.displayName}»: ${applied}. Выгрузка не выполнена (${dump.reason}). Выполните «Импортировать из базы».`);
+        return false;
+      }
+      disposeDump = () => dump.dispose();
       if (!fs.existsSync(path.join(dump.dir, 'Configuration.xml'))) {
-        deps.notifyError(`«${target.displayName}»: база уже обновлена, файлы проекта остались прежними. ` +
-          'В выгрузке нет Configuration.xml. Выполните «Импортировать из базы».');
-        return;
+        deps.notifyError(`«${target.displayName}»: ${applied}. В выгрузке нет Configuration.xml. Выполните «Импортировать из базы».`);
+        return false;
       }
-      await applyFullDump(target, dump.dir, services, deps, fullUpdateDeps);
-      if (services.repositoryService.isConnected(target)) {
-        await resumeRepositoryLocks(target, services, deps);
-      }
-    } finally {
-      dump.dispose();
+      // Пока worker переносит файлы и строит кэши, другая команда не должна увидеть промежуточную выгрузку.
+      applied = 'база уже обновлена, замена файлов не завершена. Повторите импорт из базы';
+      await applyFullDump(target, dump.dir, services, deps, fullUpdateDeps,
+        (step, name) => fileProgress(progress.report, phase(step, name)),
+        () => { applied = 'база уже обновлена, файлы проекта заменены'; });
+      return true;
+    });
+    // Продолжение захватов получает собственную аренду после освобождения основной.
+    if (leased.acquired && leased.value && steps === 8) {
+      await resumeRepositoryLocks(target, services, deps, [], event => {
+        progress.report({ ...event, ...phase(8, event.phase), target: event.target });
+      });
     }
   } catch (error) {
-    reportFlowError(services, deps, label, error);
+    reportFlowError(services, deps, applied ? `${label}: ${applied}` : label, error);
+  } finally {
+    try {
+      disposeDump?.();
+    } finally {
+      progress.dispose();
+    }
   }
 }
 
 async function acquireFullDump(
   target: RepositoryTarget,
   services: RepositoryFullUpdateServices,
-  deps: RepositoryFileSyncDeps
+  deps: RepositoryFileSyncDeps,
+  report: ReportProgress
 ): Promise<RepositoryDumpToTempResult> {
   try {
-    return await deps.dumpToTemp(target, { mode: 'full' }, services);
+    return await deps.dumpToTemp(target, { mode: 'full' }, services, report);
   } catch (error) {
     return { ok: false, reason: describeFsError(error) };
   }
@@ -139,24 +163,30 @@ async function applyFullDump(
   dumpDir: string,
   services: RepositoryFullUpdateServices,
   deps: RepositoryFileSyncDeps,
-  fullUpdateDeps: RepositoryFullUpdateDeps
+  fullUpdateDeps: RepositoryFullUpdateDeps,
+  start: (step: number, name: string) => ReturnType<typeof fileProgress>,
+  onReplaced: () => void
 ): Promise<void> {
   const projectRoot = services.workspaceFolder.uri.fsPath;
   const scopeKey = buildScopeKey(target.configKind, target.configRoot, target.extensionName);
   // Снимок должен описывать выгрузку из базы, даже если пользователь сохранит файл сразу после замены каталога.
-  const baseline = buildHashSnapshot(scopeKey, dumpDir);
-  const changedFiles = collectSnapshotProjectFiles(dumpDir, target.configRoot);
+  const baseline = await buildHashSnapshotAsync(scopeKey, dumpDir, start(4, 'Расчёт хешей выгрузки'));
+  const onFiles = start(5, 'Перенос файлов');
+  const changedFiles = await collectSnapshotProjectFilesAsync(dumpDir, target.configRoot);
   services.suppressConfigurationReloadForFiles(changedFiles);
-  syncDirectorySnapshot(dumpDir, target.configRoot);
+  await syncDirectorySnapshotAsync(dumpDir, target.configRoot, onFiles);
+  onReplaced();
+  start(6, 'Обновление кэша метаданных');
   const snapshotFailures = refreshLockSnapshots(target, services);
   try {
     fullUpdateDeps.saveHashCache(projectRoot, baseline);
     services.markConfigurationsClean([target.configRoot]);
-    saveMetadataCacheForEntry(projectRoot, scopeKey, { kind: target.configKind, rootPath: target.configRoot });
+    await saveMetadataCacheForEntryAsync(projectRoot, scopeKey, { kind: target.configKind, rootPath: target.configRoot });
   } catch (error) {
     services.outputChannel.appendLine(`[repository][file-sync][warn] ${describeFsError(error)}`);
-    deps.notifyWarning(`«${target.displayName}»: файлы проекта заменены, не удалось обновить кэши. Подробности в журнале.`);
+    deps.notifyWarning(`«${target.displayName}»: база уже обновлена, файлы проекта заменены, не удалось обновить кэши. Подробности в журнале.`);
   }
+  start(7, 'Обновление навигатора');
   services.supportService?.loadConfig(target.configRoot, { invalidateCache: true });
   await finishPostMutation(services, { changedFiles, keptDivergentFiles: [], structural: true });
   reportSnapshotFailures(deps, target.displayName, snapshotFailures);

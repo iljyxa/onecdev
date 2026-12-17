@@ -183,7 +183,7 @@ suite('#189 UnloadedChangesScanner — не загруженные в базу �
 
   test('хеш-кэша нет: базовой линии нет, изменения не считаются', async () => {
     const scanner = new UnloadedChangesScanner(ws.projectRoot);
-    const result = await scanner.scan({ kind: 'cf', rootPath: ws.configRoot });
+    const result = await scanner.scan({ kind: 'cf', rootPath: ws.configRoot }, () => assert.fail('без базы обход не нужен'));
     assert.strictEqual(result.hasBaseline, false);
     assert.strictEqual(result.name, 'ТорговыйУчет');
     assert.strictEqual(result.changed.size, 0);
@@ -265,13 +265,18 @@ suite('#189 асинхронный снапшот хешей через stat-и�
   test('совпадает с синхронным; повтор по индексу ничего не перехеширует', async () => {
     const scopeKey = buildScopeKey('cf', ws.configRoot);
     const longAgo = Date.now() + 60_000;
-    const sync = buildHashSnapshotWithStatIndex(scopeKey, ws.configRoot, createEmptyFileStatIndex(scopeKey), longAgo);
+    const cold: number[] = [];
+    const warm: number[] = [];
+    const sync = buildHashSnapshotWithStatIndex(scopeKey, ws.configRoot, createEmptyFileStatIndex(scopeKey), longAgo, n => cold.push(n));
+    const counts = Object.keys(sync.snapshot.files).map((_, i) => i + 1);
+    assert.deepStrictEqual(cold, counts);
     const async = await buildHashSnapshotWithStatIndexAsync(scopeKey, ws.configRoot, createEmptyFileStatIndex(scopeKey), longAgo);
     assert.deepStrictEqual(async.snapshot.files, sync.snapshot.files);
     assert.strictEqual(async.hashedCount, sync.hashedCount);
     assert.deepStrictEqual(async.index.files, sync.index.files);
 
-    const again = await buildHashSnapshotWithStatIndexAsync(scopeKey, ws.configRoot, async.index, longAgo);
+    const again = await buildHashSnapshotWithStatIndexAsync(scopeKey, ws.configRoot, async.index, longAgo, n => warm.push(n));
+    assert.deepStrictEqual(warm, counts);
     assert.strictEqual(again.hashedCount, 0);
     assert.strictEqual(again.indexChanged, false);
   });

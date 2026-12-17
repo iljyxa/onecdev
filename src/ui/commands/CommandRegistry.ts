@@ -1,3 +1,4 @@
+import { refreshWithProgress } from './operationProgress';
 import * as vscode from 'vscode';
 import { NATIVE_FORM_MENU_COMMANDS, nativeFormMenuCommandId } from '../views/universal/nativeFormMenu';
 import type { CommandServices } from './_shared';
@@ -39,7 +40,7 @@ export function registerCommands(
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.refresh', () => {
-      void services.reloadEntries();
+      return refreshWithProgress(services);
     })
   );
 

@@ -16,7 +16,7 @@ export interface ExtensionApi {
   readonly container: Container;
 }
 
-export function activate(context: vscode.ExtensionContext): ExtensionApi | undefined {
+export async function activate(context: vscode.ExtensionContext): Promise<ExtensionApi | undefined> {
   context.subscriptions.push(registerSdblCommands('onecdev.formatQuery'));
   Container.bootstrapBslTemplates(context);
   registerBslSurroundCommands(context, () => container?.lspManager);
@@ -26,7 +26,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi | undef
     context.subscriptions.push(registerBslDocumentSymbols());
     return undefined;
   }
-  container = Container.bootstrap(context, folders[0]);
+  container = await Container.bootstrap(context, folders[0]);
   return { container };
 }
 

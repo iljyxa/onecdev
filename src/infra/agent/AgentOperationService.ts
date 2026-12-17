@@ -1,3 +1,5 @@
+import { fileProgress, importPhase, uploadPhase } from '../../domain/ConfigurationProgress';
+import type { OperationProgress, ReportProgress } from '../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -8,7 +10,7 @@ import {
   type AgentMessage,
 } from '../../domain/agent';
 import {
-  buildHashSnapshot,
+  buildHashSnapshotAsync,
   buildScopeKey,
   collectCurrentHashes,
   diffHashSnapshots,
@@ -16,15 +18,15 @@ import {
   patchHashSnapshot,
   saveHashCache,
 } from '../cache/HashCache';
-import { saveMetadataCacheForEntry } from '../cache/MetadataCache';
+import { saveMetadataCacheForEntryAsync } from '../cache/MetadataCache';
 import { buildAgentDumpSessionId } from './AgentDumpCleanup';
 import { AgentWorkspaceService } from './AgentWorkspaceService';
 import { collectConfigFilesForLoad, detectPotentialRename } from './ConfigLoadFileCollector';
 import {
   collectAllRelativeFiles,
-  collectSnapshotProjectFiles,
-  mirrorDirectorySnapshot,
-  syncSelectedSnapshotFiles,
+  collectSnapshotProjectFilesAsync,
+  mirrorDirectorySnapshotAsync,
+  syncSelectedSnapshotFilesAsync,
 } from './DirectorySnapshot';
 import type {
   AgentCommandHooks,
@@ -41,6 +43,8 @@ export interface AgentConfigurationOperationTarget {
 }
 
 export interface AgentOperationHooks {
+  readonly onImportIncomplete?: (reason: string) => void;
+  readonly onProgress?: ReportProgress;
   readonly onMessage?: (message: string) => void;
   readonly onProjectFilesWillChange?: (filePaths: string[]) => void;
   readonly onQuestion?: (message: AgentMessage) => Promise<string | undefined>;
@@ -127,8 +131,9 @@ export class AgentOperationService {
         force: true,
       });
 
-      await this.executeAgentCommand(command, hooks);
-      const changedProjectFiles = collectSnapshotProjectFiles(workspace.targetDir, target.rootPath);
+      await this.executeAgentCommand(command, hooks, importPhase(2, 'выгрузка из базы'));
+      const copied = fileProgress(hooks?.onProgress, importPhase(3, 'перенос файлов'));
+      const changedProjectFiles = await collectSnapshotProjectFilesAsync(workspace.targetDir, target.rootPath);
       hooks?.onProjectFilesWillChange?.(changedProjectFiles);
       // Раньше тут стоял `syncDirectorySnapshot`, который через `rename` переносил
       // workspace в проект и оставлял workspace.targetDir пустым. После этого
@@ -137,9 +142,15 @@ export class AgentOperationService {
       // (Configuration.xml, родительских XML для модулей форм и т.п.).
       // Сейчас зеркалим в проект копированием — workspace остаётся полным
       // снимком текущего состояния БД и пригоден для последующих частичных загрузок.
-      mirrorDirectorySnapshot(workspace.targetDir, target.rootPath);
+      await mirrorDirectorySnapshotAsync(workspace.targetDir, target.rootPath, copied);
       hooks?.onProjectFilesWillChange?.(changedProjectFiles);
-      this.refreshCaches(target);
+      try {
+        await this.refreshCaches(target, hooks);
+      } catch (error) {
+        const message = `Файлы проекта заменены, обновление кэшей не завершено (${target.name}): ${String(error)}`;
+        hooks?.onImportIncomplete?.(message);
+        throw new Error(message, { cause: error });
+      }
       return { changedProjectFiles };
     });
   }
@@ -179,7 +190,8 @@ export class AgentOperationService {
             listFile: listFile ? this.workspaceService.toAgentPath(listFile) : undefined,
             configDumpInfoOnly: request.mode === 'update-info',
           }),
-          hooks
+          hooks,
+          { operation: 'Выгрузка из базы', step: 1, steps: 1, phase: 'выгрузка из базы' }
         );
         return { dir: workspace.targetDir, relativeFiles: collectAllRelativeFiles(workspace.targetDir), dispose };
       } catch (error) {
@@ -216,7 +228,8 @@ export class AgentOperationService {
     hooks?.onMessage?.('Обновление конфигурации базы данных.');
     await this.executeAgentCommand(
       buildUpdateDbCfgCommand({ extensionName: target.kind === 'cfe' ? target.extensionName ?? target.name : undefined }),
-      hooks
+      hooks,
+      uploadPhase(4, 'применение изменений в базе')
     );
     return { changedProjectFiles: [] };
   }
@@ -224,7 +237,8 @@ export class AgentOperationService {
   private async loadFull(target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks): Promise<AgentOperationResult> {
     const workspace = this.workspaceService.ensureWorkspace(buildSessionKey(target), target);
     hooks?.onMessage?.('Подготовка файлов для полной загрузки.');
-    mirrorDirectorySnapshot(target.rootPath, workspace.targetDir);
+    await mirrorDirectorySnapshotAsync(target.rootPath, workspace.targetDir,
+      fileProgress(hooks?.onProgress, uploadPhase(2, 'подготовка полной загрузки')));
     hooks?.onMessage?.('Полная загрузка конфигурации из файлов.');
     await this.executeAgentCommand(
       buildLoadConfigFromFilesCommand(workspace.targetAgentDir, {
@@ -232,9 +246,10 @@ export class AgentOperationService {
         format: 'hierarchical',
         updateConfigDumpInfo: true,
       }),
-      hooks
+      hooks,
+      uploadPhase(3, 'полная загрузка')
     );
-    this.refreshHashCache(target);
+    await this.refreshHashCache(target, hooks);
     return { changedProjectFiles: [] };
   }
 
@@ -247,7 +262,8 @@ export class AgentOperationService {
     const commandExtensionName = target.kind === 'cfe' ? extensionName : undefined;
     const scopeKey = buildScopeKey(target.kind, target.rootPath, extensionName);
     const previousSnapshot = loadHashCache(this.projectRoot, scopeKey);
-    const currentSnapshot = buildHashSnapshot(scopeKey, target.rootPath);
+    const currentSnapshot = await buildHashSnapshotAsync(scopeKey, target.rootPath,
+      fileProgress(hooks?.onProgress, uploadPhase(1, 'поиск изменений')));
     const diff = diffHashSnapshots(previousSnapshot, currentSnapshot);
     const changedFiles = [...diff.added, ...diff.modified];
 
@@ -271,6 +287,7 @@ export class AgentOperationService {
       return this.loadFull(target, hooks);
     }
 
+    const prepared = fileProgress(hooks?.onProgress, uploadPhase(2, 'подготовка частичной загрузки'));
     const filesForLoad = collectConfigFilesForLoad(target.rootPath, changedFiles, false);
     if (filesForLoad.length === 0) {
       return { changedProjectFiles: [], skipped: true };
@@ -283,8 +300,11 @@ export class AgentOperationService {
     // Если workspace пуст (например, проект только что заведён или каталог был очищен),
     // зеркалим проект целиком. Иначе агент валится в пустой UnknownError, не имея
     // контекста для частичной загрузки.
-    this.ensureWorkspaceMirrored(target.rootPath, workspace.targetDir);
-    syncSelectedSnapshotFiles(target.rootPath, workspace.targetDir, filesForLoad);
+    if (!fs.existsSync(path.join(workspace.targetDir, 'Configuration.xml'))) {
+      await mirrorDirectorySnapshotAsync(target.rootPath, workspace.targetDir,
+        fileProgress(hooks?.onProgress, uploadPhase(2, 'подготовка рабочей копии')));
+    }
+    await syncSelectedSnapshotFilesAsync(target.rootPath, workspace.targetDir, filesForLoad, prepared);
     const operationId = `${buildSessionKey(target)}-${String(Date.now())}`;
     const listFile = this.workspaceService.writeListFile(operationId, filesForLoad);
     const agentListFile = this.workspaceService.toAgentPath(listFile);
@@ -302,7 +322,8 @@ export class AgentOperationService {
         partial: true,
         noCheck: true,
       }),
-      hooks
+      hooks,
+      uploadPhase(3, 'частичная загрузка')
     );
 
     const changedHashes = collectCurrentHashes(target.rootPath, changedFiles);
@@ -310,44 +331,45 @@ export class AgentOperationService {
     return { changedProjectFiles: [] };
   }
 
-  private refreshCaches(target: AgentConfigurationOperationTarget): void {
+  private async refreshCaches(target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks): Promise<void> {
+    const scopeKey = await this.refreshHashCache(target, hooks, importPhase(4, 'расчёт хешей'));
+    hooks?.onProgress?.(importPhase(4, 'построение кэша метаданных'));
+    await saveMetadataCacheForEntryAsync(this.projectRoot, scopeKey, { kind: target.kind, rootPath: target.rootPath });
+  }
+
+  private async refreshHashCache(
+    target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks, event = uploadPhase(3, 'расчёт хешей')
+  ): Promise<string> {
     const extensionName = target.kind === 'cfe' ? target.extensionName ?? target.name : '';
     const scopeKey = buildScopeKey(target.kind, target.rootPath, extensionName);
-    saveHashCache(this.projectRoot, buildHashSnapshot(scopeKey, target.rootPath));
-    saveMetadataCacheForEntry(this.projectRoot, scopeKey, { kind: target.kind, rootPath: target.rootPath });
+    const snapshot = await buildHashSnapshotAsync(scopeKey, target.rootPath, fileProgress(hooks?.onProgress, event));
+    saveHashCache(this.projectRoot, snapshot);
+    return scopeKey;
   }
 
-  /**
-   * Гарантирует, что в `workspace.targetDir` лежит полный снимок исходников проекта.
-   * Используется перед частичной загрузкой: точечный sync только изменённых файлов
-   * требует, чтобы остальной каркас выгрузки уже присутствовал в воркспейсе.
-   */
-  private ensureWorkspaceMirrored(sourceDir: string, workspaceDir: string): void {
-    if (!fs.existsSync(workspaceDir)) {
-      mirrorDirectorySnapshot(sourceDir, workspaceDir);
-      return;
-    }
-    const entries = fs.readdirSync(workspaceDir);
-    if (entries.length === 0) {
-      mirrorDirectorySnapshot(sourceDir, workspaceDir);
-      return;
-    }
-    if (!fs.existsSync(path.join(workspaceDir, 'Configuration.xml'))) {
-      mirrorDirectorySnapshot(sourceDir, workspaceDir);
-    }
-  }
-
-  private refreshHashCache(target: AgentConfigurationOperationTarget): void {
-    const extensionName = target.kind === 'cfe' ? target.extensionName ?? target.name : '';
-    const scopeKey = buildScopeKey(target.kind, target.rootPath, extensionName);
-    saveHashCache(this.projectRoot, buildHashSnapshot(scopeKey, target.rootPath));
-  }
-
-  private async executeAgentCommand(command: string, hooks?: AgentOperationHooks): Promise<void> {
+  private async executeAgentCommand(
+    command: string, hooks: AgentOperationHooks | undefined, phase: OperationProgress
+  ): Promise<void> {
     const transport = await this.transportFactory.create('default');
+    await this.ensureConnected(transport, this.createCommandHooks(hooks));
+    hooks?.onProgress?.(phase);
     const commandHooks = this.createCommandHooks(hooks);
-    await this.ensureConnected(transport, commandHooks);
-    await transport.execute(command, commandHooks);
+    // Прогресс подключения и отключения не относится к команде Конфигуратора.
+    let active = true;
+    try {
+      await transport.execute(command, {
+        ...commandHooks,
+        onMessage: message => {
+          if (active && message.type === 'progress') {
+            const percent = (message.body as { percent?: unknown } | undefined)?.percent;
+            if (typeof percent === 'number') { hooks?.onProgress?.({ ...phase, percent: Math.round(percent) }); }
+          }
+          commandHooks.onMessage?.(message);
+        },
+      });
+    } finally {
+      active = false;
+    }
   }
 
   private async runInfoBaseOperation<T>(hooks: AgentOperationHooks | undefined, operation: () => Promise<T>): Promise<T> {

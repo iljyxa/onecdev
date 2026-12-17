@@ -2,6 +2,10 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import type { ConfigEntry } from './domain/Configuration';
+import { ConfigurationReloadQueue, type ReloadPass } from './infra/cache/ConfigurationReloadQueue';
+import { prepareCaches } from './infra/cache/PrepareCaches';
+import { refreshWithProgress } from './ui/commands/operationProgress';
+import type { ReportProgress } from './domain/OperationProgress';
 import { findConfigurations } from './infra/fs/ConfigLocator';
 import { runLegacyServiceDirMigration } from './infra/fs/LegacyServiceDirMigration';
 import {
@@ -171,6 +175,7 @@ export class Container {
   private decorationRefreshTimer: NodeJS.Timeout | undefined;
   private readonly pendingTreeCacheFiles = new Set<string>();
   private changedConfigurations: ChangedConfiguration[] = [];
+  private readonly reloadQueue = new ConfigurationReloadQueue(pass => this.reloadCurrentEntries(pass));
   private treeProcessingState: UniversalPanelProcessingState = { active: false };
   // Два разных механизма подавления собственных записей, не путать:
   // suppressedConfigurationReloads — пофайловый, гасит ПЕРЕСТРОЙКУ КЭША дерева по
@@ -429,7 +434,7 @@ export class Container {
   }
 
   /** Создаёт контейнер и регистрирует подсистемы рабочего проекта. */
-  static bootstrap(context: vscode.ExtensionContext, folder: vscode.WorkspaceFolder): Container {
+  static async bootstrap(context: vscode.ExtensionContext, folder: vscode.WorkspaceFolder): Promise<Container> {
     // Перенос служебного каталога v8vscedit → onecdev — ДО создания сервисов: они читают
     // кэши и состояние хранилища уже из `.onecdev/`.
     const migrationLog = runLegacyServiceDirMigration(folder.uri.fsPath);
@@ -439,13 +444,13 @@ export class Container {
     }
     c.wireUniversalPanelView();
     c.wireSupportWatcher();
-    c.wireConfigurationWatcher();
-    c.wireConfigurationSourceWatcher();
     c.wireMetadataChangesView();
     void c.wireGitStateWatcher();
     c.wireConfigurationOperationContext();
     c.wireReadonlyGuard();
-    c.reloadEntries();
+    c.wireConfigurationWatcher();
+    c.wireConfigurationSourceWatcher();
+    await refreshWithProgress(c.buildCommandServices());
     c.wireCommands();
     registerRepositoryLockStatusPolling(context, c.buildCommandServices());
     c.wireMcpConfigurationWatcher();
@@ -471,8 +476,12 @@ export class Container {
   }
 
   /** Перечитывает список конфигураций в рабочей области */
-  reloadEntries(): void {
-    void this.treeProvider.reloadExternalObjects().catch((error: unknown) => {
+  reloadEntries(report?: ReportProgress): Promise<void> {
+    return this.reloadQueue.request(report);
+  }
+
+  private async reloadCurrentEntries({ report, observe, isCurrent }: ReloadPass): Promise<void> {
+    const external = this.treeProvider.reloadExternalObjects(false).catch((error: unknown) => {
       this.outputChannel.appendLine(`Не удалось прочитать внешние объекты: ${String(error)}`);
     });
     const startedAt = performance.now();
@@ -487,19 +496,41 @@ export class Container {
       this.outputChannel.appendLine('[init] env.json отсутствовал или был пуст — создан из шаблона');
     }
     this.basedOnXmlService.invalidate();
-    // P2-замечание: ensureHashCaches хеширует выгрузку целиком на потоке активации
-    // только при первом запуске или потере stat-индекса; штатно это stat-проход с
-    // перехешированием лишь изменённых файлов. Отложить его в microtask нельзя без регрессии —
-    // последующий refreshChangedConfigurationState() читает эти кэши через
-    // changeDetector.detect(), а reloadEntries вызывается не только при bootstrap
-    // (см. вызов из watcher'а), поэтому синхронная готовность здесь наблюдаема.
-    this.measurePhase('подготовка кэшей', () => this.ensureHashCaches(entries));
+    const cacheStart = performance.now();
+    let phase = 'Подготовка кэшей';
+    const update = (done?: number): void => {
+      if (isCurrent()) {
+        report?.({ operation: 'Чтение конфигураций', phase, step: 1, steps: 2, files: done === undefined ? undefined : { done } });
+      }
+    };
+    update();
+    const [prepared] = await Promise.all([prepareCaches(rootPath, entries, message => {
+      this.outputChannel.appendLine(`[init] ${message}`);
+      phase = message;
+      update();
+    }, done => update(done), observe(entries)), external]);
+    if (!isCurrent()) {
+      return;
+    }
+    for (const timing of prepared.timings) {
+      this.outputChannel.appendLine(formatChangeDetectorTiming(timing));
+    }
+    if (prepared.created > 0) {
+      this.outputChannel.appendLine(`[hash-cache] Создано первичных кэшей: ${String(prepared.created)}`);
+    }
+    this.outputChannel.appendLine(formatPerfLine('подготовка кэшей', performance.now() - cacheStart));
+    report?.({ operation: 'Чтение конфигураций', phase: 'Обновление навигатора', step: 2, steps: 2 });
     // Состав корней конфигураций мог измениться (новая cfe / переименование),
     // поэтому кэш `findConfigRoot` нужно сбросить до перестроения дерева.
     this.repositoryService.invalidateConfigRootCache();
     // При полной замене выгрузки события XML могут быть подавлены самой операцией.
     this.gitMetadataDecorationProvider.refresh();
-    this.measurePhase('дерево метаданных', () => this.treeProvider.updateEntries(entries));
+    const treeStart = performance.now();
+    await this.treeProvider.updatePreparedEntries(entries, prepared.snapshots, isCurrent);
+    if (!isCurrent()) {
+      return;
+    }
+    this.outputChannel.appendLine(formatPerfLine('дерево метаданных', performance.now() - treeStart));
     // Состав корней выгрузки мог измениться — синхронизируем представление
     // изменений (заодно пересчитывается его модель git-статуса).
     this.changesConfigRoots = entries;
@@ -508,7 +539,7 @@ export class Container {
       this.bslAnalyzerConfigService.ensureExists(getExtensionRootPaths(entries));
     }
     this.restartLspOnRootsChange(entries);
-    this.refreshChangedConfigurationState();
+    this.refreshChangedConfigurationState(prepared.changed);
     void this.workingSetFilterController.rescan();
     const hasCfe = entries.some((e) => e.kind === 'cfe');
     void vscode.commands.executeCommand('setContext', 'onecdev.hasCfeEntries', hasCfe);
@@ -643,7 +674,7 @@ export class Container {
       cfeDiffService: this.cfeDiffService,
       cfePatchMethodService: this.cfePatchMethodService,
       roleRightsService: this.roleRightsService,
-      reloadEntries: () => this.reloadEntries(),
+      reloadEntries: report => this.reloadEntries(report),
       propertiesViewProvider: this.propertiesViewProvider,
       subsystemEditorViewProvider: this.subsystemEditorViewProvider,
       outputChannel: this.outputChannel,
@@ -662,7 +693,7 @@ export class Container {
       refreshChangedConfigurationState: () => this.refreshChangedConfigurationState(),
       markChangedConfigurationByFiles: (filePaths) => this.markChangedConfigurationByFiles(filePaths),
       getChangedConfigurations: () => this.getChangedConfigurations(),
-      scanUnloadedChanges: (entry) => this.unloadedChangesScanner.scan(entry),
+      scanUnloadedChanges: (entry, onFiles) => this.unloadedChangesScanner.scan(entry, onFiles),
       markConfigurationsClean: (rootPaths) => this.markConfigurationsClean(rootPaths),
       suppressConfigurationReloadForFiles: (filePaths) => this.suppressConfigurationReloadForFiles(filePaths),
       revealTreeNode: (predicate, rootPath) =>
@@ -690,8 +721,10 @@ export class Container {
       if (this.consumeSuppressedConfigurationReload(uri.fsPath)) {
         return;
       }
-      this.refreshTreeCacheForFiles([uri.fsPath]);
-      this.reloadEntries();
+      // Событие надёжнее отпечатка при замене XML того же размера в пределах одного тика ФС.
+      void this.reloadQueue.request(undefined, path.dirname(uri.fsPath)).catch((error: unknown) => {
+        this.outputChannel.appendLine(`Не удалось перечитать конфигурации: ${String(error)}`);
+      });
     };
 
     watcher.onDidCreate(onConfigChange, null, this.context.subscriptions);
@@ -780,6 +813,9 @@ export class Container {
       if (isWorkspaceServicePath(this.workspaceFolder.uri.fsPath, uri.fsPath)) {
         return;
       }
+      if (!this.consumeSuppressedConfigurationReload(uri.fsPath) && this.reloadQueue.sourceChanged(uri.fsPath)) {
+        return;
+      }
       this.scheduleChangedConfigurationStateRefresh(uri);
       // Пока открыто окно операции с базой, её записи учтёт полный пересчёт по его закрытии.
       if (!this.cleanWindow.isOpenFor(uri.fsPath)) {
@@ -787,7 +823,10 @@ export class Container {
       }
       if (path.extname(uri.fsPath).toLowerCase() === '.xml') {
         this.basedOnXmlService.invalidate();
-        this.scheduleTreeCacheRefresh(uri.fsPath);
+        // Корневой XML уже обслуживается отдельным watcher с фоновой пересборкой снимка.
+        if (path.basename(uri.fsPath) !== 'Configuration.xml') {
+          this.scheduleTreeCacheRefresh(uri.fsPath);
+        }
       } else {
         this.scheduleDecorationRefresh();
       }
@@ -882,15 +921,6 @@ export class Container {
     observer.start();
   }
 
-  private ensureHashCaches(entries: ConfigEntry[]): void {
-    const created = this.changeDetector.ensureCaches(entries, (message) => {
-      this.outputChannel.appendLine(`[init] ${message}`);
-    });
-    if (created > 0) {
-      this.outputChannel.appendLine(`[hash-cache] Создано первичных кэшей: ${String(created)}`);
-    }
-  }
-
   private scheduleChangedConfigurationStateRefresh(uri?: vscode.Uri): void {
     // События файлов, записанных самим импортом/обновлением, watcher доставляет с
     // задержкой — уже после markConfigurationsClean. Пока окно тишины открыто,
@@ -965,8 +995,7 @@ export class Container {
     }, 500);
   }
 
-  private refreshChangedConfigurationState(): void {
-    const changed = this.changeDetector.detect(this.treeProvider.getEntries());
+  private refreshChangedConfigurationState(changed = this.changeDetector.detect(this.treeProvider.getEntries())): void {
     this.changedConfigurations = changed;
     void vscode.commands.executeCommand(
       'setContext',

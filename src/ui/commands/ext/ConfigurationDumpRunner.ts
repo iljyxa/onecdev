@@ -1,3 +1,4 @@
+import type { ReportProgress } from '../../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import type * as vscode from 'vscode';
@@ -27,7 +28,8 @@ export async function dumpConfigurationToTemp(
   target: ConfigurationDumpTarget,
   request: ConfigurationDumpRequest,
   workspaceFolder: vscode.WorkspaceFolder,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  onProgress?: ReportProgress
 ): Promise<ConfigurationDumpResult> {
   const title = `Выгрузка «${target.name}» из базы во временный каталог`;
   if (isAgentConfigurationOperationMode()) {
@@ -42,6 +44,7 @@ export async function dumpConfigurationToTemp(
         workspaceFolder,
         outputChannel,
         rootPath: target.rootPath,
+        hooks: { onProgress },
       },
       async (service, hooks) => {
         handle = await service.dumpToDirectory(
@@ -79,6 +82,7 @@ export async function dumpConfigurationToTemp(
         successMessage: `Выгрузка «${target.name}» завершена.`,
         errorTitle: `Ошибка выгрузки «${target.name}» из базы.`,
         failureOperation: 'выгрузке из базы во временный каталог',
+        onProgress,
         logPrefix: 'export-configuration',
         showSuccessMessage: false,
         showErrorMessage: false,

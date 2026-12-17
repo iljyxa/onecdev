@@ -1,3 +1,4 @@
+import { withDelayedCancellation } from '../cancellableProgress';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -33,6 +34,7 @@ interface ConnectionParams {
  * аренды `configurationOperationGuard`, где модальные окна запрещены (запрет №18).
  */
 export interface RepositoryCliRequest {
+  readonly externalProgress?: boolean;
   command: string;
   target: RepositoryTarget;
   extraArgs: string[];
@@ -96,7 +98,7 @@ export interface RepositoryCliCommandServices extends RepositoryCliServices {
  * Запускает команду хранилища и возвращает исход. Команда проверяется до чтения
  * env.json: неизвестная команда — ошибка вызывающего кода, а не окружения. Любой
  * сбой подготовки (нет env.json, привязки, параметров подключения) — `failed`, а не
- * исключение: вызывающий сообщает о нём уже после освобождения guard'а.
+ * исключение. Внутри аренды вызывающий показывает уведомление без ожидания ответа.
  */
 export async function executeRepositoryCli(
   request: RepositoryCliRequest,
@@ -152,8 +154,6 @@ export type RepositoryDesignerLauncher = (
   secrets: readonly string[]
 ) => Promise<RepositoryCliResult>;
 
-/* c8 ignore start -- запуск процесса Конфигуратора: платформа 1С недоступна в тестовом окружении;
-   аргументы покрыты тестами buildCommandDesignerArgs, ветки подготовки — тестами executeRepositoryCli. */
 async function runRepositoryDesigner(
   request: RepositoryCliRequest,
   title: string,
@@ -169,16 +169,12 @@ async function runRepositoryDesigner(
   // хранилища (`/ConfigurationRepositoryP <пароль>`). Оба передаются маскеру
   // ЗНАЧЕНИЯМИ — это точнее правил по ключам и не зависит от формы записи.
   const commandAsText = formatCommandLineForLog(v8Path, args, secrets);
-  beginRepositoryOperationStatus(title, request.progressStartMessage ?? 'Выполняю команду хранилища...');
+  if (!request.externalProgress) { beginRepositoryOperationStatus(title, request.progressStartMessage ?? 'Выполняю команду хранилища...'); }
   try {
     services.outputChannel.appendLine(`[repository] Старт: ${commandAsText}`);
     const stdoutChunks: string[] = [];
     const stderrChunks: string[] = [];
-    // Прогресс-нотификация с кнопкой отмены для прерывания зависшего конфигуратора.
-    // Статус-бар не переписываем — withProgress добавлен только ради отмены.
-    const result = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title, cancellable: true },
-      (_progress, token) => runProcess({
+    const result = await withDelayedCancellation(title, token => runProcess({
         command: v8Path,
         args,
         cwd: services.workspaceFolder.uri.fsPath,
@@ -189,7 +185,7 @@ async function runRepositoryDesigner(
           if (line) {
             stdoutChunks.push(line);
             services.outputChannel.appendLine(`[repository][stdout] ${line}`);
-            updateRepositoryOperationStatus(title, trimStatusMessage(line));
+            if (!request.externalProgress) { updateRepositoryOperationStatus(title, trimStatusMessage(line)); }
           }
         },
         onStderr: (text) => {
@@ -197,7 +193,7 @@ async function runRepositoryDesigner(
           if (line) {
             stderrChunks.push(line);
             services.outputChannel.appendLine(`[repository][stderr] ${line}`);
-            updateRepositoryOperationStatus(title, trimStatusMessage(`stderr: ${line}`));
+            if (!request.externalProgress) { updateRepositoryOperationStatus(title, trimStatusMessage(`stderr: ${line}`)); }
           }
         },
       })
@@ -206,7 +202,7 @@ async function runRepositoryDesigner(
     const interruption = describeProcessInterruption(result);
     if (interruption) {
       services.outputChannel.appendLine(`[repository] ${interruption}`);
-      endRepositoryOperationStatus(title, 'прервано');
+      if (!request.externalProgress) { endRepositoryOperationStatus(title, 'прервано'); }
       return { status: 'interrupted', message: interruption };
     }
 
@@ -220,17 +216,17 @@ async function runRepositoryDesigner(
       const operation = request.failureOperation ?? title.toLowerCase();
       const message = `Ошибка при ${operation}: ${reason}`;
       services.outputChannel.appendLine(`[repository][error] ${message}`);
-      endRepositoryOperationStatus(title, 'ошибка');
+      if (!request.externalProgress) { endRepositoryOperationStatus(title, 'ошибка'); }
       return { status: 'failed', message, output: logContent };
     }
 
     services.outputChannel.appendLine(`[repository] Завершено: ${commandAsText}`);
-    endRepositoryOperationStatus(title, 'завершено');
+    if (!request.externalProgress) { endRepositoryOperationStatus(title, 'завершено'); }
     return { status: 'done', output: logContent };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     services.outputChannel.appendLine(`[repository][error] ${message}`);
-    endRepositoryOperationStatus(title, 'ошибка');
+    if (!request.externalProgress) { endRepositoryOperationStatus(title, 'ошибка'); }
     return { status: 'failed', message };
   } finally {
     try {
@@ -240,7 +236,6 @@ async function runRepositoryDesigner(
     }
   }
 }
-/* c8 ignore stop */
 
 export function formatRepositoryBusyMessage(title: string, heldBy: string): string {
   return `${title}: уже выполняется операция "${heldBy}". Дождитесь её завершения.`;

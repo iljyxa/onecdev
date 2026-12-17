@@ -1,4 +1,5 @@
 import * as path from 'path';
+import type { ReportFiles } from '../../domain/OperationProgress';
 import type { ConfigEntry } from '../../domain/Configuration';
 import type { UnloadedChanges, UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { pathKey } from '../../infra/fs/PathKey';
@@ -43,9 +44,10 @@ const DEFAULT_MAX_INCREMENTAL_FILES = 200;
  */
 export class WorkingSetFilterController {
   private active = false;
-  private pending = false;
+  private progress: ScanProgress | undefined;
+  private progressTimer: NodeJS.Timeout | undefined;
   private scanIncomplete = false;
-  private index: WorkingSetIndex | undefined;
+  private unitCount = 0;
   private readonly changes = new Map<string, UnloadedChanges>();
   private readonly pendingFiles = new Set<string>();
   private fileTimer: NodeJS.Timeout | undefined;
@@ -62,6 +64,8 @@ export class WorkingSetFilterController {
   }
 
   dispose(): void {
+    this.generation += 1;
+    this.stopProgress();
     this.locksSubscription?.dispose();
     this.clearFileTimer();
   }
@@ -70,15 +74,15 @@ export class WorkingSetFilterController {
     if (!this.active) {
       return { active: false, pending: false };
     }
-    return { active: true, pending: this.pending, message: this.buildMessage() };
+    return { active: true, pending: !!this.progress, message: this.buildMessage() };
   }
 
   async toggle(): Promise<void> {
     if (this.active) {
       this.active = false;
-      this.pending = false;
+      this.stopProgress();
       this.generation += 1;
-      this.index = undefined;
+      this.unitCount = 0;
       this.changes.clear();
       this.pendingFiles.clear();
       this.clearFileTimer();
@@ -99,13 +103,28 @@ export class WorkingSetFilterController {
       return;
     }
     const generation = ++this.generation;
-    this.pending = true;
+    this.stopProgress();
+    const entries = this.deps.treeProvider.getEntries();
+    const progress = new ScanProgress(entries.length);
+    this.progress = progress;
+    let lastMessage = progress.message();
+    this.progressTimer = setInterval(() => {
+      const current = progress.message();
+      if (current !== lastMessage) {
+        lastMessage = current;
+        this.deps.onDidChangeStatus();
+      }
+    }, 100);
     this.pendingFiles.clear();
     this.clearFileTimer();
     this.applyIndex();
 
-    const entries = this.deps.treeProvider.getEntries();
-    const scanned = await Promise.all(entries.map((entry) => this.scanEntry(entry)));
+    // Каждый обход обновляет только свой объект, даже если его сменил новый пересчёт.
+    const scanned = await Promise.all(entries.map(async entry => {
+      const item = await this.scanEntry(entry, progress.trackFiles());
+      progress.completed += 1;
+      return item;
+    }));
     if (generation !== this.generation) {
       return;
     }
@@ -116,7 +135,7 @@ export class WorkingSetFilterController {
         this.changes.set(pathKey(item.entry.rootPath), item);
       }
     }
-    this.pending = false;
+    this.stopProgress();
     // За время обхода уже прочитанные файлы могли измениться.
     this.clearFileTimer();
     if (this.pendingFiles.size > 0) {
@@ -143,7 +162,7 @@ export class WorkingSetFilterController {
 
   /** Точечный пересчёт по накопленным событиям файлов. */
   flushFileChanges(): void {
-    if (!this.active || this.pending || this.pendingFiles.size === 0) {
+    if (!this.active || this.progress || this.pendingFiles.size === 0) {
       return;
     }
     const files = [...this.pendingFiles];
@@ -161,9 +180,9 @@ export class WorkingSetFilterController {
     this.applyIndex();
   }
 
-  private async scanEntry(entry: ConfigEntry): Promise<UnloadedChanges | undefined> {
+  private async scanEntry(entry: ConfigEntry, onFiles: ReportFiles): Promise<UnloadedChanges | undefined> {
     try {
-      return await this.deps.scanner.scan(entry);
+      return await this.deps.scanner.scan(entry, onFiles);
     } catch (error) {
       this.deps.log?.(`[working-set] Не удалось посчитать изменения ${entry.rootPath}: ${String(error)}`);
       return undefined;
@@ -184,8 +203,9 @@ export class WorkingSetFilterController {
         ownLockedFullNames: this.listOwnLocks(target),
       });
     }
-    this.index = WorkingSetIndex.build(sources);
-    this.deps.treeProvider.setWorkingSetFilter(this.index);
+    const index = WorkingSetIndex.build(sources);
+    this.unitCount = index.unitCount;
+    this.deps.treeProvider.setWorkingSetFilter(index);
     this.deps.onDidChangeStatus();
   }
 
@@ -217,10 +237,10 @@ export class WorkingSetFilterController {
   }
 
   private buildMessage(): string {
-    if (this.pending || !this.index) {
-      return 'Фильтр: подсчёт изменений…';
+    if (this.progress) {
+      return this.progress.message();
     }
-    const parts = [`Фильтр: не загруженные в базу и захваченные (${String(this.index.unitCount)})`];
+    const parts = [`Фильтр: не загруженные в базу и захваченные (${String(this.unitCount)})`];
     let deleted = 0;
     const withoutBaseline: string[] = [];
     for (const changes of this.changes.values()) {
@@ -241,6 +261,12 @@ export class WorkingSetFilterController {
     return parts.join('; ');
   }
 
+  private stopProgress(): void {
+    clearInterval(this.progressTimer);
+    this.progressTimer = undefined;
+    this.progress = undefined;
+  }
+
   private clearFileTimer(): void {
     if (this.fileTimer) {
       clearTimeout(this.fileTimer);
@@ -251,4 +277,25 @@ export class WorkingSetFilterController {
 
 function isInside(filePath: string, rootPath: string): boolean {
   return pathKey(filePath).startsWith(`${pathKey(rootPath)}${path.sep}`);
+}
+
+class ScanProgress {
+  completed = 0;
+  private files = 0;
+  private readonly started = Date.now();
+
+  constructor(private readonly total: number) {}
+
+  trackFiles(): ReportFiles {
+    let previous = 0;
+    return done => {
+      this.files += done - previous;
+      previous = done;
+    };
+  }
+
+  message(): string {
+    const seconds = Math.floor((Date.now() - this.started) / 1000);
+    return `Фильтр: подсчёт изменений… · конфигураций ${String(this.completed)} из ${String(this.total)} · файлов ${String(this.files)} · ${String(seconds)} с`;
+  }
 }

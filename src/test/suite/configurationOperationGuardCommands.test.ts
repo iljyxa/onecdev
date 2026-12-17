@@ -46,7 +46,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { DEFAULT_EXTENSION_COMMANDS_DEPS, type ExtensionCommandsDeps, registerExtensionCommands } from '../../ui/commands/ext/ExtensionCommands';
 import { disposeCachedAgentOperationServices } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { collectImportTargets, extractRootConfigurationTarget } from '../../ui/commands/ext/configurationCommandTargets';
-import { createProgressHooks, runExclusiveConfigurationOperation } from '../../ui/commands/ext/configurationOperation';
+import { runExclusiveConfigurationOperation } from '../../ui/commands/ext/configurationOperation';
 import { CONFIGURATION_OPERATION_BUSY_MESSAGE } from '../../ui/commands/ext/configurationOperationBusy';
 import { registerRepositoryCommands } from '../../ui/commands/repository/RepositoryCommands';
 import { registerDbCommands } from '../../ui/commands/db/DbCommands';
@@ -371,7 +371,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     });
   });
 
-  test('guard свободен: одна изменённая cf, updateMainConfiguration → true — done, picker не вызван, флаг «одна цель»===true, markConfigurationsClean([[cf]])', async () => {
+  test('guard свободен: одна изменённая cf, updateMainConfiguration → true — done, picker не вызван, без отдельного уведомления раннера, markConfigurationsClean([[cf]])', async () => {
     const guard = new ConfigurationOperationGuard();
     const markCleanCalls: string[][] = [];
     let pickCalls = 0;
@@ -397,7 +397,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
 
     assert.deepStrictEqual(result, { status: 'done', completed: [CF_NAME] });
     assert.strictEqual(pickCalls, 0, 'единственная изменённая конфигурация не должна открывать picker');
-    assert.strictEqual(observedShowSuccessMessage, true);
+    assert.strictEqual(observedShowSuccessMessage, false);
     assert.deepStrictEqual(markCleanCalls, [[EXAMPLE_CF]]);
     assert.strictEqual(guard.isBusy, false);
   });
@@ -608,7 +608,11 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       } as unknown as CommandServices['standaloneServerService'],
       setTreeProcessingState: () => undefined,
       markConfigurationsClean: (roots: string[]) => { markCleanCalls.push(roots); },
-      reloadEntries: () => { reloadCalls += 1; return Promise.resolve(); },
+      reloadEntries: () => {
+        assert.deepStrictEqual(bridgeInformationMessages, []);
+        reloadCalls += 1;
+        return Promise.resolve();
+      },
     });
     depsBox.current = createDeps({
       pickImportTargets: (targets) => Promise.resolve(targets),
@@ -623,7 +627,52 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     assert.deepStrictEqual(markCleanCalls, [[EXAMPLE_CF, EXAMPLE_CFE_EVOLC]]);
   });
 
-  test('guard свободен: cf→true, cfe→false — failed stoppedAt "EVOLC", reloadEntries не вызван', async () => {
+  test('#282 частичный импорт останавливает пакет, обновляет дерево без отметки чистоты', async () => {
+    let reloads = 0;
+    const error = 'Файлы проекта заменены, обновление кэша отменено';
+    const services = createServices({
+      treeProvider: { getEntries: () => [
+        { kind: 'cf', rootPath: EXAMPLE_CF }, { kind: 'cfe', rootPath: EXAMPLE_CFE_EVOLC },
+      ] } as unknown as CommandServices['treeProvider'],
+      standaloneServerService: {
+        refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+      } as unknown as CommandServices['standaloneServerService'],
+      setTreeProcessingState: () => undefined,
+      reloadEntries: () => { reloads++; },
+    });
+    servicesBox.current = services;
+    depsBox.current = createDeps({
+      pickImportTargets: targets => Promise.resolve(targets),
+      decompileMainConfiguration: (_name, _root, _folder, _output, hooks) => {
+        hooks?.onImportIncomplete?.(error);
+        return Promise.resolve(false);
+      },
+    });
+    const result = await vscode.commands.executeCommand('onecdev.importConfigurations');
+    assert.deepStrictEqual(result, { status: 'failed', completed: [], stoppedAt: CF_NAME, error });
+    assert.strictEqual(reloads, 1);
+    const single = await runExclusiveConfigurationOperation({
+      title: 'Импорт', startMessage: 'подготовка', cleanRootPath: EXAMPLE_CF, reloadEntriesAfterSuccess: true, services,
+    }, hooks => {
+      hooks.onImportIncomplete?.(error);
+      return Promise.resolve(false);
+    });
+    assert.deepStrictEqual(single, { status: 'failed', completed: [], error });
+    assert.strictEqual(reloads, 2);
+    let removed = false;
+    const failedReload = await runExclusiveConfigurationOperation({
+      title: 'Подключение', startMessage: 'подготовка', reloadEntriesAfterSuccess: true,
+      services: { ...services, reloadEntries: () => Promise.reject(new Error('Ошибка дерева')) },
+      afterFailure: () => { removed = true; },
+    }, hooks => {
+      hooks.onImportIncomplete?.(error);
+      return Promise.resolve(false);
+    });
+    assert.strictEqual(failedReload.status, 'failed');
+    assert.strictEqual(removed, false);
+  });
+
+  test('guard свободен: cf→true, cfe→false — failed stoppedAt "EVOLC", дерево обновлено для cf', async () => {
     const guard = new ConfigurationOperationGuard();
     let reloadCalls = 0;
     servicesBox.current = createServices({
@@ -650,7 +699,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     const result = await vscode.commands.executeCommand('onecdev.importConfigurations');
 
     assert.deepStrictEqual(result, { status: 'failed', completed: [CF_NAME], stoppedAt: CFE_NAME });
-    assert.strictEqual(reloadCalls, 0);
+    assert.strictEqual(reloadCalls, 1);
   });
 
   test('guard свободен: decompileMainConfiguration бросил исключение — failed с error', async () => {
@@ -692,7 +741,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         reloadEntries: () => { events.push('reload'); return Promise.resolve(); },
         markConfigurationsClean: (roots) => {
           assert.strictEqual(guard.heldBy, undefined);
-          assert.deepStrictEqual(roots, imported ? [EXAMPLE_CF] : []);
+          assert.deepStrictEqual(roots, [EXAMPLE_CF]);
           events.push('clean');
         },
       });
@@ -711,12 +760,9 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         ? { status: 'done', completed: [CF_NAME] }
         : { status: 'failed', completed: [], stoppedAt: CF_NAME });
       assert.deepStrictEqual(events, [
-        'подготовка', 'остановка автономного сервера', 'stop', 'refresh',
-        `1/1: ${CF_NAME}`, `1/1: ${CF_NAME}: выгрузка`, 'Configuration.xml',
-        ...(imported
-          ? ['обновление дерева метаданных', 'reload', 'inactive', 'запуск автономного сервера', 'start', 'inactive']
-          : ['inactive', 'inactive']),
-        'refresh', 'clean', 'inactive',
+        'stop', 'refresh', 'Configuration.xml',
+        ...(imported ? ['reload', 'start'] : []),
+        'refresh', ...(imported ? ['clean'] : []),
       ]);
     });
   }
@@ -854,6 +900,29 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     });
   }
 
+  test('прогресс остаётся на шаге навигатора до окончания перечитывания', async () => {
+    const messages: string[] = [];
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const services = createServices({
+      standaloneServerService: {
+        refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+      } as unknown as CommandServices['standaloneServerService'],
+      reloadEntries: () => pending,
+      setTreeProcessingState: state => {
+        messages.push(state.active ? state.message ?? '' : 'inactive');
+        if (state.active && state.message?.includes('навигатора')) { finish(); }
+      },
+    });
+    const outcome = await runExclusiveConfigurationOperation({
+      title: 'Импорт', startMessage: 'подготовка', reloadEntriesAfterSuccess: true, services, successMessage: 'Готово',
+    }, () => Promise.resolve(true));
+    assert.deepStrictEqual(outcome, { status: 'done' });
+    assert.match(messages[messages.length - 2], /шаг 5 из 5.*навигатора/);
+    assert.strictEqual(messages.at(-1), 'inactive');
+    assert.deepStrictEqual(bridgeInformationMessages, ['Готово']);
+  });
+
   test('эксклюзивная операция обновляет дерево и помечает корень чистым до освобождения аренды', async () => {
     const guard = new ConfigurationOperationGuard();
     const events: string[] = [];
@@ -878,13 +947,13 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
 
     const outcome = await runExclusiveConfigurationOperation({
       title, startMessage: 'подготовка', cleanRootPath: EXAMPLE_CF, reloadEntriesAfterSuccess: true, services,
-    }, () => {
-      createProgressHooks(services, title).onProgressMessage?.('выгрузка');
+    }, hooks => {
+      hooks.onProgress?.({ operation: title, phase: 'выгрузка', step: 2, steps: 5 });
       return Promise.resolve(true);
     });
 
     assert.deepStrictEqual(outcome, { status: 'done' });
-    assert.deepStrictEqual(events, ['подготовка', 'выгрузка', 'обновление дерева метаданных', 'reload', 'clean', 'inactive', 'inactive']);
+    assert.deepStrictEqual(events, ['reload', 'clean']);
     assert.strictEqual(guard.heldBy, undefined);
   });
 
@@ -1157,7 +1226,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
 
       [{ mode: 'auto' }, { mode: 'names', names: [CF_NAME] }].forEach((request) => {
-        test(`одна изменённая cf, ${JSON.stringify(request)} → done [cf], флаг «одна цель»===true`, async () => {
+        test(`одна изменённая cf, ${JSON.stringify(request)} → done [cf], без отдельного уведомления раннера`, async () => {
           let observedShowSuccessMessage: boolean | undefined;
           servicesBox.current = createServices({
             getChangedConfigurations: () => [CF_CHANGED],
@@ -1175,7 +1244,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
           const result = await vscode.commands.executeCommand('onecdev.updateChangedConfigurations', request);
 
           assert.deepStrictEqual(result, { status: 'done', completed: [CF_NAME] });
-          assert.strictEqual(observedShowSuccessMessage, true);
+          assert.strictEqual(observedShowSuccessMessage, false);
         });
       });
 

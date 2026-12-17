@@ -50,9 +50,9 @@ export async function connectExtension(
       title: `Подключение расширения ${normalizedExtensionName}`,
       startMessage: 'подготовка',
       services,
-      afterSuccess: async () => {
+      reloadEntriesAfterSuccess: true,
+      afterSuccess: () => {
         services.markConfigurationsClean([extensionRoot]);
-        await services.reloadEntries();
         services.bslAnalyzerConfigService.updateSource(getConnectedExtensionRoots(services, extensionRoot));
       },
       afterFailure: async () => {
@@ -68,7 +68,7 @@ export async function connectExtension(
         await services.reloadEntries();
       },
     },
-    () => {
+    hooks => {
       // Каталог создаётся только под захваченным guard'ом: при отказе в
       // захвате afterFailure не вызывается, и пустой src/cfe/<имя> остался
       // бы, блокируя повторное подключение того же расширения.
@@ -77,7 +77,8 @@ export async function connectExtension(
         normalizedExtensionName,
         extensionRoot,
         services.workspaceFolder,
-        services.outputChannel
+        services.outputChannel,
+        hooks
       );
     }
   );

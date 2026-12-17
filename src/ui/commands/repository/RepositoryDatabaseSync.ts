@@ -132,20 +132,25 @@ async function runSyncChain(
     return 'apply-failed';
   }
 
+  const state = { incomplete: false };
+  const hooks = { onImportIncomplete: () => { state.incomplete = true; } };
   const imported = target.configKind === 'cfe'
     ? await deps.decompileExtension(
         target.extensionName ?? target.displayName,
         target.configRoot,
         services.workspaceFolder,
-        services.outputChannel
+        services.outputChannel,
+        hooks
       )
     : await deps.decompileMainConfiguration(
         target.displayName,
         target.configRoot,
         services.workspaceFolder,
-        services.outputChannel
+        services.outputChannel,
+        hooks
       );
   if (!imported) {
+    if (state.incomplete) { await services.reloadEntries(); }
     return 'import-failed';
   }
 

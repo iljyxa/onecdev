@@ -1,3 +1,5 @@
+import { importPhase, uploadPhase } from '../../../domain/ConfigurationProgress';
+import { startOperationProgress } from '../operationProgress';
 import * as vscode from 'vscode';
 import type { CommandServices, NodeArg } from '../_shared';
 import {
@@ -11,13 +13,9 @@ import {
 } from './ExtensionCommandRunner';
 import { collectImportTargets, extractRootConfigurationTarget } from './configurationCommandTargets';
 import {
-  beginConfigurationProgress,
-  clearConfigurationProgress,
-  createImportHooks,
-  createProgressHooks,
+  configurationHooks,
   runExclusiveConfigurationOperation,
   runWithStandaloneServerStopped,
-  setConfigurationProgress,
   showConfigurationCommandError,
   yieldToUi,
 } from './configurationOperation';
@@ -116,7 +114,8 @@ export function registerExtensionCommands(
         return { status: 'busy', heldBy: acquired.heldBy };
       }
       const { lease } = acquired;
-      beginConfigurationProgress(services, 'Импорт конфигураций', 'подготовка');
+      const progress = startOperationProgress(services);
+      progress.report({ ...importPhase(1, 'подготовка'), operation: 'Импорт конфигураций' });
       await yieldToUi();
       const completedRootPaths: string[] = [];
       const completedNames: string[] = [];
@@ -124,62 +123,70 @@ export function registerExtensionCommands(
       // неуспехе всегда содержит имя; `string`, а не `string | undefined` — TS
       // не видит присваивания внутри замыкания и сузил бы тип до `undefined`.
       let stoppedAt = '';
+      let incomplete: string | undefined;
       try {
         const ok = await runWithStandaloneServerStopped(services, 'Импорт конфигураций', async () => {
           const ordered = orderConfigurationTargets(selection.targets);
-          for (let index = 0; index < ordered.length; index += 1) {
-            const target = ordered[index];
-            setConfigurationProgress(
-              services,
-              'Импорт конфигураций',
-              `${String(index + 1)}/${String(ordered.length)}: ${target.name}`,
-              true
-            );
-            const progressPrefix = `${String(index + 1)}/${String(ordered.length)}: ${target.name}`;
-            const hooks = createImportHooks(services, 'Импорт конфигураций', progressPrefix);
-            const imported = target.kind === 'cf'
-              ? await deps.decompileMainConfiguration(
-                  target.name,
-                  target.rootPath,
-                  services.workspaceFolder,
-                  services.outputChannel,
-                  hooks
-                )
-              : await deps.decompileExtension(
-                  target.name,
-                  target.rootPath,
-                  services.workspaceFolder,
-                  services.outputChannel,
-                  hooks
-                );
+          try {
+            for (let index = 0; index < ordered.length; index += 1) {
+              const target = ordered[index];
+              const hooks = {
+                ...configurationHooks(services, progress.report, 'Импорт конфигураций', target.name,
+                  { done: index, total: ordered.length }),
+                onImportIncomplete: (reason: string) => { incomplete = reason; },
+              };
+              hooks.onProgress?.(importPhase(1, 'подготовка'));
+              const imported = target.kind === 'cf'
+                ? await deps.decompileMainConfiguration(
+                    target.name,
+                    target.rootPath,
+                    services.workspaceFolder,
+                    services.outputChannel,
+                    hooks
+                  )
+                : await deps.decompileExtension(
+                    target.name,
+                    target.rootPath,
+                    services.workspaceFolder,
+                    services.outputChannel,
+                    hooks
+                  );
 
-            if (!imported) {
-              setConfigurationProgress(services, 'Импорт конфигураций', `остановлено на "${target.name}"`, false);
-              stoppedAt = target.name;
-              return false;
+              if (!imported) {
+                stoppedAt = target.name;
+                return false;
+              }
+              completedRootPaths.push(target.rootPath);
+              completedNames.push(target.name);
             }
-            completedRootPaths.push(target.rootPath);
-            completedNames.push(target.name);
+          } finally {
+            // До отказа следующей цели предыдущие выгрузки уже могли заменить файлы проекта.
+            if (completedRootPaths.length > 0 || incomplete) {
+              progress.report({ ...importPhase(5, 'обновление навигатора'), operation: 'Импорт конфигураций',
+                targets: { done: completedRootPaths.length, total: ordered.length } });
+              await yieldToUi();
+              await services.reloadEntries();
+            }
           }
-
-          if (ordered.length > 1) {
+          if (ordered.length > 1 && progress.visible) {
             void vscode.window.showInformationMessage(`Импортировано конфигураций: ${String(ordered.length)}.`);
           }
-          setConfigurationProgress(services, 'Импорт конфигураций', 'обновление дерева метаданных', true);
-          await yieldToUi();
-          await services.reloadEntries();
-          setConfigurationProgress(services, 'Импорт конфигураций', 'завершено', false);
           return true;
-        });
+        }, progress.report);
+        if (incomplete) {
+          return { status: 'failed', completed: completedNames, stoppedAt, error: incomplete };
+        }
         return ok ? { status: 'done', completed: completedNames } : failedOutcome(completedNames, { stoppedAt });
       } catch (error) {
-        setConfigurationProgress(services, 'Импорт конфигураций', 'ошибка', false);
         showConfigurationCommandError('Ошибка импорта конфигураций.', error, services);
         return failedOutcome(completedNames, { error });
       } finally {
         lease.release();
-        services.markConfigurationsClean(completedRootPaths);
-        clearConfigurationProgress(services);
+        try {
+          if (completedRootPaths.length > 0) { services.markConfigurationsClean(completedRootPaths); }
+        } finally {
+          progress.dispose();
+        }
         for (const rootPath of completedRootPaths) {
           await resumeLocksAfterImport(rootPath, services, deps.repositoryFileSync);
         }
@@ -215,7 +222,8 @@ export function registerExtensionCommands(
         return { status: 'busy', heldBy: acquired.heldBy };
       }
       const { lease } = acquired;
-      beginConfigurationProgress(services, 'Обновление конфигураций', 'подготовка');
+      const progress = startOperationProgress(services);
+      progress.report({ ...uploadPhase(1, 'подготовка'), operation: 'Обновление конфигураций' });
       await yieldToUi();
       const completedRootPaths: string[] = [];
       const completedNames: string[] = [];
@@ -226,32 +234,28 @@ export function registerExtensionCommands(
           const ordered = orderConfigurationTargets(selection.targets);
           for (let index = 0; index < ordered.length; index += 1) {
             const target = ordered[index];
-            setConfigurationProgress(
-              services,
-              'Обновление конфигураций',
-              `${String(index + 1)}/${String(ordered.length)}: ${target.name}`,
-              true
-            );
+            const hooks = configurationHooks(services, progress.report, 'Обновление конфигураций', target.name,
+              { done: index, total: ordered.length });
+            hooks.onProgress?.(uploadPhase(1, 'подготовка'));
             const updated = target.kind === 'cf'
               ? await deps.updateMainConfiguration(
                   target.name,
                   target.rootPath,
                   services.workspaceFolder,
                   services.outputChannel,
-                  ordered.length === 1,
-                  createProgressHooks(services, 'Обновление конфигураций', `${String(index + 1)}/${String(ordered.length)}: ${target.name}`)
+                  false,
+                  hooks
                 )
               : await deps.updateExtension(
                   target.name,
                   target.rootPath,
                   services.workspaceFolder,
                   services.outputChannel,
-                  ordered.length === 1,
-                  createProgressHooks(services, 'Обновление конфигураций', `${String(index + 1)}/${String(ordered.length)}: ${target.name}`)
+                  false,
+                  hooks
                 );
 
             if (!updated) {
-              setConfigurationProgress(services, 'Обновление конфигураций', `остановлено на "${target.name}"`, false);
               stoppedAt = target.name;
               return false;
             }
@@ -259,21 +263,22 @@ export function registerExtensionCommands(
             completedNames.push(target.name);
           }
 
-          if (ordered.length > 1) {
+          if (progress.visible) {
             void vscode.window.showInformationMessage(`Обновлено конфигураций: ${String(ordered.length)}.`);
           }
-          setConfigurationProgress(services, 'Обновление конфигураций', 'завершено', false);
           return true;
-        });
+        }, progress.report);
         return ok ? { status: 'done', completed: completedNames } : failedOutcome(completedNames, { stoppedAt });
       } catch (error) {
-        setConfigurationProgress(services, 'Обновление конфигураций', 'ошибка', false);
         showConfigurationCommandError('Ошибка обновления конфигураций.', error, services);
         return failedOutcome(completedNames, { error });
       } finally {
         lease.release();
-        services.markConfigurationsClean(completedRootPaths);
-        clearConfigurationProgress(services);
+        try {
+          services.markConfigurationsClean(completedRootPaths);
+        } finally {
+          progress.dispose();
+        }
       }
     }),
 
@@ -325,21 +330,21 @@ export function registerExtensionCommands(
           reloadEntriesAfterSuccess: true,
           services,
         },
-        async () => {
+        async hooks => {
           const ok = target.kind === 'cf'
             ? await deps.decompileMainConfiguration(
                 target.name,
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
-                createImportHooks(services, `Импорт ${target.name}`)
+                hooks
               )
             : await deps.decompileExtension(
                 target.name,
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
-                createImportHooks(services, `Импорт ${target.name}`)
+                hooks
               );
           return ok;
         }
@@ -363,23 +368,23 @@ export function registerExtensionCommands(
           cleanRootPath: target.rootPath,
           services,
         },
-        async () => {
+        async hooks => {
           const ok = target.kind === 'cf'
             ? await runUpdateMainConfiguration(
                 target.name,
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
-                true,
-                createProgressHooks(services, `Обновление ${target.name}`)
+                false,
+                hooks
               )
             : await runUpdateExtension(
                 target.name,
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
-                true,
-                createProgressHooks(services, `Обновление ${target.name}`)
+                false,
+                hooks
               );
           return ok;
         }
@@ -402,12 +407,13 @@ export function registerExtensionCommands(
           reloadEntriesAfterSuccess: true,
           services,
         },
-        () =>
+        hooks =>
           runDecompileExtension(
             target.extensionName,
             target.extensionRoot,
             services.workspaceFolder,
-            services.outputChannel
+            services.outputChannel,
+            hooks
           )
       );
     }),
@@ -426,12 +432,14 @@ export function registerExtensionCommands(
           cleanRootPath: target.extensionRoot,
           services,
         },
-        () =>
+        hooks =>
           runUpdateExtension(
             target.extensionName,
             target.extensionRoot,
             services.workspaceFolder,
-            services.outputChannel
+            services.outputChannel,
+            false,
+            hooks
           )
       );
     }),
@@ -446,17 +454,19 @@ export function registerExtensionCommands(
       await runExclusiveConfigurationOperation(
         {
           title: `Полное обновление расширения ${target.extensionName}`,
+          successMessage: `Загрузка и обновление расширения "${target.extensionName}" в БД успешно завершены.`,
           startMessage: 'подготовка',
           cleanRootPath: target.extensionRoot,
           services,
         },
-        async () => {
+        async hooks => {
           const compiled = await runCompileExtension(
             target.extensionName,
             target.extensionRoot,
             services.workspaceFolder,
             services.outputChannel,
-            false
+            false,
+            hooks
           );
           if (!compiled) {
             return false;
@@ -467,15 +477,13 @@ export function registerExtensionCommands(
             target.extensionRoot,
             services.workspaceFolder,
             services.outputChannel,
-            false
+            false,
+            hooks
           );
           if (!updated) {
             return false;
           }
 
-          void vscode.window.showInformationMessage(
-            `Загрузка и обновление расширения "${target.extensionName}" в БД успешно завершены.`
-          );
           return true;
         }
       );

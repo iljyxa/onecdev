@@ -12,6 +12,7 @@
  */
 import * as vscode from 'vscode';
 import type { CommandServices } from '../_shared';
+import { startOperationProgress } from '../operationProgress';
 import { runDumpAllExtensionsToCfe, runLoadAllExtensionsFromCfe } from './CfeBatchCommandRunner';
 import { CFE_MANIFEST_FILE_NAME, type CfeBatchReport, type CfeBatchReportItem } from '../../../infra/cfFile';
 import { notifyConfigurationOperationBusy } from './configurationOperationBusy';
@@ -108,9 +109,11 @@ async function dumpAllExtensionsToCfe(services: CommandServices): Promise<void> 
     return;
   }
   let report: CfeBatchReport | undefined;
+  const progress = startOperationProgress(services);
   try {
     report = (await runDumpAllExtensionsToCfe({
       workspaceFolder: services.workspaceFolder,
+      report: progress.report,
       outputChannel: services.outputChannel,
       outputDir,
       overwrite,
@@ -119,6 +122,7 @@ async function dumpAllExtensionsToCfe(services: CommandServices): Promise<void> 
     showOperationError('Не удалось выгрузить расширения базы в файлы.', error, services);
   } finally {
     lease.release();
+    progress.dispose();
   }
 
   showWarning(buildBatchOutcomeMessage(report, 'Выгружены не все расширения.'));
@@ -147,9 +151,11 @@ async function loadAllExtensionsFromCfe(services: CommandServices): Promise<void
     return;
   }
   let report: CfeBatchReport | undefined;
+  const progress = startOperationProgress(services);
   try {
     report = (await runLoadAllExtensionsFromCfe({
       workspaceFolder: services.workspaceFolder,
+      report: progress.report,
       outputChannel: services.outputChannel,
       inputDir,
       createMissing,
@@ -164,6 +170,7 @@ async function loadAllExtensionsFromCfe(services: CommandServices): Promise<void
     // Замок освобождаем ДО вопросов пользователю: `await` на нотификации внутри
     // критической секции держал бы «операция уже выполняется» до закрытия окна.
     lease.release();
+    progress.dispose();
   }
 
   if (report?.failedAt) {
@@ -176,7 +183,7 @@ async function loadAllExtensionsFromCfe(services: CommandServices): Promise<void
   }
   showWarning(buildRestoredByFileNameMessage(report));
   showWarning(buildBatchOutcomeMessage(report, 'Загружены не все расширения.'));
-  if (report && !report.interrupted) {
+  if (report && !report.interrupted && report.items.some(item => item.status === 'ok')) {
     await offerPostLoadSteps();
   }
 }

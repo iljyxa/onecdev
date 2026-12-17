@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { reportCliProgress } from '../../infra/process/CliProgress';
 import { getBool, getString } from '../core/args';
 import { resolveConnection } from '../core/connection';
 import {
@@ -78,6 +79,8 @@ export async function dumpCfeAll(args: CliArgs): Promise<number> {
   const resultFile = getString(args, 'ResultFile', '').trim();
 
   /* c8 ignore start -- ниже только оркестрация спавна реального Конфигуратора 1С и переноса результатов; в CI без платформы не исполнимо и в процессе Extension Host не инструментируется (CLI — дочерний node-процесс). Цикл целиком проверяется на POSIX-заглушке Конфигуратора в cfeBatchCliRun.test.ts, решения — в infra/cfFile/CfeBatch*. Тот же паттерн, что в dumpCfFile.ts. */
+  const operation = 'Выгрузка расширений в CFE';
+  reportCliProgress({ operation, step: 1, steps: 2, phase: 'Получение списка расширений' });
   const names = await resolveExtensionNames(connection);
   if (!names) {
     return failBeforeStart(resultFile, 'Не удалось получить список расширений базы.');
@@ -110,6 +113,10 @@ export async function dumpCfeAll(args: CliArgs): Promise<number> {
         continue;
       }
 
+      reportCliProgress({
+        operation, step: 2, steps: 2, phase: 'Выгрузка расширения',
+        target: planItem.extensionName, targets: { done: index, total: plan.items.length },
+      });
       const targetPath = path.join(request.outputDir, planItem.fileName);
       const stagingPath = resolveDumpStagingPath(
         targetPath,

@@ -1,10 +1,12 @@
+import { buildCliHashSnapshot } from '../core/configurationProgress';
+import { uploadPhase } from '../../domain/ConfigurationProgress';
+import { reportCliProgress } from '../../infra/process/CliProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getBool, getString } from '../core/args';
 import { resolveConnection } from '../core/connection';
 import { createTempDir, printLogFile, runDesignerAndPrintResult, safeRemoveDir, writeUtf8BomLines } from '../core/onecCommon';
 import {
-  buildHashSnapshot,
   buildScopeKey,
   collectCurrentHashes,
   diffHashSnapshots,
@@ -37,7 +39,7 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
   const normalizedTarget = target === 'cfe' ? 'cfe' : 'cf';
   const scopeKey = buildScopeKey(normalizedTarget, configDir, extension);
   const previousSnapshot = loadHashCache(projectRoot, scopeKey);
-  const currentSnapshot = buildHashSnapshot(scopeKey, configDir);
+  const currentSnapshot = buildCliHashSnapshot(scopeKey, configDir, uploadPhase(1, 'поиск изменений'));
   const diff = diffHashSnapshots(previousSnapshot, currentSnapshot);
   const hasRename = detectPotentialRename(previousSnapshot.files, currentSnapshot.files, diff.added, diff.deleted);
   const forceFullLoad = hasRename;
@@ -52,6 +54,7 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
   if (forceFullLoad) {
     console.log('Обнаружено переименование объектов. Включен принудительный полный режим загрузки.');
   }
+  reportCliProgress(uploadPhase(2, forceFullLoad ? 'подготовка полной загрузки' : 'подготовка частичной загрузки'));
   const configFiles = collectConfigFiles(configDir, changedFiles, false);
   const filesForLoad = Array.from(new Set(configFiles));
 
@@ -102,6 +105,7 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
 
     console.log('');
     console.log(forceFullLoad ? 'Executing full configuration load...' : 'Executing partial configuration load...');
+    reportCliProgress(uploadPhase(3, forceFullLoad ? 'полная загрузка' : 'частичная загрузка'));
     const exitCode = await runDesignerAndPrintResult(
       connection,
       designerArgs,
@@ -117,6 +121,7 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
         const patched = patchHashSnapshot(previousSnapshot, changedHashes, diff.deleted);
         saveHashCache(projectRoot, patched);
       }
+      reportCliProgress(uploadPhase(3, 'построение кэша метаданных'));
       saveMetadataCacheForEntry(projectRoot, scopeKey, { kind: normalizedTarget, rootPath: configDir });
     }
     return exitCode;

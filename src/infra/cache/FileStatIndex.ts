@@ -1,3 +1,4 @@
+import type { ReportFiles } from '../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -119,9 +120,10 @@ export function buildHashSnapshotWithStatIndex(
   scopeKey: string,
   configDir: string,
   previous: FileStatIndex,
-  nowMs: number
+  nowMs: number,
+  onFiles?: ReportFiles
 ): HashSnapshotWithStatIndex {
-  const accumulator = new StatIndexSnapshotAccumulator(previous, nowMs);
+  const accumulator = new StatIndexSnapshotAccumulator(previous, nowMs, onFiles);
   walkSupportedFiles(configDir, (fullPath, relativePath) => {
     // stat — до чтения содержимого: если файл изменится между stat и чтением,
     // индекс запомнит старый stat, и следующий проход перехеширует файл.
@@ -140,9 +142,10 @@ export async function buildHashSnapshotWithStatIndexAsync(
   scopeKey: string,
   configDir: string,
   previous: FileStatIndex,
-  nowMs: number
+  nowMs: number,
+  onFiles?: ReportFiles
 ): Promise<HashSnapshotWithStatIndex> {
-  const accumulator = new StatIndexSnapshotAccumulator(previous, nowMs);
+  const accumulator = new StatIndexSnapshotAccumulator(previous, nowMs, onFiles);
   await walkSupportedFilesAsync(configDir, async (fullPath, relativePath) => {
     let stat: fs.Stats;
     let hash: string;
@@ -167,8 +170,9 @@ class StatIndexSnapshotAccumulator {
   private readonly hashes: Record<string, string> = {};
   private readonly indexFiles: Record<string, FileStatEntry> = {};
   private hashedCount = 0;
+  private checkedCount = 0;
 
-  constructor(previous: FileStatIndex, private readonly nowMs: number) {
+  constructor(previous: FileStatIndex, private readonly nowMs: number, private readonly onFiles?: ReportFiles) {
     this.previousFiles = previous.files;
   }
 
@@ -187,6 +191,7 @@ class StatIndexSnapshotAccumulator {
     if (!isRacyFileStat(stat, this.nowMs)) {
       this.indexFiles[relativePath] = { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, hash };
     }
+    this.onFiles?.(++this.checkedCount);
   }
 
   finish(scopeKey: string): HashSnapshotWithStatIndex {

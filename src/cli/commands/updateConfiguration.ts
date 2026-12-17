@@ -1,3 +1,5 @@
+import { uploadPhase } from '../../domain/ConfigurationProgress';
+import { reportCliProgress } from '../../infra/process/CliProgress';
 import * as path from 'path';
 import type { CliArgs } from '../core/types';
 import { resolveConnection } from '../core/connection';
@@ -16,6 +18,7 @@ export async function updateConfiguration(args: CliArgs): Promise<number> {
   const outFile = path.join(tempDir, 'update_log.txt');
 
   try {
+    reportCliProgress(uploadPhase(4, 'применение изменений в базе'));
     console.log('Применение изменений');
     const designerArgs: string[] = ['/UpdateDBCfg'];
 

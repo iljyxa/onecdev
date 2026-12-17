@@ -1,3 +1,7 @@
+import { withDelayedCancellation } from '../cancellableProgress';
+import { consumeCliProgress } from '../../../infra/process/CliProgress';
+import { fileProgress, importPhase, uploadPhase } from '../../../domain/ConfigurationProgress';
+import type { ReportProgress } from '../../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -27,7 +31,7 @@ import { readExtensionListFromDumpFile, resolveDbPassword, type ProjectSecretSto
 import { createImportTempDir as createWorkspaceTempDir } from '../../../infra/fs/WorkspaceTempDir';
 import { describeFsError, removePathWithRetries } from '../../../infra/fs/PathRemoval';
 import { classifyPartialLoadRefusal, describeRepositoryLoadRefusal } from '../../../infra/process/PartialLoadRefusal';
-import { collectSnapshotProjectFiles, syncDirectorySnapshot } from '../../../infra/agent/DirectorySnapshot';
+import { collectSnapshotProjectFilesAsync, syncDirectorySnapshotAsync } from '../../../infra/agent/DirectorySnapshot';
 import { pathKey } from '../../../infra/fs/PathKey';
 import { parseJsonObjectText } from '../../../infra/fs/JsonTextFile';
 
@@ -48,10 +52,12 @@ export function setProjectSecretStorage(secrets: ProjectSecretStorage): void {
 }
 
 export interface ConfigurationProgressHooks {
+  readonly onProgress?: ReportProgress;
   readonly onProgressMessage?: (message: string) => void;
 }
 
 export interface ConfigurationImportHooks extends ConfigurationProgressHooks {
+  readonly onImportIncomplete?: (reason: string) => void;
   readonly beforeProjectFilesChanged?: (filePaths: string[]) => void;
 }
 
@@ -87,11 +93,12 @@ interface RunAgentOptions {
   readonly workspaceFolder: vscode.WorkspaceFolder;
   readonly outputChannel: vscode.OutputChannel;
   readonly rootPath: string;
-  readonly hooks?: ConfigurationImportHooks | ConfigurationProgressHooks;
+  readonly hooks?: ConfigurationImportHooks;
   readonly onProgressMessage?: (message: string) => void;
 }
 
 export interface RunCliOptions {
+  readonly onProgress?: ReportProgress;
   cliArgs: string[];
   progressTitle: string;
   progressStartMessage: string;
@@ -367,10 +374,11 @@ export async function runCompileExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
-  showSuccessMessage = true
+  showSuccessMessage = true,
+  hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchCompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage);
+    return runBatchCompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks);
   }
 
   return runAgentConfigurationOperation(
@@ -380,6 +388,7 @@ export async function runCompileExtension(
       successMessage: `Полное обновление расширения "${extensionName}" успешно завершено.`,
       errorTitle: `Ошибка загрузки или применения расширения "${extensionName}" в БД.`,
       showSuccessMessage,
+      hooks,
       workspaceFolder,
       outputChannel,
       rootPath: extensionRoot,
@@ -412,7 +421,7 @@ export async function runUpdateExtension(
       successMessage: `Обновление расширения "${extensionName}" в БД успешно завершено.`,
       errorTitle: `Ошибка обновления расширения "${extensionName}" в БД.`,
       showSuccessMessage,
-      onProgressMessage: hooks?.onProgressMessage,
+      hooks,
       workspaceFolder,
       outputChannel,
       rootPath: extensionRoot,
@@ -445,7 +454,7 @@ export async function runUpdateMainConfiguration(
       successMessage: `Обновление конфигурации "${configName}" в БД успешно завершено.`,
       errorTitle: `Ошибка обновления конфигурации "${configName}" в БД.`,
       showSuccessMessage,
-      onProgressMessage: hooks?.onProgressMessage,
+      hooks,
       workspaceFolder,
       outputChannel,
       rootPath: configRoot,
@@ -501,6 +510,7 @@ async function runBatchDecompileExtension(
   const cliArgs = buildExportToTempCliArgs(
     { kind: 'cfe', extensionName }, { mode: 'full' }, tempConfigDir, workspaceFolder.uri.fsPath, buildConnectionCliArgs(connection)
   );
+  hooks?.onProgress?.(importPhase(2, 'выгрузка из базы'));
   try {
     return await runInternalCliCommand(
       {
@@ -511,16 +521,19 @@ async function runBatchDecompileExtension(
         errorTitle: `Ошибка импорта расширения "${extensionName}".`,
         failureOperation: 'импорте расширения',
         logPrefix: 'export-configuration',
+        showSuccessMessage: !hooks?.onProgress,
+        onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
         afterSuccess: async () => {
-          const changedProjectFiles = collectSnapshotProjectFiles(tempConfigDir, extensionRoot);
+          const reportFiles = fileProgress(hooks?.onProgress, importPhase(3, 'перенос файлов'));
+          const changedProjectFiles = await collectSnapshotProjectFilesAsync(tempConfigDir, extensionRoot);
           hooks?.onProgressMessage?.(`замена файлов выгрузки: ${String(changedProjectFiles.length)}`);
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           await yieldToUi();
-          syncDirectorySnapshot(tempConfigDir, extensionRoot);
+          await syncDirectorySnapshotAsync(tempConfigDir, extensionRoot, reportFiles);
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           hooks?.onProgressMessage?.('обновление кэша метаданных');
-          await refreshConfigurationHashCache('cfe', extensionName, extensionRoot, workspaceFolder, outputChannel, hooks?.onProgressMessage);
+          await refreshConfigurationHashCache('cfe', extensionName, extensionRoot, workspaceFolder, outputChannel, hooks);
         },
       },
       workspaceFolder,
@@ -601,6 +614,7 @@ async function runBatchDecompileMainConfiguration(
   const cliArgs = buildExportToTempCliArgs(
     { kind: 'cf' }, { mode: 'full' }, tempConfigDir, workspaceFolder.uri.fsPath, buildConnectionCliArgs(connection)
   );
+  hooks?.onProgress?.(importPhase(2, 'выгрузка из базы'));
   try {
     return await runInternalCliCommand(
       {
@@ -611,16 +625,19 @@ async function runBatchDecompileMainConfiguration(
         errorTitle: `Ошибка импорта основной конфигурации "${configName}".`,
         failureOperation: 'импорте основной конфигурации',
         logPrefix: 'export-configuration',
+        showSuccessMessage: !hooks?.onProgress,
+        onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
         afterSuccess: async () => {
-          const changedProjectFiles = collectSnapshotProjectFiles(tempConfigDir, configRoot);
+          const reportFiles = fileProgress(hooks?.onProgress, importPhase(3, 'перенос файлов'));
+          const changedProjectFiles = await collectSnapshotProjectFilesAsync(tempConfigDir, configRoot);
           hooks?.onProgressMessage?.(`замена файлов выгрузки: ${String(changedProjectFiles.length)}`);
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           await yieldToUi();
-          syncDirectorySnapshot(tempConfigDir, configRoot);
+          await syncDirectorySnapshotAsync(tempConfigDir, configRoot, reportFiles);
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           hooks?.onProgressMessage?.('обновление кэша метаданных');
-          await refreshConfigurationHashCache('cf', '', configRoot, workspaceFolder, outputChannel, hooks?.onProgressMessage);
+          await refreshConfigurationHashCache('cf', '', configRoot, workspaceFolder, outputChannel, hooks);
         },
       },
       workspaceFolder,
@@ -735,7 +752,8 @@ async function runBatchCompileExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
-  showSuccessMessage: boolean
+  showSuccessMessage: boolean,
+  hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, extensionRoot);
   const connection = await resolveConnectionFromSettings(settingsPath);
@@ -760,6 +778,7 @@ async function runBatchCompileExtension(
       errorTitle: `Ошибка загрузки или применения расширения "${extensionName}" в БД.`,
       failureOperation: 'полном обновлении расширения',
       logPrefix: 'sync-configuration-full',
+      onProgress: hooks?.onProgress,
       showSuccessMessage,
     },
     workspaceFolder,
@@ -802,15 +821,18 @@ async function runBatchUpdateExtension(
       showSuccessMessage: false,
       showErrorMessage: false,
       onFailureReason: (reason) => { importFailureReason = reason; },
+      onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },
     workspaceFolder,
     outputChannel
   );
   if (!imported) {
+    if (!importFailureReason) { return false; }
     if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importFailureReason, outputChannel)) {
       return false;
     }
+    hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
     const fallbackArgs = [
       'sync-configuration-full',
       '-ProjectRoot',
@@ -833,6 +855,7 @@ async function runBatchUpdateExtension(
         failureOperation: 'полной загрузке расширения',
         logPrefix: 'sync-configuration-full',
         showSuccessMessage,
+        onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
       },
       workspaceFolder,
@@ -840,6 +863,7 @@ async function runBatchUpdateExtension(
     );
   }
 
+  hooks?.onProgress?.(uploadPhase(4, 'применение изменений в базе'));
   const updateArgs = [
     'update-configuration',
     '-Extension',
@@ -856,6 +880,7 @@ async function runBatchUpdateExtension(
       failureOperation: 'обновлении расширения',
       logPrefix: 'update-configuration',
       showSuccessMessage,
+      onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },
     workspaceFolder,
@@ -896,15 +921,18 @@ async function runBatchUpdateMainConfiguration(
       showSuccessMessage: false,
       showErrorMessage: false,
       onFailureReason: (reason) => { importFailureReason = reason; },
+      onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },
     workspaceFolder,
     outputChannel
   );
   if (!imported) {
+    if (!importFailureReason) { return false; }
     if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importFailureReason, outputChannel)) {
       return false;
     }
+    hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
     const fallbackArgs = [
       'sync-configuration-full',
       '-ProjectRoot',
@@ -925,6 +953,7 @@ async function runBatchUpdateMainConfiguration(
         failureOperation: 'полной загрузке конфигурации',
         logPrefix: 'sync-configuration-full',
         showSuccessMessage,
+        onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
       },
       workspaceFolder,
@@ -932,6 +961,7 @@ async function runBatchUpdateMainConfiguration(
     );
   }
 
+  hooks?.onProgress?.(uploadPhase(4, 'применение изменений в базе'));
   const updateArgs = [
     'update-configuration',
     ...buildConnectionCliArgs(connection),
@@ -946,6 +976,7 @@ async function runBatchUpdateMainConfiguration(
       failureOperation: 'обновлении конфигурации',
       logPrefix: 'update-configuration',
       showSuccessMessage,
+      onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },
     workspaceFolder,
@@ -960,12 +991,13 @@ export async function runInternalCliCommand(
 ): Promise<boolean> {
   const cliPath = resolveInternalCliPath(workspaceFolder.uri.fsPath);
   const processArgs = [cliPath, ...options.cliArgs];
+  if (options.onProgress) { processArgs.push('-OnecdevProgress'); }
   // В журнал пишем МАСКИРОВАННЫЙ вектор: buildConnectionCliArgs кладёт в
   // аргументы `-Password <пароль базы>`, и без маскирования он попадал бы в
   // OutputChannel открытым текстом. В процесс уходит исходный processArgs.
   const commandAsText = `node ${maskSensitiveCliArgs(processArgs).join(' ')}`;
   outputChannel.appendLine(`[actions] Старт: ${commandAsText}`);
-  beginConfigurationOperationStatus(options.progressTitle, options.progressStartMessage);
+  if (!options.onProgress) { beginConfigurationOperationStatus(options.progressTitle, options.progressStartMessage); }
   options.onProgressMessage?.(options.progressStartMessage);
 
   try {
@@ -973,50 +1005,49 @@ export async function runInternalCliCommand(
     let lastStderr = '';
     const outputTail: string[] = [];
 
-    // Оборачиваем операцию в прогресс-нотификацию с кнопкой отмены, чтобы
-    // пользователь мог прервать зависший CLI/конфигуратор. Статус-бар не трогаем.
-    const result = await vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        title: options.progressTitle,
-        cancellable: true,
+    const run = (token: vscode.CancellationToken) => runProcess({
+      command: process.execPath,
+      args: processArgs,
+      cwd: workspaceFolder.uri.fsPath,
+      shell: false,
+      cancellationToken: token,
+      onStdout: (text) => {
+        const line = text.trim();
+        if (consumeCliProgress(line, options.onProgress)) { return; }
+        if (line.length > 0) {
+          lastStdout = line;
+          appendOutputTail(outputTail, line);
+          outputChannel.appendLine(`[${options.logPrefix}] ${line}`);
+          const statusMessage = trimStatusMessage(line);
+          if (!options.onProgress) { updateConfigurationOperationStatus(options.progressTitle, statusMessage); }
+          options.onProgressMessage?.(statusMessage);
+        }
       },
-      (_progress, token) => runProcess({
-        command: process.execPath,
-        args: processArgs,
-        cwd: workspaceFolder.uri.fsPath,
-        shell: false,
-        cancellationToken: token,
-        onStdout: (text) => {
-          const line = text.trim();
-          if (line.length > 0) {
-            lastStdout = line;
-            appendOutputTail(outputTail, line);
-            outputChannel.appendLine(`[${options.logPrefix}] ${line}`);
-            const statusMessage = trimStatusMessage(line);
-            updateConfigurationOperationStatus(options.progressTitle, statusMessage);
-            options.onProgressMessage?.(statusMessage);
-          }
-        },
-        onStderr: (text) => {
-          const line = text.trim();
-          if (line.length > 0) {
-            lastStderr = line;
-            appendOutputTail(outputTail, line);
-            outputChannel.appendLine(`[${options.logPrefix}][stderr] ${line}`);
-            const statusMessage = trimStatusMessage(`stderr: ${line}`);
-            updateConfigurationOperationStatus(options.progressTitle, statusMessage);
-            options.onProgressMessage?.(statusMessage);
-          }
-        },
-      })
-    );
+      onStderr: (text) => {
+        const line = text.trim();
+        if (line.length > 0) {
+          lastStderr = line;
+          appendOutputTail(outputTail, line);
+          outputChannel.appendLine(`[${options.logPrefix}][stderr] ${line}`);
+          const statusMessage = trimStatusMessage(`stderr: ${line}`);
+          if (!options.onProgress) { updateConfigurationOperationStatus(options.progressTitle, statusMessage); }
+          options.onProgressMessage?.(statusMessage);
+        }
+      },
+    });
+    const result = options.onProgress
+      ? await withDelayedCancellation(options.progressTitle, run)
+      : await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification,
+          title: options.progressTitle,
+          cancellable: true,
+        }, (_, token) => run(token));
 
     // Штатная отмена/таймаут — не ошибка: показываем нейтральное сообщение.
     const interruption = describeProcessInterruption(result);
     if (interruption) {
       outputChannel.appendLine(`[actions] ${interruption}`);
-      endConfigurationOperationStatus(options.progressTitle, 'прервано');
+      if (!options.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'прервано'); }
       options.onProgressMessage?.(interruption);
       void vscode.window.showInformationMessage(`${options.progressTitle}: ${interruption}`);
       return false;
@@ -1035,7 +1066,7 @@ export async function runInternalCliCommand(
     if (options.afterSuccess) {
       await options.afterSuccess();
     }
-    endConfigurationOperationStatus(options.progressTitle, 'завершено');
+    if (!options.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'завершено'); }
     if (options.showSuccessMessage !== false) {
       void vscode.window.showInformationMessage(options.successMessage);
     }
@@ -1043,7 +1074,7 @@ export async function runInternalCliCommand(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     outputChannel.appendLine(`[actions][error] ${message}`);
-    endConfigurationOperationStatus(options.progressTitle, 'ошибка');
+    if (!options.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'ошибка'); }
     options.onFailureReason?.(message);
     if (options.showErrorMessage !== false) {
       void vscode.window.showErrorMessage(
@@ -1065,23 +1096,27 @@ async function runAgentConfigurationOperation(
     service: AgentOperationService,
     hooks: {
       onMessage: (message: string) => void;
+      onProgress?: ReportProgress;
+      onImportIncomplete?: (reason: string) => void;
       onProjectFilesWillChange?: (filePaths: string[]) => void;
       onQuestion: (message: AgentMessage) => Promise<string | undefined>;
     }
   ) => Promise<void>
 ): Promise<boolean> {
   options.outputChannel.appendLine(`[agent] Старт: ${options.progressTitle}`);
-  beginConfigurationOperationStatus(options.progressTitle, options.progressStartMessage);
+  if (!options.hooks?.onProgress) { beginConfigurationOperationStatus(options.progressTitle, options.progressStartMessage); }
   options.hooks?.onProgressMessage?.(options.progressStartMessage);
   options.onProgressMessage?.(options.progressStartMessage);
 
   const importHooks = isImportHooks(options.hooks) ? options.hooks : undefined;
   const buildOperationHooks = () => ({
+    onImportIncomplete: options.hooks?.onImportIncomplete,
+    onProgress: options.hooks?.onProgress,
     onMessage: (message: string) => {
       options.outputChannel.appendLine(`[agent] ${message}`);
       const statusMessage = getAgentStatusMessage(message);
       if (statusMessage) {
-        updateConfigurationOperationStatus(options.progressTitle, statusMessage);
+        if (!options.hooks?.onProgress) { updateConfigurationOperationStatus(options.progressTitle, statusMessage); }
         options.hooks?.onProgressMessage?.(statusMessage);
         options.onProgressMessage?.(statusMessage);
       }
@@ -1096,7 +1131,7 @@ async function runAgentConfigurationOperation(
     const service = await getAgentOperationService(options.workspaceFolder, options.rootPath, options.outputChannel);
     await operation(service, buildOperationHooks());
 
-    endConfigurationOperationStatus(options.progressTitle, 'завершено');
+    if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'завершено'); }
     options.outputChannel.appendLine(`[agent] Завершено: ${options.progressTitle}`);
     if (options.showSuccessMessage !== false) {
       void vscode.window.showInformationMessage(options.successMessage);
@@ -1109,7 +1144,7 @@ async function runAgentConfigurationOperation(
       options.outputChannel.appendLine(`[agent][error] Команда: ${error.command}`);
     }
     logAgentDiagnostics(options.workspaceFolder, options.outputChannel);
-    endConfigurationOperationStatus(options.progressTitle, 'ошибка');
+    if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'ошибка'); }
     void vscode.window.showErrorMessage(
       `${options.errorTitle}\n${message}`,
       'Открыть журнал'
@@ -1415,9 +1450,9 @@ export function updateConfigurationOperationStatus(title: string, message: strin
  * Терминал операции: декремент счётчика; при достижении нуля — таймер скрытия.
  * Если `title`/`message` заданы — показывает финальный check-текст; без них
  * оставляет уже отображённый текст (используется финализирующим
- * `clearConfigurationProgress`, где сообщение уже выставлено предыдущим шагом).
+ * внешним владельцем прогресса, где сообщение уже выставлено предыдущим шагом).
  */
-export function endConfigurationOperationStatus(title?: string, message?: string): void {
+export function endConfigurationOperationStatus(title?: string, message?: string, hideImmediately = false): void {
   ensureConfigurationStatusItem();
   cancelConfigurationHideTimer();
   activeOperationCount = Math.max(0, activeOperationCount - 1);
@@ -1432,6 +1467,10 @@ export function endConfigurationOperationStatus(title?: string, message?: string
   // Скрываем статус только когда завершилась последняя активная операция —
   // завершение одной из параллельных операций не должно гасить статус остальных.
   if (activeOperationCount === 0) {
+    if (hideImmediately) {
+      statusBarItem?.hide();
+      return;
+    }
     clearStatusTimer = setTimeout(() => {
       statusBarItem?.hide();
       clearStatusTimer = undefined;
@@ -1733,10 +1772,12 @@ async function refreshConfigurationHashCache(
   configRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
-  onProgressMessage?: (message: string) => void
+  hooks?: ConfigurationImportHooks
 ): Promise<void> {
+  hooks?.onProgress?.(importPhase(4, 'расчёт хешей'));
   const isExtension = target === 'cfe';
   const name = isExtension ? extensionName : 'основная конфигурация';
+  let reason = 'обновление отменено или прервано';
   const refreshed = await runInternalCliCommand(
     {
       cliArgs: [
@@ -1756,13 +1797,18 @@ async function refreshConfigurationHashCache(
       failureOperation: 'актуализации хеш-кэша',
       logPrefix: 'refresh-hash-cache',
       showSuccessMessage: false,
-      onProgressMessage,
+      showErrorMessage: false,
+      onFailureReason: message => { reason = message; },
+      onProgress: hooks?.onProgress,
+      onProgressMessage: hooks?.onProgressMessage,
     },
     workspaceFolder,
     outputChannel
   );
   if (!refreshed) {
-    outputChannel.appendLine(`[refresh-hash-cache] Не удалось обновить кэш после импорта: ${name}.`);
+    const message = `Файлы проекта заменены, обновление кэшей не завершено (${name}): ${reason}.`;
+    hooks?.onImportIncomplete?.(message);
+    throw new Error(message);
   }
 }
 

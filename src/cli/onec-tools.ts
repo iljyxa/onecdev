@@ -2,6 +2,7 @@ import { CLI_COMMANDS } from './commands';
 import { parseArgs } from './core/args';
 
 const BOOLEAN_SWITCHES = new Set([
+  'OnecdevProgress',
   'AllExtensions',
   'DryRun',
   'AllowConfigurationChanges',
