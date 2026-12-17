@@ -205,6 +205,20 @@ suite('RepositoryDatabaseSync — runPostRepositorySync', () => {
     assert.deepStrictEqual(harness.events, [true, false]);
   });
 
+  test('#282 частичный импорт после подключения к хранилищу обновляет дерево без markClean', async () => {
+    const harness = createHarness();
+    const deps = baseDeps({
+      applyDatabaseConfiguration: () => Promise.resolve(true),
+      decompileMainConfiguration: (_name, _root, _folder, _output, hooks) => {
+        hooks?.onImportIncomplete?.('Файлы проекта заменены, кэш не обновлён');
+        return Promise.resolve(false);
+      },
+    });
+    assert.strictEqual(await runPostRepositorySync(TARGETS[0].target, harness.services, deps), 'import-failed');
+    assert.strictEqual(harness.markCleanCalls.length, 0);
+    assert.strictEqual(harness.reloadCalls, 1);
+  });
+
   test('decompile вернул false → "import-failed", markClean/reload не вызываются', async () => {
     const harness = createHarness();
     const target = TARGETS[0].target;

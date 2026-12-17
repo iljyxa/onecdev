@@ -22,6 +22,7 @@
  * до спавна. Коды 0/1/2 воспроизводятся POSIX-заглушкой Конфигуратора
  * (`support/cfeBatchFixtures.ts`); на Windows эти тесты пропускаются.
  */
+import type { OperationProgress } from '../../domain/OperationProgress';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -297,6 +298,29 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
     return { context: { workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel }, lines };
   }
 
+  for (const action of ['dump', 'load'] as const) {
+    for (const count of [0, 2]) {
+      test(`#282 ${action}, целей ${String(count)}: отдельные этапы списка и обработки, журнал без служебных строк`, async () => {
+        const names = makeExtensionNames(count);
+        setDbExtensions(ws, names);
+        if (action === 'load') { seedBackups(ws, names); }
+        const { context, lines } = options();
+        const events: OperationProgress[] = [];
+        const params = { ...context, report: (event: OperationProgress) => events.push(event) };
+        const result = action === 'dump'
+          ? await runDumpAllExtensionsToCfe({ ...params, outputDir: ws.dataDir })
+          : await runLoadAllExtensionsFromCfe({ ...params, inputDir: ws.dataDir });
+        assert.deepStrictEqual(events.map(event => [event.step, event.steps, event.target, event.targets]), [
+          [1, 2, undefined, undefined],
+          ...names.map((name, done) => [2, 2, name, { done, total: count }]),
+        ]);
+        assert.ok(events.every(event => event.operation === events[0].operation));
+        assert.ok(lines.every(line => !line.includes('@onecdev-progress ')));
+        assert.deepStrictEqual(result.report?.items.map(item => item.extensionName), names);
+      });
+    }
+  }
+
   test('dump, код 0: success=true, отчёт прочитан — все расширения ok, файлы созданы', async () => {
     const names = makeExtensionNames(3);
     setDbExtensions(ws, names);
@@ -348,7 +372,12 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
     setFakeControl(ws, 'sigterm-dump.txt', [names[1]]);
     const { context } = options();
 
-    const result = await runDumpAllExtensionsToCfe({ ...context, outputDir: ws.dataDir, silent: true });
+    const targets: string[] = [];
+    const result = await runDumpAllExtensionsToCfe({
+      ...context, outputDir: ws.dataDir, silent: true,
+      report: event => { if (event.target) { targets.push(event.target); } },
+    });
+    assert.deepStrictEqual(targets, names.slice(0, 2));
 
     assert.strictEqual(result.success, false);
     assert.ok(result.report);
@@ -378,7 +407,12 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
     setFakeControl(ws, 'fail-load.txt', [names[1]]);
     const { context } = options();
 
-    const result = await runLoadAllExtensionsFromCfe({ ...context, inputDir: ws.dataDir, silent: true });
+    const targets: string[] = [];
+    const result = await runLoadAllExtensionsFromCfe({
+      ...context, inputDir: ws.dataDir, silent: true,
+      report: event => { if (event.target) { targets.push(event.target); } },
+    });
+    assert.deepStrictEqual(targets, names.slice(0, 2));
 
     assert.strictEqual(result.success, false);
     assert.ok(result.report, 'отчёт при коде 1 обязан быть прочитан');

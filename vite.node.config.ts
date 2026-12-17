@@ -16,6 +16,7 @@ export default defineConfig({
     lib: {
       entry: {
         extension: 'src/extension.ts',
+        cacheWorker: 'src/infra/cache/cacheWorker.ts',
         'cli/onec-tools': 'src/cli/onec-tools.ts',
       },
       formats: ['cjs'],

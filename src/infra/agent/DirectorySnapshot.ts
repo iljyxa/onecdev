@@ -1,9 +1,11 @@
+import { runBackgroundTask } from '../cache/BackgroundTask';
+import type { ReportFiles } from '../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import { removePathWithRetries } from '../fs/PathRemoval';
 import { buildSnapshotBackupDirName } from '../fs/WorkspaceTempDir';
 
-export function syncDirectorySnapshot(sourceDir: string, targetDir: string): void {
+export function syncDirectorySnapshot(sourceDir: string, targetDir: string, onFiles?: ReportFiles): void {
   if (!fs.existsSync(sourceDir)) {
     throw new Error(`Каталог источника не найден: ${sourceDir}`);
   }
@@ -14,7 +16,8 @@ export function syncDirectorySnapshot(sourceDir: string, targetDir: string): voi
 
   fs.mkdirSync(targetDir, { recursive: true });
   deleteMissingEntries(sourceDir, targetDir);
-  copyAllEntries(sourceDir, targetDir);
+  let done = 0;
+  copyAllEntries(sourceDir, targetDir, () => onFiles?.(++done));
 }
 
 export function copyDirectorySnapshot(sourceDir: string, targetDir: string): void {
@@ -25,36 +28,41 @@ export function copyDirectorySnapshot(sourceDir: string, targetDir: string): voi
   copyAllEntries(sourceDir, targetDir);
 }
 
-export function mirrorDirectorySnapshot(sourceDir: string, targetDir: string): void {
+export function mirrorDirectorySnapshot(sourceDir: string, targetDir: string, onFiles?: ReportFiles): void {
   if (!fs.existsSync(sourceDir)) {
     throw new Error(`Каталог источника не найден: ${sourceDir}`);
   }
   fs.mkdirSync(targetDir, { recursive: true });
   deleteMissingEntries(sourceDir, targetDir);
-  copyAllEntries(sourceDir, targetDir);
+  let done = 0;
+  copyAllEntries(sourceDir, targetDir, () => onFiles?.(++done));
 }
 
-export function syncSelectedSnapshotFiles(sourceDir: string, targetDir: string, relativeFiles: readonly string[]): void {
+export function syncSelectedSnapshotFiles(sourceDir: string, targetDir: string, relativeFiles: readonly string[], onFiles?: ReportFiles): void {
   if (!fs.existsSync(sourceDir)) {
     throw new Error(`Каталог источника не найден: ${sourceDir}`);
   }
 
+  let done = 0;
   for (const relativeFile of relativeFiles) {
     const normalized = normalizeSnapshotRelativePath(relativeFile);
     const sourcePath = path.join(sourceDir, normalized);
     const targetPath = path.join(targetDir, normalized);
     if (!fs.existsSync(sourcePath)) {
       fs.rmSync(targetPath, { force: true });
+      onFiles?.(++done, relativeFiles.length);
       continue;
     }
 
     const stat = fs.statSync(sourcePath);
     if (!stat.isFile()) {
+      onFiles?.(++done, relativeFiles.length);
       continue;
     }
 
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.copyFileSync(sourcePath, targetPath);
+    onFiles?.(++done, relativeFiles.length);
   }
 }
 
@@ -235,17 +243,18 @@ function deleteMissingEntries(sourceDir: string, targetDir: string): void {
   }
 }
 
-function copyAllEntries(sourceDir: string, targetDir: string): void {
+function copyAllEntries(sourceDir: string, targetDir: string, copied?: () => void): void {
   for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
     const sourcePath = path.join(sourceDir, entry.name);
     const targetPath = path.join(targetDir, entry.name);
     if (entry.isDirectory()) {
       fs.mkdirSync(targetPath, { recursive: true });
-      copyAllEntries(sourcePath, targetPath);
+      copyAllEntries(sourcePath, targetPath, copied);
       continue;
     }
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.copyFileSync(sourcePath, targetPath);
+    copied?.();
   }
 }
 
@@ -261,4 +270,22 @@ function normalizeSnapshotRelativePath(relativePath: string): string {
   }
 
   return parts.join(path.sep);
+}
+
+export async function syncDirectorySnapshotAsync(sourceDir: string, targetDir: string, onFiles?: ReportFiles): Promise<void> {
+  return runBackgroundTask({ kind: 'sync', sourceDir, targetDir }, onFiles);
+}
+
+export async function mirrorDirectorySnapshotAsync(sourceDir: string, targetDir: string, onFiles?: ReportFiles): Promise<void> {
+  return runBackgroundTask({ kind: 'mirror', sourceDir, targetDir }, onFiles);
+}
+
+export async function syncSelectedSnapshotFilesAsync(
+  sourceDir: string, targetDir: string, relativeFiles: readonly string[], onFiles?: ReportFiles
+): Promise<void> {
+  return runBackgroundTask({ kind: 'selected', sourceDir, targetDir, relativeFiles }, onFiles);
+}
+
+export async function collectSnapshotProjectFilesAsync(sourceDir: string, targetDir: string): Promise<string[]> {
+  return runBackgroundTask({ kind: 'collect', sourceDir, targetDir });
 }

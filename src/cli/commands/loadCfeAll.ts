@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { reportCliProgress } from '../../infra/process/CliProgress';
 import { getBool, getString } from '../core/args';
 import { resolveConnection } from '../core/connection';
 import { createTempDir, printLogFile, runDesignerAndPrintResult, safeRemoveDir } from '../core/onecCommon';
@@ -62,6 +63,8 @@ export async function loadCfeAll(args: CliArgs): Promise<number> {
   const resultFile = getString(args, 'ResultFile', '').trim();
 
   /* c8 ignore start -- ниже только оркестрация спавна реального Конфигуратора 1С; в CI без платформы не исполнимо и в процессе Extension Host не инструментируется (CLI — дочерний node-процесс). Цикл целиком проверяется на POSIX-заглушке Конфигуратора в cfeBatchCliRun.test.ts, решения — в infra/cfFile/CfeBatchPlan. Тот же паттерн, что в loadCfFile.ts. */
+  const operation = 'Загрузка расширений из CFE';
+  reportCliProgress({ operation, step: 1, steps: 2, phase: 'Получение списка расширений' });
   const dbNames = await resolveExtensionNames(connection);
   if (!dbNames) {
     return failBeforeStart(resultFile, undefined, 'Не удалось получить список расширений базы.');
@@ -100,6 +103,10 @@ export async function loadCfeAll(args: CliArgs): Promise<number> {
         continue;
       }
 
+      reportCliProgress({
+        operation, step: 2, steps: 2, phase: 'Загрузка расширения',
+        target: planItem.extensionName, targets: { done: index, total: plan.items.length },
+      });
       const logFile = path.join(tempDir, `load_${String(index)}.txt`);
       const exitCode = await runDesignerAndPrintResult(
         connection,

@@ -1,3 +1,4 @@
+import type { OperationProgress } from '../../domain/OperationProgress';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -155,6 +156,7 @@ suite('RepositoryLockStatusCommands — обновление и автообно
   test('файловая цель по узлу: info, дерево обновлено один раз; повтор без изменений — без обновления', async () => {
     const harness = await fileHarness();
     const notifier = spyNotifier();
+    harness.services.setTreeProcessingState = () => undefined;
     await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
     assert.deepStrictEqual(notifier.messages.map((item) => item.level), ['info']);
     assert.strictEqual(harness.refreshes, 1);
@@ -267,6 +269,17 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     harness.ws.service.setConnected(harness.ws.target, false);
     await refreshRepositoryLockStatuses(undefined, harness.services, notifier);
     assert.deepStrictEqual(notifier.messages.map((item) => item.level), ['info', 'warning']);
+  });
+
+  test('#282 — ручная сверка показывает номер каждой подключённой цели', async () => {
+    const { ws } = await fileHarness();
+    const secondRoot = path.join(ws.workspaceRoot, 'additional', 'cf');
+    fs.cpSync(ws.configRoot, secondRoot, { recursive: true });
+    const harness = harnessFor(ws, [ws.configRoot, secondRoot]);
+    const events: OperationProgress[] = [];
+    await refreshRepositoryLockStatuses(undefined, harness.services, spyNotifier(), undefined, event => events.push(event));
+    assert.deepStrictEqual(events.map(event => event.targets), [{ done: 0, total: 2 }, { done: 1, total: 2 }]);
+    assert.ok(events.every(event => event.target === ws.target.displayName));
   });
 
   test('успешный фоновый опрос обновляет дерево без записей в журнал', async () => {

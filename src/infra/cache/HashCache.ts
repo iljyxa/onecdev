@@ -1,3 +1,5 @@
+import { runBackgroundTask } from './BackgroundTask';
+import type { ReportFiles } from '../../domain/OperationProgress';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -69,10 +71,12 @@ export function loadHashCache(projectRoot: string, scopeKey: string): HashCacheS
 /**
  * Полностью пересобирает снапшот по релевантным файлам выгрузки.
  */
-export function buildHashSnapshot(scopeKey: string, configDir: string): HashCacheSnapshot {
+export function buildHashSnapshot(scopeKey: string, configDir: string, onFiles?: ReportFiles): HashCacheSnapshot {
   const files: Record<string, string> = {};
+  let done = 0;
   walkSupportedFiles(configDir, (fullPath, relativePath) => {
     files[relativePath] = computeFileHash(fullPath);
+    onFiles?.(++done);
   });
   return createHashSnapshot(scopeKey, files);
 }
@@ -347,4 +351,8 @@ export function isMissingSnapshotPath(error: unknown): boolean {
 
 function sortUnique(items: string[]): string[] {
   return Array.from(new Set(items)).sort((a, b) => a.localeCompare(b));
+}
+
+export async function buildHashSnapshotAsync(scopeKey: string, configDir: string, onFiles?: ReportFiles): Promise<HashCacheSnapshot> {
+  return runBackgroundTask({ kind: 'hash', scopeKey, configDir }, onFiles);
 }

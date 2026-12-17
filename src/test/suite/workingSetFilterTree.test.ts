@@ -58,8 +58,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   const scanner = new UnloadedChangesScanner(ws.workspaceRoot);
   const controller = new WorkingSetFilterController({
     scanner: {
-      async scan(entry) {
-        const snapshot = await scanner.scan(entry);
+      async scan(entry, onFiles) {
+        const snapshot = await scanner.scan(entry, onFiles);
         await options.afterScan?.();
         return snapshot;
       },
@@ -312,6 +312,36 @@ suite('#189 фильтр дерева «изменённые и захвачен
     assert.deepStrictEqual(labels(treeProvider, catalogs).sort(), ['Банки', 'Валюты', 'ПричиныВозврата', 'Склады']);
   });
 
+  test('прогресс двух конфигураций суммирует файлы, не публикует событие на каждый файл', async () => {
+    let finish!: () => void;
+    const paused = new Promise<void>(resolve => { finish = resolve; });
+    const statuses: string[] = [];
+    let completed = 0;
+    harness = await createHarness({
+      extension: true,
+      afterScan: async () => { if (++completed === 2) { await paused; } },
+      controller: { onDidChangeStatus: () => { statuses.push(controller.getStatus().message ?? ''); } },
+    });
+    const { treeProvider, controller, ws } = harness;
+    let total = 0;
+    for (const entry of treeProvider.getEntries()) {
+      const snapshot = buildHashSnapshot(buildScopeKey(entry.kind, entry.rootPath, entry.kind === 'cfe' ? 'EVOLC' : ''), entry.rootPath);
+      saveHashCache(ws.workspaceRoot, snapshot);
+      total += Object.keys(snapshot.files).length;
+    }
+    const scan = controller.toggle();
+    try {
+      await waitFor(() => completed === 2, 'оба снимка должны быть готовы');
+      const text = `конфигураций 1 из 2 · файлов ${String(total)} ·`;
+      assert.ok(controller.getStatus().message?.includes(text), controller.getStatus().message);
+      await waitFor(() => statuses.some(value => value.includes(text)), 'нет промежуточного сообщения');
+      assert.ok(statuses.length < total);
+    } finally {
+      finish();
+      await scan;
+    }
+  });
+
   test('правка после снимка во время полного пересчёта попадает в дерево', async () => {
     let snapshotReady = false;
     let finishScan!: () => void;
@@ -329,11 +359,8 @@ suite('#189 фильтр дерева «изменённые и захвачен
     try {
       await waitFor(() => snapshotReady, 'снимок не готов');
       assert.deepStrictEqual(labels(treeProvider), [], 'до завершения подсчёта захватов нет');
-      assert.deepStrictEqual(controller.getStatus(), {
-        active: true,
-        pending: true,
-        message: 'Фильтр: подсчёт изменений…',
-      });
+      assert.strictEqual(controller.getStatus().pending, true);
+      assert.match(controller.getStatus().message ?? '', /конфигураций 0 из 1 · файлов [1-9]\d*/);
       const modulePath = cfFile(harness, ...OBJECT_MODULE);
       edit(modulePath);
       controller.notifyFileChanged(modulePath);
@@ -361,7 +388,7 @@ suite('#189 фильтр дерева «изменённые и захвачен
     const scan = controller.toggle();
     try {
       assert.deepStrictEqual(visibleCatalogs(), ['Банки']);
-      assert.strictEqual(controller.getStatus().message, 'Фильтр: подсчёт изменений…');
+      assert.strictEqual(controller.getStatus().message, 'Фильтр: подсчёт изменений… · конфигураций 0 из 1 · файлов 0 · 0 с');
 
       ws.service.setLocked(ws.target, ['Справочник.Валюты'], true);
       ws.service.setLocked(ws.target, ['Справочник.Банки'], false);
@@ -538,7 +565,7 @@ suite('#189 панель навигатора — переключатель ф�
       const pending = must(
         states().find((item) => item.state.workingSetFilter.pending), 'панель показала состояние подсчёта'
       );
-      assert.strictEqual(pending.state.workingSetFilter.message, 'Фильтр: подсчёт изменений…');
+      assert.strictEqual(pending.state.workingSetFilter.message, 'Фильтр: подсчёт изменений… · конфигураций 0 из 2 · файлов 0 · 0 с');
       assert.deepStrictEqual(pending.state.rootNodes, [], 'обычное дерево скрыто уже во время подсчёта');
 
       fixture.sendRequest('refreshStandaloneStatus');

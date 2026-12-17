@@ -1,3 +1,5 @@
+import { repositoryProgress, type RepositoryProgressServices } from './RepositoryFileSyncShared';
+import type { ReportProgress } from '../../../domain/OperationProgress';
 import * as vscode from 'vscode';
 import type { RepositoryLockStatusSyncResult } from '../../../infra/repository/RepositoryLockStatusService';
 import type { RepositoryNodeRef, RepositoryTarget } from '../../../infra/repository/RepositoryService';
@@ -19,7 +21,7 @@ export interface RepositoryLockStatusNotifier {
   error: (message: string) => void;
 }
 
-export type RepositoryLockStatusServices = Pick<CommandServices, 'repositoryService' | 'treeProvider' | 'refreshActionsView' | 'outputChannel'>;
+export type RepositoryLockStatusServices = Pick<CommandServices, 'repositoryService' | 'treeProvider' | 'refreshActionsView' | 'outputChannel'> & RepositoryProgressServices;
 
 const LOG_PREFIX = '[repository][locks]';
 
@@ -55,7 +57,8 @@ export async function refreshRepositoryLockStatuses(
   node: RepositoryNodeRef | undefined,
   services: RepositoryLockStatusServices,
   notifier: RepositoryLockStatusNotifier,
-  continuation?: LockStatusContinuation
+  continuation?: LockStatusContinuation,
+  report?: ReportProgress
 ): Promise<void> {
   let targets: RepositoryTarget[];
   if (node) {
@@ -72,7 +75,14 @@ export async function refreshRepositoryLockStatuses(
       return;
     }
   }
-  await syncTargets(targets, services, (level, message) => notifier[level](message), { notify: notifier.warning, continuation });
+  const progress = repositoryProgress(services, report, 'locks');
+  try {
+    await syncTargets(targets, services, (level, message) => notifier[level](message), {
+      notify: notifier.warning, continuation, onProgress: progress.report,
+    });
+  } finally {
+    progress.dispose();
+  }
 }
 
 /* c8 ignore start -- тонкая обёртка над vscode.window: сама логика команды проверяется с внедрённым notifier */
@@ -116,6 +126,7 @@ export interface LockStatusContinuation {
 }
 
 interface LockStatusReport {
+  onProgress?: ReportProgress;
   continuation?: LockStatusContinuation;
   notify(message: string): void;
   observe?(target: RepositoryTarget, result: RepositoryLockStatusSyncResult): void;
@@ -135,7 +146,11 @@ export async function syncTargets(
 ): Promise<void> {
   let changed = false;
   const transitions: string[] = [];
-  for (const target of targets) {
+  for (const [done, target] of targets.entries()) {
+    options.onProgress?.({
+      operation: 'Сверка захватов', step: 1, steps: 1, phase: 'Проверка статусов',
+      target: target.displayName, targets: { done, total: targets.length },
+    });
     const result = await services.repositoryService.lockStatus.syncTarget(target);
     if (options.isActive?.() === false) {
       return;

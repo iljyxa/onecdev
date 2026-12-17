@@ -1,4 +1,5 @@
 import * as path from 'path';
+import type { ReportFiles } from '../../domain/OperationProgress';
 import type { ConfigEntry } from '../../domain/Configuration';
 import { parseConfigXml } from '../xml';
 import {
@@ -13,7 +14,7 @@ import {
   type FileStatIndex,
   type HashSnapshotWithStatIndex,
 } from '../cache/FileStatIndex';
-import { buildMetadataCacheScopeKey, loadMetadataCache, saveMetadataCacheForEntry } from '../cache/MetadataCache';
+import { buildMetadataCacheScopeKey, buildMetadataCacheSnapshot, loadMetadataCache, saveMetadataCache, type MetadataCacheSnapshot } from '../cache/MetadataCache';
 import { formatPerfLine } from '../support/PerfLog';
 
 export interface ChangedConfiguration {
@@ -81,50 +82,52 @@ export class ConfigurationChangeDetector {
   }
 
   /**
-   * Создаёт первичный хеш-кэш для конфигураций, у которых его ещё нет.
+   * Создаёт недостающие хеш-кэши и возвращает через snapshots прочитанные или заново собранные деревья.
    */
-  ensureCaches(entries: ConfigEntry[], reportStatus?: (message: string) => void): number {
+  ensureCaches(
+    entries: ConfigEntry[],
+    reportStatus?: (message: string) => void,
+    snapshots?: Map<string, MetadataCacheSnapshot>,
+    onFiles?: ReportFiles,
+    invalidated?: ReadonlySet<string>
+  ): number {
     let created = 0;
     for (const entry of entries) {
       const scope = this.resolveScope(entry);
       const previous = loadHashCache(this.projectRoot, scope.scopeKey);
-      const metadata = loadMetadataCache(this.projectRoot, scope.scopeKey);
+      let metadata = invalidated?.has(entry.rootPath) ? null : loadMetadataCache(this.projectRoot, scope.scopeKey);
       const hasHashCache = Boolean(previous.generatedAt || Object.keys(previous.files).length > 0);
-      if (hasHashCache && metadata) {
-        continue;
+      if (!hasHashCache || !metadata) {
+        created += 1;
       }
-
-      let entryCreated = false;
       if (!hasHashCache) {
         reportStatus?.(`Инициализация хеш-кэша: ${scope.name}`);
         const startedAt = this.startTiming();
-        const built = this.buildSnapshot(scope.scopeKey, entry.rootPath);
+        const built = this.buildSnapshot(scope.scopeKey, entry.rootPath, onFiles);
         saveHashCache(this.projectRoot, { ...built.snapshot, initializedLocally: true });
         this.reportTiming('hash-cache', scope.name, startedAt, built);
-        entryCreated = true;
       }
       if (!metadata) {
         reportStatus?.(`Инициализация дерева метаданных: ${scope.name}`);
         const startedAt = this.startTiming();
-        saveMetadataCacheForEntry(this.projectRoot, scope.scopeKey, entry);
+        metadata = buildMetadataCacheSnapshot(scope.scopeKey, entry);
+        saveMetadataCache(this.projectRoot, metadata);
         this.reportTiming('metadata-cache', scope.name, startedAt);
-        entryCreated = true;
       }
-      if (entryCreated) {
-        created += 1;
-      }
+      snapshots?.set(entry.rootPath, metadata);
     }
     return created;
   }
 
-  detect(entries: ConfigEntry[]): ChangedConfiguration[] {
+  detect(entries: ConfigEntry[], onFiles?: ReportFiles, reportStatus?: (message: string) => void): ChangedConfiguration[] {
     const result: ChangedConfiguration[] = [];
 
     for (const entry of entries) {
       const startedAt = this.startTiming();
       const scope = this.resolveScope(entry);
       const previous = loadHashCache(this.projectRoot, scope.scopeKey);
-      const built = this.buildSnapshot(scope.scopeKey, entry.rootPath);
+      reportStatus?.(`Проверка изменений: ${scope.name}`);
+      const built = this.buildSnapshot(scope.scopeKey, entry.rootPath, onFiles);
       const diff = diffHashSnapshots(previous, built.snapshot);
       this.reportTiming('detect', scope.name, startedAt, built);
       const changedFilesCount = diff.added.length + diff.modified.length + diff.deleted.length;
@@ -153,9 +156,9 @@ export class ConfigurationChangeDetector {
    * Строит снапшот хешей через stat-индекс, чтобы повторные активации без правок
    * выгрузки не читали содержимое всех файлов.
    */
-  private buildSnapshot(scopeKey: string, rootPath: string): HashSnapshotWithStatIndex {
+  private buildSnapshot(scopeKey: string, rootPath: string, onFiles?: ReportFiles): HashSnapshotWithStatIndex {
     const previous = loadFileStatIndex(this.projectRoot, scopeKey);
-    const result = buildHashSnapshotWithStatIndex(scopeKey, rootPath, previous, this.now());
+    const result = buildHashSnapshotWithStatIndex(scopeKey, rootPath, previous, this.now(), onFiles);
     if (result.indexChanged) {
       this.persistStatIndex(result.index);
     }

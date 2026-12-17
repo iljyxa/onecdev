@@ -1,3 +1,5 @@
+import type { ReportProgress } from '../../../domain/OperationProgress';
+import { startOperationProgress } from '../operationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -69,7 +71,20 @@ export type RepositoryFileSyncServices = Pick<
   | 'treeProvider'
   | 'refreshActionsView'
   | 'reloadEntries'
->;
+> & RepositoryProgressServices;
+
+export type RepositoryProgressServices = Partial<Pick<CommandServices, 'setTreeProcessingState'>>;
+
+/** Вложенные шаги используют владельца всей операции. Без навигатора (MCP) статус не создаём. */
+export function repositoryProgress(
+  services: RepositoryProgressServices, report?: ReportProgress, owner: 'operation' | 'locks' = 'operation'
+) {
+  const { setTreeProcessingState } = services;
+  if (!report && setTreeProcessingState) {
+    return startOperationProgress({ setTreeProcessingState }, undefined, owner);
+  }
+  return { report: report ?? (() => undefined), dispose: () => undefined };
+}
 
 export type RepositoryFlowOutcome = 'done' | 'busy' | 'failed' | 'interrupted';
 
@@ -90,7 +105,8 @@ export interface RepositoryFileSyncDeps {
   dumpToTemp: (
     target: RepositoryTarget,
     request: ConfigurationDumpRequest,
-    services: RepositoryFileSyncServices
+    services: RepositoryFileSyncServices,
+    onProgress?: ReportProgress
   ) => Promise<RepositoryDumpToTempResult>;
   chooseConflictResolution: (summary: ConflictSummary) => Promise<MergeChoice | 'skip'>;
   confirmRollback: (summary: RollbackSummary) => Promise<boolean>;
@@ -113,13 +129,15 @@ export interface RepositoryFileSyncDeps {
 async function dumpRepositoryTargetToTemp(
   target: RepositoryTarget,
   request: ConfigurationDumpRequest,
-  services: RepositoryFileSyncServices
+  services: RepositoryFileSyncServices,
+  onProgress?: ReportProgress
 ): Promise<RepositoryDumpToTempResult> {
   const result = await dumpConfigurationToTemp(
     { kind: target.configKind, name: target.displayName, rootPath: target.configRoot, extensionName: target.extensionName },
     request,
     services.workspaceFolder,
-    services.outputChannel
+    services.outputChannel,
+    onProgress
   );
   return result.ok ? { ok: true, dir: result.handle.dir, dispose: () => result.handle.dispose() } : result;
 }
@@ -241,7 +259,7 @@ export async function runSubjectCli(
   }
 }
 
-/** Сообщение об исходе Конфигуратора — только после освобождения guard'а. */
+/** Уведомления об исходе Конфигуратора не должны удерживать аренду в ожидании ответа. */
 export function reportCliOutcome(
   result: Exclude<RepositoryCliResult, { status: 'done' }>,
   label: string,

@@ -19,6 +19,7 @@ import {
 import { buildNode } from './nodes/_base';
 import { getNodeDescriptor } from './nodes/index';
 import { getIconUris } from './presentation/icon';
+import { prepareTreeNodes } from './prepareTreeNodes';
 import { MetadataNode } from './TreeNode';
 import { filterTreeBySearch, filterTreeByWorkingSet } from './TreeNodeFilters';
 import type { WorkingSetIndex } from '../../infra/repository/WorkingSetIndex';
@@ -37,12 +38,12 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
   private externalObjects: ProjectExternalObject[] = [];
   private externalRevision = 0;
 
-  async reloadExternalObjects(): Promise<void> {
+  async reloadExternalObjects(refresh = true): Promise<void> {
     const revision = ++this.externalRevision;
     const objects = await discoverExternalObjects(this.projectRoot);
     if (revision === this.externalRevision) {
       this.externalObjects = objects;
-      this.refresh();
+      if (refresh) { this.refresh(); }
     }
   }
 
@@ -141,6 +142,18 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
   updateEntries(entries: ConfigEntry[]): void {
     this.entries = entries;
     this.refresh();
+  }
+
+  async updatePreparedEntries(
+    entries: ConfigEntry[], snapshots: ReadonlyMap<string, MetadataCacheSnapshot>, isCurrent: () => boolean
+  ): Promise<void> {
+    const prepared = await prepareTreeNodes(snapshots, source => this.createNodeFromCache(source));
+    if (!isCurrent()) {
+      return;
+    }
+    this.entries = entries;
+    this.buildRoots(prepared);
+    this.onDidChangeTreeDataEmitter.fire(undefined);
   }
 
   /** Возвращает найденные корни конфигураций для команд уровня рабочей области. */
@@ -429,8 +442,8 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     return element.nodeKind === 'configuration' || element.nodeKind === 'extension';
   }
 
-  private buildRoots(): void {
-    this.parentByNode = new WeakMap<MetadataNode, MetadataNode>();
+  private buildRoots(prepared?: Awaited<ReturnType<typeof prepareTreeNodes>>): void {
+    this.parentByNode = prepared?.parents ?? new WeakMap<MetadataNode, MetadataNode>();
     if (this.supportService) {
       // У расширения (CFE) режима поддержки нет, ParentConfigurations.bin не бывает: загрузка
       // писала бы в лог ложное «поддержка отсутствует» (#60).
@@ -443,11 +456,11 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     const extensionRoots: MetadataNode[] = [];
 
     for (const entry of this.entries) {
-      const result = this.buildConfigNode(entry);
+      const node = prepared?.roots.get(entry.rootPath) ?? this.buildConfigNode(entry).node;
       if (entry.kind === 'cfe') {
-        extensionRoots.push(result.node);
+        extensionRoots.push(node);
       } else {
-        configRoots.push(result.node);
+        configRoots.push(node);
       }
     }
 
@@ -510,7 +523,7 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
     return { node: this.buildNodeFromCache(cached.root), rebuiltCache };
   }
 
-  private buildNodeFromCache(cached: MetadataCacheNode, parent?: MetadataNode): MetadataNode {
+  private createNodeFromCache(cached: MetadataCacheNode): MetadataNode {
     const descriptor = getNodeDescriptor(cached.type);
     const node = buildNode(descriptor, {
       label: cached.label,
@@ -535,6 +548,11 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
       node.tooltip = cached.tooltip;
     }
 
+    return node;
+  }
+
+  private buildNodeFromCache(cached: MetadataCacheNode, parent?: MetadataNode): MetadataNode {
+    const node = this.createNodeFromCache(cached);
     if (parent) {
       this.parentByNode.set(node, parent);
     }

@@ -1,3 +1,4 @@
+import type { OperationProgress } from '../../domain/OperationProgress';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -374,7 +375,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
         reportOwnLocks(harness, [...ownedUnits, unrelatedForm]);
         state.applyLockRefusals(harness.target, [{ fullName: `${owner}.Форма.ФормаСписка`, user: 'Petrov' }], '2026-12-09T10:00:01');
         const outcome = await runRepositoryLockFlow(nodes[kind], recursive, harness.services, baseDeps({
-          dumpToTemp: (...args) => dump.dumpToTemp(...args),
+          dumpToTemp: (target, request, services) => dump.dumpToTemp(target, request, services),
           isFileSyncEnabled: () => kind !== 'Form',
         }));
 
@@ -449,7 +450,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
       reportOwnLocks(harness, [root, form]);
       assert.strictEqual(await runRepositoryLockFlow(
         { nodeKind: 'configuration', xmlPath: path.join(harness.configRoot, 'Configuration.xml') },
-        true, harness.services, baseDeps({ dumpToTemp: (...args) => dump.dumpToTemp(...args) })
+        true, harness.services, baseDeps({ dumpToTemp: (target, request, services) => dump.dumpToTemp(target, request, services) })
       ), 'done');
       assert.strictEqual(state.isRootRecursiveLocked(harness.target), false);
       assert.deepStrictEqual(state.getImportedLocks(harness.target), [root, form]);
@@ -504,7 +505,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
         fs.appendFileSync(path.join(base, rel), '\n// Непомещённая правка в базе\n');
         reportOwnLocks(harness, [owner]);
         assert.strictEqual(await runRepositoryLockFlow(node, false, harness.services, baseDeps({
-          dumpToTemp: (...args) => active.dumpToTemp(...args),
+          dumpToTemp: (target, request, services) => active.dumpToTemp(target, request, services),
         })), 'done');
         assert.match(fs.readFileSync(modulePath, 'utf8'), /Непомещённая правка в базе/);
         assert.strictEqual(repositoryService.snapshots.readSnapshotInfo(target, owner), undefined);
@@ -520,7 +521,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
             assert.strictEqual(request.command, 'repository-unlock');
             return Promise.resolve({ status: 'done' });
           },
-          dumpToTemp: (...args) => released.dumpToTemp(...args),
+          dumpToTemp: (target, request, services) => released.dumpToTemp(target, request, services),
           confirmRollback: () => Promise.resolve(true),
         })), 'done');
         assert.deepStrictEqual(released.calls.map(({ names }) => names), [[owner]]);
@@ -2295,7 +2296,8 @@ suite('#281 — пакетное продолжение собственных �
       const affected: string[] = [];
       const calls: string[][] = [];
       const deps = baseDeps({
-        dumpToTemp: async (target, request, services) => {
+        dumpToTemp: async (target, request, services, onProgress) => {
+          onProgress?.({ operation: 'Агент', step: 1, steps: 1, phase: 'Выгрузка', percent: 45 });
           assert.strictEqual(request.mode, 'partial');
           const names = [...request.fullNames];
           calls.push(names);
@@ -2310,7 +2312,13 @@ suite('#281 — пакетное продолжение собственных �
         notifyWarning: (message) => { warnings.push(message); },
         onAffectedUnits: (units) => { affected.push(...units); },
       });
-      await resumeRepositoryLocks(h.target, h.services, deps);
+      const events: OperationProgress[] = [];
+      await resumeRepositoryLocks(h.target, h.services, deps, [], event => events.push(event));
+      assert.strictEqual(events.filter(event => event.percent === 45).length, 4);
+      const attempts = events.filter(event => event.phase === 'Выгрузка захватов' && event.percent === undefined);
+      assert.deepStrictEqual(attempts.map(event => event.targets?.done), [0, 0, 1, 2]);
+      assert.deepStrictEqual(attempts.slice(1).map(event => event.target), calls.slice(1).flat());
+      assert.deepStrictEqual(events[events.length - 1]?.targets, { done: 3, total: 3 });
       assert.deepStrictEqual(calls[0].sort(), [owner, form, currency].sort());
       assert.deepStrictEqual(calls.slice(1).flat().sort(), [owner, form, currency].sort());
       assert.deepStrictEqual(h.repositoryService.lockState.getImportedLocks(h.target), [owner]);
@@ -2376,6 +2384,7 @@ suite('#281 — пакетное продолжение собственных �
       await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
       let disposed = false;
       const scanner = new UnloadedChangesScanner(h.workspaceRoot);
+      const events: OperationProgress[] = [];
       await runRepositoryFullUpdate(h.target, {
         ...h.services,
         scanUnloadedChanges: (entry) => scanner.scan(entry),
@@ -2384,12 +2393,17 @@ suite('#281 — пакетное продолжение собственных �
         runRepositoryCli: () => Promise.resolve({ status: 'done' }),
         dumpToTemp: (target, request, services) => {
           if (request.mode === 'full') {
+            assert.match(h.guard.heldBy ?? '', /Обновление/);
             return Promise.resolve({ ok: true, dir: full, dispose: () => { disposed = true; } });
           }
           assert.strictEqual(h.reloadCalls, 1);
+          assert.match(h.guard.heldBy ?? '', /Синхронизация собственных захватов/);
           return fixture.dumpToTemp(target, request, services);
         },
-      }), { confirm: () => Promise.resolve(true), saveHashCache });
+      }), { confirm: () => Promise.resolve(true), saveHashCache }, event => events.push(event));
+      assert.ok(events.every(event => event.steps === 8));
+      assert.deepStrictEqual(events[events.length - 1]?.targets, { done: 3, total: 3 });
+      assert.strictEqual(h.guard.heldBy, undefined);
       assert.strictEqual(disposed, true);
       assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
     } finally {
@@ -2402,7 +2416,7 @@ suite('#281 — пакетное продолжение собственных �
 suite('Полное обновление из хранилища (#192)', () => {
   const unit = 'Справочник.Валюты';
   const xml = 'Catalogs/Валюты.xml';
-  for (const scenario of ['success', 'recursive', 'cancel', 'update-failed', 'interrupted', 'dump-failed', 'dump-error', 'empty-dump', 'cache-error', 'concurrent-edit', 'busy', 'uploaded', 'clean', 'update-error', 'busy-after-confirm'] as const) {
+  for (const scenario of ['success', 'recursive', 'cancel', 'update-failed', 'interrupted', 'dump-failed', 'dump-error', 'empty-dump', 'cache-error', 'concurrent-edit', 'busy', 'uploaded', 'clean', 'update-error', 'busy-after-confirm', 'move-error', 'reload-error'] as const) {
     test(scenario, async () => {
       const h = createHarness();
       try {
@@ -2445,9 +2459,22 @@ suite('Полное обновление из хранилища (#192)', () => 
         const supportService = new SupportInfoService(h.services.outputChannel);
         const scanner = new UnloadedChangesScanner(h.workspaceRoot);
         let overlappingLease: ReturnType<ConfigurationOperationGuard['tryAcquire']>;
+        const events: OperationProgress[] = [];
         const run = () => runRepositoryFullUpdate(target, {
           ...h.services,
-          scanUnloadedChanges: (entry) => scanner.scan(entry),
+          scanUnloadedChanges: (entry, onFiles) => scanner.scan(entry, onFiles),
+          suppressConfigurationReloadForFiles: files => {
+            assert.ok(h.guard.heldBy);
+            if (scenario === 'move-error') {
+              fs.rmSync(dump, { recursive: true, force: true });
+            }
+            h.services.suppressConfigurationReloadForFiles(files);
+          },
+          reloadEntries: async () => {
+            assert.ok(h.guard.heldBy);
+            if (scenario === 'reload-error') { throw new Error('Сбой дерева'); }
+            await h.services.reloadEntries();
+          },
           supportService: scenario === 'clean' ? undefined : supportService,
           markConfigurationsClean: (roots) => {
             assert.deepStrictEqual(roots, [h.configRoot]);
@@ -2475,7 +2502,8 @@ suite('Полное обновление из хранилища (#192)', () => 
             }
             return Promise.resolve({ status: 'done' });
           },
-          dumpToTemp: (_target, request) => {
+          dumpToTemp: (_target, request, _services, onProgress) => {
+            onProgress?.({ operation: 'Агент', step: 1, steps: 1, phase: 'Выгрузка', percent: 25 });
             assert.ok(h.guard.heldBy);
             assert.deepStrictEqual(request, { mode: 'full' });
             assert.ok(fs.existsSync(localOnly));
@@ -2510,7 +2538,7 @@ suite('Полное обновление из хранилища (#192)', () => 
             return Promise.resolve(scenario !== 'cancel');
           },
           saveHashCache: (projectRoot, baseline) => {
-            assert.strictEqual(h.guard.heldBy, undefined);
+            assert.ok(h.guard.heldBy);
             assert.ok(!fs.existsSync(localOnly));
             assert.match(fs.readFileSync(localXml, 'utf8'), /Версия хранилища/);
             calls.push('cache');
@@ -2522,7 +2550,7 @@ suite('Полное обновление из хранилища (#192)', () => 
             }
             saveHashCache(projectRoot, baseline);
           },
-        });
+        }, event => events.push(event));
 
         if (scenario === 'busy') {
           await h.guard.runExclusive('Загрузка', async () => {
@@ -2533,6 +2561,21 @@ suite('Полное обновление из хранилища (#192)', () => 
           overlappingLease?.release();
         }
         assert.strictEqual(fs.readFileSync(stateFile, 'utf8'), state);
+        if (scenario === 'success') {
+          assert.deepStrictEqual([...new Set(events.map(event => event.step))], [1, 2, 3, 4, 5, 6, 7]);
+          assert.deepStrictEqual(events.filter(event => event.percent !== undefined).map(event => event.step), [3]);
+          assert.ok(events.every(event => event.steps === 7 && event.target === target.displayName));
+          for (const step of [1, 4]) {
+            assert.ok(events.some(event => event.step === step && event.files && event.files.done > 0));
+          }
+        }
+        if (scenario === 'move-error' || scenario === 'reload-error') {
+          assert.match(errors.join(' '), /база уже обновлена/);
+          assert.match(errors.join(' '), scenario === 'move-error' ? /замена файлов не завершена/ : /файлы проекта заменены.*Сбой дерева/);
+          assert.ok(calls.includes('dispose'));
+          assert.strictEqual(fs.existsSync(localOnly), scenario === 'move-error');
+          return;
+        }
         const cacheFailed = scenario === 'cache-error';
         if (['success', 'recursive', 'uploaded', 'clean', 'concurrent-edit'].includes(scenario) || cacheFailed) {
           if (scenario === 'concurrent-edit') {

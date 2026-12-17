@@ -1,6 +1,9 @@
+import { buildCliHashSnapshot } from '../core/configurationProgress';
+import { importPhase } from '../../domain/ConfigurationProgress';
+import { reportCliProgress } from '../../infra/process/CliProgress';
 import * as path from 'path';
 import { getString } from '../core/args';
-import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../core/hashCache';
+import { buildScopeKey, saveHashCache } from '../core/hashCache';
 import { resolveConfigDir } from '../core/projectLayout';
 import type { CliArgs } from '../core/types';
 import { saveMetadataCacheForEntry } from '../../infra/cache/MetadataCache';
@@ -16,9 +19,10 @@ export function refreshHashCache(args: CliArgs): number {
   const normalizedTarget = target === 'cfe' ? 'cfe' : 'cf';
   const scopeKey = buildScopeKey(normalizedTarget, configDir, extension);
   console.log('Формирование хеш-кэша');
-  const snapshot = buildHashSnapshot(scopeKey, configDir);
+  const snapshot = buildCliHashSnapshot(scopeKey, configDir, importPhase(4, 'расчёт хешей'));
   saveHashCache(projectRoot, snapshot);
   console.log('Формирование кэша метаданных');
+  reportCliProgress(importPhase(4, 'построение кэша метаданных'));
   saveMetadataCacheForEntry(projectRoot, scopeKey, { kind: normalizedTarget, rootPath: configDir });
   console.log(`Hash cache rebuilt: ${String(Object.keys(snapshot.files).length)} files`);
   return 0;

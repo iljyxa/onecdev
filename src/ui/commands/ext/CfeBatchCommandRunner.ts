@@ -17,6 +17,7 @@
  * (сбойные расширения, `failedAt` с неопределённым состоянием базы) лежит
  * именно в отчёте.
  */
+import type { ReportProgress } from '../../../domain/OperationProgress';
 import type * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -35,6 +36,7 @@ import {
 } from './ExtensionCommandRunner';
 
 interface CfeBatchRunnerContext {
+  readonly report?: ReportProgress;
   readonly workspaceFolder: vscode.WorkspaceFolder;
   readonly outputChannel: vscode.OutputChannel;
   /** MCP-вызовы подавляют popup-уведомления: результат возвращается вызывающему агенту. */
@@ -139,13 +141,14 @@ async function runBatchCli(
     const success = await runInternalCliCommand(
       {
         cliArgs: buildArgs(resultFile, connectionArgs),
+        onProgress: context.report,
         progressTitle: messages.progressTitle,
         progressStartMessage: messages.progressStartMessage,
         successMessage: messages.successMessage,
         errorTitle: messages.errorTitle,
         failureOperation: messages.failureOperation,
         logPrefix: messages.logPrefix,
-        showSuccessMessage: context.silent !== true,
+        showSuccessMessage: context.silent !== true && !context.report,
         showErrorMessage: context.silent !== true,
       },
       context.workspaceFolder,

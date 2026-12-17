@@ -1,3 +1,4 @@
+import type { ReportFiles } from '../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ConfigEntry } from '../../domain/Configuration';
@@ -35,7 +36,7 @@ export class UnloadedChangesScanner {
     private readonly now: () => number = () => Date.now()
   ) {}
 
-  async scan(entry: ConfigEntry): Promise<UnloadedChanges> {
+  async scan(entry: ConfigEntry, onFiles?: ReportFiles): Promise<UnloadedChanges> {
     const info = parseConfigXml(path.join(entry.rootPath, 'Configuration.xml'));
     const scopeKey = buildMetadataCacheScopeKey(entry, info);
     const previous = loadHashCache(this.projectRoot, scopeKey);
@@ -47,7 +48,8 @@ export class UnloadedChangesScanner {
       scopeKey,
       entry.rootPath,
       loadFileStatIndex(this.projectRoot, scopeKey),
-      this.now()
+      this.now(),
+      onFiles
     );
     if (built.indexChanged) {
       try {

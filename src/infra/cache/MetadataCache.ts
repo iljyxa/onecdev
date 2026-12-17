@@ -1,3 +1,4 @@
+import { runBackgroundTask } from './BackgroundTask';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -780,3 +781,7 @@ function isPathInside(filePath: string, rootPath: string): boolean {
     normalizedFilePath.startsWith(`${normalizedRootPath}${path.sep}`);
 }
 
+
+export async function saveMetadataCacheForEntryAsync(projectRoot: string, scopeKey: string, entry: ConfigEntry): Promise<void> {
+  return runBackgroundTask({ kind: 'metadata', projectRoot, scopeKey, entry });
+}

@@ -13,6 +13,8 @@ src/
 │   ├── ChildTag.ts                   # Теги дочерних элементов + CHILD_TAG_CONFIG
 │   ├── ModuleSlot.ts                 # Слоты модулей: 'Object'|'Manager'|'Form'|'Command'|…
 │   ├── Configuration.ts              # ConfigInfo, ConfigEntry, ChildObjectsMap
+│   ├── OperationProgress.ts          # этапы, цели и счётчики длительных операций
+│   ├── ConfigurationProgress.ts      # этапы импорта и загрузки в базу
 │   ├── MetaObject.ts                 # MetaObject, MetaChild (результат парсинга XML объекта)
 │   ├── StandardAttribute.ts          # стандартные реквизиты по видам
 │   └── Ownership.ts                  # «свой/заимствованный» по namePrefix для CFE
@@ -61,9 +63,9 @@ src/
 │   ├── cfe/                          # расширения: CfeBorrowService, CfeDiffService, CfePatchMethodService
 │   ├── support/                      # SupportInfoReader/Service (ParentConfigurations.bin), Logger,
 │   │                                  # PerfLog — формат строк замера `[perf]` (docs/architecture.md)
-│   ├── cache/                        # MetadataCache, hashCache (CLI), FileStatIndex — stat-индекс
-│   │                                  # рабочего дерева (ускоритель ConfigurationChangeDetector, не
-│   │                                  # источник правды), см. docs/architecture.md
+│   ├── cache/                        # MetadataCache, HashCache, FileStatIndex (ускоритель детектора),
+│   │                                  # ConfigurationReloadQueue, PrepareCaches, BackgroundTask,
+│   │                                  # cacheWorker.ts → dist/cacheWorker.js, см. docs/architecture.md
 │   ├── repository/                   # хранилище 1С: RepositoryService (фасад), RepositoryLockState
 │   │                                  # (state.json), RepositoryLockSnapshotStore (снимки), единицы
 │   │                                  # хранилища и области (RepositoryObjectNames/Scope), раунды
@@ -106,7 +108,7 @@ src/
 │   │                                  # выгрузка/загрузка всех расширений: Naming/Manifest/
 │   │                                  # Plan/Report) — см. docs/architecture.md
 │   ├── process/                      # поиск платформы, spawn, декодер OEM/Win1251,
-│   │                                  # SensitiveArgs (маскирование паролей в логах),
+│   │                                  # SensitiveArgs (маскирование паролей в логах), CliProgress,
 │   │                                  # ConfigurationOperationGuard — единая блокировка
 │   │                                  # полного импорта/обновления/применения конфигурации
 │   │                                  # к базе в пределах одного окна (см. docs/architecture.md)
@@ -140,7 +142,8 @@ src/
 │   │   │                              # (singleton в области редактора) + разбор сообщений webview;
 │   │   │                              # данные — infra/repository/history/
 │   │   └── subsystem|search|repository|environment|standalone|…
-│   ├── commands/                     # CommandRegistry.registerAll + подпапки по доменам
+│   ├── commands/                     # CommandRegistry.registerCommands, operationProgress,
+│   │                                  # cancellableProgress и подпапки по доменам
 │   ├── git/                          # OnecGitContentProvider — схема onec-git для diff HEAD/индекс
 │   ├── mcp/                          # V8McpServer (тонкий HTTP-фасад: транспорт MCP, служебные
 │   │                                  # эндпоинты /identity+/shutdown — не MCP-инструменты,

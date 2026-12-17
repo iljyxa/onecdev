@@ -1,3 +1,5 @@
+import type { OperationProgress } from '../../domain/OperationProgress';
+import { AgentWorkspaceService } from '../../infra/agent/AgentWorkspaceService';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -31,6 +33,8 @@ class FakeTransport implements DesignerAgentTransport {
     if (error) {
       return Promise.reject(error);
     }
+    hooks?.onMessage?.({ type: 'progress', body: { message: 'обработка' } });
+    hooks?.onMessage?.({ type: 'progress', body: { percent: 42 } });
     hooks?.onMessage?.({ type: 'log', message: `выполнено: ${command}` });
     return Promise.resolve({ messages: [] });
   }
@@ -58,6 +62,51 @@ class ResettableFakeTransportFactory extends FakeTransportFactory {
 }
 
 suite('AgentOperationService', () => {
+  test('#282 частичный импорт через агент при сбое кэша сохраняет причину', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-progress-'));
+    try {
+      const target = { kind: 'cf' as const, name: 'Основная', rootPath: path.join(root, 'src', 'cf') };
+      const workspace = new AgentWorkspaceService(root).ensureWorkspace('cf', target);
+      fs.writeFileSync(path.join(workspace.targetDir, 'Object.xml'), '<Object/>');
+      const service = new AgentOperationService(root, new FakeTransportFactory(new FakeTransport()));
+      const reasons: string[] = [];
+      await assert.rejects(service.importFromDatabase(target, { onImportIncomplete: reason => reasons.push(reason) }),
+        /файлы проекта заменены.*кэш/i);
+      assert.strictEqual(reasons.length, 1);
+      assert.ok(fs.existsSync(path.join(target.rootPath, 'Object.xml')));
+    } finally {
+      fs.rmSync(root, { force: true, recursive: true });
+    }
+  });
+  for (const kind of ['cf', 'cfe'] as const) {
+    test(`прогресс импорта и полной загрузки ${kind} отделяет процент агента от локальных этапов`, async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-progress-'));
+      try {
+        const name = kind === 'cf' ? 'Основная' : 'EVOLC';
+        const target = { kind, name, extensionName: name, rootPath: path.join(root, 'src', kind) };
+        const workspace = new AgentWorkspaceService(root).ensureWorkspace(kind === 'cf' ? kind : 'cfe-EVOLC', target);
+        fs.copyFileSync(path.resolve(__dirname, '../../../example/2.21/src', kind === 'cf' ? 'cf' : 'cfe/EVOLC', 'Configuration.xml'),
+          path.join(workspace.targetDir, 'Configuration.xml'));
+        const service = new AgentOperationService(root, new FakeTransportFactory(new FakeTransport()));
+        const events: OperationProgress[] = [];
+        const hooks = { onProgress: (event: OperationProgress) => events.push(event) };
+        await service.importFromDatabase(target, hooks);
+        assert.deepStrictEqual([...new Set(events.map(e => e.step))], [2, 3, 4]);
+        assert.deepStrictEqual(events.filter(e => e.percent !== undefined).map(e => [e.step, e.percent]), [[2, 42]]);
+        assert.ok(events.some(e => e.step === 4 && e.files?.done === 1));
+        assert.match(events[events.length - 1].phase, /метаданных/);
+        events.length = 0;
+        fs.rmSync(path.join(root, '.onecdev'), { recursive: true });
+        await service.loadChangedAndUpdate(target, hooks);
+        assert.deepStrictEqual([...new Set(events.map(e => e.step))], [1, 2, 3, 4]);
+        assert.ok(events.some(e => e.phase.includes('полная загрузка')));
+        assert.deepStrictEqual(events.filter(e => e.percent !== undefined).map(e => e.step), [3, 4]);
+      } finally {
+        fs.rmSync(root, { force: true, recursive: true });
+      }
+    });
+  }
+
   test('распознаёт русское сообщение агента о уже установленном соединении с переносами строк', () => {
     assert.strictEqual(
       isInfoBaseAlreadyConnectedMessage('Соединение с информационной базой уже\nустановлено'),
@@ -106,16 +155,21 @@ suite('AgentOperationService', () => {
       await service.updateDatabaseConfiguration(target);
       assert.strictEqual(factory.resetCount, 1);
       fs.writeFileSync(changedModule, 'Процедура ПослеИзменения() КонецПроцедуры', 'utf-8');
+      const events: OperationProgress[] = [];
+      await service.loadChangedAndUpdate(target, { onProgress: e => events.push(e) });
+      assert.deepStrictEqual([...new Set(events.map(e => e.step))], [1, 2, 3, 4]);
+      assert.ok(events.some(e => e.phase.includes('частичная загрузка')));
+      fs.appendFileSync(changedModule, '\n');
       await service.loadChangedAndUpdate(target);
-      assert.strictEqual(factory.resetCount, 2);
+      assert.strictEqual(factory.resetCount, 3);
 
       assert.strictEqual(
         transport.commands.filter((command) => command === 'common connect-ib').length,
-        2
+        3
       );
       assert.strictEqual(
         transport.commands.filter((command) => command === 'common disconnect-ib').length,
-        2
+        3
       );
       assert.match(transport.commands[4], /^config load-config-from-files/);
       assert.match(transport.commands[5], /^config update-db-cfg/);
@@ -288,7 +342,9 @@ suite('AgentOperationService — dumpToDirectory (issue #1)', () => {
       const service = new AgentOperationService(tempRoot, new FakeTransportFactory(transport));
       const request: ConfigurationDumpRequest = { mode: 'full' };
 
-      const result = await service.dumpToDirectory(makeTarget(configRoot), request);
+      const events: OperationProgress[] = [];
+      const result = await service.dumpToDirectory(makeTarget(configRoot), request, { onProgress: e => events.push(e) });
+      assert.deepStrictEqual(events.map(e => e.percent), [undefined, 42]);
 
       const dumpCommand = transport.commands.find((command) => command.startsWith('config dump-config-to-files'));
       assert.ok(dumpCommand);

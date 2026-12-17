@@ -1,8 +1,11 @@
+import { buildCliHashSnapshot } from '../core/configurationProgress';
+import { uploadPhase } from '../../domain/ConfigurationProgress';
+import { reportCliProgress } from '../../infra/process/CliProgress';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getBool, getString } from '../core/args';
 import { resolveConnection } from '../core/connection';
-import { buildHashSnapshot, buildScopeKey, collectCurrentHashes, loadHashCache, patchHashSnapshot, saveHashCache } from '../core/hashCache';
+import { buildScopeKey, collectCurrentHashes, loadHashCache, patchHashSnapshot, saveHashCache } from '../core/hashCache';
 import { createTempDir, printLogFile, runDesignerAndPrintResult, safeRemoveDir, writeUtf8BomLines } from '../core/onecCommon';
 import { resolveConfigDir } from '../core/projectLayout';
 import type { CliArgs } from '../core/types';
@@ -41,6 +44,7 @@ export async function importConfiguration(args: CliArgs): Promise<number> {
 
   const tempDir = createTempDir('db_load_xml_');
   try {
+    reportCliProgress(uploadPhase(2, mode === 'Full' ? 'подготовка полной загрузки' : 'подготовка частичной загрузки'));
     console.log('Загрузка исходников');
     const designerArgs: string[] = ['/LoadConfigFromFiles', configDir];
     let partialFiles: string[] = [];
@@ -73,6 +77,7 @@ export async function importConfiguration(args: CliArgs): Promise<number> {
     const outFile = path.join(tempDir, 'load_log.txt');
     designerArgs.push('/Out', outFile, '/DisableStartupDialogs');
 
+    reportCliProgress(uploadPhase(3, mode === 'Full' ? 'полная загрузка' : 'частичная загрузка'));
     const exitCode = await runDesignerAndPrintResult(
       connection,
       designerArgs,
@@ -104,9 +109,10 @@ function refreshHashCacheAfterImport(
   const scopeKey = buildScopeKey(normalizedTarget, configDir, extension);
   console.log('Формирование хеш-кэша');
   if (mode === 'Full') {
-    const snapshot = buildHashSnapshot(scopeKey, configDir);
+    const snapshot = buildCliHashSnapshot(scopeKey, configDir, uploadPhase(3, 'расчёт хешей'));
     saveHashCache(projectRoot, snapshot);
     console.log('Формирование кэша метаданных');
+    reportCliProgress(uploadPhase(3, 'построение кэша метаданных'));
     saveMetadataCacheForEntry(projectRoot, scopeKey, { kind: normalizedTarget, rootPath: configDir });
     return;
   }
@@ -116,6 +122,7 @@ function refreshHashCacheAfterImport(
   const patched = patchHashSnapshot(previous, changedHashes, deletedFiles);
   saveHashCache(projectRoot, patched);
   console.log('Формирование кэша метаданных');
+  reportCliProgress(uploadPhase(3, 'построение кэша метаданных'));
   saveMetadataCacheForEntry(projectRoot, scopeKey, { kind: normalizedTarget, rootPath: configDir });
 }
 

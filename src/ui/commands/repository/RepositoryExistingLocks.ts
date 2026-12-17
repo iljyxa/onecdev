@@ -1,3 +1,4 @@
+import type { OperationProgress, ReportProgress } from '../../../domain/OperationProgress';
 import { patchHashCacheEntries } from '../../../infra/cache/HashCache';
 import { describeFsError } from '../../../infra/fs/PathRemoval';
 import { getRepositoryUnitAncestors } from '../../../infra/repository/RepositoryObjectNames';
@@ -12,6 +13,7 @@ import {
   loadBaseHashes,
   planMergeSources,
   reportFlowError,
+  repositoryProgress,
   resolveMergeScope,
   runRepositoryExclusive,
   toDumpListName,
@@ -51,12 +53,13 @@ function dumpExistingLocks(
   target: RepositoryTarget,
   members: readonly string[],
   services: RepositoryFileSyncServices,
-  deps: RepositoryFileSyncDeps
+  deps: RepositoryFileSyncDeps,
+  report?: ReportProgress
 ) {
   return deps.dumpToTemp(target, {
     mode: 'partial',
     fullNames: members.map((name) => toDumpListName(name, target)),
-  }, services);
+  }, services, report);
 }
 
 async function mergeExistingLockDump(
@@ -121,11 +124,15 @@ export async function resumeRepositoryLocks(
   target: RepositoryTarget,
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps = DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
-  requested: readonly string[] = []
+  requested: readonly string[] = [],
+  report?: ReportProgress
 ): Promise<void> {
   const label = `Синхронизация собственных захватов «${target.displayName}»`;
+  let progress: ReturnType<typeof repositoryProgress> | undefined;
   try {
     const leased = await runRepositoryExclusive(services, deps, label, async () => {
+      progress = repositoryProgress(services, report);
+      progress.report({ operation: label, step: 1, steps: 3, phase: 'Проверка собственных захватов', target: target.displayName });
       const repository = services.repositoryService;
       const status = await repository.lockStatus.syncTargetUnderGuard(target);
       if (status.status !== 'synced') {
@@ -151,7 +158,7 @@ export async function resumeRepositoryLocks(
         return false;
       });
       if (eligible.length > 0) {
-        await syncEligibleLocks(target, eligible, result, services, deps);
+        await syncEligibleLocks(target, eligible, result, services, deps, progress.report);
       }
       return result;
     });
@@ -161,6 +168,8 @@ export async function resumeRepositoryLocks(
     }
   } catch (error) {
     reportFlowError(services, deps, label, error);
+  } finally {
+    progress?.dispose();
   }
 }
 
@@ -169,12 +178,17 @@ async function syncEligibleLocks(
   members: readonly string[],
   result: BatchResult,
   services: RepositoryFileSyncServices,
-  deps: RepositoryFileSyncDeps
+  deps: RepositoryFileSyncDeps,
+  report: ReportProgress
 ): Promise<void> {
   const batch = createMergeBatch(target, services);
   const merged: string[] = [];
   try {
-    await importBatch(target, members, result, merged, batch, services, deps);
+    await importBatch(target, members, result, merged, batch, services, deps, report, 0, members.length);
+    report({
+      operation: 'Синхронизация собственных захватов', step: 3, steps: 3, phase: 'Обновление кэшей и сверка захватов',
+      target: target.displayName, targets: { done: members.length, total: members.length },
+    });
   } finally {
     await batch.finish();
   }
@@ -263,22 +277,33 @@ async function importBatch(
   merged: string[],
   batch: RepositoryMergeBatch,
   services: RepositoryFileSyncServices,
-  deps: RepositoryFileSyncDeps
+  deps: RepositoryFileSyncDeps,
+  report: ReportProgress,
+  offset: number,
+  total: number
 ): Promise<void> {
-  const dump = await dumpExistingLocks(target, members, services, deps).catch((error: unknown) =>
+  const phase: OperationProgress = {
+    operation: 'Синхронизация собственных захватов', step: 2, steps: 3, phase: 'Выгрузка захватов',
+    target: members.length === 1 ? members[0] : target.displayName, targets: { done: offset, total },
+  };
+  report(phase);
+  const dump = await dumpExistingLocks(target, members, services, deps, event => {
+    report({ ...phase, percent: event.percent });
+  }).catch((error: unknown) =>
     ({ ok: false as const, reason: describeFsError(error) }));
   if (!dump.ok) {
     if (members.length === 1) {
       result.failed.set(members[0], dump.reason);
       return;
     }
-    for (const member of members) {
-      await importBatch(target, [member], result, merged, batch, services, deps);
+    for (const [index, member] of members.entries()) {
+      await importBatch(target, [member], result, merged, batch, services, deps, report, offset + index, total);
     }
     return;
   }
   try {
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
+      report({ ...phase, phase: 'Слияние файлов', target: member, targets: { done: offset + index, total } });
       // Пока сливалась предыдущая единица, захват мог измениться на сервере.
       const confirmed = await confirmCurrentOwnLocks(target, services);
       if (!confirmed.includes(member)) {

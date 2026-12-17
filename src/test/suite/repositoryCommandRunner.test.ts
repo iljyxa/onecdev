@@ -346,6 +346,53 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
     fs.rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
+  for (const externalProgress of [true, false]) {
+    test(`#282 завершение, ошибка и отмена процесса при externalProgress=${String(externalProgress)}`, async function () {
+      if (process.platform === 'win32') { this.skip(); }
+      this.timeout(15000);
+      const executable = path.join(workspaceRoot, '1cv8');
+      fs.writeFileSync(path.join(workspaceRoot, 'env.json'), JSON.stringify({ default: {
+        '--ibconnection': '/Ffake', '--path': executable, '--repo-path': '/tmp/repo', '--repo-user': 'test',
+      } }));
+      const projectSecretStorage = new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot);
+      const lines: string[] = [];
+      const target: RepositoryTarget = { configRoot: workspaceRoot, configKind: 'cf', displayName: 'Тест' };
+      const run = () => executeRepositoryCli({
+        command: 'repository-lock', target, extraArgs: buildLockExtraArgs('/tmp/objects.xml'), externalProgress,
+      }, {
+        workspaceFolder: { uri: vscode.Uri.file(workspaceRoot), name: 'test', index: 0 },
+        outputChannel: { appendLine: (line: string) => lines.push(line) } as unknown as vscode.OutputChannel,
+        repositoryService: new RepositoryService(workspaceRoot, projectSecretStorage),
+        projectSecretStorage,
+      });
+      const script = (command: string) => fs.writeFileSync(executable,
+        ['#!/bin/sh', 'echo started', 'echo diagnostic >&2', command].join('\n'), { mode: 0o755 });
+      script('exit 0');
+      assert.strictEqual((await run()).status, 'done', lines.join('\n'));
+      assert.ok(lines.some(line => line.includes('[stdout] started')));
+      assert.ok(lines.some(line => line.includes('[stderr] diagnostic')));
+      script('exit 1');
+      assert.strictEqual((await run()).status, 'failed');
+      fs.chmodSync(executable, 0o644);
+      assert.strictEqual((await run()).status, 'failed');
+      fs.chmodSync(executable, 0o755);
+      script('exec sleep 5');
+      const original = vscode.window.withProgress;
+      const cancellation = new vscode.CancellationTokenSource();
+      try {
+        vscode.window.withProgress = (_, task) => {
+          const result = task({ report: () => undefined }, cancellation.token);
+          cancellation.cancel();
+          return result;
+        };
+        assert.strictEqual((await run()).status, 'interrupted');
+      } finally {
+        vscode.window.withProgress = original;
+        cancellation.dispose();
+      }
+    });
+  }
+
   test('пароль базы из env.json передаётся запуску в списке секретов, а не только в аргументах', async () => {
     const fakeV8 = path.join(workspaceRoot, 'bin', '1cv8');
     fs.mkdirSync(path.dirname(fakeV8), { recursive: true });
@@ -465,17 +512,6 @@ suite('RepositoryCommandRunner — runRepositoryCliCommand: обёртка с UI
     fs.rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
-  /**
-   * `runRepositoryCliCommand` — единственная точка входа для команд
-   * bind/create/unbind/dump/report/users/label. Ветки `status:"interrupted"` и
-   * успешный путь (`afterSuccess`/`showSuccessMessage`) зависят от того, что
-   * `executeRepositoryCli` вернёт статус "done" либо "interrupted" — а это способен
-   * дать только реальный запуск Конфигуратора внутри runRepositoryDesigner
-   * (помечена c8-ignore, недоступна в тестовом окружении без платформы 1С).
-   * Поэтому здесь детерминированно и без реального процесса проверяется только
-   * ветка "failed" — остальные две задокументированы как остаток в итоговом
-   * отчёте test-writer.
-   */
   test('executeRepositoryCli вернул {status:"failed"} (нет env.json) → showErrorMessage с errorTitle, возвращает false', async () => {
     const result = await runRepositoryCliCommand(
       {

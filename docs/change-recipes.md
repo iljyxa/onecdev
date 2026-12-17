@@ -13,7 +13,7 @@
 | [properties.md](./recipes/properties.md) | Ключ панели свойств; свойство-ссылка на форму; состав свойств типизированного поля. |
 | [xml-format.md](./recipes/xml-format.md) | Нумерация `id` формы; правило валидации формата; порядок `<ChildObjects>`; порядок `<Properties>` корня; вспомогательный XML-файл объекта; любой писатель файла выгрузки. |
 | [ui-commands.md](./recipes/ui-commands.md) | Команда; потребитель пути формы; builder и декорация узла; view/webview; сервис инфры; возможность LSP; настройка; watcher; открытие BSL-модулей. |
-| [database.md](./recipes/database.md) | Внешняя интеграция (vrunner); чтение данных из базы пакетным Конфигуратором; обмен с базой через CF/CFE-файл; операция Конфигуратора под `ConfigurationOperationGuard`. |
+| [database.md](./recipes/database.md) | Прогресс длительных операций, внешняя интеграция (vrunner), чтение данных из базы пакетным Конфигуратором, обмен с базой через CF/CFE-файл, операция Конфигуратора под `ConfigurationOperationGuard`. |
 | [repository.md](./recipes/repository.md) | Операция хранилища, меняющая файлы проекта; источник статусов захвата; метод протокола crs; интеграционный тест с crserver; панель «История хранилища». |
 | [mcp-server.md](./recipes/mcp-server.md) | Жизненный цикл и безопасность MCP-сервера (порт, идентичность, shutdown, Host/Origin). |
 | [git-panels.md](./recipes/git-panels.md) | Часть объекта в панели «Изменения метаданных»; git-мутация над панелью; триггер обновления по git-событию; блок «История». |

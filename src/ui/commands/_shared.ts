@@ -1,3 +1,4 @@
+import type { ReportProgress } from '../../domain/OperationProgress';
 import type * as vscode from 'vscode';
 import type { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import type { ChangedConfiguration } from '../../infra/fs/ConfigurationChangeDetector';
@@ -64,7 +65,7 @@ export interface CommandServices {
   cfeDiffService: CfeDiffService;
   cfePatchMethodService: CfePatchMethodService;
   roleRightsService: RoleRightsService;
-  reloadEntries: () => void | Promise<void>;
+  reloadEntries: (report?: ReportProgress) => void | Promise<void>;
   propertiesViewProvider: PropertiesViewProvider;
   subsystemEditorViewProvider: SubsystemEditorViewProvider;
   outputChannel: vscode.OutputChannel;
