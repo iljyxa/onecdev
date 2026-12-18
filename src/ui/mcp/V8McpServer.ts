@@ -22,6 +22,9 @@ import { registerPropertyTools } from './registration/McpPropertyTools';
 import { registerRepositoryTools } from './registration/McpRepositoryTools';
 import { McpMetadataPathService } from './McpMetadataPathService';
 import { McpPropertyService } from './McpPropertyService';
+import { McpDebugService } from './McpDebugService';
+import { registerDebugTools } from './registration/McpDebugTools';
+import type { DebugSessionController } from '../debug/DebugSessionController';
 import { probeIdentity, reclaimPort } from '../../infra/mcp/McpPortProbe';
 import { formatHostForUrl } from '../../infra/mcp/McpHost';
 import { decideMcpStart } from '../../infra/mcp/McpStartDecision';
@@ -81,7 +84,8 @@ export class V8McpServer implements vscode.Disposable {
     private readonly services: McpCommandServices,
     private readonly xmlEditor: ConfigurationXmlEditor,
     private readonly projectRoot: string,
-    private readonly version: string
+    private readonly version: string,
+    private readonly debugController?: DebugSessionController
   ) {}
 
   getStatus(): V8McpServerStatus {
@@ -163,7 +167,7 @@ export class V8McpServer implements vscode.Disposable {
     void this.stop();
   }
 
-  private registerTools(server: McpServer): void {
+  private registerTools(server: McpServer): McpDebugService | undefined {
     const paths = new McpMetadataPathService(this.services.treeProvider);
     const properties = new McpPropertyService(this.xmlEditor, this.services.subsystemXmlService);
     const mutations = new MetadataMutationService(this.services);
@@ -188,6 +192,8 @@ export class V8McpServer implements vscode.Disposable {
     registerConfigLifecycleTools(server, deps);
     registerPropertyTools(server, deps);
     registerRepositoryTools(server, deps);
+    const debugging = this.debugController ? new McpDebugService(this.debugController, this.services, paths) : undefined;
+    if (debugging) { registerDebugTools(server, debugging); }
 
     // Декомпозированные tools добавления (E8): отдельный tool на каждый корневой
     // MetaKind и каждый дочерний ChildTag. Бывший общий `onecdev_add_metadata_by_path`
@@ -201,6 +207,7 @@ export class V8McpServer implements vscode.Disposable {
       afterMutation: (changedFiles) => gate.afterMutationIfSucceeded(changedFiles),
       wrapAsync: (fn) => gate.wrapAsync(fn),
     });
+    return debugging;
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -298,15 +305,17 @@ export class V8McpServer implements vscode.Disposable {
         this.services.outputChannel.appendLine(`[mcp] Сессия подключена: ${sessionId}`);
       },
     });
+    const debugging = this.registerTools(server);
     transport.onclose = () => {
+      debugging?.dispose();
       const sessionId = transport.sessionId ?? initializedSessionId;
       if (sessionId) {
         this.sessions.delete(sessionId);
         this.services.outputChannel.appendLine(`[mcp] Сессия закрыта: ${sessionId}`);
       }
     };
-    this.registerTools(server);
-    await server.connect(transport);
+    try { await server.connect(transport); }
+    catch (error) { debugging?.dispose(); throw error; }
     return { server, transport };
   }
 

@@ -1,24 +1,14 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { spawn, type ChildProcess } from 'child_process';
 import type { ConfigEntry } from '../../../domain/Configuration';
 import { launchInteractiveDesignerWithAgentPause } from '../../../infra/agent';
-import { resolveDbPassword, type ProjectSecretStorage } from '../../../infra/environment';
-import { formatCommandLineForLog, normalizeInfoBasePath, resolveV8ExecutablePath, resolveV8PathHintFromVersion } from '../../../infra/process';
+import type { ProjectSecretStorage } from '../../../infra/environment';
+import { readDbLaunchContextForRun, type DbLaunchContext } from '../../../infra/environment/DbLaunchContext';
+import { formatCommandLineForLog } from '../../../infra/process';
 import type { RepositoryBinding, RepositoryService } from '../../../infra/repository/RepositoryService';
 import { getAgentOperationServiceForInteractiveDesigner, isAgentConfigurationOperationMode } from '../ext/ExtensionCommandRunner';
-import { parseJsonObjectText } from '../../../infra/fs/JsonTextFile';
 import { buildRepositoryDesignerArgs } from '../../../infra/repository/RepositoryDesignerArgs';
-
-interface DbRunConnectionParams {
-  infoBasePath?: string;
-  infoBaseServer?: string;
-  infoBaseRef?: string;
-  userName?: string;
-  password?: string;
-  v8Path?: string;
-}
 
 interface DbRunOptions {
   mode: 'ENTERPRISE' | 'DESIGNER';
@@ -39,9 +29,8 @@ export async function runDbClientFromWorkspace(
   options: DbRunOptions
 ): Promise<void> {
   try {
-    const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath);
-    const connection = await resolveConnectionFromSettings(settingsPath, secrets);
-    const v8Path = resolveV8ExecutablePath(connection.v8Path ?? '');
+    const connection = await readDbLaunchContextForRun(workspaceFolder.uri.fsPath, secrets);
+    const v8Path = connection.executable;
     const args = buildLaunchArguments(options, connection);
     const agentService = options.mode === 'DESIGNER' && isAgentConfigurationOperationMode()
       ? await getAgentOperationServiceForInteractiveDesigner(workspaceFolder, outputChannel)
@@ -78,15 +67,13 @@ export async function runDbClientFromWorkspace(
   }
 }
 
-function buildLaunchArguments(options: DbRunOptions, params: DbRunConnectionParams): string[] {
+function buildLaunchArguments(options: DbRunOptions, params: DbLaunchContext & { password: string }): string[] {
   const args: string[] = [options.mode];
 
-  if (params.infoBaseServer && params.infoBaseRef) {
-    args.push('/S', `${params.infoBaseServer}/${params.infoBaseRef}`);
-  } else if (params.infoBasePath) {
-    args.push('/F', params.infoBasePath);
+  if (params.target.kind === 'server') {
+    args.push('/S', `${params.target.server}/${params.target.ref}`);
   } else {
-    throw new Error('Error: specify -InfoBasePath or -InfoBaseServer + -InfoBaseRef');
+    args.push('/F', params.target.path);
   }
 
   if (params.userName) {
@@ -150,67 +137,4 @@ function spawnDetached(command: string, args: string[], cwd: string): ChildProce
   });
   child.unref();
   return child;
-}
-
-function resolveSettingsPath(workspaceRoot: string): string {
-  const candidates = [
-    path.join(workspaceRoot, 'env.json'),
-    path.join(workspaceRoot, 'example', 'env.json'),
-  ];
-  const found = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!found) {
-    throw new Error(`Не найден env.json для подключения к базе: ${candidates[0]}`);
-  }
-  return found;
-}
-
-async function resolveConnectionFromSettings(
-  settingsPath: string,
-  secrets: ProjectSecretStorage
-): Promise<DbRunConnectionParams> {
-  const raw = fs.readFileSync(settingsPath, 'utf-8');
-  const parsed = parseJsonObjectText(raw, 'env.json', settingsPath) as {
-    default?: Record<string, unknown>;
-  };
-  const defaults = parsed.default ?? {};
-
-  const ibConnectionRaw = asString(defaults['--ibconnection']);
-  if (!ibConnectionRaw) {
-    throw new Error(`В env.json отсутствует "--ibconnection": ${settingsPath}`);
-  }
-
-  const connection = parseIbConnection(ibConnectionRaw);
-  connection.userName = asString(defaults['--db-user']) ?? '';
-  connection.password = await resolveDbPassword(secrets, asString(defaults['--db-pwd']) ?? '');
-  connection.v8Path = resolveV8PathFromSettings(defaults);
-  return connection;
-}
-
-function parseIbConnection(rawValue: string): DbRunConnectionParams {
-  const normalized = rawValue.replace(/^"+|"+$/g, '');
-  if (/^\/F/i.test(normalized)) {
-    const infoBasePath = normalizeInfoBasePath(normalized.slice(2).trim());
-    return { infoBasePath };
-  }
-
-  if (/^\/S/i.test(normalized)) {
-    const serverRef = normalized.slice(2).trim();
-    const slashIndex = serverRef.indexOf('/');
-    if (slashIndex > 0) {
-      return {
-        infoBaseServer: serverRef.slice(0, slashIndex),
-        infoBaseRef: serverRef.slice(slashIndex + 1),
-      };
-    }
-  }
-
-  throw new Error(`Не удалось разобрать "--ibconnection": ${rawValue}`);
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-function resolveV8PathFromSettings(defaults: Record<string, unknown>): string {
-  return asString(defaults['--path']) ?? resolveV8PathHintFromVersion(asString(defaults['--v8version']) ?? '');
 }
