@@ -41,8 +41,13 @@ suite('DebugBreakpoints', () => {
     const proxy = points.bind('a', message => sent.push(message as Request));
     proxy.response(initialized);
     const ui = [{ line: 2 }, { line: 4, condition: 'condition' }, { line: 8 }];
-    const merged = proxy.request(request(1, ui)) as Request;
-    assert.deepStrictEqual(merged.arguments.breakpoints, ui);
+    // Первый private setBreakpoints ещё выполняется, UI-запрос ждёт его ответа.
+    assert.strictEqual(proxy.request(request(1, ui)), undefined);
+    assert.strictEqual(sent.length, 1);
+    proxy.response(response(sent[0].seq, [], false));
+    assert.strictEqual(sent.length, 2);
+    assert.strictEqual(sent[1].seq, 1);
+    assert.deepStrictEqual(sent[1].arguments.breakpoints, ui);
     const result = response(1, [{ id: 1, verified: true, line: 2 }, { id: 2, verified: true, line: 4 }, { id: 3, verified: true, line: 8 }]);
     assert.deepStrictEqual(proxy.response(result), result);
     assert.deepStrictEqual(points.snapshot('a').map(point => point.state), ['verified', 'rejected']);
