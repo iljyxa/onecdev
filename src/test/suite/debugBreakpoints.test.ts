@@ -51,6 +51,10 @@ suite('DebugBreakpoints', () => {
     const result = response(1, [{ id: 1, verified: true, line: 2 }, { id: 2, verified: true, line: 4 }, { id: 3, verified: true, line: 8 }]);
     assert.deepStrictEqual(proxy.response(result), result);
     assert.deepStrictEqual(points.snapshot('a').map(point => point.state), ['verified', 'rejected']);
+    const publicEvent={type:'event',event:'breakpoint',body:{breakpoint:{id:1,verified:false}}};
+    assert.strictEqual(proxy.response(publicEvent),publicEvent);
+    assert.equal(points.snapshot('a')[0].state,'rejected');
+    proxy.response({...publicEvent,body:{breakpoint:{id:1,verified:true}}});
     // Устаревший ответ не должен перезаписать новые статусы.
     proxy.response(response(sent[0].seq, [], false));
     assert.deepStrictEqual(points.snapshot('a').map(point => point.state), ['verified', 'rejected']);
@@ -84,6 +88,139 @@ suite('DebugBreakpoints', () => {
     a.dispose();
     points.clear('a');
     assert.deepStrictEqual(points.snapshot('b').map(point => point.requestedLine), [7]);
+    points.dispose();
+  });
+});
+
+suite('DebugBreakpoints: передача управления', () => {
+  test('пропускает прочие сообщения и старый формат lines, не меняет несуществующий сеанс', async () => {
+    const points=new DebugBreakpoints();
+    points.clear('missing');await points.release('missing');
+    assert.deepStrictEqual(points.snapshot('missing'),[]);
+    points.replace('unbound',location);points.clear('unbound');
+    points.replace('unbound',location);await points.release('unbound');
+    const proxy=points.bind('a',()=>undefined);
+    assert.throws(()=>points.bind('a',()=>undefined),/уже привязан/);
+    points.replace('a',location); // До initialized изменений на адаптере нет.
+    for (const packet of [undefined,null,[],{type:'event'},{type:'request',command:'threads'},{type:'request',command:'setBreakpoints',seq:'1'},{type:'request',command:'setBreakpoints',seq:1},{type:'request',command:'setBreakpoints',seq:1,arguments:{source:{path:123}}}]) {
+      assert.strictEqual(proxy.request(packet),packet);
+    }
+    const oldRequest={type:'request',command:'setBreakpoints',seq:1,arguments:{source:{path:location.file},lines:[8]}};
+    assert.deepStrictEqual((proxy.request(oldRequest) as Request).arguments.breakpoints,[{line:8},{line:2},{line:4}]);
+    proxy.response(response(1,[null as unknown as Record<string,unknown>,{id:2,verified:true},{verified:false}]));
+    const invalidSource={type:'event',event:'breakpoint',body:{breakpoint:{source:{path:location.file}}}};
+    assert.equal(proxy.response(invalidSource),undefined);
+    const unknownId={type:'event',event:'breakpoint',body:{breakpoint:{source:{path:'foreign'},id:999}}};
+    assert.strictEqual(proxy.response(unknownId),unknownId);
+    const invalidReply={type:'response',command:'setBreakpoints',request_seq:'bad'};
+    assert.strictEqual(proxy.response(invalidReply),invalidReply);
+    const legacy={type:'request',command:'setBreakpoints',seq:2,arguments:{source:{path:location.file}}};
+    proxy.request(legacy);
+    const missingBody={type:'response',command:'setBreakpoints',request_seq:2,success:false};
+    assert.strictEqual(proxy.response(missingBody),missingBody);
+    assert.deepStrictEqual(points.snapshot('a').map(status=>status.state),['rejected','rejected']);
+    proxy.dispose();proxy.dispose();assert.strictEqual(proxy.response(null),null);
+    assert.strictEqual(proxy.request(oldRequest),oldRequest);
+    points.dispose();
+  });
+
+  test('неудачное восстановление пользовательских точек можно повторить', async () => {
+    const points=new DebugBreakpoints();
+    const sent:Request[]=[];
+    points.replace('a',location);
+    const proxy=points.bind('a',packet=>sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq,[{id:1,verified:true,line:0},{id:2,verified:true,line:1.2}]));
+    assert.ok(points.snapshot('a').every(point=>point.actualLine===undefined));
+    const first=points.release('a');
+    proxy.response(response(sent[1].seq,[],false));
+    await assert.rejects(first,/отклонил/);
+    const retry=points.release('a');
+    proxy.response(response(sent[2].seq,[]));
+    await retry;
+    points.dispose();
+  });
+
+  test('завершение процесса разрешает ожидающие восстановления и не оставляет приватных точек', async () => {
+    const points=new DebugBreakpoints();
+    points.replace('a',location);
+    const sent:Request[]=[];
+    const proxy=points.bind('a',packet=>sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq,[{id:1,verified:true},{id:2,verified:true}]));
+    const first=points.release('a');
+    const second=points.release('a');
+    proxy.dispose();
+    await Promise.all([first,second]);
+    assert.deepStrictEqual(points.snapshot('a'),[]);
+  });
+
+  test('отсутствие подтверждения не выдаёт успех восстановления', async function () {
+    this.timeout(10000);
+    const points=new DebugBreakpoints();
+    const sent:Request[]=[];
+    points.replace('a',location);
+    const proxy=points.bind('a',packet=>sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq,[{id:1,verified:true},{id:2,verified:true}]));
+    await assert.rejects(points.release('a'),/не подтвердил/);
+    proxy.dispose();
+    points.dispose();
+  });
+
+  test('изменение набора во время подтверждения использует последнюю редакцию', () => {
+    const points=new DebugBreakpoints();
+    const sent:Request[]=[];
+    points.replace('a',location);
+    const proxy=points.bind('a',packet=>sent.push(packet as Request));
+    proxy.response(initialized);
+    points.replace('a',{...location,lines:[3]});
+    points.replace('a',{...location,lines:[5]});
+    proxy.response(response(sent[0].seq,[{id:1,verified:true},{id:2,verified:true}]));
+    proxy.response(response(sent[1].seq,[{id:3,verified:true}]));
+    proxy.response(response(sent[2].seq,[{id:4,verified:true}]));
+    assert.deepStrictEqual(points.snapshot('a').map(point=>point.requestedLine),[5]);
+    points.dispose();
+  });
+
+  test('ожидает подтверждения пользовательских точек после уже отправленного private-запроса', async () => {
+    const points = new DebugBreakpoints();
+    const sent: Request[] = [];
+    points.replace('a',location);
+    const proxy = points.bind('a', message => sent.push(message as Request));
+    proxy.response(initialized);
+    const ui = [{line:8}];
+    assert.equal(proxy.request(request(1,ui)),undefined);
+    proxy.response(response(sent[0].seq,[{id:10,verified:true},{id:11,verified:true}]));
+    assert.equal(sent[1].seq,1);
+    let released = false;
+    const releasing = points.release('a').then(() => {released=true;});
+    assert.equal(sent.length,2);
+    proxy.response(response(1,[{id:12,verified:true},{id:13,verified:true},{id:14,verified:true}]));
+    assert.equal(sent.length,3);
+    assert.deepStrictEqual(sent[2].arguments.breakpoints,ui);
+    assert.equal(released,false);
+    proxy.response(response(sent[2].seq,[{id:15,verified:true}]));
+    await releasing;
+    assert.equal(released,true);
+    assert.deepStrictEqual(points.snapshot('a'),[]);
+    assert.deepStrictEqual((proxy.request(request(2,ui)) as Request).arguments.breakpoints,ui);
+    proxy.dispose(); points.dispose();
+  });
+
+  test('старое событие не меняет статус конфликтующей точки пока выполняется замена', () => {
+    const points = new DebugBreakpoints();
+    const sent: Request[] = [];
+    points.replace('a',location);
+    const proxy=points.bind('a',message=>sent.push(message as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq,[{id:10,verified:true},{id:11,verified:true}]));
+    proxy.request(request(1,[{line:2,condition:'x'}]));
+    const stale={type:'event',event:'breakpoint',body:{breakpoint:{id:10,verified:true}}};
+    proxy.response(stale);
+    assert.equal(points.snapshot('a')[0].state,'rejected');
+    proxy.response(response(1,[{id:12,verified:true},{id:13,verified:true}]));
+    assert.equal(points.snapshot('a')[0].state,'rejected');
     points.dispose();
   });
 });

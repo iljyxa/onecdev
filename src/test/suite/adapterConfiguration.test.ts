@@ -92,3 +92,58 @@ suite('Конфигурация адаптера BSL', () => {
     await assert.rejects(buildAdapterConfiguration(context, { ...sources, cfRoot: 'relative' }), /исходник/);
   });
 });
+
+suite('Конфигурация адаптера BSL: границы пути', () => {
+  let root: string;
+  let sources: DebugSources;
+  let target: DbLaunchContext['target'];
+  setup(async () => {
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'onecdev-debug-platform-')));
+    sources = { cfRoot: root, cfeRoots: [] };
+    target = { kind: 'file', path: root };
+  });
+  teardown(async () => { await fs.rm(root, { force: true, recursive: true }); });
+
+  test('проверяет Windows-структуру и исполняемые файлы', async () => {
+    // Реальные временные файлы имитируют раскладку установленной Windows-платформы.
+    const version = path.join(root, '8.3.27.2342');
+    const bin = path.join(version, 'bin');
+    await fs.mkdir(bin, { recursive: true });
+    const executable = path.join(bin, '1cv8.exe');
+    for (const name of ['1cv8.exe', '1cv8c.exe', 'dbgs.exe']) {
+      await fs.writeFile(path.join(bin, name), '', { mode: 0o700 });
+    }
+    const context = { target, executable, userName: '' };
+    const config = await buildAdapterConfiguration(context, sources, 'win32');
+    assert.strictEqual(config.platformPath, root);
+    assert.strictEqual(config.platformVersion, '8.3.27.2342');
+    const wrongBin = path.join(version, 'not-bin');
+    await fs.rename(bin, wrongBin);
+    await assert.rejects(buildAdapterConfiguration({ ...context, executable: path.join(wrongBin, '1cv8.exe') }, sources, 'win32'), /платформ/);
+    await fs.rename(wrongBin, bin);
+    await fs.rm(executable);
+    await fs.mkdir(executable);
+    await assert.rejects(buildAdapterConfiguration(context, sources, 'win32'), /платформ/);
+    await fs.rm(executable, { recursive: true });
+    await fs.writeFile(executable, '', { mode: 0o700 });
+    await fs.rm(path.join(bin, 'dbgs.exe'));
+    await fs.mkdir(path.join(bin, 'dbgs.exe'));
+    await assert.rejects(buildAdapterConfiguration(context, sources, 'win32'), /платформ/);
+    await assert.rejects(buildAdapterConfiguration({ ...context, executable: '1cv8.exe' }, sources, 'win32'), /платформ/);
+    const wrong = path.join(bin, 'app.exe');
+    await fs.writeFile(wrong, '', { mode: 0o700 });
+    await assert.rejects(buildAdapterConfiguration({ ...context, executable: wrong }, sources, 'win32'), /платформ/);
+  });
+
+  test('не принимает опасные имена после разрешения ссылок', async function () {
+    if (process.platform === 'win32') { this.skip(); }
+    for (const name of ['bad"', 'bad ', 'bad\\']) {
+      const directory = path.join(root, name);
+      await fs.mkdir(directory);
+      const link = path.join(root, 'alias');
+      await fs.symlink(directory, link);
+      await assert.rejects(buildAdapterConfiguration({ target: { kind: 'file', path: link }, executable: '', userName: '' }, sources), /баз/);
+      await fs.unlink(link);
+    }
+  });
+});

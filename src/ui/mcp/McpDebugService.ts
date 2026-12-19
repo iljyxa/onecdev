@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { readDbLaunchContext } from '../../infra/environment/DbLaunchContext';
 import { buildAdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
-import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
+import { selectAdapterAsset, type AdapterAsset } from '../../infra/debug/AdapterManifest';
 import { resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
 import { DebugSessionState, DebugStateError } from '../../infra/debug/DebugSessionState';
 import type { DebugSessionController } from '../debug/DebugSessionController';
@@ -17,31 +17,50 @@ interface OwnedSession {
   state: DebugSessionState;
   sources: DebugSources;
   session?: vscode.DebugSession;
-  start?: Promise<void>;
+  started: boolean;
   accessRequested: boolean;
   cancelled: boolean;
   abort: AbortController;
 }
 
 const MAX_SESSIONS = 32;
+const MAX_REQUESTS = 1000;
 const EXECUTION = new Set(['next', 'stepIn', 'stepOut', 'continue']);
 const SENSITIVE = /password|passwd|secret|token|credential|api.?key|парол|секрет|токен|ключ.?доступа/i;
+
+interface DebugServiceRuntime {
+  asset: () => AdapterAsset | undefined;
+  askAccess: () => Thenable<string | undefined>;
+  isTrusted: () => boolean;
+  onTerminate: vscode.Event<vscode.DebugSession>;
+}
+
+const DEFAULT_RUNTIME: DebugServiceRuntime = {
+  asset: () => selectAdapterAsset(process.platform, process.arch),
+  askAccess: () => vscode.window.showWarningMessage('Разрешить MCP-агенту читать значения переменных этой отладки?', 'Разрешить', 'Отказать'),
+  isTrusted: () => vscode.workspace.isTrusted,
+  onTerminate: vscode.debug.onDidTerminateDebugSession,
+};
 
 /** Один экземпляр на транспорт MCP. Чужие идентификаторы никогда не разрешаются. */
 export class McpDebugService implements DebugToolOperations {
   private readonly owned = new Map<string, OwnedSession>();
   private readonly bySession = new Map<string, OwnedSession>();
-  private readonly starts = new Map<string, { signature: string; result: Promise<unknown> }>();
+  private readonly requests = new Map<string, { signature: string; result: Promise<unknown> }>();
+  private startCount = 0;
   private readonly sources: McpDebugSources;
   private readonly points = new DebugBreakpoints(id => this.owned.get(id)?.state.touch());
   private readonly subscriptions: vscode.Disposable[];
   private closed = false;
+  private closing?: Promise<void>;
 
-  constructor(private readonly controller: DebugSessionController, private readonly services: McpCommandServices, paths: McpMetadataPathService) {
+  constructor(private readonly controller: Pick<DebugSessionController, 'start' | 'stop' | 'hasSourceChanged' | 'onDidProtocolMessage'>,
+    private readonly services: Pick<McpCommandServices, 'treeProvider' | 'workspaceFolder' | 'getChangedConfigurations' | 'projectSecretStorage'>, paths: McpMetadataPathService,
+    private readonly runtime: DebugServiceRuntime = DEFAULT_RUNTIME) {
     this.sources = new McpDebugSources(paths);
     this.subscriptions = [controller.onDidProtocolMessage(({ session, direction, message }) => {
       if (direction === 'response') { this.bySession.get(session.id)?.state.observe(direction, message); }
-    }), vscode.debug.onDidTerminateDebugSession(session => {
+    }), this.runtime.onTerminate(session => {
       const owned = this.bySession.get(session.id);
       if (owned) { this.finish(owned); }
     })];
@@ -49,43 +68,47 @@ export class McpDebugService implements DebugToolOperations {
 
   async capabilities(args: DebugToolArguments<'capabilities'>): Promise<unknown> {
     this.trusted();
-    const supported = selectAdapterAsset(process.platform, process.arch);
-    try {
-      await this.context(args.configuration);
-      return { modes: supported ? ['launch'] : [], attach: false, handoff: false, adapterAvailable: Boolean(supported), offlineImportRequired: Boolean(supported && !supported.url), nextActions: supported ? ['start'] : [] };
-    } catch (error) {
-      if (error instanceof McpDebugError) { throw error; }
-      throw new McpDebugError('UNSUPPORTED', 'Контекст файловой базы или конфигурации не подходит для отладки');
-    }
+    const supported = this.runtime.asset();
+    await this.context(args.configuration);
+    return { modes: supported ? ['launch'] : [], attach: false, handoff: false, adapterAvailable: Boolean(supported), offlineImportRequired: Boolean(supported && !supported.url), nextActions: supported ? ['start'] : [] };
   }
 
   start(args: DebugToolArguments<'start'>): Promise<unknown> {
     this.trusted();
-    const signature = JSON.stringify(args);
-    const existing = this.starts.get(args.requestId);
+    return this.reserve('start', args, () => {
+      if (this.startCount >= MAX_SESSIONS) { throw new McpDebugError('TARGET_BUSY', 'Достигнут предел запросов запуска для подключения'); }
+      this.startCount++;
+      return this.safe(() => this.prepareStart(args));
+    });
+  }
+
+  private reserve<T>(operation: string, args: { requestId: string }, run: () => Promise<T>): Promise<T> {
+    const signature = JSON.stringify([operation, args]);
+    const existing = this.requests.get(args.requestId);
     if (existing) {
-      if (existing.signature !== signature) { throw new McpDebugError('REQUEST_CONFLICT', 'requestId уже использован для другого запуска'); }
-      return existing.result;
+      if (existing.signature !== signature) { throw new McpDebugError('REQUEST_CONFLICT', 'requestId уже использован для другого запроса'); }
+      return existing.result as Promise<T>;
     }
-    if (this.starts.size >= MAX_SESSIONS) { throw new McpDebugError('TARGET_BUSY', 'Достигнут предел запросов запуска для подключения'); }
-    const result = this.safe(() => this.prepareStart(args));
-    this.starts.set(args.requestId, { signature, result });
+    if (this.requests.size >= MAX_REQUESTS) { throw new McpDebugError('REQUEST_LIMIT', 'Исчерпан лимит уникальных requestId для подключения'); }
+    const result = Promise.resolve().then(run);
+    this.requests.set(args.requestId, { signature, result });
     return result;
   }
 
   private async prepareStart(args: DebugToolArguments<'start'>): Promise<unknown> {
     if (args.mode !== 'launch' || args.targetId) { throw new McpDebugError('UNSUPPORTED', 'Подключение к существующему предмету отладки пока недоступно'); }
-    if (!selectAdapterAsset(process.platform, process.arch)) { throw new McpDebugError('UNSUPPORTED', 'Нет проверенного адаптера для этой платформы'); }
+    if (!this.runtime.asset()) { throw new McpDebugError('UNSUPPORTED', 'Нет проверенного адаптера для этой платформы'); }
     const sources = await this.context(args.configuration);
     const groups = args.breakpoints ?? [];
     if (groups.reduce((sum, group) => sum + group.lines.length, 0) > 100) { throw new McpDebugError('INVALID_BREAKPOINTS', 'Допускается не более 100 точек'); }
     const locations = await Promise.all(groups.map(group => this.sources.resolve(group.configuration, group.path, group.lines, sources)));
+    if (new Set(locations.map(location => location.file)).size !== locations.length) { throw new McpDebugError('INVALID_BREAKPOINTS', 'Повторяющиеся группы точек одного модуля'); }
     if (this.closed) { throw new McpDebugError('NOT_FOUND', 'Подключение завершено'); }
     const debugId = randomUUID();
-    const owned: OwnedSession = { state: new DebugSessionState(debugId), sources, accessRequested: false, cancelled: false, abort: new AbortController() };
+    const owned: OwnedSession = { state: new DebugSessionState(debugId), sources, started: false, accessRequested: false, cancelled: false, abort: new AbortController() };
     this.owned.set(debugId, owned);
     for (const location of locations) { this.points.replace(debugId, location); }
-    owned.start = this.runStart(owned);
+    void this.runStart(owned);
     return this.snapshot(owned);
   }
 
@@ -114,7 +137,7 @@ export class McpDebugService implements DebugToolOperations {
       });
       if (!session) { this.finish(owned, !owned.cancelled); return; }
       if (owned.cancelled) { await this.controller.stop(session); this.finish(owned); }
-      else if (!this.closed) { owned.state.markRunning(); }
+      else { owned.started = true; owned.state.markRunning(); }
     } catch { this.finish(owned, !owned.cancelled); }
   }
 
@@ -147,7 +170,7 @@ export class McpDebugService implements DebugToolOperations {
 
   async set_breakpoints(args: DebugToolArguments<'set_breakpoints'>): Promise<unknown> {
     const owned = this.get(args.debugId);
-    return this.mutate(owned, args, async () => {
+    return this.mutate(owned, 'set_breakpoints', args, async () => {
       this.requireActive(owned);
       const location = await this.sources.resolve(args.configuration, args.path, args.lines, owned.sources);
       this.points.replace(args.debugId, location);
@@ -214,14 +237,14 @@ export class McpDebugService implements DebugToolOperations {
   private requestAccess(owned: OwnedSession): void {
     if (owned.accessRequested || this.closed) { return; }
     owned.accessRequested = true;
-    void vscode.window.showWarningMessage('Разрешить MCP-агенту читать значения переменных этой отладки?', 'Разрешить', 'Отказать').then(answer => {
+    void this.runtime.askAccess().then(answer => {
       if (!this.closed && this.owned.has(owned.state.debugId)) { owned.state.setAccess(answer === 'Разрешить' ? 'granted' : 'denied'); }
     });
   }
 
   step(args: DebugToolArguments<'step'>): Promise<unknown> {
     const owned = this.get(args.debugId);
-    return this.mutate(owned, args, async () => {
+    return this.mutate(owned, 'step', args, async () => {
       owned.state.requireStop(args.threadId, args.stopId);
       await this.client(owned).step(args.threadId, args.kind, args.stopId);
       return this.snapshot(owned);
@@ -230,7 +253,7 @@ export class McpDebugService implements DebugToolOperations {
 
   continue(args: DebugToolArguments<'continue'>): Promise<unknown> {
     const owned = this.get(args.debugId);
-    return this.mutate(owned, args, async () => {
+    return this.mutate(owned, 'continue', args, async () => {
       owned.state.requireStop(args.threadId, args.stopId);
       if (args.scope !== 'all') { throw new McpDebugError('UNSUPPORTED', 'Адаптер поддерживает только продолжение всех потоков'); }
       await this.client(owned).continue(args.threadId, args.scope, args.stopId);
@@ -240,7 +263,7 @@ export class McpDebugService implements DebugToolOperations {
 
   stop(args: DebugToolArguments<'stop'>): Promise<unknown> {
     const owned = this.get(args.debugId);
-    return this.mutate(owned, args, () => {
+    return this.mutate(owned, 'stop', args, () => {
       if (['terminated', 'failed'].includes(owned.state.snapshot().state)) { return Promise.resolve(this.snapshot(owned)); }
       owned.cancelled = true;
       owned.abort.abort();
@@ -250,8 +273,8 @@ export class McpDebugService implements DebugToolOperations {
     });
   }
 
-  private mutate<T>(owned: OwnedSession, args: { requestId: string }, run: () => Promise<T>): Promise<T> {
-    return this.safe(() => owned.state.mutate(args.requestId, JSON.stringify(args), run));
+  private mutate<T>(owned: OwnedSession, operation: string, args: { requestId: string }, run: () => Promise<T>): Promise<T> {
+    return this.reserve(operation, args, () => this.safe(() => owned.state.mutate(args.requestId, JSON.stringify(args), run)));
   }
 
   private async safe<T>(run: () => Promise<T>): Promise<T> {
@@ -270,7 +293,7 @@ export class McpDebugService implements DebugToolOperations {
   }
 
   private trusted(): void {
-    if (!vscode.workspace.isTrusted) { throw new McpDebugError('UNTRUSTED_WORKSPACE', 'Требуется доверенная рабочая папка'); }
+    if (!this.runtime.isTrusted()) { throw new McpDebugError('UNTRUSTED_WORKSPACE', 'Требуется доверенная рабочая папка'); }
   }
 
   private requireActive(owned: OwnedSession): void {
@@ -296,19 +319,30 @@ export class McpDebugService implements DebugToolOperations {
     if (owned.session) { this.bySession.delete(owned.session.id); }
   }
 
-  dispose(): void {
-    if (this.closed) { return; }
+  dispose(): Promise<void> {
+    this.closing ??= this.close();
+    return this.closing;
+  }
+
+  private async close(): Promise<void> {
     this.closed = true;
     for (const disposable of this.subscriptions) { disposable.dispose(); }
+    const releases: Promise<void>[] = [];
     for (const owned of this.owned.values()) {
       owned.state.setAccess('denied');
-      this.points.clear(owned.state.debugId);
-      if (owned.session && !['terminated', 'failed'].includes(owned.state.snapshot().state)) {
+      if (!owned.started) {
+        owned.cancelled = true;
+        owned.abort.abort();
+        this.points.clear(owned.state.debugId);
+      } else if (!['terminated', 'failed'].includes(owned.state.snapshot().state)) {
+        releases.push(this.points.release(owned.state.debugId));
         void vscode.window.showInformationMessage('MCP-подключение закрыто. Запущенная отладка остаётся под управлением VS Code.');
-      } else if (!owned.session) { owned.cancelled = true; owned.abort.abort(); }
+      }
       owned.state.finish();
     }
-    this.points.dispose();
-    this.owned.clear(); this.bySession.clear(); this.starts.clear();
+    const results = await Promise.allSettled(releases);
+    if (results.every(result => result.status === 'fulfilled')) { this.points.dispose(); }
+    else { void vscode.window.showWarningMessage('Не удалось восстановить точки пользователя. Перезапустите отладку.'); }
+    this.owned.clear(); this.bySession.clear(); this.requests.clear();
   }
 }

@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
 import { readDbLaunchContext } from '../../infra/environment/DbLaunchContext';
 
 suite('DbLaunchContext', () => {
@@ -52,6 +53,17 @@ suite('DbLaunchContext', () => {
     assert.deepStrictEqual(await readDbLaunchContext(root), {target: {kind: 'server', server: 'server', ref: 'base'}, userName: '', executable});
     fs.writeFileSync(env, JSON.stringify({default: defaults}));
     await assert.rejects(readDbLaunchContext(root), /0\.0\.0\.0/);
+  });
+
+  test('без явного пути и версии сохраняется автоматический поиск платформы', async () => {
+    fs.writeFileSync(path.join(root, 'env.json'), JSON.stringify({default: {'--ibconnection': '/Sserver/base'}}));
+    let expected: string;
+    try { expected = resolveV8ExecutablePath(''); }
+    catch (error) {
+      await assert.rejects(readDbLaunchContext(root), { message: (error as Error).message });
+      return;
+    }
+    assert.equal((await readDbLaunchContext(root))?.executable, expected);
   });
 
   test('некорректный профиль не приводит к fallback и не раскрывает данные', async () => {

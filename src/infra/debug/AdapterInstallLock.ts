@@ -3,6 +3,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { setTimeout as delay } from 'timers/promises';
 import { checkAbort } from './AdapterArchive';
+import { removeEmptyLock } from './DebugTargetLease';
 
 const WAIT_MS = 100;
 const LOCK_TIMEOUT_MS = 180000;
@@ -14,7 +15,7 @@ function processAlive(pid: number): boolean {
 
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
 
-async function clearDeadOwner(lock: string): Promise<void> {
+export async function clearDeadAdapterOwner(lock: string): Promise<void> {
   let names: string[];
   try {
     if (!(await fs.lstat(lock)).isDirectory()) { throw new Error('Некорректная блокировка кэша адаптера'); }
@@ -25,35 +26,29 @@ async function clearDeadOwner(lock: string): Promise<void> {
     if (!owner || Number(owner[1]) < 1 || processAlive(Number(owner[1]))) { return; }
     // Удаляем только уникальный маркер завершившегося процесса. Новый владелец
     // публикует уже непустой каталог, поэтому его нельзя удалить через rmdir.
-    try { await fs.unlink(path.join(lock, name)); } catch (error) { if (!missing(error)) { throw error; } }
+    await fs.rm(path.join(lock, name), { force: true });
   }
-  try { await fs.rmdir(lock); }
-  catch (error) {
-    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) { throw error; }
-  }
+  await removeEmptyLock(lock);
 }
 
-export async function acquireAdapterLock(lock: string, signal: AbortSignal): Promise<() => Promise<void>> {
+export async function acquireAdapterLock(lock: string, signal: AbortSignal, timeoutMs = LOCK_TIMEOUT_MS): Promise<() => Promise<void>> {
   const owner = `${String(process.pid)}-${randomUUID()}`;
   const temporary = `${lock}.${owner}`;
   await fs.mkdir(temporary, { mode: 0o700 });
   try {
     await fs.writeFile(path.join(temporary, owner), '', { flag: 'wx', mode: 0o600 });
-    const timeout = Date.now() + LOCK_TIMEOUT_MS;
+    const timeout = Date.now() + timeoutMs;
     for (;;) {
       checkAbort(signal);
       try {
         await fs.rename(temporary, lock);
         return async () => {
           await fs.unlink(path.join(lock, owner));
-          await fs.rmdir(lock).catch((error: unknown) => {
-            // Другой процесс уже мог занять освободившийся пустой каталог.
-            if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) { throw error; }
-          });
+          await removeEmptyLock(lock);
         };
       } catch (error) {
-        if (!['ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) { throw error; }
-        await clearDeadOwner(lock);
+        if (!new Set<unknown>(['ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES']).has((error as NodeJS.ErrnoException).code)) { throw error; }
+        await clearDeadAdapterOwner(lock);
       }
       if (Date.now() >= timeout) { throw new Error('Время ожидания установки адаптера истекло'); }
       await delay(WAIT_MS, undefined, { signal });

@@ -75,7 +75,11 @@ export class DebugSessionRegistry {
   private readonly entries = new Map<string, RegistryEntry>();
   private shuttingDown = false;
 
-  constructor(private readonly root: string, private readonly stopTimeoutMs = 10000) {}
+  constructor(
+    private readonly root: string,
+    private readonly stopTimeoutMs = 10000,
+    private readonly acquireTargetLease = acquireDebugTargetLease,
+  ) {}
 
   async acquire(id: string, target: DbTarget, signal: AbortSignal): Promise<SessionLease> {
     this.checkOpen(signal);
@@ -112,7 +116,7 @@ export class DebugSessionRegistry {
     const directory = await resolveFileDebugTarget(target);
     this.checkOpen(signal);
     const key = createHash('sha256').update(pathKey(directory)).digest('hex');
-    const lock = await acquireDebugTargetLease(path.resolve(this.root), key);
+    const lock = await this.acquireTargetLease(path.resolve(this.root), key);
     try { this.checkOpen(signal); }
     catch (error) { await lock.release(); throw error; }
     return new ActiveLease(id, lock.cwd, async () => {

@@ -38,3 +38,13 @@ suite('DebugProtocolClient', () => {
     }
   });
 });
+
+suite('DebugProtocolClient: дополнительные ответы DAP', () => {
+  test('пропускает отсутствующий источник кадра и отклоняет невалидный флаг области', async () => {
+    const client = new DebugProtocolClient({ customRequest: command => Promise.resolve(command === 'stackTrace'
+      ? { stackFrames: [{ id: 2, name: 'Кадр', line: 3, column: 1 }] }
+      : { scopes: [{ name: 'Область', variablesReference: 4, expensive: 'false' }] }) });
+    assert.deepStrictEqual(await client.stack(1), [{ id: 2, name: 'Кадр', line: 3, column: 1, source: undefined }]);
+    await assert.rejects(client.scopes(2), /Некорректный ответ/);
+  });
+});

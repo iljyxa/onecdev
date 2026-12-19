@@ -24,7 +24,6 @@ import { McpMetadataPathService } from './McpMetadataPathService';
 import { McpPropertyService } from './McpPropertyService';
 import { McpDebugService } from './McpDebugService';
 import { registerDebugTools } from './registration/McpDebugTools';
-import type { DebugSessionController } from '../debug/DebugSessionController';
 import { probeIdentity, reclaimPort } from '../../infra/mcp/McpPortProbe';
 import { formatHostForUrl } from '../../infra/mcp/McpHost';
 import { decideMcpStart } from '../../infra/mcp/McpStartDecision';
@@ -61,6 +60,7 @@ type McpCommandServices = Omit<CommandServices, 'aiMcpViewProvider'>;
 interface McpSession {
   readonly server: McpServer;
   readonly transport: StreamableHTTPServerTransport;
+  readonly debugging?: McpDebugService;
 }
 
 /**
@@ -85,7 +85,7 @@ export class V8McpServer implements vscode.Disposable {
     private readonly xmlEditor: ConfigurationXmlEditor,
     private readonly projectRoot: string,
     private readonly version: string,
-    private readonly debugController?: DebugSessionController
+    private readonly debugController?: ConstructorParameters<typeof McpDebugService>[0]
   ) {}
 
   getStatus(): V8McpServerStatus {
@@ -160,6 +160,7 @@ export class V8McpServer implements vscode.Disposable {
     await Promise.all(sessions.map(async (session) => {
       await session.transport.close();
       await session.server.close();
+      await session.debugging?.dispose();
     }));
   }
 
@@ -297,17 +298,17 @@ export class V8McpServer implements vscode.Disposable {
       name: 'onecdev',
       version: this.version,
     });
+    const debugging = this.registerTools(server);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sessionId) => {
         initializedSessionId = sessionId;
-        this.sessions.set(sessionId, { server, transport });
+        this.sessions.set(sessionId, { server, transport, debugging });
         this.services.outputChannel.appendLine(`[mcp] Сессия подключена: ${sessionId}`);
       },
     });
-    const debugging = this.registerTools(server);
     transport.onclose = () => {
-      debugging?.dispose();
+      void debugging?.dispose();
       const sessionId = transport.sessionId ?? initializedSessionId;
       if (sessionId) {
         this.sessions.delete(sessionId);
@@ -315,8 +316,8 @@ export class V8McpServer implements vscode.Disposable {
       }
     };
     try { await server.connect(transport); }
-    catch (error) { debugging?.dispose(); throw error; }
-    return { server, transport };
+    catch (error) { await debugging?.dispose(); throw error; }
+    return { server, transport, debugging };
   }
 
   /**

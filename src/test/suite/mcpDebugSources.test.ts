@@ -49,6 +49,35 @@ suite('McpDebugSources', () => {
     }
   });
 
+  test('команды и общие формы отображаются в обе стороны, включая модуль расширения', async () => {
+    const extensionModule = path.join(cfe, 'Ext', 'ManagedApplicationModule.bsl');
+    fs.mkdirSync(path.dirname(extensionModule), {recursive: true});
+    fs.copyFileSync(path.join(root, 'Ext', 'ManagedApplicationModule.bsl'), extensionModule);
+    const selected = {cfRoot: root, cfeRoots: [cfe]};
+    for (const [configuration, canonical, base, relative] of [
+      [cfName, 'Справочники.Контрагенты.Команда.Покупатели.МодульКоманды', root, 'Catalogs/Контрагенты/Commands/Покупатели/Ext/CommandModule.bsl'],
+      [cfName, 'ОбщиеФормы.АЛКОВводРеквизитовОП.МодульФормы', root, 'CommonForms/АЛКОВводРеквизитовОП/Ext/Form/Module.bsl'],
+      [cfeName, 'Расширение.МодульУправляемогоПриложения', cfe, 'Ext/ManagedApplicationModule.bsl'],
+    ]) {
+      const location = await sources.resolve(configuration, canonical, [1], selected);
+      assert.equal(location.file, path.join(base, relative));
+      assert.deepStrictEqual(await sources.map(location.file, selected), {configuration, path: canonical});
+    }
+    await assert.rejects(sources.resolve(cfeName, 'Конфигурация.МодульУправляемогоПриложения', [1]), /Модуль не найден/);
+    assert.strictEqual(await sources.map('relative/Module.bsl', selected), undefined);
+    assert.strictEqual(await sources.map(path.join(root, 'Configuration.xml'), selected), undefined);
+  });
+
+  test('две выгрузки одного имени не выбираются автоматически', async () => {
+    const duplicate = path.join(temp, 'duplicate');
+    fs.cpSync(root, duplicate, {recursive: true});
+    const sameTree = new MetadataTreeProvider([{rootPath: root, kind: 'cf'}, {rootPath: duplicate, kind: 'cf'}], vscode.Uri.file(temp), path.join(temp, 'duplicate-cache'));
+    try {
+      const provider = new McpDebugSources(new McpMetadataPathService(sameTree));
+      await assert.rejects(provider.configuration(cfName), {code: 'AMBIGUOUS_TARGET'});
+    } finally { sameTree.dispose(); }
+  });
+
   test('BOM, CRLF и пустая последняя строка сохраняют позиции редактора', async () => {
     fs.writeFileSync(path.join(root, commonRelative), '\ufeffПеременная = 42;\r\n\r\n');
     const result = await sources.resolve(cfName, common, [1, 3]);

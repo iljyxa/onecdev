@@ -31,6 +31,7 @@ interface PendingRequest {
   own: boolean;
   generation: number;
   lineIndexes: Map<number, number>;
+  complete?: (success: boolean) => void;
 }
 
 function object(value: unknown): Packet | undefined {
@@ -88,6 +89,16 @@ export class DebugBreakpoints {
     this.onChanged(debugId);
   }
 
+  /** Перед передачей сеанса пользователю дожидаемся восстановления его точек. */
+  async release(debugId: string): Promise<void> {
+    const state = this.sessions.get(debugId);
+    if (!state) { return; }
+    state.groups.clear();
+    this.onChanged(debugId);
+    await state.proxy?.restoreAll();
+    this.sessions.delete(debugId);
+  }
+
   bind(debugId: string, send: (message: unknown) => void): DebugBreakpointProxy {
     const state = this.points(debugId);
     if (state.proxy) { throw new Error('Сеанс уже привязан к адаптеру'); }
@@ -105,7 +116,7 @@ export class DebugBreakpoints {
   }
 }
 
-interface QueuedRequest { packet: Packet; args: Packet; file: string; seq: number; own: boolean; generation: number }
+interface QueuedRequest { packet: Packet; args: Packet; file: string; seq: number; own: boolean; generation: number; complete?: (success: boolean) => void }
 
 class SessionProxy implements DebugBreakpointProxy {
   private readonly ui = new Map<string, Packet>();
@@ -114,6 +125,7 @@ class SessionProxy implements DebugBreakpointProxy {
   private readonly queues = new Map<string, QueuedRequest[]>();
   private readonly active = new Set<string>();
   private readonly ids = new Map<number, { file: string; line: number; ui: boolean }>();
+  private readonly dirty = new Map<string, string>();
   private initialized = false;
   private disposed = false;
   private seq = 1000000000;
@@ -130,6 +142,25 @@ class SessionProxy implements DebugBreakpointProxy {
     if (packet) { this.send(packet); }
   }
 
+  async restoreAll(): Promise<void> {
+    await Promise.all([...this.dirty.values()].map(file => this.restore(file)));
+  }
+
+  private async restore(file: string): Promise<void> {
+    const key = pathKey(file);
+    const args = this.ui.get(key) ?? { source: { path: file }, breakpoints: [] };
+    const seq = this.seq++;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Адаптер не подтвердил восстановление точек пользователя')), 5000);
+        const complete = (success: boolean) => success ? resolve() : reject(new Error('Адаптер отклонил восстановление точек пользователя'));
+        const packet = this.submit({ type: 'request', command: 'setBreakpoints', seq }, args, file, seq, true, complete);
+        if (packet) { this.send(packet); }
+      });
+    } finally { clearTimeout(timer); }
+  }
+
   request(message: unknown): unknown {
     const packet = object(message);
     if (this.disposed || packet?.type !== 'request' || packet.command !== 'setBreakpoints' || typeof packet.seq !== 'number') { return message; }
@@ -140,11 +171,11 @@ class SessionProxy implements DebugBreakpointProxy {
     return this.submit(packet, args, file, packet.seq, false);
   }
 
-  private submit(packet: Packet, args: Packet, file: string, seq: number, own: boolean): Packet | undefined {
+  private submit(packet: Packet, args: Packet, file: string, seq: number, own: boolean, complete?: (success: boolean) => void): Packet | undefined {
     const key = pathKey(file);
     const generation = (this.generations.get(key) ?? 0) + 1;
     this.generations.set(key, generation);
-    const request = { packet, args, file: key, seq, own, generation };
+    const request = { packet, args, file: key, seq, own, generation, complete };
     if (this.active.has(key)) {
       const queue = this.queues.get(key) ?? [];
       queue.push(request);
@@ -155,7 +186,7 @@ class SessionProxy implements DebugBreakpointProxy {
   }
 
   private dispatch(request: QueuedRequest): Packet {
-    const { packet, args, file: key, seq, own, generation } = request;
+    const { packet, args, file: key, seq, own, generation, complete } = request;
     this.active.add(key);
     const uiPoints: Packet[] = Array.isArray(args.breakpoints) ? records(args.breakpoints)
       : Array.isArray(args.lines) ? (args.lines as unknown[]).map(line => ({ line })) : [];
@@ -163,6 +194,7 @@ class SessionProxy implements DebugBreakpointProxy {
     const group = this.groups.get(key);
     const lineIndexes = new Map<number, number>();
     if (group) {
+      this.dirty.set(key, group.location.file);
       group.statuses = group.location.lines.map(line => {
         const index = uiPoints.findIndex(point => point.line === line);
         if (index >= 0 && ['condition', 'hitCondition', 'logMessage'].some(field => !!uiPoints[index][field])) {
@@ -174,7 +206,7 @@ class SessionProxy implements DebugBreakpointProxy {
       });
       this.changed();
     }
-    this.pending.set(seq, { file: key, uiCount: uiPoints.length, own, generation, lineIndexes });
+    this.pending.set(seq, { file: key, uiCount: uiPoints.length, own, generation, lineIndexes, complete });
     return { ...packet, arguments: { ...args, breakpoints: merged, lines: merged.map(point => point.line) } };
   }
 
@@ -193,7 +225,11 @@ class SessionProxy implements DebugBreakpointProxy {
     this.pending.delete(packet.request_seq);
     const body = object(packet.body);
     const points = records(body?.breakpoints);
-    if (this.generations.get(request.file) === request.generation) { this.confirm(request, points, packet.success === true); }
+    if (this.generations.get(request.file) === request.generation) {
+      this.confirm(request, points, packet.success === true);
+      if (packet.success === true && !this.groups.has(request.file)) { this.dirty.delete(request.file); }
+    }
+    request.complete?.(packet.success === true);
     const queue = this.queues.get(request.file);
     const next = queue?.shift();
     if (!queue?.length) { this.queues.delete(request.file); }
@@ -232,7 +268,7 @@ class SessionProxy implements DebugBreakpointProxy {
     const known = id === undefined ? undefined : this.ids.get(id);
     if (known) {
       const group = this.groups.get(known.file);
-      if (group && known.line) {
+      if (group && known.line && !this.active.has(known.file)) {
         group.statuses = group.statuses.map(status => status.requestedLine === known.line ? this.confirmStatus(status, point) : status);
         this.changed();
       }
@@ -245,6 +281,11 @@ class SessionProxy implements DebugBreakpointProxy {
   dispose(): void {
     if (this.disposed) { return; }
     this.disposed = true;
+    // Завершившийся сеанс больше не может удерживать агентские точки.
+    for (const request of this.pending.values()) { request.complete?.(true); }
+    for (const queue of this.queues.values()) {
+      for (const request of queue) { request.complete?.(true); }
+    }
     this.pending.clear();
     this.queues.clear();
     this.active.clear();

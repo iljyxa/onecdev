@@ -134,7 +134,10 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
   dispose(): void { void this.shutdown().catch(() => undefined); }
 
   shutdown(): Promise<void> {
-    this.stopping ??= this.stopProcess();
+    this.stopping ??= this.stopProcess().catch((error: unknown) => {
+      this.stopping = undefined;
+      throw error;
+    });
     return this.stopping;
   }
 
@@ -159,7 +162,15 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
     if (this.child.exitCode === null && this.child.signalCode === null) {
       // Сервер dbgs имеет ownerPID; клиент 1С не убиваем, в нём могут быть несохранённые данные.
       this.child.kill('SIGTERM');
+      let exitTimer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([this.exited, new Promise<never>((_, reject) => {
+          exitTimer = setTimeout(() => reject(new Error('Процесс адаптера не завершился')), 2000);
+        })]);
+      } finally { clearTimeout(exitTimer); }
     }
+    // Успешный exit подтверждает только прекращение адаптера. Его группа
+    // может содержать клиент с несохранёнными данными.
     await this.exited;
     let releaseTimer: NodeJS.Timeout | undefined;
     try {
@@ -171,7 +182,10 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
 
   private released?: Promise<void>;
   private releaseAfterExit(): Promise<void> {
-    this.released ??= this.release();
+    this.released ??= this.release().catch((error: unknown) => {
+      this.released = undefined;
+      throw error;
+    });
     return this.released;
   }
 
@@ -180,7 +194,8 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
     while (pid && isGroupAlive(pid)) {
       await new Promise<void>(resolve => { const timer = setTimeout(resolve, 200); timer.unref(); });
     }
-    try { await this.lease.close(); }
-    finally { this.messages.dispose(); this.ended(); }
+    await this.lease.close();
+    this.messages.dispose();
+    this.ended();
   }
 }

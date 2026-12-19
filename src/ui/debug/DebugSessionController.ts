@@ -6,8 +6,8 @@ import type { ConfigEntry } from '../../domain/Configuration';
 import { readDbLaunchContext, type DbLaunchContext } from '../../infra/environment/DbLaunchContext';
 import type { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
-import { DebugSourceError, resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
-import { buildAdapterConfiguration, type AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
+import { DebugSourceError, resolveDebugSources, isDebugSourceFile, type DebugSources } from '../../infra/debug/DebugSources';
+import { buildAdapterConfiguration, resolveFileDebugTarget, type AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
 import type { AdapterInstaller } from '../../infra/debug/AdapterInstaller';
 import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
 import type { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
@@ -34,7 +34,7 @@ interface PendingLaunch {
   options: DebugStartOptions;
   prepared?: PreparedLaunch;
   session?: vscode.DebugSession;
-  timer: NodeJS.Timeout;
+  timer?: NodeJS.Timeout;
 }
 
 export interface DebugProtocolObservation {
@@ -47,7 +47,7 @@ interface DebugControllerDeps {
   folder: vscode.WorkspaceFolder;
   entries: () => readonly ConfigEntry[];
   hasChanges: () => boolean;
-  installer: AdapterInstaller;
+  installer: Pick<AdapterInstaller, 'ensure' | 'importArchive'>;
   registry: DebugSessionRegistry;
   infoBases: InfoBaseRegistryService;
 }
@@ -87,12 +87,11 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     return asset;
   }
 
-  private addPending(options: DebugStartOptions): string {
+  private addPending(options: DebugStartOptions): { id: string; pending: PendingLaunch } {
     const id = randomUUID();
-    const timer = setTimeout(() => this.removePending(id), PENDING_TIMEOUT);
-    timer.unref();
-    this.pending.set(id, { options, timer });
-    return id;
+    const pending = { options };
+    this.pending.set(id, pending);
+    return { id, pending };
   }
 
   private removePending(id: string): void {
@@ -104,9 +103,7 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     try { this.trusted(this.deps.folder); }
     catch (error) { this.reportError(error, options.interactive !== false); return undefined; }
     if (options.signal?.aborted) { return undefined; }
-    const id = this.addPending(options);
-    const pending = this.pending.get(id);
-    if (!pending) { return undefined; }
+    const { id, pending } = this.addPending(options);
     try {
       const started = await vscode.debug.startDebugging(this.deps.folder, debugProfile(id), { suppressSaveBeforeStart: true });
       if (options.signal?.aborted && pending.session) { await this.stop(pending.session); return undefined; }
@@ -153,13 +150,18 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     try {
       this.trusted(folder);
       if (!isOwnLaunchProfile(config)) { throw new Error('Профиль отладки содержит неподдерживаемые параметры'); }
-      id = typeof suppliedId === 'string' ? suppliedId : this.addPending({});
+      id = typeof suppliedId === 'string' ? suppliedId : this.addPending({}).id;
       const pending = this.pending.get(id);
       if (!pending) { throw new Error('Запрос запуска отладки устарел'); }
       interactive = pending.options.interactive !== false;
       if (cancelled(pending.options.signal)) { this.removePending(id); return undefined; }
       pending.prepared ??= await this.prepare(pending.options);
-      if (!pending.prepared || cancelled(pending.options.signal)) { this.removePending(id); return undefined; }
+      if (!pending.prepared || cancelled(pending.options.signal) || this.pending.get(id) !== pending) { this.removePending(id); return undefined; }
+      if (!pending.timer) {
+        const launchId = id;
+        pending.timer = setTimeout(() => this.removePending(launchId), PENDING_TIMEOUT);
+        pending.timer.unref();
+      }
       return debugProfile(id);
     } catch (error) {
       if (id) { this.removePending(id); }
@@ -233,9 +235,12 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     this.removePending(id as string);
     return this.progress(async (signal, report) => {
       const executable = await this.deps.installer.ensure(asset, signal, report);
-      const lease = await this.deps.registry.acquire(session.id, context.target, signal);
+      const canonicalTarget = { kind: 'file' as const, path: configuration.connectionString.slice(2) };
+      if (await resolveFileDebugTarget(context.target) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
+      const lease = await this.deps.registry.acquire(session.id, canonicalTarget, signal);
       try {
         if (signal.aborted) { throw new Error('Запуск отменён'); }
+        if (await resolveFileDebugTarget(canonicalTarget) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
         const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.running.delete(session.id), pending.options.breakpoints, pending.options.onRequest);
         lease.registerStop(() => this.stop(session));
         this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false });
@@ -260,7 +265,7 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
 
   private warnSourceChanged(file: string): void {
     for (const active of this.running.values()) {
-      if (active.stopped && !active.sourceChanged && [active.sources.cfRoot, ...active.sources.cfeRoots].some(root => isInside(root, file))) {
+      if (active.stopped && !active.sourceChanged && isDebugSourceFile(active.sources, file)) {
         active.sourceChanged = true;
         void vscode.window.showWarningMessage('Исходник изменён во время отладки. Перезапустите отладку после обновления базы.');
       }

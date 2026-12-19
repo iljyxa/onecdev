@@ -6,6 +6,7 @@ import { spawn } from 'child_process';
 import { once } from 'events';
 import { createHash } from 'crypto';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
+import { acquireDebugTargetLease } from '../../infra/debug/DebugTargetLease';
 import type { DbTarget } from '../../infra/environment/DbLaunchContext';
 import { pathKey } from '../../infra/fs/PathKey';
 
@@ -45,6 +46,26 @@ suite('Аренда сеанса отладки BSL', () => {
     const other = await registry.acquire('a', target, signal());
     assert.notStrictEqual(other.cwd, lease.cwd);
     await other.close();
+  });
+
+  test('ошибка файловой системы при освобождении оставляет возможность повторить завершение', async () => {
+    const lease = await registry.acquire('a', target, signal());
+    const lock = path.dirname(lease.cwd);
+    const backup = lock + '.backup';
+    await fs.rename(lock, backup);
+    await fs.writeFile(lock, 'объект вместо каталога');
+    try {
+      await assert.rejects(lease.close());
+      assert.strictEqual(lease.state, 'closing');
+      assert.strictEqual(registry.get('a'), lease);
+    } finally {
+      await fs.unlink(lock);
+      await fs.rename(backup, lock);
+    }
+    await lease.close();
+    await lease.close();
+    assert.strictEqual(lease.state, 'closed');
+    assert.strictEqual(registry.get('a'), undefined);
   });
 
   test('конкурентные окна и алиас цели не получают вторую аренду', async () => {
@@ -101,6 +122,22 @@ suite('Аренда сеанса отладки BSL', () => {
     const acquisition = registry.acquire('b', target, pending.signal);
     pending.abort();
     await assert.rejects(acquisition, /отмен/);
+    const lease = await registry.acquire('a', target, signal());
+    await lease.close();
+  });
+
+  test('отмена после публикации каталога освобождает только что полученную аренду', async () => {
+    assert.strictEqual(target.kind, 'file');
+    const controller = new AbortController();
+    // Отменяем после реального захвата каталога, до проверки результата в реестре.
+    // Явная граница операции исключает гонку между наблюдением ФС и завершением rename.
+    registry = new DebugSessionRegistry(store, 40, async (storage, key) => {
+      const lock = await acquireDebugTargetLease(storage, key);
+      controller.abort();
+      return lock;
+    });
+    await assert.rejects(registry.acquire('a', target, controller.signal), /отмен/);
+    assert.deepStrictEqual(await fs.readdir(store), []);
     const lease = await registry.acquire('a', target, signal());
     await lease.close();
   });

@@ -99,3 +99,17 @@ suite('VS Code BSL отладка реальный стенд', function () {
     assert.deepStrictEqual(snapshotWorkspace(folder.uri.fsPath), before);
   });
 });
+
+suite('DebugConfigurationProvider: делегирование фаз', () => {
+  test('обе фазы используют один разрешитель', async () => {
+    const {DebugConfigurationProvider}=await import('../../ui/debug/DebugConfigurationProvider');
+    const called: unknown[][]=[];
+    const provider=new DebugConfigurationProvider((folder,config,token)=>{called.push([folder,config,token]);return Promise.resolve(config);});
+    const token=new vscode.CancellationTokenSource();
+    try {const config=debugProfile();assert.deepStrictEqual(provider.provideDebugConfigurations(),[config]);assert.equal(await provider.resolveDebugConfiguration(undefined,config,token.token),config);assert.equal(await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined,config,token.token),config);assert.equal(called.length,2);}
+    finally{token.dispose();}
+    assert.equal(isOwnLaunchProfile({...debugProfile(),name:33}),false);
+    assert.equal(isOwnLaunchProfile({...debugProfile(),[LAUNCH_TOKEN]:33}),false);
+    assert.equal(isOwnLaunchProfile({...debugProfile(),noDebug:true}),false);
+  });
+});

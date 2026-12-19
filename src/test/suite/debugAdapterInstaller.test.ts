@@ -8,9 +8,10 @@ import { spawn } from 'child_process';
 import { Agent, createServer } from 'https';
 import type { AddressInfo } from 'net';
 import { AdapterInstaller, adapterDownload } from '../../infra/debug/AdapterInstaller';
+import { verifiedCache, MAX_ARCHIVE_BYTES } from '../../infra/debug/AdapterArchive';
 import { selectAdapterAsset, type AdapterAsset } from '../../infra/debug/AdapterManifest';
 
-interface ZipItem { name: string; data?: string; mode?: number; size?: number }
+interface ZipItem { name: string; data?: string; mode?: number; size?: number; method?: number }
 
 // Минимальный ZIP со stored entries позволяет проверить даже повреждённые или
 // дублирующиеся имена, которые обычный архиватор не даст записать.
@@ -25,6 +26,7 @@ function zip(items: readonly ZipItem[]): Buffer {
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50, 0);
     header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(item.method ?? 0, 8);
     header.writeUInt32LE(bytes.length, 18);
     header.writeUInt32LE(size, 22);
     header.writeUInt16LE(name.length, 26);
@@ -33,6 +35,7 @@ function zip(items: readonly ZipItem[]): Buffer {
     directory.writeUInt32LE(0x02014b50, 0);
     directory.writeUInt16LE(0x0314, 4);
     directory.writeUInt16LE(20, 6);
+    directory.writeUInt16LE(item.method ?? 0, 10);
     directory.writeUInt32LE(bytes.length, 20);
     directory.writeUInt32LE(size, 24);
     directory.writeUInt16LE(name.length, 28);
@@ -230,6 +233,10 @@ suite('Доставка отладчика BSL', () => {
     ['дубликат регистра', [{ name: 'adapter/ONECDEBUGADAPTER', data: 'x' }]],
     ['символьная ссылка', [{ name: 'adapter/link', data: '../outside', mode: 0o120777 }]],
     ['специальный файл', [{ name: 'adapter/fifo', mode: 0o10644 }]],
+    ['файл вместо родительского каталога', [{ name: 'adapter/OnecDebugAdapter/child', data: 'x' }]],
+    ['каталог вместо файла', [{ name: 'extra/child', data: 'x' }, { name: 'extra', data: 'x' }]],
+    ['неподдерживаемое сжатие', [{ name: 'adapter/unsupported', data: 'x', method: 99 }]],
+    ['слишком большой размер распаковки', [{ name: 'adapter/bomb', data: 'x', method: 8, size: 0x30000000 }]],
     ['несогласованный размер', [{ name: 'adapter/huge', data: 'x', size: 0x7fffffff }]],
   ] as const) {
     test(`ZIP отклоняется: ${name}`, async () => {
@@ -250,6 +257,47 @@ suite('Доставка отладчика BSL', () => {
     const file = path.join(root, 'file');
     await fs.writeFile(file, 'x');
     await assert.rejects(new AdapterInstaller(file).ensure(asset(), signal(), report));
+  });
+
+  test('проверяет границы архива и отвергает неполный кэш', async () => {
+    for (const bytes of [Buffer.from('bad ZIP'), zip(Array.from({ length: 10001 }, (_, index) => ({ name: `item-${String(index)}` })))]) {
+      await assert.rejects(new AdapterInstaller(root, () => Promise.resolve(Readable.from([bytes]))).ensure(asset(bytes), signal(), report));
+    }
+    const installer = new AdapterInstaller(root, () => Promise.resolve(Readable.from([archive])));
+    const entry = await installer.ensure(asset(), signal(), report);
+    const cache = path.join(root, 'test-1', 'linux-x64');
+    assert.strictEqual(await verifiedCache(cache, asset().sha256, 'other-entry', signal()), false);
+    await fs.writeFile(path.join(cache, 'unexpected'), 'extra');
+    assert.strictEqual(await verifiedCache(cache, asset().sha256, asset().entry, signal()), false);
+    await fs.unlink(path.join(cache, 'unexpected'));
+    if (process.platform !== 'win32') {
+      await fs.symlink(entry, path.join(path.dirname(entry), 'alias'));
+      assert.strictEqual(await verifiedCache(cache, asset().sha256, asset().entry, signal()), false);
+      await fs.unlink(path.join(path.dirname(entry), 'alias'));
+    }
+    await fs.writeFile(path.join(cache, 'archive.zip'), 'corrupt');
+    assert.strictEqual(await verifiedCache(cache, asset().sha256, asset().entry, signal()), false);
+    assert.strictEqual(await installer.ensure(asset(), signal(), report), entry);
+    if (process.platform !== 'win32') {
+      await fs.symlink(cache, path.join(root, 'linked-version'));
+      await assert.rejects(installer.ensure(asset(archive, 'linked-version'), signal(), report), /Некорректный каталог/);
+    }
+    const oversized = Buffer.allocUnsafe(MAX_ARCHIVE_BYTES + 1);
+    const large = new AdapterInstaller(root, () => Promise.resolve(Readable.from([oversized])));
+    await assert.rejects(large.ensure(asset(archive, 'too-large'), signal(), report), /размер загрузки/);
+  });
+
+  test('восстанавливает прежний кэш, если публикация нового не удалась', async () => {
+    const installer = new AdapterInstaller(root);
+    const publish = installer as unknown as { publish(staging: string, installed: string): Promise<void> };
+    const installed = path.join(root, 'installed');
+    const staging = path.join(root, 'absent');
+    await fs.mkdir(installed);
+    await fs.writeFile(path.join(installed, 'marker'), 'old');
+    await assert.rejects(publish.publish(staging, installed), /ENOENT/);
+    assert.strictEqual(await fs.readFile(path.join(installed, 'marker'), 'utf8'), 'old');
+    await assert.rejects(publish.publish(staging, path.join(installed, 'marker', 'child')), /ENOTDIR/);
+    await assert.rejects(publish.publish(staging, path.join(root, 'new')), /ENOENT/);
   });
 
   test('смена закреплённой версии не удаляет файлы прежней сессии', async () => {

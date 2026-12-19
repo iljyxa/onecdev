@@ -7,6 +7,7 @@ export interface DebugSessionSnapshot { debugId: string; state: DebugState; revi
 export interface DebugReference { threadId: number; dapId: number }
 interface ScopedReference extends DebugReference { stopId: string }
 interface Mutation { signature: string; result: Promise<unknown> }
+interface Execution { threadId?: number; all: boolean; stops: Map<number, string | undefined>; allStoppedReason?: string }
 export class DebugStateError extends Error { constructor(readonly code: string, message: string) { super(message); } }
 
 function record(value: unknown): Record<string, unknown> {
@@ -26,7 +27,7 @@ export class DebugSessionState {
   private readonly variables = new Map<string, ScopedReference>();
   private readonly listeners = new Set<() => void>();
   private readonly mutations = new Map<string, Mutation>();
-  private readonly executing = new Map<number, { threadId?: number; all: boolean }>();
+  private readonly executing = new Map<number, Execution>();
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(readonly debugId: string) {}
@@ -50,15 +51,21 @@ export class DebugSessionState {
         const threadId = threadNumber(args.threadId);
         const all = args.singleThread !== true;
         const seq = threadNumber(packet.seq);
-        if (seq !== undefined) { this.executing.set(seq, { threadId, all }); }
+        const stopped = [...this.threads.values()].filter(thread => thread.stopId && (all || thread.threadId === threadId));
+        const previous: Execution = { threadId, all, stops: new Map(stopped.map(thread => [thread.threadId, thread.reason])), allStoppedReason: this.allStoppedReason };
         this.resume(threadId, all);
+        if (seq !== undefined) { this.executing.set(seq, previous); }
       }
       return;
     }
     if (direction !== 'response') { return; }
     if (packet.type === 'response') {
       const seq = threadNumber(packet.request_seq);
-      if (seq !== undefined) { this.executing.delete(seq); }
+      if (seq !== undefined) {
+        const execution = this.executing.get(seq);
+        this.executing.delete(seq);
+        if (execution && packet.success === false) { this.restoreStops(execution); }
+      }
       return;
     }
     if (packet.type !== 'event') { return; }
@@ -126,7 +133,24 @@ export class DebugSessionState {
     }
   }
 
+  private restoreStops(execution: Execution): void {
+    if (!execution.stops.size && execution.allStoppedReason === undefined) { return; }
+    this.allStoppedReason ??= execution.allStoppedReason;
+    for (const thread of this.threads.values()) {
+      if (execution.stops.has(thread.threadId)) {
+        thread.stopId = randomUUID();
+        thread.reason = execution.stops.get(thread.threadId);
+      }
+    }
+    this.recompute();
+    this.touch();
+  }
+
   private invalidate(id: number): void {
+    for (const execution of this.executing.values()) {
+      execution.stops.delete(id);
+      execution.allStoppedReason = undefined;
+    }
     for (const cache of [this.frames, this.variables]) {
       for (const [ref, value] of cache) { if (value.threadId === id) { cache.delete(ref); } }
     }

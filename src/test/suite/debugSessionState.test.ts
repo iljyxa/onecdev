@@ -94,14 +94,116 @@ suite('DebugSessionState: порядок DAP', () => {
     state.observe('response', event('terminated'));
     assert.equal(state.snapshot().state, 'terminated');
   });
-  test('ошибка команды шага не восстанавливает устаревшие ссылки', () => {
+  test('ошибка команды шага восстанавливает остановку с новым идентификатором, без старых ссылок', () => {
     const state = new DebugSessionState('session');
-    state.observe('response', event('stopped', { threadId: 1, reason: 'breakpoint' }));
+    state.observe('response', event('stopped', { threadId: 1, allThreadsStopped: true, reason: 'breakpoint' }));
     const first = state.snapshot().threads[0].stopId;
+    assert.ok(first);
+    const oldFrame = state.frameRef(1, first, 10);
     state.observe('request', request('next', 1, { threadId: 1 }));
     state.observe('response', response('next', 1, false));
     const second = state.snapshot().threads[0].stopId;
-    assert.equal(second, undefined);
+    assert.ok(second);
     assert.notEqual(first, second);
+    assert.equal(state.snapshot().state, 'stopped');
+    assert.throws(() => state.resolveFrame(second, oldFrame), /устарела/);
+    state.syncThreads([{id: 1, name: 'Поток'}, {id: 2, name: 'Другой'}]);
+    assert.ok(state.snapshot().threads[1].stopId);
+  });
+  test('отказ старой команды не заменяет новую остановку или завершённый поток', () => {
+    const state = new DebugSessionState('session');
+    state.observe('response', event('stopped', { threadId: 1, reason: 'breakpoint' }));
+    state.observe('request', request('next', 1, { threadId: 1 }));
+    state.observe('response', event('stopped', { threadId: 1, reason: 'step' }));
+    const latest = state.snapshot();
+    state.observe('response', response('next', 1, false));
+    assert.deepStrictEqual(state.snapshot(), latest);
+    state.observe('request', request('next', 2, { threadId: 1 }));
+    state.observe('response', event('thread', {threadId: 1, reason: 'exited'}));
+    state.observe('response', response('next', 2, false));
+    assert.deepStrictEqual(state.snapshot().threads, []);
+  });
+});
+
+suite('DebugSessionState: защитные переходы', () => {
+  test('проверяет повреждённые пакеты, события потока и повторный список', () => {
+    const state = new DebugSessionState('session');
+    const initial = state.snapshot();
+    for (const packet of [null, 42, 'packet', {type: 'unknown'}]) {
+      state.observe('response', packet);
+      state.observe('request', packet);
+    }
+    assert.deepStrictEqual(state.snapshot(), initial);
+    state.observe('response', event('thread', {threadId: 1, reason: 'started'}));
+    const started = state.snapshot();
+    state.observe('response', event('thread', {threadId: 1, reason: 'started'}));
+    state.observe('response', event('thread', {threadId: 1, reason: 'unknown'}));
+    assert.deepStrictEqual(state.snapshot(), started);
+    state.syncThreads([{id: 1, name: 'Поток'}, {id: 2, name: 'Другой'}]);
+    state.observe('response', event('stopped', {threadId: 1}));
+    const stopped = state.snapshot().threads[0].stopId;
+    assert.ok(stopped);
+    assert.equal(state.snapshot().threads[0].reason, 'unknown');
+    assert.throws(() => state.requireStop(1, 'old'), /устарел/);
+    assert.throws(() => state.requireStop(2, stopped), /не остановлен/);
+    state.syncThreads([{id: 1, name: 'Поток'}]);
+    assert.equal(state.snapshot().threads.length, 1);
+    state.syncThreads([{id: 1, name: 'Переименован'}]);
+    const synced = state.snapshot();
+    state.syncThreads([{id: 1, name: 'Переименован'}]);
+    assert.deepStrictEqual(state.snapshot(), synced);
+    state.markStopping();
+    state.syncThreads([]);
+    state.observe('request', request('next', 1, {threadId: 1}));
+    state.observe('response', response('next', 1));
+    state.observe('response', event('stopped', {threadId: 2}));
+    assert.equal(state.snapshot().state, 'stopping');
+    state.observe('response', event('exited'));
+    assert.equal(state.snapshot().state, 'terminated');
+    state.syncThreads([]);
+    assert.equal(state.snapshot().threads.length, 1);
+  });
+
+  test('игнорирует ошибочные номера событий и учитывает выборочный continued', () => {
+    const state = new DebugSessionState('session');
+    for (const id of [-1, 0, 1.5, '1']) {
+      state.observe('response', event('thread', {threadId: id, reason: 'started'}));
+    }
+    assert.deepStrictEqual(state.snapshot().threads, []);
+    state.syncThreads([{id: 1, name: 'A'}, {id: 2, name: 'B'}]);
+    state.observe('response', event('stopped', {threadId: 1, allThreadsStopped: true, reason: 'pause'}));
+    state.observe('request', request('next', 1, {threadId: 1, singleThread: true}));
+    state.observe('response', event('stopped', {threadId: 1, reason: 'step'}));
+    const stopId = state.snapshot().threads[0].stopId;
+    state.observe('response', event('continued', {threadId: 2, allThreadsContinued: false}));
+    assert.equal(state.snapshot().threads[1].stopId, undefined);
+    assert.equal(state.snapshot().threads[0].stopId, stopId);
+    state.observe('response', event('continued', {threadId: 1, allThreadsContinued: false}));
+    assert.equal(state.snapshot().threads[0].stopId, stopId);
+    state.observe('response', response('next', 1));
+    state.observe('response', event('exited'));
+    assert.equal(state.snapshot().state, 'terminated');
+  });
+
+  test('terminated вне фазы stopping сбрасывает остановку', () => {
+    const state = new DebugSessionState('session');
+    state.observe('response', event('stopped', {threadId: 1}));
+    state.observe('response', event('terminated'));
+    assert.equal(state.snapshot().state, 'terminated');
+    assert.equal(state.snapshot().threads[0].stopId, undefined);
+  });
+
+  test('отмена до ожидания, ожидаемая будущая ревизия и ограничение запросов', async () => {
+    const state = new DebugSessionState('session');
+    const cancelled = new AbortController(); cancelled.abort();
+    await assert.rejects(state.wait(0, 100, cancelled.signal), /отмен/);
+    const waiting = state.wait(1, 100);
+    state.touch();
+    state.touch();
+    assert.equal((await waiting).snapshot.revision, 2);
+    const runs = Array.from({length: 1000}, (_, i) => state.mutate(String(i), 'same', () => Promise.resolve(i)));
+    await assert.rejects(state.mutate('overflow', 'same', () => Promise.resolve(0)), /лимит/);
+    await Promise.all(runs);
+    assert.equal(await state.mutate('0', 'same', () => Promise.resolve(1)), 0);
   });
 });

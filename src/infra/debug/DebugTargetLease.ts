@@ -19,15 +19,15 @@ function processAlive(pid: number): boolean {
   catch (error) { return code(error) !== 'ESRCH'; }
 }
 
-async function removeEmptyLock(lock: string): Promise<void> {
+export async function removeEmptyLock(lock: string): Promise<void> {
   try { await fs.rmdir(lock); }
   catch (error) {
     // Другой процесс мог уже атомарно опубликовать новый непустой каталог.
-    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(code(error) ?? '')) { throw error; }
+    if (!new Set<unknown>(['ENOENT', 'ENOTEMPTY', 'EEXIST']).has(code(error))) { throw error; }
   }
 }
 
-async function removeAbandonedLock(lock: string): Promise<boolean> {
+export async function removeAbandonedLock(lock: string): Promise<boolean> {
   let entries: string[];
   try {
     if (!(await fs.lstat(lock)).isDirectory()) { return false; }
@@ -74,7 +74,7 @@ export async function acquireDebugTargetLease(root: string, key: string): Promis
           },
         };
       } catch (error) {
-        if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(code(error) ?? '')) { throw error; }
+        if (!new Set<unknown>(['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES']).has(code(error))) { throw error; }
         if (!await removeAbandonedLock(lock)) { break; }
       }
     }

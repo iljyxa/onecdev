@@ -35,10 +35,10 @@ export async function resolveFileDebugTarget(target: DbTarget): Promise<string> 
   return directory;
 }
 
-async function resolvePlatform(executable: string): Promise<{ platformPath: string; platformVersion: string }> {
+async function resolvePlatform(executable: string, platform: NodeJS.Platform): Promise<{ platformPath: string; platformVersion: string }> {
   try {
     if (!path.isAbsolute(executable)) { throw new Error(); }
-    const windows = process.platform === 'win32';
+    const windows = platform === 'win32';
     const suffix = windows ? '.exe' : '';
     const realExecutable = await fs.realpath(executable);
     if (![`1cv8${suffix}`, `1cv8c${suffix}`].includes(path.basename(realExecutable)) || !(await fs.stat(realExecutable)).isFile()) {
@@ -60,9 +60,9 @@ async function resolvePlatform(executable: string): Promise<{ platformPath: stri
 }
 
 /** Переводит только проверенные поля, без параметров произвольного запуска. */
-export async function buildAdapterConfiguration(context: DbLaunchContext, sources: DebugSources): Promise<AdapterConfiguration> {
+export async function buildAdapterConfiguration(context: DbLaunchContext, sources: DebugSources, hostPlatform = process.platform): Promise<AdapterConfiguration> {
   const directory = await resolveFileDebugTarget(context.target);
-  const platform = await resolvePlatform(context.executable);
+  const platform = await resolvePlatform(context.executable, hostPlatform);
   const message = 'Недоступный корень исходников для отладки';
   const rootProject = await existingDirectory(sources.cfRoot, message);
   const extensions = await Promise.all(sources.cfeRoots.map(root => existingDirectory(root, message)));

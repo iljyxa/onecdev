@@ -1,4 +1,5 @@
 import * as fs from 'fs/promises';
+import { realpathSync } from 'fs';
 import * as path from 'path';
 import type { ConfigEntry } from '../../domain/Configuration';
 import { META_TYPES, isModuleSlotValid } from '../../domain/MetaTypes';
@@ -92,4 +93,12 @@ async function isModule(root: string, file: string): Promise<boolean> {
 async function isLocalFile(root: string, file: string): Promise<boolean> {
   try { return contains(root, await fs.realpath(file)) && (await fs.stat(file)).isFile(); }
   catch { return false; }
+}
+
+/** Проверяет принадлежность открытого документа с учётом алиасов путей. */
+export function isDebugSourceFile(sources: DebugSources, file: string): boolean {
+  try {
+    const real = realpathSync(file);
+    return [sources.cfRoot, ...sources.cfeRoots].some(root => contains(root, real));
+  } catch { return false; }
 }

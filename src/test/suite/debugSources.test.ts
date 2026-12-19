@@ -73,6 +73,34 @@ suite('DebugSources', () => {
     fs.symlinkSync(cf.rootPath, alias);
     assert.deepStrictEqual(await resolveDebugSources([{...cf, rootPath: alias}], path.join(alias, modulePath)), {cfRoot: cf.rootPath, cfeRoots: []});
   });
+  test('распознаёт общий модуль формы и дочернюю команду, проверяет владельца и допустимый слот', async () => {
+    const valid = [
+      'CommonForms/АЛКОВводРеквизитовОП/Ext/Form/Module.bsl',
+      'Catalogs/Контрагенты/Commands/Покупатели/Ext/CommandModule.bsl',
+    ];
+    for (const relative of valid) {
+      assert.deepStrictEqual(await resolveDebugSources([cf], path.join(cf.rootPath, relative)), {cfRoot: cf.rootPath, cfeRoots: []});
+    }
+    const invalid = 'CommonModules/РаботаСКонтрагентами/Commands/Несуществующая/Ext/CommandModule.bsl';
+    fs.mkdirSync(path.dirname(path.join(cf.rootPath, invalid)), {recursive: true});
+    fs.writeFileSync(path.join(cf.rootPath, invalid), '');
+    await assert.rejects(resolveDebugSources([cf], path.join(cf.rootPath, invalid)), DebugSourceError);
+    const orphan = 'Catalogs/БезВладельца/Ext/ObjectModule.bsl';
+    fs.mkdirSync(path.dirname(path.join(cf.rootPath, orphan)), {recursive: true});
+    fs.writeFileSync(path.join(cf.rootPath, orphan), '');
+    await assert.rejects(resolveDebugSources([cf], path.join(cf.rootPath, orphan)), DebugSourceError);
+  });
+
+  test('реальный путь допустим и при обнаружении корня через алиас', async function () {
+    if (process.platform === 'win32') { this.skip(); }
+    const alias = path.join(root, 'alias');
+    fs.symlinkSync(cf.rootPath, alias);
+    assert.deepStrictEqual(await resolveDebugSources([{...cf, rootPath: alias}], path.join(cf.rootPath, modulePath)), {cfRoot: cf.rootPath, cfeRoots: []});
+    const moduleAlias = path.join(cf.rootPath, 'Ext', 'Alias.bsl');
+    fs.symlinkSync(path.join(cf.rootPath, modulePath), moduleAlias);
+    await assert.rejects(resolveDebugSources([cf], moduleAlias), DebugSourceError);
+  });
+
   test('чужой, неподдерживаемый модуль и подмена симлинком отклоняются', async function () {
     const foreign = path.join(root, 'foreign.bsl');
     fs.writeFileSync(foreign, '');
@@ -86,5 +114,22 @@ suite('DebugSources', () => {
       fs.symlinkSync(foreign, module);
       await assert.rejects(resolveDebugSources([cf], module), DebugSourceError);
     }
+  });
+});
+
+suite('isDebugSourceFile', () => {
+  test('проверяет каноническую принадлежность файла, открытого через симлинк', async function () {
+    if (process.platform === 'win32') { this.skip(); return; }
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'debug-source-alias-'));
+    try {
+      const cfRoot = path.join(directory, 'cf'); fs.mkdirSync(cfRoot);
+      const real = path.join(cfRoot,'module.bsl'); fs.writeFileSync(real,'');
+      const alias = path.join(directory,'alias'); fs.symlinkSync(cfRoot,alias);
+      const {isDebugSourceFile} = await import('../../infra/debug/DebugSources');
+      assert.equal(isDebugSourceFile({cfRoot,cfeRoots:[]},path.join(alias,'module.bsl')),true);
+      assert.equal(isDebugSourceFile({cfRoot,cfeRoots:[]},path.join(alias,'missing.bsl')),false);
+      const other = path.join(directory,'other.bsl'); fs.writeFileSync(other,'');
+      assert.equal(isDebugSourceFile({cfRoot,cfeRoots:[]},other),false);
+    } finally { fs.rmSync(directory,{recursive:true,force:true}); }
   });
 });
