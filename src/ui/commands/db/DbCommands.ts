@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { DebugSessionController } from '../../debug/DebugSessionController';
 import type { CommandServices } from '../_shared';
 import { type ConfigurationCommandOutcome, isConfigurationCommandSucceeded } from '../ext/configurationCommandOutcome';
 import { resolveDesignerRepositoryBinding, runDbClientFromWorkspace } from './DbRunCommandRunner';
@@ -6,8 +7,15 @@ import { resolveDesignerRepositoryBinding, runDbClientFromWorkspace } from './Db
 /** Регистрирует команды запуска 1С из настроек рабочей области. */
 export function registerDbCommands(
   context: vscode.ExtensionContext,
-  services: CommandServices
+  services: CommandServices,
+  debugController?: DebugSessionController,
 ): void {
+  if (debugController) {
+    context.subscriptions.push(
+      vscode.commands.registerCommand('onecdev.debug.start', () => debugController.start()),
+      vscode.commands.registerCommand('onecdev.debug.importAdapter', () => debugController.importAdapter()),
+    );
+  }
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.configureEnvironment', () => {
       void services.projectEnvironmentViewProvider.show();

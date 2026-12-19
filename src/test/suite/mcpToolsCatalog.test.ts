@@ -47,6 +47,7 @@ import * as path from 'path';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as vscode from 'vscode';
 import { V8McpServer } from '../../ui/mcp/V8McpServer';
+import type { DebugProtocolObservation } from '../../ui/debug/DebugSessionController';
 import { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { MetadataXmlRemover } from '../../infra/xml/MetadataXmlRemover';
@@ -1282,3 +1283,56 @@ function createNodeResolvingTreeProvider(options: {
     refresh: () => undefined,
   } as unknown as MetadataTreeProvider;
 }
+
+suite('V8McpServer — регистрация отладки в двух реальных MCP-транспортах', () => {
+  test('каждый клиент получает свой каталог и освобождает подписку при отключении', async () => {
+    const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+    const {StreamableHTTPClientTransport}=await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    const emitter=new vscode.EventEmitter<DebugProtocolObservation>();
+    let subscribers=0;
+    const controller: ConstructorParameters<typeof V8McpServer>[4] = {
+      start:()=>Promise.reject(new Error('Запуск не разрешён в этом сценарии')),
+      stop:()=>Promise.resolve(),hasSourceChanged:()=>false,
+      onDidProtocolMessage:(listener,thisArgs,disposables)=>{
+        subscribers++;
+        const subscription=emitter.event(listener,thisArgs,disposables);
+        return new vscode.Disposable(()=>{subscribers--;subscription.dispose();});
+      },
+    };
+    const server=new V8McpServer(createBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
+    const start=await server.start({host:'127.0.0.1',port:0});assert.strictEqual(start.kind,'started');
+    const first=new Client({name:'one',version:'1'});const second=new Client({name:'two',version:'1'});
+    const firstTransport=new StreamableHTTPClientTransport(new URL(start.endpoint));const secondTransport=new StreamableHTTPClientTransport(new URL(start.endpoint));
+    try {
+      await first.connect(firstTransport);await second.connect(secondTransport);
+      assert.equal(subscribers,2);
+      for(const client of [first,second]) {
+        assert.equal((await client.listTools()).tools.filter(tool=>tool.name.startsWith('onecdev_debug_')).length,14);
+        const result=await client.callTool({name:'onecdev_debug_status',arguments:{}});
+        assert.equal((result.content as {text:string}[])[0].text,'{"sessions":[]}');
+      }
+      await firstTransport.terminateSession();assert.equal(subscribers,1);
+      await server.stop();assert.equal(subscribers,0);
+    } finally {await first.close();await second.close();await server.stop();emitter.dispose();}
+  });
+  test('сбой connect освобождает подписку на события отладки', async () => {
+    const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
+    const original=Object.getOwnPropertyDescriptor(McpServer.prototype,'connect');
+    assert.ok(original);
+    let released=false;
+    const controller: ConstructorParameters<typeof V8McpServer>[4] = {
+      start:()=>Promise.resolve(undefined),stop:()=>Promise.resolve(),hasSourceChanged:()=>false,
+      onDidProtocolMessage:()=>new vscode.Disposable(()=>{released=true;}),
+    };
+    const server=new V8McpServer(createBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
+    const internals=server as unknown as {createSession():Promise<unknown>};
+    McpServer.prototype.connect=()=>Promise.reject(new Error('connect failed'));
+    try {
+      await assert.rejects(internals.createSession(),/connect failed/);assert.equal(released,true);
+      const withoutDebugging=new V8McpServer(createBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test') as unknown as {createSession():Promise<unknown>};
+      await assert.rejects(withoutDebugging.createSession(),/connect failed/);
+    }
+    finally {Object.defineProperty(McpServer.prototype,'connect',original);}
+  });
+
+});

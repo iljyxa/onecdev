@@ -21,6 +21,10 @@ import { sweepStaleOperationTemp } from './infra/process/StaleOperationTempSweep
 import { MetadataTreeProvider } from './ui/tree/MetadataTreeProvider';
 import { WorkingSetFilterController } from './ui/tree/WorkingSetFilterController';
 import { UnloadedChangesScanner } from './infra/cache/UnloadedChangesScanner';
+import { DebugSessionController } from './ui/debug/DebugSessionController';
+import { AdapterInstaller } from './infra/debug/AdapterInstaller';
+import { DebugSessionRegistry } from './infra/debug/DebugSessionRegistry';
+import { InfoBaseRegistryService } from './infra/environment/InfoBaseRegistryService';
 import { registerCommands, registerBslTemplateCommands } from './ui/commands/CommandRegistry';
 import { BslTemplateCatalogWatcher } from './ui/support/BslTemplateCatalogWatcher';
 import { createBslTemplateIntegrations, registerBslTemplateIntegrationCommands } from './ui/commands/snippets/BslTemplateIntegrations';
@@ -118,6 +122,7 @@ export class Container {
   readonly configurationOperationGuard: ConfigurationOperationGuard;
   readonly supportService: SupportInfoService;
   readonly treeProvider: MetadataTreeProvider;
+  readonly debugSessionController: DebugSessionController;
   readonly subsystemEditorViewProvider: SubsystemEditorViewProvider;
   readonly projectSecretStorage: ProjectSecretStorage;
   readonly repositoryService: RepositoryService;
@@ -247,6 +252,15 @@ export class Container {
       this.repositoryService
     );
     context.subscriptions.push(this.treeProvider);
+    const debugRoot = path.join(context.globalStorageUri.fsPath, 'debug');
+    this.debugSessionController = new DebugSessionController({
+      folder: workspaceFolder,
+      entries: () => this.treeProvider.getEntries(),
+      hasChanges: () => this.getChangedConfigurations().length > 0,
+      installer: new AdapterInstaller(debugRoot),
+      registry: new DebugSessionRegistry(path.join(debugRoot, 'sessions')),
+      infoBases: new InfoBaseRegistryService(),
+    });
 
     // Панель «Изменения метаданных» повторяет навигаторную иерархию, поэтому
     // создаётся после treeProvider и получает его как источник дерева.
@@ -394,7 +408,8 @@ export class Container {
       this.buildMcpCommandServices(),
       this.configurationXmlEditor,
       workspaceFolder.uri.fsPath,
-      typeof extensionPackageJson.version === 'string' ? extensionPackageJson.version : '0.0.0'
+      typeof extensionPackageJson.version === 'string' ? extensionPackageJson.version : '0.0.0',
+      this.debugSessionController
     );
     this.bslAnalyzerMcpService = new BslAnalyzerMcpService(
       this.outputChannel,
@@ -451,6 +466,7 @@ export class Container {
     c.wireConfigurationWatcher();
     c.wireConfigurationSourceWatcher();
     await refreshWithProgress(c.buildCommandServices());
+    c.debugSessionController.register(context);
     c.wireCommands();
     registerRepositoryLockStatusPolling(context, c.buildCommandServices());
     c.wireMcpConfigurationWatcher();
@@ -583,6 +599,7 @@ export class Container {
     // диспозим его явно, наравне с disposeCachedAgentOperationServices.
     disposeRepositoryCommandStatusBar();
     await Promise.allSettled([
+      this.debugSessionController.closeAll(),
       this.mcpServer.stop(),
       this.bslAnalyzerMcpService.stopAll(),
       disposeCachedAgentOperationServices(),
@@ -631,7 +648,7 @@ export class Container {
   }
 
   private wireCommands(): void {
-    registerCommands(this.context, this.buildCommandServices());
+    registerCommands(this.context, this.buildCommandServices(), this.debugSessionController);
   }
 
   private buildCommandServices(): CommandServices {

@@ -26,3 +26,14 @@ GNU General Public License версии 3 (GPL-3.0-only), полный текс�
 
 «1С», «1С:Предприятие» — товарные знаки ООО «1С». onecdev не является
 продуктом фирмы «1С» и не связан с ней.
+
+Внешний отладчик BSL (самостоятельный процесс DAP, не входит в VSIX):
+  - onec-debug-adapter, форк yellow-hammer/onec-debug-adapter
+    (https://github.com/yellow-hammer/onec-debug-adapter), исходный проект akpaevj/onec-debug-adapter
+    (https://github.com/akpaevj/onec-debug-adapter), лицензия MIT
+    (https://github.com/yellow-hammer/onec-debug-adapter/blob/0debd4004c8886290607ae51d4405e7dc287632f/LICENSE.txt).
+  - Для опытного Linux-стенда проверен коммит 0debd4004c8886290607ae51d4405e7dc287632f
+    из https://github.com/yellow-hammer/onec-debug-adapter/pull/19.
+    Microsoft.VisualStudio.Shared.VSCodeDebugProtocol имеет отдельную лицензию
+    (https://go.microsoft.com/fwlink/?linkid=832965). Самостоятельная перепоставка
+    компонентов требует выполнения применимых условий и включения уведомлений.

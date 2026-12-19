@@ -22,6 +22,8 @@ import { registerPropertyTools } from './registration/McpPropertyTools';
 import { registerRepositoryTools } from './registration/McpRepositoryTools';
 import { McpMetadataPathService } from './McpMetadataPathService';
 import { McpPropertyService } from './McpPropertyService';
+import { McpDebugService } from './McpDebugService';
+import { registerDebugTools } from './registration/McpDebugTools';
 import { probeIdentity, reclaimPort } from '../../infra/mcp/McpPortProbe';
 import { formatHostForUrl } from '../../infra/mcp/McpHost';
 import { decideMcpStart } from '../../infra/mcp/McpStartDecision';
@@ -58,6 +60,7 @@ type McpCommandServices = Omit<CommandServices, 'aiMcpViewProvider'>;
 interface McpSession {
   readonly server: McpServer;
   readonly transport: StreamableHTTPServerTransport;
+  readonly debugging?: McpDebugService;
 }
 
 /**
@@ -81,7 +84,8 @@ export class V8McpServer implements vscode.Disposable {
     private readonly services: McpCommandServices,
     private readonly xmlEditor: ConfigurationXmlEditor,
     private readonly projectRoot: string,
-    private readonly version: string
+    private readonly version: string,
+    private readonly debugController?: ConstructorParameters<typeof McpDebugService>[0]
   ) {}
 
   getStatus(): V8McpServerStatus {
@@ -156,6 +160,7 @@ export class V8McpServer implements vscode.Disposable {
     await Promise.all(sessions.map(async (session) => {
       await session.transport.close();
       await session.server.close();
+      await session.debugging?.dispose();
     }));
   }
 
@@ -163,7 +168,7 @@ export class V8McpServer implements vscode.Disposable {
     void this.stop();
   }
 
-  private registerTools(server: McpServer): void {
+  private registerTools(server: McpServer): McpDebugService | undefined {
     const paths = new McpMetadataPathService(this.services.treeProvider);
     const properties = new McpPropertyService(this.xmlEditor, this.services.subsystemXmlService);
     const mutations = new MetadataMutationService(this.services);
@@ -188,6 +193,8 @@ export class V8McpServer implements vscode.Disposable {
     registerConfigLifecycleTools(server, deps);
     registerPropertyTools(server, deps);
     registerRepositoryTools(server, deps);
+    const debugging = this.debugController ? new McpDebugService(this.debugController, this.services, paths) : undefined;
+    if (debugging) { registerDebugTools(server, debugging); }
 
     // Декомпозированные tools добавления (E8): отдельный tool на каждый корневой
     // MetaKind и каждый дочерний ChildTag. Бывший общий `onecdev_add_metadata_by_path`
@@ -201,6 +208,7 @@ export class V8McpServer implements vscode.Disposable {
       afterMutation: (changedFiles) => gate.afterMutationIfSucceeded(changedFiles),
       wrapAsync: (fn) => gate.wrapAsync(fn),
     });
+    return debugging;
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -290,24 +298,26 @@ export class V8McpServer implements vscode.Disposable {
       name: 'onecdev',
       version: this.version,
     });
+    const debugging = this.registerTools(server);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sessionId) => {
         initializedSessionId = sessionId;
-        this.sessions.set(sessionId, { server, transport });
+        this.sessions.set(sessionId, { server, transport, debugging });
         this.services.outputChannel.appendLine(`[mcp] Сессия подключена: ${sessionId}`);
       },
     });
     transport.onclose = () => {
+      void debugging?.dispose();
       const sessionId = transport.sessionId ?? initializedSessionId;
       if (sessionId) {
         this.sessions.delete(sessionId);
         this.services.outputChannel.appendLine(`[mcp] Сессия закрыта: ${sessionId}`);
       }
     };
-    this.registerTools(server);
-    await server.connect(transport);
-    return { server, transport };
+    try { await server.connect(transport); }
+    catch (error) { await debugging?.dispose(); throw error; }
+    return { server, transport, debugging };
   }
 
   /**

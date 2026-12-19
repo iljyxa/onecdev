@@ -77,3 +77,18 @@
   `selectConfigurationTargets` (`ui/commands/ext/configurationTargetSelection.ts`) строго вне аренды guard;
   ошибки по данным — исход `invalid-selection`, ошибки формы входа — `isError` в мосте. Подробности —
   [architecture.md](../architecture.md#сериализация-операций-конфигуратора-с-базой-configurationoperationguard).
+
+- **Отладка BSL (запуск и жизненный цикл)**: `infra/environment/DbLaunchContext.ts` (общее чтение окружения
+  для обычного запуска и отладчика, отдельное получение пароля обычным запуском)
+  → `infra/debug/DebugSources.ts`, `AdapterConfiguration.ts` (валидированные исходники и подключение)
+  → `AdapterManifest.ts`, `AdapterInstaller.ts`, `AdapterArchive.ts`, `AdapterInstallLock.ts` (пин версии,
+  целостность кэша, безопасная распаковка и межпроцессная установка)
+  → `DebugSessionRegistry.ts`, `DebugTargetLease.ts` (аренда файловой ИБ, очистка)
+  → `ui/debug/DebugSessionController.ts`, `DebugConfigurationProvider.ts`, `DebugAdapterProcess.ts`
+  (профили VS Code, привязка процесса и DAP). Точки входа регистрируются в `Container` и
+  `ui/commands/db/DbCommands.ts`, команды и вкладка отладки объявляются в `package.json`.
+  Для смены версии адаптера проверять полный архив, SHA-256 и матрицу платформ на изолированной ИБ.
+  Не передавать секреты или произвольный исполняемый файл в профиль DAP, не дублировать резолвер модулей.
+  Тесты `dbLaunchContext.test.ts`, `debugSources.test.ts`, `adapterConfiguration.test.ts`,
+  `debugAdapterInstaller.test.ts`, `debugSessionRegistry.test.ts`, `debugProvider.test.ts`,
+  `debugAdapter.integration.test.ts`. Документация — [bsl-debugging.md](../bsl-debugging.md).
