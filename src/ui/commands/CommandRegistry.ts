@@ -1,6 +1,7 @@
 import { refreshWithProgress } from './operationProgress';
 import * as vscode from 'vscode';
 import { NATIVE_FORM_MENU_COMMANDS, nativeFormMenuCommandId } from '../views/universal/nativeFormMenu';
+import type { DebugSessionController } from '../debug/DebugSessionController';
 import type { CommandServices } from './_shared';
 import { registerAiMcpCommands } from './ai/AiMcpCommands';
 import { registerConfigurationReportCommands } from './configuration/ConfigurationReportCommands';
@@ -36,7 +37,8 @@ import { registerTemplateToolsCommands } from './template/TemplateToolsCommands'
  */
 export function registerCommands(
   context: vscode.ExtensionContext,
-  services: CommandServices
+  services: CommandServices,
+  debugController?: DebugSessionController,
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.refresh', () => {
@@ -73,7 +75,7 @@ export function registerCommands(
   registerTreeSearchCommands(context, services);
   registerInitializeProjectCommand(context, services);
   registerAiMcpCommands(context, services);
-  registerDbCommands(context, services);
+  registerDbCommands(context, services, debugController);
   registerStandaloneServerCommands(context, services);
   registerInstallAiSkillsCommand(context, services);
   registerExtensionCommands(context, services);

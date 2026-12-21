@@ -112,6 +112,8 @@ src/
 │   │                                  # ConfigurationOperationGuard — единая блокировка
 │   │                                  # полного импорта/обновления/применения конфигурации
 │   │                                  # к базе в пределах одного окна (см. docs/architecture.md)
+│   ├── debug/                        # AdapterManifest/Installer/Archive/InstallLock, DebugSources,
+│   │                                  # AdapterConfiguration, DebugSessionRegistry/TargetLease/State
 │   ├── mcp/                          # McpServerIdentity/McpStartDecision/McpPortProbe/
 │   │                                  # McpConflictPrompt/McpHost — чистая логика жизненного цикла
 │   │                                  # встроенного MCP-сервера (bind/reuse/conflict, закрытие порта),
@@ -119,6 +121,8 @@ src/
 │   └── skills/                       # AiSkillsInstaller — установка ИИ-навыков
 │
 ├── ui/                               # Всё, что знает про vscode API
+│   ├── debug/                        # DebugConfigurationProvider/SessionController/AdapterProcess,
+│   │                                  # DebugProtocolClient/DebugBreakpoints
 │   ├── tree/                         # MetadataTreeProvider (тонкий), TreeNode, nodeBuilders/, decorations/,
 │   │                                  # formNodePaths.ts — ЕДИНЫЙ адаптер «узел формы → файлы формы» для
 │   │                                  # ui/mcp и ui/commands (xmlPath узла формы объекта — это XML
@@ -145,7 +149,8 @@ src/
 │   ├── commands/                     # CommandRegistry.registerCommands, operationProgress,
 │   │                                  # cancellableProgress и подпапки по доменам
 │   ├── git/                          # OnecGitContentProvider — схема onec-git для diff HEAD/индекс
-│   ├── mcp/                          # V8McpServer (тонкий HTTP-фасад: транспорт MCP, служебные
+│   ├── mcp/                          # McpDebugService/DebugSources, регистрация McpDebugTools;
+│   │                                  # V8McpServer (тонкий HTTP-фасад: транспорт MCP, служебные
 │   │                                  # эндпоинты /identity+/shutdown — не MCP-инструменты,
 │   │                                  # см. docs/mcp-server-lifecycle.md), McpNodeRegistry,
 │   │                                  # McpPropertyService; registration/McpRepositoryTools —

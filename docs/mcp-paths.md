@@ -842,6 +842,94 @@ MCP-инструменты принимают только канон. Люба�
 
 ---
 
+### 6.7. Отладка BSL
+
+Инструменты действуют на собственной сессии MCP-клиента. Подготовка окружения, офлайн-установка адаптера
+и проверенные платформы описаны в [bsl-debugging.md](./bsl-debugging.md). В `configuration` передаётся
+имя из `onecdev_workspace_overview`. Для запуска указывается CF; в точке останова — имя CF или CFE,
+входящего в сеанс, с каноническим путём модуля. Например, `ОбщиеМодули.Расчеты` или
+`Справочники.Товары.Форма.Элемент.МодульФормы`. Номера строк положительные, с 1, дубли не допускаются.
+Абсолютные пути файлов, строка подключения, пароль, адрес адаптера и команды DAP в аргументах отсутствуют.
+Начальный набор ограничен 100 точками. Для `set_breakpoints` — до 100 строк в одном модуле.
+
+| Инструмент | Вход | Результат |
+| --- | --- | --- |
+| `onecdev_debug_capabilities` | `configuration`, опц. `requestHandoff` | Возможность запуска, доступность адаптера для платформы и необходимость офлайн-импорта. `requestHandoff` пока не выполняет передачу. |
+| `onecdev_debug_start` | `configuration`, `requestId`, опц. `mode` (`launch` по умолчанию), `breakpoints: [{configuration,path,lines}]` | `debugId`, состояние и ревизия. Подготовка и запуск продолжаются асинхронно. `attach` и `targetId` пока отвергаются. |
+| `onecdev_debug_status` | опц. `debugId` | Состояние собственного сеанса либо `sessions` текущего клиента. |
+| `onecdev_debug_wait` | `debugId`, `afterRevision`, опц. `timeoutMs` (1–20000, по умолчанию 5000) | Текущий снимок и `timedOut`. |
+| `onecdev_debug_set_breakpoints` | `debugId`, `requestId`, `configuration`, `path`, `lines` | Замена приватных точек агента в модуле; `lines: []` убирает его точки. |
+| `onecdev_debug_threads` | `debugId` | Потоки сеанса с `threadId` и актуальным `stopId`, если поток остановлен. |
+| `onecdev_debug_stack` | `debugId`, `threadId`, `stopId`, опц. `offset`, `limit` | `frames` с `frameRef`, `name`, каноническими `configuration`/`path`, `line`, `column`; для неизвестного исходника — `unmapped`. |
+| `onecdev_debug_scopes` | `debugId`, `stopId`, `frameRef` | `scopes` с именем, признаком `expensive` и `variablesRef`. |
+| `onecdev_debug_variables` | `debugId`, `stopId`, `variablesRef`, опц. `offset`, `limit` | `variables` одного уровня, `name`, `type`, признак `masked`, разрешённое `value`, `truncated` и возможный дочерний `variablesRef`. |
+| `onecdev_debug_step` | `debugId`, `requestId`, `threadId`, `stopId`, `kind` (`into`/`over`/`out`) | Ровно одна команда шага. |
+| `onecdev_debug_continue` | `debugId`, `requestId`, `threadId`, `stopId`, `scope: "all"` | Продолжение всех потоков. `scope: "thread"` пока отвергается. |
+| `onecdev_debug_stop` | `debugId`, `requestId` | Отмена подготовки или завершение собственного сеанса. |
+| `onecdev_debug_targets` | `debugId` | Зарезервировано для attach. Для известного сеанса пока `UNSUPPORTED`. |
+| `onecdev_debug_select_target` | `debugId`, `requestId`, `targetRef` | Зарезервировано для attach. Для известного сеанса пока `UNSUPPORTED`. |
+
+Снимок сеанса содержит `debugId`, `state`, `revision`, `threads`, `access`, `breakpoints` и `nextActions`.
+Возможные состояния — `starting`, `running`, `stopped`, `stopping`, `terminated`, `failed`. Доступ к
+значениям — `pending`, `granted` или `denied`. В точке останова `requestedLine` сохраняет запрошенную строку,
+`actualLine` приходит от адаптера; `state` точки может быть `pending`, `verified` или `rejected`.
+Подтверждённая точка ещё не означает фактическую остановку. Для стека и переменных `offset` начинается с 0,
+`limit` — от 1 до 50 (по умолчанию 50); при наличии следующей страницы вернётся `nextOffset`.
+Строковое значение переменной ограничено 512 символами. Первый запрос переменных открывает запрос согласия
+в VS Code. Без разрешения `masked: true`, значение отсутствует. После разрешения дополнительно
+маскируются значения по чувствительным именам и известному паролю базы из SecretStorage.
+
+Изменяющим вызовам нужен отдельный `requestId`. Повтор одного запроса с прежним идентификатором и аргументами
+возвращает записанный результат без повторного запуска или шага. Другие аргументы к тому же идентификатору
+вызывают `REQUEST_CONFLICT`. При шаге или продолжении прежние `stopId`, `frameRef`, `variablesRef` становятся
+недействительными. Будьте готовы к новой остановке до ответа команды шага. Используйте `status` и `wait`, чтобы
+получить актуальный снимок, а затем заново читайте стек. Для ошибок обычно возвращаются безопасные `code`,
+`message`, `retryable` в `CallToolResult` с `isError: true`; чужой или неизвестный сеанс даёт `NOT_FOUND`.
+При `STALE_STOP` заново получите остановленный поток, при `SOURCE_CHANGED` согласуйте исходники с базой
+и перезапустите отладку. `ADAPTER_ERROR` означает отказ или неверный ответ адаптера; проверьте состояние
+через `status` перед повтором. При `UNSUPPORTED` нельзя заменять запрос произвольной командой DAP.
+
+#### Пример сценария агента
+
+После `onecdev_workspace_overview` проверьте `onecdev_debug_capabilities` с `{"configuration":"Configuration"}`.
+Убедитесь, что на стенде подключена файловая ИБ с соответствующей выгрузкой и установлен адаптер.
+
+Далее в `onecdev_debug_start` передайте, например, начальные точки:
+
+```json
+{
+  "configuration": "Configuration",
+  "mode": "launch",
+  "requestId": "start-1",
+  "breakpoints": [{"configuration": "Configuration", "path": "ОбщиеМодули.Проверка", "lines": [5, 7]}]
+}
+```
+
+Сохраните `debugId` ответа и последнюю `revision`. Вызовите `onecdev_debug_wait` с
+`{"debugId":"<debugId>","afterRevision":0,"timeoutMs":5000}`, подставляя каждый раз фактическую
+ревизию предыдущего снимка. Повторяйте ожидание до `state: "stopped"` или терминального состояния.
+Выберите `threadId` и `stopId` остановленного потока, затем передайте их в `onecdev_debug_stack`, например:
+
+```json
+{"debugId":"<debugId>","threadId":1,"stopId":"<stopId>","limit":20}
+```
+
+Используйте фактический `threadId` вместо условной единицы, `frameRef` нужного кадра и `stopId` в
+`onecdev_debug_scopes`. Затем `variablesRef` области передайте в `onecdev_debug_variables` вместе с `stopId`.
+При `access: "pending"` дождитесь ответа пользователя через `wait`. После `granted` повторите чтение, при
+необходимости передайте ссылку на вложенную переменную. При `denied` значения остаются скрытыми.
+
+Для `onecdev_debug_step` передайте актуальные идентификаторы:
+
+```json
+{"debugId":"<debugId>","threadId":1,"stopId":"<stopId>","requestId":"step-1","kind":"over"}
+```
+
+После него дождитесь следующей остановки с новой ревизией и новым `stopId`. Для продолжения используется
+`onecdev_debug_continue` с этими же полями, новым `requestId` и `"scope":"all"` вместо `kind`. Завершите
+сессию через `onecdev_debug_stop` с `{"debugId":"<debugId>","requestId":"stop-1"}` и дождитесь `terminated`.
+Восстановление после потери MCP-подключения описано в [mcp-server-lifecycle.md](./mcp-server-lifecycle.md#сеанс-отладки-bsl-и-владелец-mcp).
+
 ## 7. Дополнительные замечания
 
 - Если в workspace несколько конфигураций (`cf` + одно или несколько `cfe/*`),

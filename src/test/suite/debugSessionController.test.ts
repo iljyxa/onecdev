@@ -1,0 +1,315 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { DebugSessionController } from '../../ui/debug/DebugSessionController';
+import { debugProfile, DEBUG_TYPE } from '../../ui/debug/DebugConfigurationProvider';
+import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
+import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
+import { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
+import { registerDbCommands } from '../../ui/commands/db/DbCommands';
+import type { CommandServices } from '../../ui/commands/_shared';
+import type { ConfigEntry } from '../../domain/Configuration';
+
+suite('DebugSessionController: подготовка и владение', function () {
+  this.timeout(15000);
+  const supportedTest=selectAdapterAsset(process.platform,process.arch)?test:test.skip;
+  let root:string;let cf:string;let db:string;let env:string;let entries:ConfigEntry[];let folder:vscode.WorkspaceFolder;
+  let controller:DebugSessionController;let registry:DebugSessionRegistry;let changed:boolean;let ensureHook:()=>void;
+  let infoBases:InfoBaseRegistryService; let warningCount:number; let importError:unknown;
+  let importSignal:AbortSignal|undefined;
+  let subscriptions:vscode.Disposable[];
+  const originalStart=vscode.debug.startDebugging;const originalStop=vscode.debug.stopDebugging;
+  const originalWarn=vscode.window.showWarningMessage;const originalInfo=vscode.window.showInformationMessage;const originalError=vscode.window.showErrorMessage;const originalPick=vscode.window.showQuickPick;
+  const originalFolder=vscode.workspace.getWorkspaceFolder;
+  const originalOpen=vscode.window.showOpenDialog; const originalProgress=vscode.window.withProgress;
+  const originalExecute=vscode.commands.executeCommand;
+  function descriptor(target: object, key: string): PropertyDescriptor {
+    const result = Object.getOwnPropertyDescriptor(target, key);
+    assert.ok(result);
+    return result;
+  }
+  const activeDescriptor=descriptor(vscode.window,'activeTextEditor');
+  const trustDescriptor=descriptor(vscode.workspace,'isTrusted');
+  const remoteDescriptor=descriptor(vscode.env,'remoteName');
+  const archDescriptor=descriptor(process,'arch');
+  let warningAnswer:string|undefined;let pickIndex:number|undefined;
+  let importCount:number;let stopCount:number;
+  function restore(){vscode.debug.startDebugging=originalStart;vscode.debug.stopDebugging=originalStop;vscode.window.showWarningMessage=originalWarn;vscode.window.showInformationMessage=originalInfo;vscode.window.showErrorMessage=originalError;vscode.window.showQuickPick=originalPick;vscode.workspace.getWorkspaceFolder=originalFolder;vscode.window.showOpenDialog=originalOpen;vscode.window.withProgress=originalProgress;vscode.commands.executeCommand=originalExecute;Object.defineProperty(vscode.window,'activeTextEditor',activeDescriptor);}
+  setup(()=>{
+    root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'onec-debug-controller-')));cf=path.join(root,'cf');db=path.join(root,'db');env=path.join(root,'env.json');
+    fs.cpSync(path.resolve(__dirname,'../../../src/test/fixtures/debug-probe'),cf,{recursive:true});fs.mkdirSync(db);
+    const bin=path.join(root,'8.3.27.2342');fs.mkdirSync(bin);for(const n of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,n),'',{mode:0o700});}
+    fs.writeFileSync(env,JSON.stringify({default:{'--ibconnection':`/F${db}`,'--path':path.join(bin,'1cv8')}}));
+    const adapter=path.join(root,'adapter');fs.writeFileSync(adapter,"#!/usr/bin/env node\nprocess.stdin.once('data',()=>process.exit(0));\n",{mode:0o700});
+    folder={uri:vscode.Uri.file(root),name:'test',index:0};entries=[{rootPath:cf,kind:'cf'}];changed=false;ensureHook=()=>undefined;importCount=stopCount=warningCount=0;importError=undefined;importSignal=undefined;warningAnswer=undefined;pickIndex=undefined;subscriptions=[];
+    registry=new DebugSessionRegistry(path.join(root,'sessions'));
+    infoBases=new InfoBaseRegistryService();
+    controller=new DebugSessionController({
+      folder, entries:()=>entries, hasChanges:()=>changed,
+      installer:{
+        ensure:(_asset,_signal,report)=>{ensureHook();report('готов');return Promise.resolve(adapter);},
+        importArchive:(_asset,_archive,signal)=>{
+          importCount++;
+          importSignal=signal;
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- внешняя ошибка может не быть экземпляром Error.
+          return importError===undefined?Promise.resolve(adapter):Promise.reject(importError);
+        },
+      },
+      registry,infoBases,
+    });
+    vscode.window.showWarningMessage=(()=>{warningCount++;return Promise.resolve(warningAnswer);});
+    vscode.window.showInformationMessage=(()=>Promise.resolve(undefined));
+    vscode.window.showErrorMessage=(()=>Promise.resolve(undefined));
+    vscode.window.showQuickPick=((items:readonly unknown[])=>Promise.resolve(pickIndex===undefined?undefined:items[pickIndex])) as typeof vscode.window.showQuickPick;
+    vscode.workspace.getWorkspaceFolder=()=>folder;
+    vscode.debug.stopDebugging=()=>{stopCount++;return Promise.resolve();};
+  });
+  teardown(async()=>{restore();for(const d of subscriptions){d.dispose();}await controller.closeAll();fs.rmSync(root,{recursive:true,force:true});});
+  function resolve(config:vscode.DebugConfiguration,workspace:vscode.WorkspaceFolder|undefined=folder,token?:vscode.CancellationToken) {
+    const inner=controller as unknown as {resolve(f:vscode.WorkspaceFolder|undefined,c:vscode.DebugConfiguration,t:vscode.CancellationToken):Promise<vscode.DebugConfiguration|undefined>};
+    return inner.resolve(workspace,config,token??new vscode.CancellationTokenSource().token);
+  }
+  function session(config:vscode.DebugConfiguration,id='id'):vscode.DebugSession{return {id,type:DEBUG_TYPE,workspaceFolder:folder,configuration:config} as vscode.DebugSession;}
+  function installStart(reject=false){vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const resolved=await resolve(value as vscode.DebugConfiguration);if(!resolved){return false;}if(reject){return false;}await controller.createDebugAdapterDescriptor(session(resolved));return true;});}
+  supportedTest('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
+    controller.register({subscriptions} as vscode.ExtensionContext);assert.ok(subscriptions.length>=5);
+    await controller.importAdapterArchive('archive');assert.equal(importCount,1);
+    assert.equal(await resolve({...debugProfile(),password:'secret'}),undefined);
+    assert.equal(await resolve(debugProfile('expired')),undefined);
+    const cancelled=new vscode.CancellationTokenSource();cancelled.cancel();assert.equal(await resolve(debugProfile(),folder,cancelled.token),undefined);cancelled.dispose();
+    assert.equal(await resolve(debugProfile(),{...folder,uri:vscode.Uri.file('/foreign')}),undefined);
+    const prepared=await resolve(debugProfile());assert.ok(prepared);assert.deepStrictEqual(await resolve(prepared),prepared);
+    await assert.rejects(controller.createDebugAdapterDescriptor(session(debugProfile())),/проверенного/);
+    const descriptor=await controller.createDebugAdapterDescriptor(session(prepared));assert.ok(descriptor instanceof vscode.DebugAdapterInlineImplementation);
+    await controller.stop(session(prepared));assert.equal(stopCount,1);
+  });
+  supportedTest('запуск и отмена, отсутствующая база, изменения и неоднозначность',async()=>{
+    installStart();const cancelled=new AbortController();cancelled.abort();assert.equal(await controller.start({interactive:false,signal:cancelled.signal}),undefined);
+    const started=await controller.start({interactive:false});assert.ok(started);await controller.stop(started);
+    installStart(true);assert.equal(await controller.start({interactive:false}),undefined);
+    changed=true;assert.equal(await resolve(debugProfile()),undefined);warningAnswer='Продолжить';assert.ok(await resolve(debugProfile()));changed=false;
+    const second=path.join(root,'second');fs.cpSync(cf,second,{recursive:true});entries.push({rootPath:second,kind:'cf'});assert.equal(await resolve(debugProfile()),undefined);pickIndex=0;assert.ok(await resolve(debugProfile()));entries.pop();
+    fs.rmSync(env);installStart();assert.equal(await controller.start({interactive:false}),undefined);
+  });
+  supportedTest('изменившийся алиас базы отменяет запуск до аренды',async function(){
+    if(process.platform==='win32'){this.skip();return;}const target=path.join(root,'other');fs.mkdirSync(target);const alias=path.join(root,'alias');fs.symlinkSync(db,alias);
+    const parsed=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,string>};parsed.default['--ibconnection']=`/F${alias}`;fs.writeFileSync(env,JSON.stringify(parsed));
+    const prepared=await resolve(debugProfile());assert.ok(prepared);ensureHook=()=>{fs.unlinkSync(alias);fs.symlinkSync(target,alias);};await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/Путь к базе изменился/);assert.equal(registry.get('id'),undefined);
+  });
+
+  supportedTest('импорт, команды запуска и отказ в диалоге',async()=>{
+    vscode.window.showOpenDialog=()=>Promise.resolve(undefined);
+    await controller.importAdapter();assert.equal(importCount,0);
+    vscode.window.showOpenDialog=()=>Promise.resolve([vscode.Uri.file(path.join(root,'archive.zip'))]);
+    await controller.importAdapter();assert.equal(importCount,1);
+    importError=new Error('неверный ZIP');await controller.importAdapter();assert.equal(importCount,2);
+    importError='ошибка';await controller.importAdapter();assert.equal(importCount,3);
+    importError=undefined;
+    registerDbCommands({subscriptions} as vscode.ExtensionContext,{} as CommandServices,controller);
+    await vscode.commands.executeCommand('onecdev.debug.importAdapter');assert.equal(importCount,4);
+    installStart(true);await vscode.commands.executeCommand('onecdev.debug.start');
+  });
+
+  supportedTest('профиль из активного BSL, сохранение изменённого буфера и выбор обновления',async()=>{
+    const file=path.join(cf,'Ext','ManagedApplicationModule.bsl');
+    let saved=false;
+    let saveResult=false;
+    const document={languageId:'bsl',uri:vscode.Uri.file(file),isDirty:true,save:()=>{saved=true;return Promise.resolve(saveResult);}};
+    Object.defineProperty(vscode.window,'activeTextEditor',{configurable:true,value:{document}});
+    assert.equal(await resolve(debugProfile()),undefined);assert.equal(saved,false);
+    warningAnswer='Сохранить';assert.equal(await resolve(debugProfile()),undefined);assert.ok(saved);
+    saveResult=true;assert.ok(await resolve(debugProfile()));
+    vscode.workspace.getWorkspaceFolder=()=>undefined;assert.equal(await resolve(debugProfile()),undefined);
+    vscode.workspace.getWorkspaceFolder=()=>folder;
+    Object.defineProperty(vscode.window,'activeTextEditor',{configurable:true,value:{document:{...document,uri:vscode.Uri.parse('untitled:other')}}});
+    assert.equal(await resolve(debugProfile()),undefined);
+    Object.defineProperty(vscode.window,'activeTextEditor',{configurable:true,value:undefined});
+    let command:string|undefined;
+    vscode.commands.executeCommand=((id:string)=>{command=id;return Promise.resolve(undefined);}) as typeof vscode.commands.executeCommand;
+    changed=true;warningAnswer='Обновить конфигурацию';assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,'onecdev.updateChangedConfigurations');
+  });
+
+  supportedTest('выбор зарегистрированной базы, отказ и переход в настройки окружения',async()=>{
+    fs.rmSync(env);
+    let command:string|undefined;
+    vscode.commands.executeCommand=((id:string)=>{command=id;return Promise.resolve(undefined);}) as typeof vscode.commands.executeCommand;
+    infoBases.scan=()=>({bases:[],sources:[],warnings:[]});
+    vscode.window.showInformationMessage=()=>Promise.resolve('Настроить окружение');
+    assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,'onecdev.configureEnvironment');
+    infoBases.scan=()=>({bases:[{id:'s',name:'server',kind:'server',connection:'',sourcePath:root},{id:'empty',name:'empty',kind:'file',connection:'',sourcePath:root},{id:'b',name:'base',kind:'file',connection:'',sourcePath:root,filePath:db}],sources:[],warnings:[]});
+    assert.equal(await resolve(debugProfile()),undefined);
+    pickIndex=0;
+    const bin=path.join(root,'999.999.999.999');
+    fs.mkdirSync(bin);
+    for(const name of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,name),'',{mode:0o700});}
+    const previous=process.env.PATH;
+    process.env.PATH=bin;
+    try {assert.ok(await resolve(debugProfile()));}
+    finally {if(previous===undefined){delete process.env.PATH;}else{process.env.PATH=previous;}}
+  });
+
+  supportedTest('tracker сообщает события и помечает исходник, изменённый в остановленном сеансе',async()=>{
+    controller.register({subscriptions} as vscode.ExtensionContext);
+    const prepared=await resolve(debugProfile());assert.ok(prepared);
+    const debugSession=session(prepared);
+    await controller.createDebugAdapterDescriptor(debugSession);
+    assert.ok(controller.getSources(debugSession));
+    const observed:unknown[]=[];subscriptions.push(controller.onDidProtocolMessage(event=>observed.push(event)));
+    const tracker=controller.createDebugAdapterTracker(debugSession);
+    tracker.onWillReceiveMessage?.({command:'threads'});
+    tracker.onDidSendMessage?.({event:'continued'});
+    tracker.onDidSendMessage?.({event:'stopped'});
+    assert.equal(observed.length,3);assert.equal(controller.hasSourceChanged(debugSession),false);
+    const source=await vscode.workspace.openTextDocument(path.join(cf,'Ext','ManagedApplicationModule.bsl'));
+    const edit=new vscode.WorkspaceEdit();
+    edit.insert(source.uri,new vscode.Position(0,0),'// изменение\n');
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.equal(controller.hasSourceChanged(debugSession),true);assert.equal(warningCount,1);
+    const secondEdit=new vscode.WorkspaceEdit();
+    secondEdit.delete(source.uri,new vscode.Range(0,0,1,0));
+    assert.ok(await vscode.workspace.applyEdit(secondEdit));assert.equal(warningCount,1);
+    await source.save();
+    await controller.stop(debugSession);
+    assert.equal(controller.getSources(debugSession),undefined);
+    assert.equal(controller.hasSourceChanged(debugSession),false);
+    await controller.stop(debugSession);
+  });
+
+  supportedTest('отмена между установкой и началом процесса не удерживает аренду',async()=>{
+    const abort=new AbortController();
+    vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);ensureHook=()=>abort.abort();await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/отмен/i);return false;});
+    assert.equal(await controller.start({interactive:false,signal:abort.signal}),undefined);
+    assert.equal(registry.get('id'),undefined);
+  });
+
+  supportedTest('отмена сразу после аренды освобождает её до запуска процесса',async()=>{
+    const abort=new AbortController();
+    const acquire=registry.acquire.bind(registry);
+    registry.acquire=async(...args)=>{const lease=await acquire(...args);abort.abort();return lease;};
+    vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/отмен/i);return false;});
+    assert.equal(await controller.start({interactive:false,signal:abort.signal}),undefined);
+    assert.equal(registry.get('id'),undefined);
+  });
+
+  supportedTest('отмена во время повторной проверки каталога после аренды не запускает адаптер',async()=>{
+    const abort=new AbortController();
+    const acquire=registry.acquire.bind(registry);
+    const originalRealpath=fs.promises.realpath;
+    let rechecked=false;
+    registry.acquire=async(...args)=>{
+      const lease=await acquire(...args);
+      // Прерываем именно повторную файловую проверку после выдачи аренды,
+      // а не предыдущую стадию подготовки.
+      fs.promises.realpath=((...realpathArgs:Parameters<typeof originalRealpath>)=>{
+        if(realpathArgs[0]===db){rechecked=true;abort.abort();}
+        return originalRealpath(...realpathArgs);
+      }) as typeof originalRealpath;
+      return lease;
+    };
+    vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{
+      const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);
+      await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/отмен/i);
+      return false;
+    });
+    try {
+      assert.equal(await controller.start({interactive:false,signal:abort.signal}),undefined);
+      assert.ok(rechecked);
+      assert.equal(registry.get('id'),undefined);
+    } finally { fs.promises.realpath=originalRealpath; }
+  });
+
+  supportedTest('подмена канонического каталога после аренды отклоняется',async()=>{
+    const target=path.join(root,'alternate');fs.mkdirSync(target);
+    const acquire=registry.acquire.bind(registry);
+    registry.acquire=async(...args)=>{const lease=await acquire(...args);fs.renameSync(db,path.join(root,'old'));fs.symlinkSync(target,db);return lease;};
+    const prepared=await resolve(debugProfile());assert.ok(prepared);
+    await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/Путь к базе изменился/);
+    assert.equal(registry.get('id'),undefined);
+  });
+
+  test('доверие, удалённое окно и непроверенная архитектура запрещают запуск',async()=>{
+    try {
+      Object.defineProperty(vscode.workspace,'isTrusted',{configurable:true,value:false});
+      assert.equal(await controller.start({interactive:false}),undefined);
+      Object.defineProperty(vscode.workspace,'isTrusted',trustDescriptor);
+      Object.defineProperty(vscode.env,'remoteName',{configurable:true,value:'ssh-remote'});
+      assert.equal(await controller.start(),undefined);
+      Object.defineProperty(vscode.env,'remoteName',remoteDescriptor);
+      Object.defineProperty(process,'arch',{configurable:true,value:'arm64'});
+      assert.equal(await controller.start({interactive:false}),undefined);
+    } finally {
+      Object.defineProperty(vscode.workspace,'isTrusted',trustDescriptor);
+      Object.defineProperty(vscode.env,'remoteName',remoteDescriptor);
+      Object.defineProperty(process,'arch',archDescriptor);
+    }
+    assert.equal(await resolve(debugProfile(),{...folder,uri:vscode.Uri.parse('untitled:other')}),undefined);
+  });
+
+  supportedTest('отмена после создания сессии прекращает процесс, чужой тип не останавливается',async()=>{
+    const abort=new AbortController();
+    let bound:vscode.DebugSession|undefined;
+    vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);await controller.createDebugAdapterDescriptor(session(prepared));abort.abort();return true;});
+    assert.equal(await controller.start({interactive:false,signal:abort.signal,onSession:current=>{bound=current;}}),undefined);
+    assert.ok(bound);assert.equal(stopCount,1);
+    const prepared=await resolve(debugProfile());assert.ok(prepared);
+    const current=session(prepared);
+    await controller.createDebugAdapterDescriptor(current);
+    await controller.stop({...current,type:'foreign'});
+    assert.equal(stopCount,1);await controller.stop(current);assert.equal(stopCount,2);
+  });
+
+  supportedTest('отказ исходника вне workspace и отсутствие подходящей конфигурации',async()=>{
+    const file=path.join(cf,'Ext','ManagedApplicationModule.bsl');
+    vscode.workspace.getWorkspaceFolder=()=>undefined;
+    installStart();assert.equal(await controller.start({interactive:false,sourcePath:file}),undefined);
+    vscode.workspace.getWorkspaceFolder=()=>folder;
+    const originalEntries=entries;
+    entries=[];
+    assert.equal(await resolve(debugProfile()),undefined);
+    entries=originalEntries;
+    installStart();assert.equal(await controller.start({interactive:false,sourcePath:path.join(root,'missing.bsl')}),undefined);
+    const other=path.join(root,'other');fs.mkdirSync(other);entries.push({rootPath:other,kind:'cf'});
+    assert.equal(await controller.start({interactive:false}),undefined);
+    assert.equal(await controller.start({interactive:false,cfRoot:root}),undefined);
+  });
+
+  supportedTest('закрытие реестра во время диалога не возвращает устаревший профиль',async()=>{
+    changed=true;
+    let answer:(value:string)=>void=()=>assert.fail();
+    let opened:()=>void=()=>assert.fail();
+    const dialog=new Promise<void>(resolve=>{opened=resolve;});
+    vscode.window.showWarningMessage=()=>{opened();return new Promise<string>(resolve=>{answer=resolve;});};
+    const preparing=resolve(debugProfile());
+    await dialog;
+    await controller.closeAll();
+    answer('Продолжить');
+    assert.equal(await preparing,undefined);
+  });
+
+  supportedTest('истечение времени готового профиля снимает его до запуска',async()=>{
+    const original=globalThis.setTimeout;
+    let expire:()=>void=()=>assert.fail('Нет таймера профиля');
+    // Ускоряем только таймер ожидания готового профиля; остальные таймеры
+    // Extension Host выполняются штатно.
+    globalThis.setTimeout=((handler:(...args:unknown[])=>void,delay?:number,...args:unknown[])=>{
+      if(delay===120000){expire=()=>handler(...args);}
+      return original(handler,delay,...args);
+    }) as typeof setTimeout;
+    try {
+      const prepared=await resolve(debugProfile());assert.ok(prepared);
+      expire();
+      await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/проверенного/);
+    } finally {globalThis.setTimeout=original;}
+  });
+  supportedTest('прогресс передачи внешнему установщику сообщает отмену до начала работы',async()=>{
+    const cancelled=new vscode.CancellationTokenSource();
+    cancelled.cancel();
+    vscode.window.withProgress=(_options,task)=>task({report:()=>undefined},cancelled.token);
+    try {
+      await controller.importAdapterArchive('archive');
+      assert.ok(importSignal?.aborted);
+    } finally {cancelled.dispose();}
+  });
+});

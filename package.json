@@ -32,6 +32,8 @@
   },
   "activationEvents": [
     "onStartupFinished",
+    "onDebugResolve:onecdev-bsl",
+    "onDebugDynamicConfigurations:onecdev-bsl",
     "workspaceContains:**/Configuration.xml",
     "onView:onecdevUniversal",
     "onView:onecdevChanges",
@@ -45,6 +47,20 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "breakpoints": [{ "language": "bsl" }],
+    "debuggers": [
+      {
+        "type": "onecdev-bsl",
+        "label": "1С: Предприятие (onecdev)",
+        "languages": ["bsl"],
+        "configurationAttributes": {
+          "launch": {
+            "required": [],
+            "properties": {}
+          }
+        }
+      }
+    ],
     "viewsContainers": {
       "secondarySidebar": [
         {
@@ -103,6 +119,14 @@
       ]
     },
     "commands": [
+      {
+        "command": "onecdev.debug.start",
+        "title": "1С: Запустить отладку BSL"
+      },
+      {
+        "command": "onecdev.debug.importAdapter",
+        "title": "1С: Импортировать архив адаптера отладки"
+      },
       {
         "command": "onecdev.formatQuery",
         "title": "1С: Форматировать текущий запрос",
@@ -1364,6 +1388,7 @@
     "@types/node": "^20.0.0",
     "@types/ssh2": "^1.15.5",
     "@types/vscode": "^1.85.0",
+    "@types/yauzl": "2.10.3",
     "@vitejs/plugin-vue": "^6.0.6",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
@@ -1386,6 +1411,7 @@
     "ssh2": "^1.17.0",
     "vscode-languageclient": "^9.0.1",
     "vue": "^3.5.34",
+    "yauzl": "3.4.0",
     "zod": "^4.4.3"
   }
 }

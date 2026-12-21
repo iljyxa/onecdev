@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
 import { buildRepositoryScopeKey } from '../../infra/repository/RepositoryLockState';
 import { RepositoryService, type RepositoryBinding } from '../../infra/repository/RepositoryService';
+import { readDbLaunchContextForRun } from '../../infra/environment/DbLaunchContext';
 import { resolveDesignerRepositoryBinding, runDbClientFromWorkspace } from '../../ui/commands/db/DbRunCommandRunner';
 import { createArgsRecordingDesigner, type ArgsRecordingDesigner } from './support/argsRecordingDesigner';
 
@@ -201,6 +202,20 @@ suite('Запуск конфигуратора с параметрами хра�
       const args = await launch('DESIGNER', null);
 
       assert.deepStrictEqual(args, ['DESIGNER', '/F', infoBasePath, '/NАдмин', '/Pпароль-базы']);
+    });
+
+    test('обычный запуск без env.json сообщает об отсутствующих настройках', async () => {
+      fs.rmSync(path.join(workspaceRoot, 'env.json'));
+      await assert.rejects(readDbLaunchContextForRun(workspaceRoot, secrets), /Не найден env.json/);
+    });
+
+    test('серверная база передаётся параметром /S', async () => {
+      writeEnvJson(workspaceRoot, {
+        '--ibconnection': '/Sserver:1541/base',
+        '--db-user': 'Админ',
+        '--path': designer.executablePath,
+      });
+      assert.deepStrictEqual(await launch('ENTERPRISE', null), ['ENTERPRISE', '/S', 'server:1541/base', '/NАдмин']);
     });
 
     test('тонкий клиент параметры хранилища не получает', async () => {
