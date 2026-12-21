@@ -38,6 +38,8 @@
  */
 import * as assert from 'assert';
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
+import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../../infra/cache/HashCache';
+import { createConfigurationChangeStateHarness } from './support/configurationChangeStateHarness';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -1742,19 +1744,78 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       assert.deepStrictEqual(cliRequests, []);
     });
 
-    test('#300: правка во время заполнения формы требует загрузки перед помещением', async () => {
+    function configureCleanState() {
       const rootPath = path.join(workspaceRoot, 'src', 'cf');
-      servicesBox.current.repositoryCommitViewProvider.show = () => {
-        servicesBox.current.getChangedConfigurations = () => [
-          { kind: 'cf', rootPath, name: CF_NAME, changedFilesCount: 1 },
-        ];
-        return Promise.resolve({ comment: 'Правка', recursive: false, keepLocked: false, force: false });
-      };
+      saveHashCache(workspaceRoot, buildHashSnapshot(buildScopeKey('cf', rootPath), rootPath));
+      const state = createConfigurationChangeStateHarness(workspaceRoot, {
+        getEntries: () => [{ kind: 'cf', rootPath }],
+        setWorkingSetFilter: () => undefined,
+      });
+      state.markConfigurationsClean([rootPath]);
+      servicesBox.current.getChangedConfigurations = state.getChangedConfigurations;
+      return { state, rootPath };
+    }
 
-      await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+    function editCatalogModule(rootPath: string): void {
+      fs.appendFileSync(path.join(rootPath, 'Catalogs', 'Контрагенты', 'Ext', 'ObjectModule.bsl'), '\n// Новая правка\n');
+    }
 
-      assert.strictEqual(quickPickCalls, 1);
-      assert.deepStrictEqual(cliRequests, []);
+    test('#300: обновление находит правку во время окна тишины', async () => {
+      const { state, rootPath } = configureCleanState();
+      try {
+        editCatalogModule(rootPath);
+        servicesBox.current.standaloneServerService = {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'];
+        servicesBox.current.setTreeProcessingState = () => undefined;
+        servicesBox.current.markConfigurationsClean = () => undefined;
+        const updated: string[] = [];
+        depsBox.current = createDeps({
+          updateMainConfiguration: (_name, root) => {
+            updated.push(root);
+            return Promise.resolve(true);
+          },
+        });
+
+        const result = await vscode.commands.executeCommand('onecdev.updateChangedConfigurations');
+
+        assert.deepStrictEqual(result, { status: 'done', completed: [CF_NAME] });
+        assert.deepStrictEqual(updated, [rootPath]);
+      } finally {
+        state.dispose();
+      }
+    });
+
+    test('#300: помещение находит правку во время окна тишины и требует загрузки', async () => {
+      const { state, rootPath } = configureCleanState();
+      try {
+        editCatalogModule(rootPath);
+        servicesBox.current.repositoryCommitViewProvider.show = notCalled('repositoryCommitViewProvider.show');
+
+        await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+
+        assert.strictEqual(quickPickCalls, 1);
+        assert.deepStrictEqual(cliRequests, []);
+      } finally {
+        state.dispose();
+      }
+    });
+
+    test('#300: правка во время заполнения формы требует загрузки перед помещением', async () => {
+      const { state, rootPath } = configureCleanState();
+      try {
+        servicesBox.current.repositoryCommitViewProvider.show = () => {
+          editCatalogModule(rootPath);
+          return Promise.resolve({ comment: 'Правка', recursive: false, keepLocked: false, force: false });
+        };
+
+        await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+
+        assert.strictEqual(quickPickCalls, 1);
+        assert.deepStrictEqual(cliRequests, []);
+      } finally {
+        state.dispose();
+      }
     });
 
     test('repository.commit: отмена предварительного обновления оставляет форму помещения закрытой', async () => {

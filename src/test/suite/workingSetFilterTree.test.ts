@@ -12,6 +12,7 @@ import type { MetadataNode } from '../../ui/tree/TreeNode';
 import { WorkingSetFilterController, type WorkingSetFilterControllerDeps } from '../../ui/tree/WorkingSetFilterController';
 import { createLockWorkspace, lockFixturePath, must, type LockWorkspace } from './support/repositoryLockFixtures';
 import { createUniversalPanelFixture } from './support/universalPanelHarness';
+import { createConfigurationChangeStateHarness } from './support/configurationChangeStateHarness';
 
 /**
  * #189: фильтр дерева «изменённые и захваченные» — реальный `MetadataTreeProvider`,
@@ -221,14 +222,19 @@ suite('#189 фильтр дерева «изменённые и захвачен
     );
     assert.deepStrictEqual(catalogs(), ['Банки', 'Валюты', 'ПричиныВозврата']);
 
-    patchHashCacheForFiles(ws.workspaceRoot, 'cf', ws.configRoot, '', [CURRENCY_MANAGER.join('/')]);
-    const refresh = controller.rescan();
-    ws.service.setLocked(ws.target, ['Справочник.Валюты'], false);
-    await refresh;
-    assert.deepStrictEqual(catalogs(), ['Банки', 'ПричиныВозврата']);
+    const state = createConfigurationChangeStateHarness(ws.workspaceRoot, treeProvider, controller);
+    try {
+      patchHashCacheForFiles(ws.workspaceRoot, 'cf', ws.configRoot, '', [CURRENCY_MANAGER.join('/')]);
+      state.markConfigurationsClean([ws.configRoot]);
+      ws.service.setLocked(ws.target, ['Справочник.Валюты'], false);
+      await waitFor(() => !controller.getStatus().pending, 'Фильтр не завершил пересчёт после загрузки');
+      assert.deepStrictEqual(catalogs(), ['Банки', 'ПричиныВозврата']);
 
-    ws.service.setLocked(ws.target, ['Справочник.Банки'], false);
-    assert.deepStrictEqual(catalogs(), ['ПричиныВозврата']);
+      ws.service.setLocked(ws.target, ['Справочник.Банки'], false);
+      assert.deepStrictEqual(catalogs(), ['ПричиныВозврата']);
+    } finally {
+      state.dispose();
+    }
   });
 
   test('хеш-кэша нет: сообщение «нет данных о загрузке в базу», фильтр по изменённым не применяется', async () => {
