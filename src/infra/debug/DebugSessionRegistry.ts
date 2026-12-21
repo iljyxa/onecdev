@@ -88,9 +88,13 @@ export class DebugSessionRegistry {
     this.entries.set(id, entry);
     try {
       entry.lease = await entry.promise;
+      this.checkOpen(signal);
       return entry.lease;
     } catch (error) {
-      this.entries.delete(id);
+      // После получения аренды владелец известен даже при отмене.
+      // Ошибка освобождения оставляет запись для следующего closeAll.
+      if (entry.lease) { await entry.lease.close(); }
+      else { this.entries.delete(id); }
       throw error;
     }
   }
@@ -117,8 +121,6 @@ export class DebugSessionRegistry {
     this.checkOpen(signal);
     const key = createHash('sha256').update(pathKey(directory)).digest('hex');
     const lock = await this.acquireTargetLease(path.resolve(this.root), key);
-    try { this.checkOpen(signal); }
-    catch (error) { await lock.release(); throw error; }
     return new ActiveLease(id, lock.cwd, async () => {
       await lock.release();
       this.entries.delete(id);

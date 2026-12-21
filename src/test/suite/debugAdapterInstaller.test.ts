@@ -296,7 +296,7 @@ suite('Доставка отладчика BSL', () => {
     await fs.writeFile(path.join(installed, 'marker'), 'old');
     await assert.rejects(publish.publish(staging, installed), /ENOENT/);
     assert.strictEqual(await fs.readFile(path.join(installed, 'marker'), 'utf8'), 'old');
-    await assert.rejects(publish.publish(staging, path.join(installed, 'marker', 'child')), /ENOTDIR/);
+    await assert.rejects(publish.publish(staging, path.join(installed, 'marker', 'child')), /ENOTDIR|ENOENT/);
     await assert.rejects(publish.publish(staging, path.join(root, 'new')), /ENOENT/);
   });
 

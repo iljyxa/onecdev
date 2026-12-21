@@ -120,7 +120,7 @@ suite('DebugSources', () => {
 suite('isDebugSourceFile', () => {
   test('проверяет каноническую принадлежность файла, открытого через симлинк', async function () {
     if (process.platform === 'win32') { this.skip(); return; }
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'debug-source-alias-'));
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'debug-source-alias-')));
     try {
       const cfRoot = path.join(directory, 'cf'); fs.mkdirSync(cfRoot);
       const real = path.join(cfRoot,'module.bsl'); fs.writeFileSync(real,'');

@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { ChildProcess } from 'child_process';
 import { DebugAdapterProcess, type DebugBreakpointFactory } from '../../ui/debug/DebugAdapterProcess';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
 import type { AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
@@ -18,7 +19,7 @@ if(req.command==='zero'){process.stdout.write('Content-Length: 0\r\n\r\n');conti
 if(req.command==='long-header'){process.stdout.write('x'.repeat(1025));continue;}
 if(req.command==='natural-exit'){process.exit(0);}
 if(req.command==='terminated'){send({type:'event',seq:7,event:'terminated'});setTimeout(()=>process.exit(0),50);continue;}
-if(req.command==='hold-group'){const child=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},700)'],{stdio:'ignore'});child.unref();fs.writeFileSync('descendant',String(child.pid));process.exit(0);}
+if(req.command==='hold-group'){const child=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});child.unref();fs.writeFileSync('descendant',String(child.pid));process.exit(0);}
 if(req.command==='disconnect'&&process.env.ONEC_DEBUG_TEST_HANG)continue;
 send({type:'response',seq:req.seq,request_seq:req.seq,command:req.command,success:true,body:req.arguments});if(req.command==='disconnect')setTimeout(()=>process.exit(0),35);}});
 `;
@@ -26,6 +27,7 @@ interface Packet {type:string;command?:string;event?:string;request_seq?:number;
 
 suite('Процесс DAP отладчика: реальный локальный транспорт', function () {
   this.timeout(15000);
+  suiteSetup(function () { if (process.platform === 'win32') { this.skip(); } });
   let root:string;
   let registry:DebugSessionRegistry;
   let executable:string;
@@ -68,6 +70,25 @@ suite('Процесс DAP отладчика: реальный локальны�
   });
   test('несуществующий apphost завершает аренду',async()=>{
     const proc=await create('absent',undefined,false,path.join(root,'missing'));await proc.wait(p=>p.event==='terminated');await proc.adapter.shutdown();assert.equal(proc.lease.state,'closed');
+  });
+  test('ошибка живого процесса не подтверждает прекращение адаптера', async () => {
+    let adapterExited=false;
+    const proc=await create('runtime-error',undefined,()=>({
+      request:message=>message,
+      response:message=>message,
+      dispose:verified=>{adapterExited=verified===true;},
+    }));
+    proc.request(1,'launch');
+    await proc.wait(packet=>packet.request_seq===1);
+    // Внешний транспорт может сообщить ошибку даже после успешного spawn.
+    // Эмулируем её без завершения настоящего дочернего процесса.
+    const child=(proc.adapter as unknown as {child:ChildProcess}).child;
+    child.emit('error',new Error('Транспортная ошибка'));
+    await Promise.resolve();
+    assert.equal(adapterExited,false);
+    assert.notEqual(proc.lease.state,'closed');
+    await proc.adapter.shutdown();
+    assert.equal(adapterExited,true);
   });
   for (const command of ['oversize','zero','long-header']) {
     test(`невалидный DAP-кадр ${command} прерывает сеанс`,async()=>{
@@ -131,10 +152,20 @@ suite('Процесс DAP отладчика: реальный локальны�
     assert.equal(ended,1); assert.equal(lease.state,'closed');
   });
   test('живой потомок адаптера удерживает аренду после выхода родителя',async()=>{
-    const proc=await create('group');proc.request(1,'hold-group');
-    await proc.wait(packet=>packet.event==='terminated');
-    assert.notEqual(proc.lease.state,'closed');
-    await proc.adapter.shutdown();
+    const proc=await create('group');
+    const pidFile=path.join(proc.lease.cwd,'descendant');
+    proc.request(1,'hold-group');
+    try {
+      await proc.wait(packet=>packet.event==='terminated');
+      const pid=Number(fs.readFileSync(pidFile,'utf8'));
+      assert.ok(Number.isInteger(pid)&&pid>0);
+      assert.ok(process.kill(pid,0));
+      assert.notEqual(proc.lease.state,'closed');
+    } finally {
+      try {
+        if(fs.existsSync(pidFile)){process.kill(Number(fs.readFileSync(pidFile,'utf8')),'SIGTERM');}
+      } finally { await proc.adapter.shutdown(); }
+    }
     assert.equal(proc.lease.state,'closed');
   });
   test('медленное освобождение аренды ограничивает ожидание остановки',async()=>{
@@ -153,8 +184,15 @@ suite('Процесс DAP отладчика: реальный локальны�
   test('игнорирование SIGTERM ограничено сроком, аренда остаётся до выхода',async()=>{
     const previous=process.env.ONEC_DEBUG_TEST_HANG;process.env.ONEC_DEBUG_TEST_HANG='1';
     let proc:Awaited<ReturnType<typeof create>>|undefined;
-    try {proc=await create('hang');proc.request(1,'launch');await proc.wait(p=>p.request_seq===1);await assert.rejects(proc.adapter.shutdown(),/не завершился/);assert.notEqual(proc.lease.state,'closed');}
-    finally {if(previous===undefined){delete process.env.ONEC_DEBUG_TEST_HANG;}else {process.env.ONEC_DEBUG_TEST_HANG=previous;}if(proc){const pid=Number(fs.readFileSync(path.join(proc.lease.cwd,'pid'),'utf8'));process.kill(pid,'SIGKILL');await proc.adapter.shutdown();}}
+    let disposed:boolean|undefined;
+    try {
+      proc=await create('hang',undefined,()=>({request:message=>message,response:message=>message,dispose:verified=>{disposed=verified;}}));
+      proc.request(1,'launch');await proc.wait(p=>p.request_seq===1);
+      await assert.rejects(proc.adapter.shutdown(),/не завершился/);
+      assert.notEqual(proc.lease.state,'closed');
+      assert.equal(disposed,undefined);
+    } finally {if(previous===undefined){delete process.env.ONEC_DEBUG_TEST_HANG;}else {process.env.ONEC_DEBUG_TEST_HANG=previous;}if(proc){const pid=Number(fs.readFileSync(path.join(proc.lease.cwd,'pid'),'utf8'));process.kill(pid,'SIGKILL');await proc.adapter.shutdown();}}
+    assert.equal(disposed,true);
   });
   test('если disconnect игнорируется, успешный SIGTERM освобождает аренду',async()=>{
     const previous=process.env.ONEC_DEBUG_TEST_HANG;

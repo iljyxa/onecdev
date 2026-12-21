@@ -13,7 +13,7 @@ export interface DebugBreakpointStatus {
 export interface DebugBreakpointProxy {
   request(message: unknown): unknown;
   response(message: unknown): unknown;
-  dispose(): void;
+  dispose(adapterExited?: boolean): void;
 }
 
 type Packet = Record<string, unknown>;
@@ -278,13 +278,14 @@ class SessionProxy implements DebugBreakpointProxy {
     return file && this.groups.has(pathKey(file)) ? undefined : packet;
   }
 
-  dispose(): void {
+  dispose(adapterExited = false): void {
     if (this.disposed) { return; }
     this.disposed = true;
-    // Завершившийся сеанс больше не может удерживать агентские точки.
-    for (const request of this.pending.values()) { request.complete?.(true); }
+    // Только подтверждённый выход процесса гарантирует, что агентских
+    // точек больше нет. Обычная очистка владельца не доказывает этого.
+    for (const request of this.pending.values()) { request.complete?.(adapterExited); }
     for (const queue of this.queues.values()) {
-      for (const request of queue) { request.complete?.(true); }
+      for (const request of queue) { request.complete?.(adapterExited); }
     }
     this.pending.clear();
     this.queues.clear();

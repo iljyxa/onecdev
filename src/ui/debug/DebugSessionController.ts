@@ -239,8 +239,8 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
       if (await resolveFileDebugTarget(context.target) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
       const lease = await this.deps.registry.acquire(session.id, canonicalTarget, signal);
       try {
-        if (signal.aborted) { throw new Error('Запуск отменён'); }
         if (await resolveFileDebugTarget(canonicalTarget) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
+        if (signal.aborted) { throw new Error('Запуск отменён'); }
         const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.running.delete(session.id), pending.options.breakpoints, pending.options.onRequest);
         lease.registerStop(() => this.stop(session));
         this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false });

@@ -142,6 +142,36 @@ suite('Аренда сеанса отладки BSL', () => {
     await lease.close();
   });
 
+  test('сбой очистки отменённого захвата сохраняет аренду до успешного closeAll', async () => {
+    const controller = new AbortController();
+    let lockPath: string | undefined;
+    registry = new DebugSessionRegistry(store, 40, async (storage, key) => {
+      const lock = await acquireDebugTargetLease(storage, key);
+      lockPath = path.dirname(lock.cwd);
+      // Реальная ошибка ФС между публикацией аренды и её освобождением.
+      await fs.rename(lockPath, lockPath + '.backup');
+      await fs.writeFile(lockPath, 'объект вместо каталога');
+      controller.abort();
+      return lock;
+    });
+    try {
+      await assert.rejects(registry.acquire('a', target, controller.signal));
+      assert.strictEqual(registry.get('a')?.state, 'closing');
+      await assert.rejects(registry.closeAll());
+      assert.strictEqual(registry.get('a')?.state, 'closing');
+    } finally {
+      assert.ok(lockPath);
+      await fs.unlink(lockPath);
+      await fs.rename(lockPath + '.backup', lockPath);
+    }
+    await registry.closeAll();
+    assert.strictEqual(registry.get('a'), undefined);
+    assert.deepStrictEqual(await fs.readdir(store), []);
+    const other = new DebugSessionRegistry(store);
+    const lease = await other.acquire('b', target, signal());
+    await lease.close();
+  });
+
   test('closeAll завершает собственный процесс, не затрагивая чужой', async () => {
     const owned = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
     const foreign = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });

@@ -17,7 +17,7 @@ interface DapPacket extends vscode.DebugProtocolMessage {
 export interface DebugBreakpointProxy {
   request(message: unknown): unknown;
   response(message: unknown): unknown;
-  dispose(): void;
+  dispose(adapterExited?: boolean): void;
 }
 
 export type DebugBreakpointFactory = (send: (message: unknown) => void) => DebugBreakpointProxy;
@@ -57,7 +57,12 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
     this.child.stderr.resume();
     this.child.stdin.on('error', () => this.fail());
     this.exited = new Promise(resolve => {
-      this.child.once('error', () => { this.fail(); resolve(); });
+      this.child.on('error', () => {
+        this.fail();
+        // Ошибка запуска без PID подтверждает отсутствие процесса. Ошибки
+        // уже запущенного процесса сами по себе не доказывают его выход.
+        if (!this.child.pid) { resolve(); }
+      });
       this.child.once('exit', () => resolve());
     });
     void this.exited.then(() => {
@@ -144,13 +149,12 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
   private disposeBreakpoints(): void {
     if (!this.breakpointsDisposed) {
       this.breakpointsDisposed = true;
-      this.breakpoints?.dispose();
+      this.breakpoints?.dispose(true);
     }
   }
 
   private async stopProcess(): Promise<void> {
     this.disposed = true;
-    this.disposeBreakpoints();
     if (!this.disconnectSent && this.child.exitCode === null && this.child.signalCode === null) {
       this.disconnectSent = true;
       this.write({ type: 'request', seq: 2000000000, command: 'disconnect', arguments: {} });

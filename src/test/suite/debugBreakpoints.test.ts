@@ -150,9 +150,24 @@ suite('DebugBreakpoints: передача управления', () => {
     proxy.response(response(sent[0].seq,[{id:1,verified:true},{id:2,verified:true}]));
     const first=points.release('a');
     const second=points.release('a');
-    proxy.dispose();
+    proxy.dispose(true);
     await Promise.all([first,second]);
     assert.deepStrictEqual(points.snapshot('a'),[]);
+  });
+
+  test('снятие владельца без подтверждения выхода не объявляет восстановление успешным', async () => {
+    const points=new DebugBreakpoints();
+    const sent:Request[]=[];
+    points.replace('a',location);
+    const proxy=points.bind('a',packet=>sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq,[{id:1,verified:true},{id:2,verified:true}]));
+    const first=points.release('a');
+    const second=points.release('a');
+    const rejected=Promise.all([assert.rejects(first,/отклонил/),assert.rejects(second,/отклонил/)]);
+    proxy.dispose();
+    await rejected;
+    points.dispose();
   });
 
   test('отсутствие подтверждения не выдаёт успех восстановления', async function () {

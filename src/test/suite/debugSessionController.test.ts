@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { DebugSessionController } from '../../ui/debug/DebugSessionController';
 import { debugProfile, DEBUG_TYPE } from '../../ui/debug/DebugConfigurationProvider';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
+import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
 import { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { registerDbCommands } from '../../ui/commands/db/DbCommands';
 import type { CommandServices } from '../../ui/commands/_shared';
@@ -13,6 +14,7 @@ import type { ConfigEntry } from '../../domain/Configuration';
 
 suite('DebugSessionController: подготовка и владение', function () {
   this.timeout(15000);
+  const supportedTest=selectAdapterAsset(process.platform,process.arch)?test:test.skip;
   let root:string;let cf:string;let db:string;let env:string;let entries:ConfigEntry[];let folder:vscode.WorkspaceFolder;
   let controller:DebugSessionController;let registry:DebugSessionRegistry;let changed:boolean;let ensureHook:()=>void;
   let infoBases:InfoBaseRegistryService; let warningCount:number; let importError:unknown;
@@ -71,7 +73,7 @@ suite('DebugSessionController: подготовка и владение', functi
   }
   function session(config:vscode.DebugConfiguration,id='id'):vscode.DebugSession{return {id,type:DEBUG_TYPE,workspaceFolder:folder,configuration:config} as vscode.DebugSession;}
   function installStart(reject=false){vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const resolved=await resolve(value as vscode.DebugConfiguration);if(!resolved){return false;}if(reject){return false;}await controller.createDebugAdapterDescriptor(session(resolved));return true;});}
-  test('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
+  supportedTest('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
     controller.register({subscriptions} as vscode.ExtensionContext);assert.ok(subscriptions.length>=5);
     await controller.importAdapterArchive('archive');assert.equal(importCount,1);
     assert.equal(await resolve({...debugProfile(),password:'secret'}),undefined);
@@ -83,7 +85,7 @@ suite('DebugSessionController: подготовка и владение', functi
     const descriptor=await controller.createDebugAdapterDescriptor(session(prepared));assert.ok(descriptor instanceof vscode.DebugAdapterInlineImplementation);
     await controller.stop(session(prepared));assert.equal(stopCount,1);
   });
-  test('запуск и отмена, отсутствующая база, изменения и неоднозначность',async()=>{
+  supportedTest('запуск и отмена, отсутствующая база, изменения и неоднозначность',async()=>{
     installStart();const cancelled=new AbortController();cancelled.abort();assert.equal(await controller.start({interactive:false,signal:cancelled.signal}),undefined);
     const started=await controller.start({interactive:false});assert.ok(started);await controller.stop(started);
     installStart(true);assert.equal(await controller.start({interactive:false}),undefined);
@@ -91,13 +93,13 @@ suite('DebugSessionController: подготовка и владение', functi
     const second=path.join(root,'second');fs.cpSync(cf,second,{recursive:true});entries.push({rootPath:second,kind:'cf'});assert.equal(await resolve(debugProfile()),undefined);pickIndex=0;assert.ok(await resolve(debugProfile()));entries.pop();
     fs.rmSync(env);installStart();assert.equal(await controller.start({interactive:false}),undefined);
   });
-  test('изменившийся алиас базы отменяет запуск до аренды',async function(){
+  supportedTest('изменившийся алиас базы отменяет запуск до аренды',async function(){
     if(process.platform==='win32'){this.skip();return;}const target=path.join(root,'other');fs.mkdirSync(target);const alias=path.join(root,'alias');fs.symlinkSync(db,alias);
     const parsed=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,string>};parsed.default['--ibconnection']=`/F${alias}`;fs.writeFileSync(env,JSON.stringify(parsed));
     const prepared=await resolve(debugProfile());assert.ok(prepared);ensureHook=()=>{fs.unlinkSync(alias);fs.symlinkSync(target,alias);};await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/Путь к базе изменился/);assert.equal(registry.get('id'),undefined);
   });
 
-  test('импорт, команды запуска и отказ в диалоге',async()=>{
+  supportedTest('импорт, команды запуска и отказ в диалоге',async()=>{
     vscode.window.showOpenDialog=()=>Promise.resolve(undefined);
     await controller.importAdapter();assert.equal(importCount,0);
     vscode.window.showOpenDialog=()=>Promise.resolve([vscode.Uri.file(path.join(root,'archive.zip'))]);
@@ -110,7 +112,7 @@ suite('DebugSessionController: подготовка и владение', functi
     installStart(true);await vscode.commands.executeCommand('onecdev.debug.start');
   });
 
-  test('профиль из активного BSL, сохранение изменённого буфера и выбор обновления',async()=>{
+  supportedTest('профиль из активного BSL, сохранение изменённого буфера и выбор обновления',async()=>{
     const file=path.join(cf,'Ext','ManagedApplicationModule.bsl');
     let saved=false;
     let saveResult=false;
@@ -129,7 +131,7 @@ suite('DebugSessionController: подготовка и владение', functi
     changed=true;warningAnswer='Обновить конфигурацию';assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,'onecdev.updateChangedConfigurations');
   });
 
-  test('выбор зарегистрированной базы, отказ и переход в настройки окружения',async()=>{
+  supportedTest('выбор зарегистрированной базы, отказ и переход в настройки окружения',async()=>{
     fs.rmSync(env);
     let command:string|undefined;
     vscode.commands.executeCommand=((id:string)=>{command=id;return Promise.resolve(undefined);}) as typeof vscode.commands.executeCommand;
@@ -148,7 +150,7 @@ suite('DebugSessionController: подготовка и владение', functi
     finally {if(previous===undefined){delete process.env.PATH;}else{process.env.PATH=previous;}}
   });
 
-  test('tracker сообщает события и помечает исходник, изменённый в остановленном сеансе',async()=>{
+  supportedTest('tracker сообщает события и помечает исходник, изменённый в остановленном сеансе',async()=>{
     controller.register({subscriptions} as vscode.ExtensionContext);
     const prepared=await resolve(debugProfile());assert.ok(prepared);
     const debugSession=session(prepared);
@@ -175,14 +177,14 @@ suite('DebugSessionController: подготовка и владение', functi
     await controller.stop(debugSession);
   });
 
-  test('отмена между установкой и началом процесса не удерживает аренду',async()=>{
+  supportedTest('отмена между установкой и началом процесса не удерживает аренду',async()=>{
     const abort=new AbortController();
     vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);ensureHook=()=>abort.abort();await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/отмен/i);return false;});
     assert.equal(await controller.start({interactive:false,signal:abort.signal}),undefined);
     assert.equal(registry.get('id'),undefined);
   });
 
-  test('отмена сразу после аренды освобождает её до запуска процесса',async()=>{
+  supportedTest('отмена сразу после аренды освобождает её до запуска процесса',async()=>{
     const abort=new AbortController();
     const acquire=registry.acquire.bind(registry);
     registry.acquire=async(...args)=>{const lease=await acquire(...args);abort.abort();return lease;};
@@ -191,7 +193,34 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(registry.get('id'),undefined);
   });
 
-  test('подмена канонического каталога после аренды отклоняется',async()=>{
+  supportedTest('отмена во время повторной проверки каталога после аренды не запускает адаптер',async()=>{
+    const abort=new AbortController();
+    const acquire=registry.acquire.bind(registry);
+    const originalRealpath=fs.promises.realpath;
+    let rechecked=false;
+    registry.acquire=async(...args)=>{
+      const lease=await acquire(...args);
+      // Прерываем именно повторную файловую проверку после выдачи аренды,
+      // а не предыдущую стадию подготовки.
+      fs.promises.realpath=((...realpathArgs:Parameters<typeof originalRealpath>)=>{
+        if(realpathArgs[0]===db){rechecked=true;abort.abort();}
+        return originalRealpath(...realpathArgs);
+      }) as typeof originalRealpath;
+      return lease;
+    };
+    vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{
+      const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);
+      await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/отмен/i);
+      return false;
+    });
+    try {
+      assert.equal(await controller.start({interactive:false,signal:abort.signal}),undefined);
+      assert.ok(rechecked);
+      assert.equal(registry.get('id'),undefined);
+    } finally { fs.promises.realpath=originalRealpath; }
+  });
+
+  supportedTest('подмена канонического каталога после аренды отклоняется',async()=>{
     const target=path.join(root,'alternate');fs.mkdirSync(target);
     const acquire=registry.acquire.bind(registry);
     registry.acquire=async(...args)=>{const lease=await acquire(...args);fs.renameSync(db,path.join(root,'old'));fs.symlinkSync(target,db);return lease;};
@@ -218,7 +247,7 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(await resolve(debugProfile(),{...folder,uri:vscode.Uri.parse('untitled:other')}),undefined);
   });
 
-  test('отмена после создания сессии прекращает процесс, чужой тип не останавливается',async()=>{
+  supportedTest('отмена после создания сессии прекращает процесс, чужой тип не останавливается',async()=>{
     const abort=new AbortController();
     let bound:vscode.DebugSession|undefined;
     vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const prepared=await resolve(value as vscode.DebugConfiguration);assert.ok(prepared);await controller.createDebugAdapterDescriptor(session(prepared));abort.abort();return true;});
@@ -231,7 +260,7 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(stopCount,1);await controller.stop(current);assert.equal(stopCount,2);
   });
 
-  test('отказ исходника вне workspace и отсутствие подходящей конфигурации',async()=>{
+  supportedTest('отказ исходника вне workspace и отсутствие подходящей конфигурации',async()=>{
     const file=path.join(cf,'Ext','ManagedApplicationModule.bsl');
     vscode.workspace.getWorkspaceFolder=()=>undefined;
     installStart();assert.equal(await controller.start({interactive:false,sourcePath:file}),undefined);
@@ -246,7 +275,7 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(await controller.start({interactive:false,cfRoot:root}),undefined);
   });
 
-  test('закрытие реестра во время диалога не возвращает устаревший профиль',async()=>{
+  supportedTest('закрытие реестра во время диалога не возвращает устаревший профиль',async()=>{
     changed=true;
     let answer:(value:string)=>void=()=>assert.fail();
     let opened:()=>void=()=>assert.fail();
@@ -259,7 +288,7 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(await preparing,undefined);
   });
 
-  test('истечение времени готового профиля снимает его до запуска',async()=>{
+  supportedTest('истечение времени готового профиля снимает его до запуска',async()=>{
     const original=globalThis.setTimeout;
     let expire:()=>void=()=>assert.fail('Нет таймера профиля');
     // Ускоряем только таймер ожидания готового профиля; остальные таймеры
@@ -274,7 +303,7 @@ suite('DebugSessionController: подготовка и владение', functi
       await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/проверенного/);
     } finally {globalThis.setTimeout=original;}
   });
-  test('прогресс передачи внешнему установщику сообщает отмену до начала работы',async()=>{
+  supportedTest('прогресс передачи внешнему установщику сообщает отмену до начала работы',async()=>{
     const cancelled=new vscode.CancellationTokenSource();
     cancelled.cancel();
     vscode.window.withProgress=(_options,task)=>task({report:()=>undefined},cancelled.token);

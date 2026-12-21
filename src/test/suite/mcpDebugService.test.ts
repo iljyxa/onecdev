@@ -71,9 +71,12 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
     fs.cpSync(path.resolve(__dirname, '../../../src/test/fixtures/debug-probe'), cf, { recursive: true });
     file = path.join(cf, 'CommonModules', 'Проверка', 'Ext', 'Module.bsl');
     const db = path.join(root, 'db'); fs.mkdirSync(db);
-    const bin = path.join(root, '8.3.27.2342'); fs.mkdirSync(bin);
-    for (const name of ['1cv8', '1cv8c', 'dbgs']) { fs.writeFileSync(path.join(bin, name), '', {mode:0o700}); }
-    fs.writeFileSync(path.join(root, 'env.json'), JSON.stringify({default: {'--ibconnection': `/F${db}`, '--path': path.join(bin, '1cv8')}}));
+    const versionRoot = path.join(root, '8.3.27.2342');
+    const bin = process.platform === 'win32' ? path.join(versionRoot, 'bin') : versionRoot;
+    const suffix = process.platform === 'win32' ? '.exe' : '';
+    fs.mkdirSync(bin, {recursive:true});
+    for (const name of ['1cv8', '1cv8c', 'dbgs']) { fs.writeFileSync(path.join(bin, name + suffix), '', {mode:0o700}); }
+    fs.writeFileSync(path.join(root, 'env.json'), JSON.stringify({default: {'--ibconnection': `/F${db}`, '--path': path.join(bin, '1cv8' + suffix)}}));
     tree = new MetadataTreeProvider([{rootPath: cf, kind: 'cf'}], vscode.Uri.file(root), path.join(root, 'cache'));
     events = new vscode.EventEmitter<DebugProtocolObservation>();
     terminated = new vscode.EventEmitter<vscode.DebugSession>(); trusted=true; releaseFailure=false;
