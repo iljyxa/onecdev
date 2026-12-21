@@ -99,6 +99,10 @@ export function registerRepositoryObjectCommands(
         return;
       }
 
+      if (!(await ensureTargetUpdatedBeforeCommit(target, services))) {
+        return;
+      }
+
       if (await runRepositoryCommitFlow(repositoryNode, formData, services, deps) === 'done') {
         refreshRepositoryUi(services);
       }

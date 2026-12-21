@@ -265,7 +265,7 @@
       {
         "command": "onecdev.updateChangedConfigurations",
         "title": "Обновить изменённые конфигурации",
-        "enablement": "onecdev.hasChangedConfigurations && !onecdev.isUpdatingConfigurations",
+        "enablement": "!onecdev.isUpdatingConfigurations",
         "icon": {
           "light": "./src/icons/light/externalDataSource.svg",
           "dark": "./src/icons/dark/externalDataSource.svg"

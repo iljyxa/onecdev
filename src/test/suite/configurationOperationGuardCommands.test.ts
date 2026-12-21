@@ -1742,6 +1742,21 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       assert.deepStrictEqual(cliRequests, []);
     });
 
+    test('#300: правка во время заполнения формы требует загрузки перед помещением', async () => {
+      const rootPath = path.join(workspaceRoot, 'src', 'cf');
+      servicesBox.current.repositoryCommitViewProvider.show = () => {
+        servicesBox.current.getChangedConfigurations = () => [
+          { kind: 'cf', rootPath, name: CF_NAME, changedFilesCount: 1 },
+        ];
+        return Promise.resolve({ comment: 'Правка', recursive: false, keepLocked: false, force: false });
+      };
+
+      await vscode.commands.executeCommand('onecdev.repository.commit', catalogNode(true));
+
+      assert.strictEqual(quickPickCalls, 1);
+      assert.deepStrictEqual(cliRequests, []);
+    });
+
     test('repository.commit: отмена предварительного обновления оставляет форму помещения закрытой', async () => {
       const rootPath = path.join(workspaceRoot, 'src', 'cf');
       servicesBox.current.getChangedConfigurations = () => [

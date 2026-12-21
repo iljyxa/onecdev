@@ -85,6 +85,7 @@ export interface CommandServices {
   aiSkillsInstaller: AiSkillsInstaller;
   refreshChangedConfigurationState: () => void;
   markChangedConfigurationByFiles: (filePaths: string[]) => void;
+  /** Актуальная проверка выгрузок на диске по запросу команды. */
   getChangedConfigurations: () => ChangedConfiguration[];
   scanUnloadedChanges: UnloadedChangesScanner['scan'];
   markConfigurationsClean: (rootPaths: string[]) => void;
