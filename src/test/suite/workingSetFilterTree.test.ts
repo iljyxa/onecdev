@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { buildHashSnapshot, buildScopeKey, patchHashCacheEntries, saveHashCache } from '../../infra/cache/HashCache';
+import { buildHashSnapshot, buildScopeKey, patchHashCacheEntries, patchHashCacheForFiles, saveHashCache } from '../../infra/cache/HashCache';
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { findConfigurations } from '../../infra/fs/ConfigLocator';
 import { ConfigurationChangeDetector } from '../../infra/fs/ConfigurationChangeDetector';
@@ -12,6 +12,7 @@ import type { MetadataNode } from '../../ui/tree/TreeNode';
 import { WorkingSetFilterController, type WorkingSetFilterControllerDeps } from '../../ui/tree/WorkingSetFilterController';
 import { createLockWorkspace, lockFixturePath, must, type LockWorkspace } from './support/repositoryLockFixtures';
 import { createUniversalPanelFixture } from './support/universalPanelHarness';
+import { createConfigurationChangeStateHarness } from './support/configurationChangeStateHarness';
 
 /**
  * #189: фильтр дерева «изменённые и захваченные» — реальный `MetadataTreeProvider`,
@@ -205,6 +206,35 @@ suite('#189 фильтр дерева «изменённые и захвачен
     await ws.service.clearBinding(ws.target);
     assert.deepStrictEqual(labels(treeProvider), [], 'отключение удаляет захваты из активного фильтра');
     await ws.service.clearBinding(ws.target);
+  });
+
+  test('#299: после обновления эталона и снятия захвата остаются только незагруженные изменения и свои захваты', async () => {
+    harness = await createHarness({ binding: true });
+    const { treeProvider, controller, ws } = harness;
+    saveBaseline(harness);
+    const currencyFile = cfFile(harness, ...CURRENCY_MANAGER);
+    edit(currencyFile);
+    edit(cfFile(harness, ...OBJECT_MODULE));
+    ws.service.setLocked(ws.target, ['Справочник.Валюты', 'Справочник.Банки'], true);
+    await controller.toggle();
+    const catalogs = (): string[] => labels(
+      treeProvider, child(treeProvider, child(treeProvider, undefined, 'ТорговыйУчет'), 'Справочники')
+    );
+    assert.deepStrictEqual(catalogs(), ['Банки', 'Валюты', 'ПричиныВозврата']);
+
+    const state = createConfigurationChangeStateHarness(ws.workspaceRoot, treeProvider, controller);
+    try {
+      patchHashCacheForFiles(ws.workspaceRoot, 'cf', ws.configRoot, '', [CURRENCY_MANAGER.join('/')]);
+      state.markConfigurationsClean([ws.configRoot]);
+      ws.service.setLocked(ws.target, ['Справочник.Валюты'], false);
+      await waitFor(() => !controller.getStatus().pending, 'Фильтр не завершил пересчёт после загрузки');
+      assert.deepStrictEqual(catalogs(), ['Банки', 'ПричиныВозврата']);
+
+      ws.service.setLocked(ws.target, ['Справочник.Банки'], false);
+      assert.deepStrictEqual(catalogs(), ['ПричиныВозврата']);
+    } finally {
+      state.dispose();
+    }
   });
 
   test('хеш-кэша нет: сообщение «нет данных о загрузке в базу», фильтр по изменённым не применяется', async () => {

@@ -945,7 +945,7 @@ export class Container {
     // актуализировала, а пересчёт detect (stat-проход по всей выгрузке, в худшем
     // случае — без stat-индекса — ещё и хеширование каждого файла) на каждое из
     // тысяч событий заблокировал бы Extension Host.
-    // Единственный авторитетный пересчёт по окончании окна ставит markConfigurationsClean.
+    // Отложенный фоновый пересчёт по окончании окна ставит markConfigurationsClean.
     if (uri && this.cleanWindow.isOpenFor(uri.fsPath)) {
       return;
     }
@@ -1044,7 +1044,9 @@ export class Container {
     }
   }
 
+  /** Проверка по запросу команды: не зависит от окна тишины и доставки событий watcher. */
   private getChangedConfigurations(): ChangedConfiguration[] {
+    this.refreshChangedConfigurationState();
     return [...this.changedConfigurations];
   }
 
@@ -1055,8 +1057,9 @@ export class Container {
     // Watcher доставит события файлов, записанных операцией, уже после этой точки.
     // Окно тишины гасит их, а по его закрытии ровно один раз пересчитывается
     // фактическое состояние по хеш-кэшу — так правка, сделанная пользователем
-    // во время окна, не теряется, а полный пересчёт выполняется единожды.
+    // во время окна, не теряется, а пересчёт не запускается на каждое событие watcher.
     this.cleanWindow.open(rootPaths);
+    void this.workingSetFilterController.rescan();
     if (this.cleanWindowSettleTimer) {
       clearTimeout(this.cleanWindowSettleTimer);
     }
