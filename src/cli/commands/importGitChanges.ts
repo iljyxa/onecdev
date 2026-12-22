@@ -18,10 +18,11 @@ import {
 } from '../core/hashCache';
 import { resolveConfigDir } from '../core/projectLayout';
 import type { CliArgs } from '../core/types';
-import { collectSelectiveLoadFiles, selectLoadChanges } from '../../infra/repository/SelectiveLoad';
+import { collectSelectiveLoadFiles, hashSelectiveLoadFiles, selectLoadChanges, SELECTIVE_LOAD_SKIPPED } from '../../infra/repository/SelectiveLoad';
+import { copyDirectorySnapshot } from '../../infra/agent/DirectorySnapshot';
 import { saveMetadataCacheForEntry } from '../../infra/cache/MetadataCache';
 
-export async function importGitChanges(args: CliArgs): Promise<number> {
+export async function importGitChanges(args: CliArgs, prepareCopy = copyDirectorySnapshot): Promise<number> {
   const projectRoot = path.resolve(getString(args, 'ProjectRoot', process.cwd()));
   const format = getString(args, 'Format', 'Hierarchical');
   const target = getString(args, 'Target', 'cf');
@@ -55,7 +56,7 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
     : [...diff.added, ...diff.modified];
   const deletedFiles = selection ? [] : diff.deleted;
   if (changedFiles.length === 0 && deletedFiles.length === 0) {
-    console.log('No hash changes found');
+    console.log(selection ? SELECTIVE_LOAD_SKIPPED : 'No hash changes found');
     return 0;
   }
 
@@ -92,9 +93,19 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
   const connection = resolveConnection(args);
   const tempDir = createTempDir('db_load_git_');
   try {
+    const loadDir = selection ? path.join(tempDir, 'src') : configDir;
+    let selectedHashes: Record<string, string> | undefined;
+    if (selection) {
+      prepareCopy(configDir, loadDir);
+      selectedHashes = hashSelectiveLoadFiles(loadDir, changedFiles, filesForLoad, previousSnapshot.files);
+      if (Object.keys(selectedHashes).length === 0) {
+        console.log(SELECTIVE_LOAD_SKIPPED);
+        return 0;
+      }
+    }
     const designerArgs: string[] = [
       '/LoadConfigFromFiles',
-      configDir,
+      loadDir,
       '-Format',
       format,
       '-updateConfigDumpInfo',
@@ -128,9 +139,7 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
       if (forceFullLoad) {
         saveHashCache(projectRoot, currentSnapshot);
       } else {
-        const changedHashes = selection
-          ? Object.fromEntries(changedFiles.map(file => [file, currentSnapshot.files[file]]))
-          : collectCurrentHashes(configDir, changedFiles);
+        const changedHashes = selectedHashes ?? collectCurrentHashes(configDir, changedFiles);
         const patched = patchHashSnapshot(previousSnapshot, changedHashes, deletedFiles);
         saveHashCache(projectRoot, patched);
       }

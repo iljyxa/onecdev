@@ -178,6 +178,42 @@ suite('AgentOperationService', () => {
     }
   });
 
+  test('#266 агент проверяет хеши реально скопированных файлов', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-agent-selective-deps-'));
+    try {
+      const configRoot = path.join(root, 'src', 'cf');
+      const owner = 'Catalogs/Первый.xml';
+      const content = 'Catalogs/Первый/Templates/Макет/Ext/Template.txt';
+      const template = 'Catalogs/Первый/Templates/Макет.xml';
+      for (const file of ['Configuration.xml', owner, content, template]) {
+        fs.mkdirSync(path.dirname(path.join(configRoot, file)), { recursive: true });
+        fs.writeFileSync(path.join(configRoot, file), 'old');
+      }
+      const scope = buildScopeKey('cf', configRoot);
+      saveHashCache(root, buildHashSnapshot(scope, configRoot));
+      const transport = new FakeTransport();
+      const service = new AgentOperationService(root, new FakeTransportFactory(transport));
+      const target = { kind: 'cf' as const, rootPath: configRoot, name: 'Основная' };
+      const selection = ['Справочник.Первый.Макет.Макет'];
+      fs.writeFileSync(path.join(configRoot, content), 'new');
+      await assert.rejects(service.loadChangedAndUpdate(target, { onMessage: message => {
+        if (message.startsWith('Подготовка частичной загрузки')) { fs.writeFileSync(path.join(configRoot, owner), 'concurrent'); }
+      } }, selection), /После выбора объектов изменился.*Первый.xml/);
+      assert.ok(!transport.commands.some(command => command.startsWith('config load-config-from-files')));
+      fs.writeFileSync(path.join(configRoot, owner), 'old');
+      const result = await service.loadChangedAndUpdate(target, { onMessage: message => {
+        if (message.startsWith('Подготовка частичной загрузки')) { fs.writeFileSync(path.join(configRoot, content), 'old'); }
+      } }, selection);
+      assert.strictEqual(result.skipped, true);
+      assert.ok(!transport.commands.some(command => command.startsWith('config load-config-from-files')));
+      fs.writeFileSync(path.join(configRoot, content), 'new');
+      await service.loadChangedAndUpdate(target, { onMessage: message => {
+        if (message.startsWith('Подготовка частичной загрузки')) { fs.writeFileSync(path.join(configRoot, content), 'newer'); }
+      } }, selection);
+      assert.deepStrictEqual(diffHashSnapshots(loadHashCache(root, scope), buildHashSnapshot(scope, configRoot)).modified, []);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   test('#266 агент загружает только выбранный объект и оставляет прочие изменения в хеш-кэше', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-agent-selective-'));
     try {

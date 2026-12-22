@@ -2,7 +2,8 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { collectSelectiveLoadFiles, groupSelectiveLoadChanges, selectLoadChanges } from '../../infra/repository/SelectiveLoad';
+import { collectCurrentHashes } from '../../infra/cache/HashCache';
+import { collectSelectiveLoadFiles, hashSelectiveLoadFiles, groupSelectiveLoadChanges, selectLoadChanges } from '../../infra/repository/SelectiveLoad';
 
 suite('Выборочная загрузка объектов', () => {
   const target = { configRoot: '/config', configKind: 'cf' as const, displayName: 'Конфигурация' };
@@ -34,6 +35,20 @@ suite('Выборочная загрузка объектов', () => {
       assert.deepStrictEqual(collectSelectiveLoadFiles(dir, [content], { added: [], modified: [content], deleted: [] }), [template, parent, content]);
       fs.unlinkSync(path.join(dir, content));
       assert.throws(() => collectSelectiveLoadFiles(dir, [content], { added: [], modified: [content], deleted: [] }), /исчезли/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('хеши фиксируются из подготовленных файлов, исчезновение файла выявляется', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-load-hashes-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'selected.xml'), 'old');
+      fs.writeFileSync(path.join(dir, 'required.xml'), 'old');
+      const files = ['selected.xml', 'required.xml'];
+      const baseline = collectCurrentHashes(dir, files);
+      fs.writeFileSync(path.join(dir, 'selected.xml'), 'new');
+      assert.deepStrictEqual(hashSelectiveLoadFiles(dir, ['selected.xml'], files, baseline), collectCurrentHashes(dir, ['selected.xml']));
+      fs.unlinkSync(path.join(dir, 'required.xml'));
+      assert.throws(() => hashSelectiveLoadFiles(dir, ['selected.xml'], files, baseline), /исчез.*required.xml/);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 

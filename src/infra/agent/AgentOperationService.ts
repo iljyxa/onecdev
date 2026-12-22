@@ -18,7 +18,7 @@ import {
   patchHashSnapshot,
   saveHashCache,
 } from '../cache/HashCache';
-import { collectSelectiveLoadFiles, selectLoadChanges } from '../repository/SelectiveLoad';
+import { collectSelectiveLoadFiles, hashSelectiveLoadFiles, selectLoadChanges } from '../repository/SelectiveLoad';
 import { saveMetadataCacheForEntryAsync } from '../cache/MetadataCache';
 import { buildAgentDumpSessionId } from './AgentDumpCleanup';
 import { AgentWorkspaceService } from './AgentWorkspaceService';
@@ -314,6 +314,12 @@ export class AgentOperationService {
         fileProgress(hooks?.onProgress, uploadPhase(2, 'подготовка рабочей копии')));
     }
     await syncSelectedSnapshotFilesAsync(target.rootPath, workspace.targetDir, filesForLoad, prepared);
+    const selectedHashes = selection
+      ? hashSelectiveLoadFiles(workspace.targetDir, changedFiles, filesForLoad, previousSnapshot.files)
+      : undefined;
+    if (selectedHashes && Object.keys(selectedHashes).length === 0) {
+      return { changedProjectFiles: [], skipped: true };
+    }
     const operationId = `${buildSessionKey(target)}-${String(Date.now())}`;
     const listFile = this.workspaceService.writeListFile(operationId, filesForLoad);
     const agentListFile = this.workspaceService.toAgentPath(listFile);
@@ -335,9 +341,7 @@ export class AgentOperationService {
       uploadPhase(3, 'частичная загрузка')
     );
 
-    const changedHashes = selection
-      ? Object.fromEntries(changedFiles.map(file => [file, currentSnapshot.files[file]]))
-      : collectCurrentHashes(target.rootPath, changedFiles);
+    const changedHashes = selectedHashes ?? collectCurrentHashes(target.rootPath, changedFiles);
     saveHashCache(this.projectRoot, patchHashSnapshot(previousSnapshot, changedHashes, deletedFiles));
     return { changedProjectFiles: [] };
   }

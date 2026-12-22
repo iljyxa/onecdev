@@ -43,7 +43,7 @@ export async function loadSelectedObjects(services: CommandServices, deps: Pick<
   await runExclusiveConfigurationOperation({
     title: TITLE,
     startMessage: 'Подготовка частичной загрузки',
-    successMessage: 'Выбранные объекты загружены в базу.',
+    successMessage: 'Выборочная загрузка завершена.',
     services,
     afterSuccess: services.refreshChangedConfigurationState,
     afterFailure: services.refreshChangedConfigurationState,

@@ -30,6 +30,7 @@ import {
 import { readExtensionListFromDumpFile, resolveDbPassword, type ProjectSecretStorage } from '../../../infra/environment';
 import { createImportTempDir as createWorkspaceTempDir } from '../../../infra/fs/WorkspaceTempDir';
 import { describeFsError, removePathWithRetries } from '../../../infra/fs/PathRemoval';
+import { SELECTIVE_LOAD_SKIPPED } from '../../../infra/repository/SelectiveLoad';
 import { classifyPartialLoadRefusal, describeRepositoryLoadRefusal } from '../../../infra/process/PartialLoadRefusal';
 import { collectSnapshotProjectFilesAsync, syncDirectorySnapshotAsync } from '../../../infra/agent/DirectorySnapshot';
 import { pathKey } from '../../../infra/fs/PathKey';
@@ -812,7 +813,7 @@ async function runBatchUpdateExtension(
     extensionName,
     ...buildConnectionCliArgs(connection),
   ];
-  let importFailureReason = '';
+  const importStatus = { failureReason: '', selectionSkipped: false };
   const imported = await runInternalCliCommand(
     {
       cliArgs: importChangedFilesArgs,
@@ -824,16 +825,19 @@ async function runBatchUpdateExtension(
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
       showErrorMessage: Boolean(selection),
-      onFailureReason: (reason) => { importFailureReason = reason; },
+      onFailureReason: (reason) => { importStatus.failureReason = reason; },
       onProgress: hooks?.onProgress,
-      onProgressMessage: hooks?.onProgressMessage,
+      onProgressMessage: (message) => {
+        if (message === SELECTIVE_LOAD_SKIPPED) { importStatus.selectionSkipped = true; }
+        hooks?.onProgressMessage?.(message);
+      },
     },
     workspaceFolder,
     outputChannel
   );
   if (!imported) {
-    if (selection || !importFailureReason) { return false; }
-    if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importFailureReason, outputChannel)) {
+    if (selection || !importStatus.failureReason) { return false; }
+    if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importStatus.failureReason, outputChannel)) {
       return false;
     }
     hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
@@ -867,6 +871,7 @@ async function runBatchUpdateExtension(
     );
   }
 
+  if (selection && importStatus.selectionSkipped) { return true; }
   hooks?.onProgress?.(uploadPhase(4, 'применение изменений в базе'));
   const updateArgs = [
     'update-configuration',
@@ -914,7 +919,7 @@ async function runBatchUpdateMainConfiguration(
     configRoot,
     ...buildConnectionCliArgs(connection),
   ];
-  let importFailureReason = '';
+  const importStatus = { failureReason: '', selectionSkipped: false };
   const imported = await runInternalCliCommand(
     {
       cliArgs: importChangedFilesArgs,
@@ -926,16 +931,19 @@ async function runBatchUpdateMainConfiguration(
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
       showErrorMessage: Boolean(selection),
-      onFailureReason: (reason) => { importFailureReason = reason; },
+      onFailureReason: (reason) => { importStatus.failureReason = reason; },
       onProgress: hooks?.onProgress,
-      onProgressMessage: hooks?.onProgressMessage,
+      onProgressMessage: (message) => {
+        if (message === SELECTIVE_LOAD_SKIPPED) { importStatus.selectionSkipped = true; }
+        hooks?.onProgressMessage?.(message);
+      },
     },
     workspaceFolder,
     outputChannel
   );
   if (!imported) {
-    if (selection || !importFailureReason) { return false; }
-    if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importFailureReason, outputChannel)) {
+    if (selection || !importStatus.failureReason) { return false; }
+    if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importStatus.failureReason, outputChannel)) {
       return false;
     }
     hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
@@ -967,6 +975,7 @@ async function runBatchUpdateMainConfiguration(
     );
   }
 
+  if (selection && importStatus.selectionSkipped) { return true; }
   hooks?.onProgress?.(uploadPhase(4, 'применение изменений в базе'));
   const updateArgs = [
     'update-configuration',

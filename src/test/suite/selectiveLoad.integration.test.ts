@@ -67,13 +67,16 @@ suite('#266 — выборочная загрузка в файловую баз
       await designer([...repositoryArgs, '/ConfigurationRepositoryLock', '-Objects', objects]);
       const formFile = 'Catalogs/Контрагенты/Forms/ФормаЭлемента/Ext/Form/Module.bsl';
       const otherForm = 'Catalogs/Контрагенты/Forms/ФормаСписка/Ext/Form/Module.bsl';
+      const ownerFile = path.join(root, selectedPath);
+      fs.writeFileSync(ownerFile, fs.readFileSync(ownerFile, 'utf8').replace('selected266', 'ownerUnselected266'));
       fs.appendFileSync(path.join(root, formFile), '\n// selectedForm266\n');
       fs.appendFileSync(path.join(root, otherForm), '\n// unselectedForm266\n');
       assert.strictEqual(await importGitChanges({ ...args, SelectedObjects: JSON.stringify([form]) }), 0);
       assert.strictEqual(await updateConfiguration(args), 0);
-      assert.deepStrictEqual(remaining().sort(), [otherPath, otherForm].sort());
+      assert.deepStrictEqual(remaining().sort(), [selectedPath, otherPath, otherForm].sort());
       await designer(['/DumpConfigToFiles', after, '-Format', 'Hierarchical']);
       assert.match(fs.readFileSync(path.join(after, selectedPath), 'utf8'), /selected266/);
+      assert.doesNotMatch(fs.readFileSync(path.join(after, selectedPath), 'utf8'), /ownerUnselected266/);
       assert.doesNotMatch(fs.readFileSync(path.join(after, otherPath), 'utf8'), /unselected266/);
       assert.match(fs.readFileSync(path.join(after, formFile), 'utf8'), /selectedForm266/);
       assert.doesNotMatch(fs.readFileSync(path.join(after, otherForm), 'utf8'), /unselectedForm266/);
