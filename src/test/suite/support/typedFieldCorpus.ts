@@ -1,7 +1,8 @@
+import { validateXml } from '../../../infra/xml/XmlUtils';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { XMLParser } from 'fast-xml-parser';
 import { META_TYPES, type MetaKind } from '../../../domain/MetaTypes';
 import { EXAMPLE_GENERATIONS, hasCorpus } from './corpus';
 
@@ -354,7 +355,7 @@ export const OWNER_MIRROR_KEYS = ['FillFromFillingValue', 'FillValue', 'DataHist
 
 /** Проверяет, что `xml` — well-formed XML (нет незакрытых/задвоенных тегов и т.п.). */
 export function assertWellFormedXml(xml: string, label: string): void {
-  const result = XMLValidator.validate(xml, { allowBooleanAttributes: true });
+  const result = validateXml(xml, { allowBooleanAttributes: true });
   assert.strictEqual(
     result === true,
     true,

@@ -1,8 +1,7 @@
 import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
-import { hasRealChange, writeTextFilePreservingBomAndEol } from './XmlUtils';
+import { hasRealChange, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
 import { matchBlocks, resolveTemplateContentPath } from './dcs/dcsShared';
 import { hasPlatformSettings } from './dcs/settingsVariant';
 import { buildSchemaXml } from './dcs/schemaBuilders';
@@ -281,7 +280,7 @@ export class DataCompositionSchemaService {
         issues.push({ severity, message });
       }
     };
-    const syntax = XMLValidator.validate(xml);
+    const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
       return buildValidationResult(templatePath, issues, maxErrors);

@@ -1,8 +1,8 @@
+import { validateXml } from '../../infra/xml/XmlUtils';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
 import { CfeBorrowService } from '../../infra/cfe/CfeBorrowService';
 import { directChildObjectsTagSequence } from './support/childObjectsCorpus';
 
@@ -169,7 +169,7 @@ function assertStyle(file: string, style: { eol: string; bom: boolean; label: st
   } else {
     assert.ok(!text.includes('\r'), `${style.label}: в LF-файле появился \\r`);
   }
-  assert.strictEqual(XMLValidator.validate(text.replace(/^\ufeff/, '')), true, `${style.label}: результат не well-formed`);
+  assert.strictEqual(validateXml(text.replace(/^\ufeff/, '')), true, `${style.label}: результат не well-formed`);
 }
 
 suite('CfeBorrowService: запись сохраняет BOM и стиль EOL исходного файла (T-B1.18/19)', () => {
@@ -273,7 +273,7 @@ suite('CfeBorrowService: создание НОВЫХ файлов не регр�
       assert.ok(fs.existsSync(file), `не создан: ${file}`);
     }
     for (const file of [objectXml, formMeta, formXml]) {
-      assert.strictEqual(XMLValidator.validate(fs.readFileSync(file, 'utf-8')), true, `${file}: не well-formed`);
+      assert.strictEqual(validateXml(fs.readFileSync(file, 'utf-8')), true, `${file}: не well-formed`);
     }
     // Пустой модуль формы платформа не выгружает: созданный нами пропадал после цикла
     // «загрузка → выгрузка» (#167).
@@ -310,7 +310,7 @@ suite('CfeBorrowService: создание НОВЫХ файлов не регр�
     assert.strictEqual(result.alreadyBorrowed, false);
     const xml = fs.readFileSync(path.join(extDir, 'InformationRegisters', 'КурсыВалют.xml'), 'utf-8');
     assert.deepStrictEqual(directChildObjectsTagSequence(xml, 'InformationRegister'), ['Resource']);
-    assert.strictEqual(XMLValidator.validate(xml), true);
+    assert.strictEqual(validateXml(xml), true);
   });
 });
 

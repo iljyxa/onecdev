@@ -1,8 +1,7 @@
 import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
-import { escapeRegExp, escapeXmlAttribute, escapeXmlText, extractMetaDataObjectVersion, hasRealChange, unescapeXml, writeTextFilePreservingBomAndEol } from './XmlUtils';
+import { escapeRegExp, escapeXmlAttribute, escapeXmlText, extractMetaDataObjectVersion, hasRealChange, unescapeXml, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
 
 const CI_NS = 'http://v8.1c.ru/8.3/xcf/extrnprops';
 const XR_NS = 'http://v8.1c.ru/8.3/xcf/readable';
@@ -183,7 +182,7 @@ export class CommandInterfaceService {
     };
 
     let checks = 1;
-    const syntax = XMLValidator.validate(xml);
+    const syntax = validateXml(xml);
     if (syntax !== true) {
       add('error', `XML не разобран: ${syntax.err.msg}`);
       return buildValidationResult(ciPath, issues, maxErrors, checks);

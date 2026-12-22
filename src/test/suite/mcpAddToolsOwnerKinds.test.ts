@@ -1,6 +1,6 @@
+import { validateXml } from '../../infra/xml/XmlUtils';
 import * as assert from 'assert';
 import * as fs from 'fs';
-import { XMLValidator } from 'fast-xml-parser';
 import type { ChildTag } from '../../domain/ChildTag';
 import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
 import { CHILD_ADD_TOOLS, type ChildAddToolDescriptor } from '../../ui/mcp/McpAddToolsRegistration';
@@ -104,7 +104,7 @@ suite('MCP add_*: функциональное добавление на вид�
       assert.ok(!attribute.isError, resultText(attribute));
 
       const xml = fs.readFileSync(owner.xmlPath, 'utf-8');
-      assert.strictEqual(XMLValidator.validate(xml), true, 'XML владельца должен остаться well-formed');
+      assert.strictEqual(validateXml(xml), true, 'XML владельца должен остаться well-formed');
       const tags = directChildObjectsTagSequence(xml, kind) ?? [];
       assert.deepStrictEqual(tags, ['Attribute', 'Template'], `${kind}: реквизит обязан стоять ПЕРЕД макетом независимо от порядка вызовов`);
       assertIndicesAscending(kind, tags);
@@ -134,7 +134,7 @@ suite('MCP add_*: функциональное добавление на вид�
       assert.ok(!template.isError, resultText(template));
 
       const xml = fs.readFileSync(owner.xmlPath, 'utf-8');
-      assert.strictEqual(XMLValidator.validate(xml), true);
+      assert.strictEqual(validateXml(xml), true);
       const tags = directChildObjectsTagSequence(xml, kind) ?? [];
       assert.deepStrictEqual(tags, ['Template', 'Command']);
       assertIndicesAscending(kind, tags);

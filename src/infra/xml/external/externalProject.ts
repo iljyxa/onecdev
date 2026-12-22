@@ -1,7 +1,7 @@
+import { validateXml } from '../XmlUtils';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
 import { type CancellationLike, resolveV8ExecutablePath, runProcess } from '../../process';
 import { readProjectPlatformHint } from '../../environment/ProjectEnvironmentService';
 import { validateName } from './externalObjectShared';
@@ -108,7 +108,7 @@ export async function importExternalObject(root: string, input: string, token?: 
       await convert(tmp, input, xml, token, platform ?? readProjectPlatformHint(root));
     }
     if (token?.isCancellationRequested) {return undefined;}
-    if (XMLValidator.validate(await fs.readFile(xml, 'utf8')) !== true) {throw new Error('Некорректный XML');}
+    if (validateXml(await fs.readFile(xml, 'utf8')) !== true) {throw new Error('Некорректный XML');}
     const { type, name } = runValidation({ objectPath: xml, maxErrors: 1 });
     if (type === 'unknown') {throw new Error('Выберите XML внешней обработки или отчёта');}
     validateName(name);
