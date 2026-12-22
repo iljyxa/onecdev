@@ -1,0 +1,92 @@
+name: Develop-сборка
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  develop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Зависимости
+        run: npm ci --ignore-scripts
+
+      # Номер запуска сохраняется при повторном запуске и увеличивается с каждым новым push.
+      - name: Версия dev-сборки
+        id: version
+        run: |
+          base="$(node -p "require('./package.json').version.split('-')[0]")"
+          version="${base}-dev.${GITHUB_RUN_NUMBER}"
+          npm version "${version}" --no-git-tag-version --ignore-scripts
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Сборка VSIX
+        run: npm run package -- --pre-release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dev-vsix
+          path: onecdev-${{ steps.version.outputs.version }}.vsix
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  release:
+    needs: develop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dev-vsix
+
+      # Префикс dev- отделяет теги сборок от тегов официального выпуска v*.
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.develop.outputs.version }}
+        run: |
+          tag="dev-v${VERSION}"
+          asset="onecdev-${VERSION}.vsix"
+          # Создаём тег явно, чтобы повтор публикации всегда проверял исходный SHA.
+          if ! tagged_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha); then
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${tag}" -f sha="$GITHUB_SHA" >/dev/null
+            tagged_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha)
+          fi
+          if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Тег ${tag} указывает на другой коммит: ${tagged_sha}"
+            exit 1
+          fi
+
+          if release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft); then
+            if ! jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset)' <<< "$release" >/dev/null; then
+              gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+            fi
+            if jq -e '.isDraft' <<< "$release" >/dev/null; then
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+            fi
+          else
+            gh release create "$tag" "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "onecdev ${VERSION}" \
+              --notes "Develop-сборка main, коммит ${GITHUB_SHA}." \
+              --prerelease --latest=false
+          fi
