@@ -23,6 +23,7 @@ import { notifyConfigurationOperationBusy } from './configurationOperationBusy';
 import { type ConfigurationCommandOutcome, failedOutcome } from './configurationCommandOutcome';
 import { isConfigurationTargetRequest, orderConfigurationTargets, selectConfigurationTargets } from './configurationTargetSelection';
 import { pickChangedConfigurations, pickImportTargets } from './configurationTargetPickers';
+import { loadSelectedObjects } from './SelectiveLoadCommand';
 import { type ConnectExtensionDeps, connectExtension } from './connectExtension';
 
 import { resumeRepositoryLocks } from '../repository/RepositoryExistingLocks';
@@ -281,6 +282,8 @@ export function registerExtensionCommands(
         }
       }
     }),
+
+    vscode.commands.registerCommand('onecdev.loadSelectedObjects', () => loadSelectedObjects(services, deps)),
 
     vscode.commands.registerCommand('onecdev.connectExtension', () => connectExtension(services, deps)),
 

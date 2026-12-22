@@ -12,7 +12,7 @@ export type PartialLoadRefusal =
   | { readonly kind: 'configuration-id-mismatch' }
   | { readonly kind: 'other' };
 
-const NOT_LOCKED_RE = /объект метаданных\s+(\S+)\s+не захвачен в хранилище/gi;
+const NOT_LOCKED_RE = /(?:объект метаданных|metadata object)\s+(\S+)\s+(?:не захвачен в хранилище|is not locked in the repository)/gi;
 
 export function classifyPartialLoadRefusal(reason: string): PartialLoadRefusal {
   // Отказ хранилища проверяется первым: он точнее и исключает полную загрузку.

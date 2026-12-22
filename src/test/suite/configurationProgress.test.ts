@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { importConfiguration } from '../../cli/commands/importConfiguration';
 import { importGitChanges } from '../../cli/commands/importGitChanges';
+import { buildHashSnapshot, buildScopeKey, diffHashSnapshots, loadHashCache, saveHashCache } from '../../infra/cache/HashCache';
 import { refreshHashCache } from '../../cli/commands/refreshHashCache';
 import { updateConfiguration } from '../../cli/commands/updateConfiguration';
 import {
@@ -80,6 +81,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
       '#!/bin/sh',
       'prev=""',
       'for arg in "$@"; do',
+      '  if [ "$prev" = "-listFile" ]; then cp "$arg" "$(dirname "$0")/last-list.txt"; fi',
       '  if [ "$prev" = "/DumpConfigToFiles" ]; then cp "$(dirname "$0")/Configuration.xml" "$arg/"; fi',
       '  if [ "$arg" = "-partial" ] && [ -f "$(dirname "$0")/refuse" ]; then exit 1; fi',
       '  if [ "$arg" = "/UpdateDBCfg" ] && [ -f "$(dirname "$0")/apply-error" ]; then exit 1; fi',
@@ -123,6 +125,52 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     assert.strictEqual(await updateConfiguration(args), 0);
     assert.strictEqual(refreshHashCache(args), 0);
   });
+
+  test('#266 обычная загрузка сохраняет обработку пустого списка файлов и удаления', async () => {
+    const root = prepare('cf');
+    const args = { ConfigDir: root, ProjectRoot: project, InfoBasePath: 'fake', V8Path: designer };
+    const scope = buildScopeKey('cf', root);
+    saveHashCache(project, buildHashSnapshot(scope, root));
+    fs.writeFileSync(path.join(root, 'Upper.XML'), '<old/>');
+    // Расширение файла поддержано хеш-кэшем, но не распознано сборщиком списка загрузки.
+    assert.strictEqual(await importGitChanges(args), 0);
+    assert.ok(!fs.existsSync(path.join(project, 'last-list.txt')));
+    saveHashCache(project, buildHashSnapshot(scope, root));
+    fs.unlinkSync(path.join(root, 'Upper.XML'));
+    assert.strictEqual(await importGitChanges({ ...args, DryRun: true }), 0);
+  });
+
+  for (const kind of ['cf', 'cfe'] as const) {
+    test(`#266 пакетная загрузка ${kind} сохраняет незагруженные изменения`, async function () {
+      this.timeout(30000);
+      const root = prepare(kind);
+      const args = { ConfigDir: root, ProjectRoot: project, InfoBasePath: 'fake', V8Path: designer, Target: kind, Extension: kind === 'cf' ? '' : 'EVOLC' };
+      const scope = buildScopeKey(kind, root, args.Extension);
+      const first = 'Catalogs/Первый.xml';
+      const second = 'Catalogs/Второй.xml';
+      const selection = ['Справочник.Первый'];
+      fs.mkdirSync(path.join(root, 'Catalogs'));
+      for (const file of [first, second]) { fs.writeFileSync(path.join(root, file), '<old/>'); }
+      await assert.rejects(importGitChanges({ ...args, SelectedObjects: JSON.stringify(selection) }), /хеш-кэш/);
+      await assert.rejects(importGitChanges({ ...args, SelectedObjects: '{}' }), /массив/);
+      await assert.rejects(importGitChanges({ ...args, SelectedObjects: '[42]' }), /массив/);
+      const baseline = buildHashSnapshot(scope, root);
+      saveHashCache(project, { ...baseline, initializedLocally: true });
+      await assert.rejects(importGitChanges({ ...args, SelectedObjects: JSON.stringify(selection) }), /хеш-кэш/);
+      saveHashCache(project, baseline);
+      for (const file of [first, second]) { fs.writeFileSync(path.join(root, file), '<new/>'); }
+      assert.strictEqual(await importGitChanges({ ...args, SelectedObjects: '[]' }), 0);
+      assert.ok(!fs.existsSync(path.join(project, 'last-list.txt')));
+      const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
+      assert.ok(await update('EVOLC', root, workspace, output, false, hooks, selection), lines.join('\n'));
+      assert.strictEqual(fs.readFileSync(path.join(project, 'last-list.txt'), 'utf8').replace(/^\uFEFF/, ''), first);
+      assert.deepStrictEqual(diffHashSnapshots(loadHashCache(project, scope), buildHashSnapshot(scope, root)).modified, [second]);
+      fs.writeFileSync(path.join(project, 'refuse'), '');
+      assert.strictEqual(await update('EVOLC', root, workspace, output, false, hooks, ['Справочник.Второй']), false);
+      assert.deepStrictEqual(diffHashSnapshots(loadHashCache(project, scope), buildHashSnapshot(scope, root)).modified, [second]);
+      assert.ok(!lines.some(line => line.includes('sync-configuration-full')));
+    });
+  }
 
   for (const kind of ['cf', 'cfe'] as const) {
     test(`импорт ${kind} и частичная загрузка с переходом к полной`, async function () {

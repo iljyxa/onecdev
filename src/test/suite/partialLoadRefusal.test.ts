@@ -7,6 +7,7 @@ import {
   classifyPartialLoadRefusal,
   describeRepositoryLoadRefusal,
 } from '../../infra/process/PartialLoadRefusal';
+import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../../infra/cache/HashCache';
 import { runUpdateExtension, runUpdateMainConfiguration } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { skipWithoutCorpus } from './support/corpus';
 
@@ -32,6 +33,10 @@ suite('classifyPartialLoadRefusal — причины отказа на журн�
       kind: 'not-locked-in-repository',
       objects: ['Catalog.Номенклатура'],
     });
+  });
+
+  test('английский журнал 8.5.1 сообщает имя незахваченного объекта', () => {
+    assert.deepStrictEqual(classifyPartialLoadRefusal('Cannot restore configuration from XML files because metadata object Catalog.Номенклатура is not locked in the repository.'), { kind: 'not-locked-in-repository', objects: ['Catalog.Номенклатура'] });
   });
 
   test('несколько незахваченных объектов, повторы схлопываются, порядок сохраняется', () => {
@@ -192,6 +197,21 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
     assert.ok(errors[0].includes('расширения "EVOLC"') && errors[0].includes('помещена в хранилище'), errors[0]);
     await Promise.resolve();
     assert.strictEqual(shown.length, 0, 'без нажатия «Открыть журнал» канал не открывается');
+  });
+
+  test('#266 при отказе выборочной загрузки английский журнал сообщает имя объекта', async () => {
+    const workspaceFolder = prepareWorkspace('Cannot restore configuration from XML files because metadata object Catalog.Номенклатура is not locked in the repository.');
+    const { channel, lines } = createChannel();
+    const root = path.join(tempDir, 'src', 'cf');
+    const file = path.join(root, 'Configuration.xml');
+    saveHashCache(tempDir, buildHashSnapshot(buildScopeKey('cf', root), root));
+    fs.appendFileSync(file, '\n');
+    const result = await runUpdateMainConfiguration('cf', root, workspaceFolder, channel, false, undefined, ['__configuration_root__']);
+    assert.strictEqual(result, false);
+    assert.deepStrictEqual(warnings, []);
+    assert.strictEqual(errors.length, 1);
+    assert.match(errors[0], /Catalog.Номенклатура/);
+    assert.ok(!lines.some(line => line.includes('sync-configuration-full')));
   });
 
   test('прочий отказ → прежнее модальное предложение полной загрузки; отказ пользователя логируется', async () => {

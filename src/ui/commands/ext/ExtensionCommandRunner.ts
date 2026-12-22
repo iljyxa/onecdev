@@ -408,10 +408,11 @@ export async function runUpdateExtension(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage = true,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks);
+    return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks, selection);
   }
 
   return runAgentConfigurationOperation(
@@ -429,7 +430,7 @@ export async function runUpdateExtension(
     async (service, operationHooks) => {
       await service.loadChangedAndUpdate(
         { kind: 'cfe', name: extensionName, rootPath: extensionRoot, extensionName },
-        operationHooks
+        operationHooks, selection
       );
     }
   );
@@ -441,10 +442,11 @@ export async function runUpdateMainConfiguration(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage = true,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks);
+    return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks, selection);
   }
 
   return runAgentConfigurationOperation(
@@ -462,7 +464,7 @@ export async function runUpdateMainConfiguration(
     async (service, operationHooks) => {
       await service.loadChangedAndUpdate(
         { kind: 'cf', name: configName, rootPath: configRoot },
-        operationHooks
+        operationHooks, selection
       );
     }
   );
@@ -792,12 +794,14 @@ async function runBatchUpdateExtension(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage: boolean,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, extensionRoot);
   const connection = await resolveConnectionFromSettings(settingsPath);
   const importChangedFilesArgs = [
     'import-git-changes',
+    ...(selection ? ['-SelectedObjects', JSON.stringify(selection)] : []),
     '-ProjectRoot',
     workspaceFolder.uri.fsPath,
     '-Target',
@@ -819,7 +823,7 @@ async function runBatchUpdateExtension(
       failureOperation: 'быстрой загрузке изменённых файлов',
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
-      showErrorMessage: false,
+      showErrorMessage: Boolean(selection),
       onFailureReason: (reason) => { importFailureReason = reason; },
       onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
@@ -828,7 +832,7 @@ async function runBatchUpdateExtension(
     outputChannel
   );
   if (!imported) {
-    if (!importFailureReason) { return false; }
+    if (selection || !importFailureReason) { return false; }
     if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importFailureReason, outputChannel)) {
       return false;
     }
@@ -894,12 +898,14 @@ async function runBatchUpdateMainConfiguration(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage: boolean,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, configRoot);
   const connection = await resolveConnectionFromSettings(settingsPath);
   const importChangedFilesArgs = [
     'import-git-changes',
+    ...(selection ? ['-SelectedObjects', JSON.stringify(selection)] : []),
     '-ProjectRoot',
     workspaceFolder.uri.fsPath,
     '-Target',
@@ -919,7 +925,7 @@ async function runBatchUpdateMainConfiguration(
       failureOperation: 'быстрой загрузке изменённых файлов',
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
-      showErrorMessage: false,
+      showErrorMessage: Boolean(selection),
       onFailureReason: (reason) => { importFailureReason = reason; },
       onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
@@ -928,7 +934,7 @@ async function runBatchUpdateMainConfiguration(
     outputChannel
   );
   if (!imported) {
-    if (!importFailureReason) { return false; }
+    if (selection || !importFailureReason) { return false; }
     if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importFailureReason, outputChannel)) {
       return false;
     }
@@ -1724,6 +1730,10 @@ function extractFailureReason(details: string[], exitCode: number): string {
   const meaningfulLines = lines.filter((line) =>
     !isDiagnosticNoise(line, exitCode)
   );
+  const refusedObjects = meaningfulLines.filter(line => classifyPartialLoadRefusal(line).kind === 'not-locked-in-repository');
+  if (refusedObjects.length > 0) {
+    return refusedObjects.join('\n');
+  }
   const errorIndex = findLastIndex(meaningfulLines, (line) => isErrorLine(line));
   if (errorIndex >= 0) {
     const start = errorIndex > 0 && shouldIncludePreviousErrorLine(meaningfulLines[errorIndex - 1])

@@ -18,6 +18,7 @@ import {
 } from '../core/hashCache';
 import { resolveConfigDir } from '../core/projectLayout';
 import type { CliArgs } from '../core/types';
+import { collectSelectiveLoadFiles, selectLoadChanges } from '../../infra/repository/SelectiveLoad';
 import { saveMetadataCacheForEntry } from '../../infra/cache/MetadataCache';
 
 export async function importGitChanges(args: CliArgs): Promise<number> {
@@ -41,11 +42,19 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
   const previousSnapshot = loadHashCache(projectRoot, scopeKey);
   const currentSnapshot = buildCliHashSnapshot(scopeKey, configDir, uploadPhase(1, 'поиск изменений'));
   const diff = diffHashSnapshots(previousSnapshot, currentSnapshot);
-  const hasRename = detectPotentialRename(previousSnapshot.files, currentSnapshot.files, diff.added, diff.deleted);
+  const selectedObjects = getString(args, 'SelectedObjects');
+  const selection = selectedObjects ? parseSelection(selectedObjects) : undefined;
+  if (selection && (previousSnapshot.initializedLocally || !Object.keys(previousSnapshot.files).length)) {
+    throw new Error('Для выборочной загрузки необходим хеш-кэш базы.');
+  }
+  const hasRename = !selection && detectPotentialRename(previousSnapshot.files, currentSnapshot.files, diff.added, diff.deleted);
   const forceFullLoad = hasRename;
 
-  const changedFiles = [...diff.added, ...diff.modified];
-  if (changedFiles.length === 0 && diff.deleted.length === 0) {
+  const changedFiles = selection
+    ? selectLoadChanges({ configRoot: configDir, configKind: normalizedTarget, extensionName: extension, displayName: extension }, diff, selection)
+    : [...diff.added, ...diff.modified];
+  const deletedFiles = selection ? [] : diff.deleted;
+  if (changedFiles.length === 0 && deletedFiles.length === 0) {
     console.log('No hash changes found');
     return 0;
   }
@@ -55,11 +64,13 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
     console.log('Обнаружено переименование объектов. Включен принудительный полный режим загрузки.');
   }
   reportCliProgress(uploadPhase(2, forceFullLoad ? 'подготовка полной загрузки' : 'подготовка частичной загрузки'));
-  const configFiles = collectConfigFiles(configDir, changedFiles, false);
+  const configFiles = selection
+    ? collectSelectiveLoadFiles(configDir, changedFiles, diff)
+    : collectConfigFiles(configDir, changedFiles, false);
   const filesForLoad = Array.from(new Set(configFiles));
 
   if (!forceFullLoad) {
-    if (filesForLoad.length === 0 && diff.deleted.length === 0) {
+    if (filesForLoad.length === 0 && deletedFiles.length === 0) {
       console.log('No configuration files found in changes');
       return 0;
     }
@@ -117,8 +128,10 @@ export async function importGitChanges(args: CliArgs): Promise<number> {
       if (forceFullLoad) {
         saveHashCache(projectRoot, currentSnapshot);
       } else {
-        const changedHashes = collectCurrentHashes(configDir, changedFiles);
-        const patched = patchHashSnapshot(previousSnapshot, changedHashes, diff.deleted);
+        const changedHashes = selection
+          ? Object.fromEntries(changedFiles.map(file => [file, currentSnapshot.files[file]]))
+          : collectCurrentHashes(configDir, changedFiles);
+        const patched = patchHashSnapshot(previousSnapshot, changedHashes, deletedFiles);
         saveHashCache(projectRoot, patched);
       }
       reportCliProgress(uploadPhase(3, 'построение кэша метаданных'));
@@ -326,4 +339,12 @@ function buildRenameSignature(relativePath: string): string {
     return `${section}|${parts.slice(2).join('/')}`;
   }
   return `${section}|${parts[parts.length - 1]}`;
+}
+
+function parseSelection(raw: string): string[] {
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed) || !parsed.every((item: unknown) => typeof item === 'string')) {
+    throw new Error('SelectedObjects: ожидается массив имён объектов.');
+  }
+  return parsed;
 }
