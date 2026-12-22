@@ -204,7 +204,9 @@ function personalTemplate(name: string): string {
 }
 
 suite('Наблюдатель каталогов шаблонов BSL', () => {
-  test('сохраняет последний корректный снимок, замечает внешнее создание и удаление', async () => {
+  test('сохраняет последний корректный снимок, замечает внешнее создание и удаление', async function () {
+    // Каждое из последовательных событий FileSystemWatcher ожидается до 5 секунд.
+    this.timeout(40_000);
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onecdev-bsl-watcher-'));
     const hidden = new Map<string, unknown>();
     const watcher = new BslTemplateCatalogWatcher({
