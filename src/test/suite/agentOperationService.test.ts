@@ -13,7 +13,7 @@ import {
   type AgentCommandHooks,
   type AgentCommandResult,
 } from '../../infra/agent';
-import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../../infra/cache/HashCache';
+import { buildHashSnapshot, buildScopeKey, diffHashSnapshots, loadHashCache, saveHashCache } from '../../infra/cache/HashCache';
 import type { ConfigurationDumpRequest } from '../../infra/agent';
 
 class FakeTransport implements DesignerAgentTransport {
@@ -175,6 +175,82 @@ suite('AgentOperationService', () => {
       assert.match(transport.commands[5], /^config update-db-cfg/);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('#266 агент проверяет хеши реально скопированных файлов', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-agent-selective-deps-'));
+    try {
+      const configRoot = path.join(root, 'src', 'cf');
+      const owner = 'Catalogs/Первый.xml';
+      const content = 'Catalogs/Первый/Templates/Макет/Ext/Template.txt';
+      const template = 'Catalogs/Первый/Templates/Макет.xml';
+      for (const file of ['Configuration.xml', owner, content, template]) {
+        fs.mkdirSync(path.dirname(path.join(configRoot, file)), { recursive: true });
+        fs.writeFileSync(path.join(configRoot, file), 'old');
+      }
+      const scope = buildScopeKey('cf', configRoot);
+      saveHashCache(root, buildHashSnapshot(scope, configRoot));
+      const transport = new FakeTransport();
+      const service = new AgentOperationService(root, new FakeTransportFactory(transport));
+      const target = { kind: 'cf' as const, rootPath: configRoot, name: 'Основная' };
+      const selection = ['Справочник.Первый.Макет.Макет'];
+      fs.writeFileSync(path.join(configRoot, content), 'new');
+      await assert.rejects(service.loadChangedAndUpdate(target, { onMessage: message => {
+        if (message.startsWith('Подготовка частичной загрузки')) { fs.writeFileSync(path.join(configRoot, owner), 'concurrent'); }
+      } }, selection), /После выбора объектов изменился.*Первый.xml/);
+      assert.ok(!transport.commands.some(command => command.startsWith('config load-config-from-files')));
+      fs.writeFileSync(path.join(configRoot, owner), 'old');
+      const result = await service.loadChangedAndUpdate(target, { onMessage: message => {
+        if (message.startsWith('Подготовка частичной загрузки')) { fs.writeFileSync(path.join(configRoot, content), 'old'); }
+      } }, selection);
+      assert.strictEqual(result.skipped, true);
+      assert.ok(!transport.commands.some(command => command.startsWith('config load-config-from-files')));
+      fs.writeFileSync(path.join(configRoot, content), 'new');
+      await service.loadChangedAndUpdate(target, { onMessage: message => {
+        if (message.startsWith('Подготовка частичной загрузки')) { fs.writeFileSync(path.join(configRoot, content), 'newer'); }
+      } }, selection);
+      assert.deepStrictEqual(diffHashSnapshots(loadHashCache(root, scope), buildHashSnapshot(scope, configRoot)).modified, []);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('#266 агент загружает только выбранный объект и оставляет прочие изменения в хеш-кэше', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-agent-selective-'));
+    try {
+      const configRoot = path.join(root, 'src', 'cf');
+      const dir = path.join(configRoot, 'Catalogs');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), '<MetaDataObject/>');
+      const first = 'Catalogs/Первый.xml';
+      const second = 'Catalogs/Второй.xml';
+      for (const file of [first, second]) { fs.writeFileSync(path.join(configRoot, file), '<old/>'); }
+      const target = { kind: 'cf' as const, rootPath: configRoot, name: 'Основная' };
+      const scope = buildScopeKey('cf', configRoot);
+      const transport = new FakeTransport();
+      const service = new AgentOperationService(root, new FakeTransportFactory(transport));
+      await assert.rejects(service.loadChangedAndUpdate(target, undefined, ['Справочник.Первый']), /хеш-кэш/);
+      const baseline = buildHashSnapshot(scope, configRoot);
+      saveHashCache(root, { ...baseline, initializedLocally: true });
+      await assert.rejects(service.loadChangedAndUpdate(target, undefined, ['Справочник.Первый']), /хеш-кэш/);
+      saveHashCache(root, baseline);
+      for (const file of [first, second]) { fs.writeFileSync(path.join(configRoot, file), '<new/>'); }
+      await service.loadChangedAndUpdate(target, undefined, []);
+      assert.ok(!transport.commands.some(command => command.startsWith('config load-config-from-files')));
+      await service.loadChangedAndUpdate(target, undefined, ['Справочник.Первый']);
+      assert.deepStrictEqual(diffHashSnapshots(loadHashCache(root, scope), buildHashSnapshot(scope, configRoot)).modified, [second]);
+      assert.ok(transport.commands.some(command => command.startsWith('config load-config-from-files') && command.includes('--partial')));
+      const listDir = path.join(root, '.onecdev', 'agent');
+      const listFiles = collectAllRelativeFiles(listDir).filter(file => file.endsWith('.txt'));
+      assert.ok(listFiles.some(file => fs.readFileSync(path.join(listDir, file), 'utf8').includes(first) && !fs.readFileSync(path.join(listDir, file), 'utf8').includes(second)));
+      fs.unlinkSync(path.join(configRoot, second));
+      fs.appendFileSync(path.join(configRoot, first), '\n');
+      await service.loadChangedAndUpdate(target, undefined, ['Справочник.Первый']);
+      assert.deepStrictEqual(diffHashSnapshots(loadHashCache(root, scope), buildHashSnapshot(scope, configRoot)).deleted, [second]);
+      await service.loadChangedAndUpdate(target);
+      assert.ok(transport.commands.some(command => command.startsWith('config load-config-from-files') && !command.includes('--partial')));
+
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 

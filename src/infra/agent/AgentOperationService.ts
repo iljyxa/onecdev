@@ -18,6 +18,7 @@ import {
   patchHashSnapshot,
   saveHashCache,
 } from '../cache/HashCache';
+import { collectSelectiveLoadFiles, hashSelectiveLoadFiles, selectLoadChanges } from '../repository/SelectiveLoad';
 import { saveMetadataCacheForEntryAsync } from '../cache/MetadataCache';
 import { buildAgentDumpSessionId } from './AgentDumpCleanup';
 import { AgentWorkspaceService } from './AgentWorkspaceService';
@@ -208,9 +209,9 @@ export class AgentOperationService {
     });
   }
 
-  async loadChangedAndUpdate(target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks): Promise<AgentOperationResult> {
+  async loadChangedAndUpdate(target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks, selection?: readonly string[]): Promise<AgentOperationResult> {
     return this.runInfoBaseOperation(hooks, async () => {
-      const loaded = await this.loadChanged(target, hooks);
+      const loaded = await this.loadChanged(target, hooks, selection);
       if (loaded.skipped) {
         hooks?.onMessage?.('изменений для загрузки нет');
         return loaded;
@@ -253,7 +254,7 @@ export class AgentOperationService {
     return { changedProjectFiles: [] };
   }
 
-  private async loadChanged(target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks): Promise<AgentOperationResult> {
+  private async loadChanged(target: AgentConfigurationOperationTarget, hooks?: AgentOperationHooks, selection?: readonly string[]): Promise<AgentOperationResult> {
     if (!fs.existsSync(target.rootPath)) {
       throw new Error(`Каталог исходников не найден: ${target.rootPath}`);
     }
@@ -265,9 +266,15 @@ export class AgentOperationService {
     const currentSnapshot = await buildHashSnapshotAsync(scopeKey, target.rootPath,
       fileProgress(hooks?.onProgress, uploadPhase(1, 'поиск изменений')));
     const diff = diffHashSnapshots(previousSnapshot, currentSnapshot);
-    const changedFiles = [...diff.added, ...diff.modified];
+    if (selection && (previousSnapshot.initializedLocally || !Object.keys(previousSnapshot.files).length)) {
+      throw new Error('Для выборочной загрузки необходим хеш-кэш базы.');
+    }
+    const changedFiles = selection
+      ? selectLoadChanges({ configRoot: target.rootPath, configKind: target.kind, extensionName, displayName: target.name }, diff, selection)
+      : [...diff.added, ...diff.modified];
+    const deletedFiles = selection ? [] : diff.deleted;
 
-    if (changedFiles.length === 0 && diff.deleted.length === 0) {
+    if (changedFiles.length === 0 && deletedFiles.length === 0) {
       return { changedProjectFiles: [], skipped: true };
     }
 
@@ -276,19 +283,21 @@ export class AgentOperationService {
       return this.loadFull(target, hooks);
     }
 
-    if (diff.deleted.length > 0) {
+    if (deletedFiles.length > 0) {
       hooks?.onMessage?.('Обнаружено удаление файлов, выполняется полная загрузка.');
       return this.loadFull(target, hooks);
     }
 
-    const forceFullLoad = detectPotentialRename(previousSnapshot.files, currentSnapshot.files, diff.added, diff.deleted);
+    const forceFullLoad = detectPotentialRename(previousSnapshot.files, currentSnapshot.files, diff.added, deletedFiles);
     if (forceFullLoad) {
       hooks?.onMessage?.('Обнаружено переименование объектов, выполняется полная загрузка.');
       return this.loadFull(target, hooks);
     }
 
     const prepared = fileProgress(hooks?.onProgress, uploadPhase(2, 'подготовка частичной загрузки'));
-    const filesForLoad = collectConfigFilesForLoad(target.rootPath, changedFiles, false);
+    const filesForLoad = selection
+      ? collectSelectiveLoadFiles(target.rootPath, changedFiles, diff)
+      : collectConfigFilesForLoad(target.rootPath, changedFiles, false);
     if (filesForLoad.length === 0) {
       return { changedProjectFiles: [], skipped: true };
     }
@@ -305,6 +314,12 @@ export class AgentOperationService {
         fileProgress(hooks?.onProgress, uploadPhase(2, 'подготовка рабочей копии')));
     }
     await syncSelectedSnapshotFilesAsync(target.rootPath, workspace.targetDir, filesForLoad, prepared);
+    const selectedHashes = selection
+      ? hashSelectiveLoadFiles(workspace.targetDir, changedFiles, filesForLoad, previousSnapshot.files)
+      : undefined;
+    if (selectedHashes && Object.keys(selectedHashes).length === 0) {
+      return { changedProjectFiles: [], skipped: true };
+    }
     const operationId = `${buildSessionKey(target)}-${String(Date.now())}`;
     const listFile = this.workspaceService.writeListFile(operationId, filesForLoad);
     const agentListFile = this.workspaceService.toAgentPath(listFile);
@@ -326,8 +341,8 @@ export class AgentOperationService {
       uploadPhase(3, 'частичная загрузка')
     );
 
-    const changedHashes = collectCurrentHashes(target.rootPath, changedFiles);
-    saveHashCache(this.projectRoot, patchHashSnapshot(previousSnapshot, changedHashes, diff.deleted));
+    const changedHashes = selectedHashes ?? collectCurrentHashes(target.rootPath, changedFiles);
+    saveHashCache(this.projectRoot, patchHashSnapshot(previousSnapshot, changedHashes, deletedFiles));
     return { changedProjectFiles: [] };
   }
 

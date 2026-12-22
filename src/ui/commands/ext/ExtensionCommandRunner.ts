@@ -30,6 +30,7 @@ import {
 import { readExtensionListFromDumpFile, resolveDbPassword, type ProjectSecretStorage } from '../../../infra/environment';
 import { createImportTempDir as createWorkspaceTempDir } from '../../../infra/fs/WorkspaceTempDir';
 import { describeFsError, removePathWithRetries } from '../../../infra/fs/PathRemoval';
+import { SELECTIVE_LOAD_SKIPPED } from '../../../infra/repository/SelectiveLoad';
 import { classifyPartialLoadRefusal, describeRepositoryLoadRefusal } from '../../../infra/process/PartialLoadRefusal';
 import { collectSnapshotProjectFilesAsync, syncDirectorySnapshotAsync } from '../../../infra/agent/DirectorySnapshot';
 import { pathKey } from '../../../infra/fs/PathKey';
@@ -408,10 +409,11 @@ export async function runUpdateExtension(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage = true,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks);
+    return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks, selection);
   }
 
   return runAgentConfigurationOperation(
@@ -429,7 +431,7 @@ export async function runUpdateExtension(
     async (service, operationHooks) => {
       await service.loadChangedAndUpdate(
         { kind: 'cfe', name: extensionName, rootPath: extensionRoot, extensionName },
-        operationHooks
+        operationHooks, selection
       );
     }
   );
@@ -441,10 +443,11 @@ export async function runUpdateMainConfiguration(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage = true,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks);
+    return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks, selection);
   }
 
   return runAgentConfigurationOperation(
@@ -462,7 +465,7 @@ export async function runUpdateMainConfiguration(
     async (service, operationHooks) => {
       await service.loadChangedAndUpdate(
         { kind: 'cf', name: configName, rootPath: configRoot },
-        operationHooks
+        operationHooks, selection
       );
     }
   );
@@ -792,12 +795,14 @@ async function runBatchUpdateExtension(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage: boolean,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, extensionRoot);
   const connection = await resolveConnectionFromSettings(settingsPath);
   const importChangedFilesArgs = [
     'import-git-changes',
+    ...(selection ? ['-SelectedObjects', JSON.stringify(selection)] : []),
     '-ProjectRoot',
     workspaceFolder.uri.fsPath,
     '-Target',
@@ -808,7 +813,7 @@ async function runBatchUpdateExtension(
     extensionName,
     ...buildConnectionCliArgs(connection),
   ];
-  let importFailureReason = '';
+  const importStatus = { failureReason: '', selectionSkipped: false };
   const imported = await runInternalCliCommand(
     {
       cliArgs: importChangedFilesArgs,
@@ -819,17 +824,20 @@ async function runBatchUpdateExtension(
       failureOperation: 'быстрой загрузке изменённых файлов',
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
-      showErrorMessage: false,
-      onFailureReason: (reason) => { importFailureReason = reason; },
+      showErrorMessage: Boolean(selection),
+      onFailureReason: (reason) => { importStatus.failureReason = reason; },
       onProgress: hooks?.onProgress,
-      onProgressMessage: hooks?.onProgressMessage,
+      onProgressMessage: (message) => {
+        if (message === SELECTIVE_LOAD_SKIPPED) { importStatus.selectionSkipped = true; }
+        hooks?.onProgressMessage?.(message);
+      },
     },
     workspaceFolder,
     outputChannel
   );
   if (!imported) {
-    if (!importFailureReason) { return false; }
-    if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importFailureReason, outputChannel)) {
+    if (selection || !importStatus.failureReason) { return false; }
+    if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importStatus.failureReason, outputChannel)) {
       return false;
     }
     hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
@@ -863,6 +871,7 @@ async function runBatchUpdateExtension(
     );
   }
 
+  if (selection && importStatus.selectionSkipped) { return true; }
   hooks?.onProgress?.(uploadPhase(4, 'применение изменений в базе'));
   const updateArgs = [
     'update-configuration',
@@ -894,12 +903,14 @@ async function runBatchUpdateMainConfiguration(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   showSuccessMessage: boolean,
-  hooks?: ConfigurationProgressHooks
+  hooks?: ConfigurationProgressHooks,
+  selection?: readonly string[]
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, configRoot);
   const connection = await resolveConnectionFromSettings(settingsPath);
   const importChangedFilesArgs = [
     'import-git-changes',
+    ...(selection ? ['-SelectedObjects', JSON.stringify(selection)] : []),
     '-ProjectRoot',
     workspaceFolder.uri.fsPath,
     '-Target',
@@ -908,7 +919,7 @@ async function runBatchUpdateMainConfiguration(
     configRoot,
     ...buildConnectionCliArgs(connection),
   ];
-  let importFailureReason = '';
+  const importStatus = { failureReason: '', selectionSkipped: false };
   const imported = await runInternalCliCommand(
     {
       cliArgs: importChangedFilesArgs,
@@ -919,17 +930,20 @@ async function runBatchUpdateMainConfiguration(
       failureOperation: 'быстрой загрузке изменённых файлов',
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
-      showErrorMessage: false,
-      onFailureReason: (reason) => { importFailureReason = reason; },
+      showErrorMessage: Boolean(selection),
+      onFailureReason: (reason) => { importStatus.failureReason = reason; },
       onProgress: hooks?.onProgress,
-      onProgressMessage: hooks?.onProgressMessage,
+      onProgressMessage: (message) => {
+        if (message === SELECTIVE_LOAD_SKIPPED) { importStatus.selectionSkipped = true; }
+        hooks?.onProgressMessage?.(message);
+      },
     },
     workspaceFolder,
     outputChannel
   );
   if (!imported) {
-    if (!importFailureReason) { return false; }
-    if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importFailureReason, outputChannel)) {
+    if (selection || !importStatus.failureReason) { return false; }
+    if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importStatus.failureReason, outputChannel)) {
       return false;
     }
     hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
@@ -961,6 +975,7 @@ async function runBatchUpdateMainConfiguration(
     );
   }
 
+  if (selection && importStatus.selectionSkipped) { return true; }
   hooks?.onProgress?.(uploadPhase(4, 'применение изменений в базе'));
   const updateArgs = [
     'update-configuration',
@@ -1724,6 +1739,10 @@ function extractFailureReason(details: string[], exitCode: number): string {
   const meaningfulLines = lines.filter((line) =>
     !isDiagnosticNoise(line, exitCode)
   );
+  const refusedObjects = meaningfulLines.filter(line => classifyPartialLoadRefusal(line).kind === 'not-locked-in-repository');
+  if (refusedObjects.length > 0) {
+    return refusedObjects.join('\n');
+  }
   const errorIndex = findLastIndex(meaningfulLines, (line) => isErrorLine(line));
   if (errorIndex >= 0) {
     const start = errorIndex > 0 && shouldIncludePreviousErrorLine(meaningfulLines[errorIndex - 1])

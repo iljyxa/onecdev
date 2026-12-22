@@ -287,6 +287,12 @@
         "icon": "$(cloud-download)"
       },
       {
+        "command": "onecdev.loadSelectedObjects",
+        "title": "Загрузить выбранные объекты в базу",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(cloud-upload)"
+      },
+      {
         "command": "onecdev.updateChangedConfigurations",
         "title": "Обновить изменённые конфигурации",
         "enablement": "!onecdev.isUpdatingConfigurations",

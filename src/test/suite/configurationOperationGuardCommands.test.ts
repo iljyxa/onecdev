@@ -271,6 +271,66 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     bridgeWarningMessageResolver = () => Promise.resolve(undefined);
   });
 
+  test('#266 при занятом guard выбор объектов не открывается', async () => {
+    const guard = new ConfigurationOperationGuard();
+    const lease = guard.tryAcquire('Хранилище');
+    servicesBox.current = createServices({ configurationOperationGuard: guard });
+    try {
+      await vscode.commands.executeCommand('onecdev.loadSelectedObjects');
+      assert.strictEqual(guard.isBusy, true);
+      assert.strictEqual(bridgeInformationMessages.length + bridgeWarningMessages.length, 1);
+    } finally { lease?.release(); }
+  });
+
+  test('#266 отсутствуют цели для выборочной загрузки', async () => {
+    servicesBox.current = createServices({ treeProvider: { getEntries: () => [{ kind: 'cf', rootPath: EXAMPLE_CF }] } as unknown as CommandServices['treeProvider'] });
+    await vscode.commands.executeCommand('onecdev.loadSelectedObjects');
+    assert.deepStrictEqual(bridgeInformationMessages, ['Объектов с незагруженными изменениями не обнаружено.']);
+  });
+
+  for (const choice of ['cancel', 'empty', 'first', 'both', 'failure'] as const) {
+    test(`#266 выборочная загрузка: ${choice}`, async () => {
+      const guard = new ConfigurationOperationGuard();
+      const entry = { kind: 'cf' as const, rootPath: EXAMPLE_CF };
+      const extension = { kind: 'cfe' as const, rootPath: EXAMPLE_CFE_EVOLC };
+      let refreshed = 0;
+      const calls: (readonly string[] | undefined)[] = [];
+      servicesBox.current = createServices({
+        configurationOperationGuard: guard,
+        treeProvider: { getEntries: () => [entry, extension] } as unknown as CommandServices['treeProvider'],
+        repositoryService: { resolveTargetByConfigRoot: (root: string) => ({ configRoot: root, configKind: root === entry.rootPath ? 'cf' : 'cfe', displayName: root }) } as unknown as RepositoryService,
+        scanUnloadedChanges: item => Promise.resolve({ entry: item, name: item.rootPath, hasBaseline: true, changed: new Set(['Catalogs/Первый.xml', 'Catalogs/Второй.xml', 'Configuration.xml']), deleted: new Set(), baseline: {} }),
+        standaloneServerService: { refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }) } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        refreshChangedConfigurationState: () => { refreshed++; },
+      });
+      const update: ExtensionCommandsDeps['updateMainConfiguration'] = (_name, _root, _workspace, _out, _success, _hooks, names) => {
+        assert.ok(guard.isBusy);
+        calls.push(names);
+        return Promise.resolve(choice !== 'failure');
+      };
+      depsBox.current = createDeps({ updateMainConfiguration: update, updateExtension: update });
+      const original = vscode.window.showQuickPick;
+      vscode.window.showQuickPick = ((items: vscode.QuickPickItem[]) => {
+        assert.strictEqual(guard.isBusy, false);
+        assert.strictEqual(items.length, 6);
+        assert.deepStrictEqual(items.map(item => item.label), ['Справочник.Первый', 'Справочник.Второй', EXAMPLE_CF, 'Справочник.Первый', 'Справочник.Второй', EXAMPLE_CFE_EVOLC]);
+        if (choice === 'cancel') { return Promise.resolve(undefined); }
+        if (choice === 'empty') { return Promise.resolve([]); }
+        return Promise.resolve(choice === 'both' ? [items[0], items[4]] : [items[0]]);
+      }) as unknown as typeof vscode.window.showQuickPick;
+      try {
+        await vscode.commands.executeCommand('onecdev.loadSelectedObjects');
+        const expected = choice === 'cancel' || choice === 'empty' ? [] : choice === 'both' ? [['Справочник.Первый'], ['Справочник.Второй']] : [['Справочник.Первый']];
+        assert.deepStrictEqual(calls, expected);
+        assert.strictEqual(refreshed, expected.length ? 1 : 0);
+        assert.strictEqual(guard.isBusy, false);
+      } finally {
+        vscode.window.showQuickPick = original;
+      }
+    });
+  }
+
   test('guard занят «Хранилище: синхронизация» — updateChangedConfigurations сразу возвращает busy с heldBy, getChangedConfigurations/setTreeProcessingState не вызваны, одно уведомление, аренда цела', async () => {
     const guard = new ConfigurationOperationGuard();
     const lease = guard.tryAcquire('Хранилище: синхронизация');
@@ -1464,7 +1524,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       (vscode.window as Pick<typeof vscode.window, 'showQuickPick'>).showQuickPick = ((...args: unknown[]) => {
         quickPickCalls += 1;
         return (originalShowQuickPick as (...a: unknown[]) => Thenable<unknown>)(...args);
-      }) as typeof vscode.window.showQuickPick;
+      }) as unknown as typeof vscode.window.showQuickPick;
       (vscode.window as Pick<typeof vscode.window, 'showInputBox'>).showInputBox = (() => {
         inputBoxCalls += 1;
         return Promise.resolve(undefined);
