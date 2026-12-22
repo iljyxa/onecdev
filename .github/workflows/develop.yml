@@ -1,0 +1,56 @@
+name: Develop-сборка
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  develop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Зависимости
+        run: npm ci --ignore-scripts
+
+      # Номер запуска сохраняется при повторном запуске и увеличивается с каждым новым push.
+      - name: Версия dev-сборки
+        id: version
+        run: |
+          base="$(node -p "require('./package.json').version.split('-')[0]")"
+          version="${base}-dev.${GITHUB_RUN_NUMBER}"
+          npm version "${version}" --no-git-tag-version --ignore-scripts
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Сборка VSIX
+        run: npm run package -- --pre-release
+
+      # Префикс dev- отделяет теги сборок от тегов официального выпуска v*.
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tag="dev-v${VERSION}"
+          asset="onecdev-${VERSION}.vsix"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "onecdev ${VERSION}" \
+              --notes "Develop-сборка main, коммит ${GITHUB_SHA}." \
+              --prerelease --latest=false
+          fi

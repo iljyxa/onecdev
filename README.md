@@ -117,6 +117,10 @@ code --install-extension onecdev-<версия>.vsix
 cursor --install-extension onecdev-<версия>.vsix
 ```
 
+Каждый push в `main` также публикует промежуточную dev-сборку в GitHub Releases (Pre-release).
+Её версия содержит номер запуска GitHub Actions, например `0.9.2-dev.42`, и тег имеет вид
+`dev-v0.9.2-dev.42`. Такие сборки можно установить из VSIX тем же способом.
+
 ### Из исходников
 
 ```bash
