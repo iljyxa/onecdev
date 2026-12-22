@@ -1,8 +1,8 @@
+import { validateXml } from '../../infra/xml/XmlUtils';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
 import type { ChildTag } from '../../domain/ChildTag';
 import type { MetaKind } from '../../domain/MetaTypes';
 import { ensureTemplateContentFiles } from '../../infra/xml/creator/auxiliaryFileBuilders';
@@ -662,7 +662,7 @@ suite('ChildObjects: T-10 — повторное добавление того �
 
 suite('ChildObjects: T-11 — структурный round-trip после каждой вставки', () => {
   function assertWellFormed(xml: string, label: string): void {
-    const result = XMLValidator.validate(xml, { allowBooleanAttributes: true });
+    const result = validateXml(xml, { allowBooleanAttributes: true });
     assert.strictEqual(result === true, true, `${label}: результат не well-formed XML`);
   }
 

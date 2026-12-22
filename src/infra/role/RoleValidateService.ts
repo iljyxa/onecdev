@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
-import { extractSimpleTag, extractSynonym } from '../xml/XmlUtils';
+import { extractSimpleTag, extractSynonym, validateXml } from '../xml/XmlUtils';
 import {
   COMMAND_RIGHTS,
   CHANNEL_RIGHTS,
@@ -54,7 +53,7 @@ export class RoleValidateService {
     const metadataPath = resolveRoleMetadataPath(rightsPath);
     const roleName = metadataPath ? readRoleMetadata(metadataPath).name : inferRoleFolderName(rightsPath);
     const raw = fs.readFileSync(rightsPath, 'utf-8');
-    const validation = XMLValidator.validate(raw);
+    const validation = validateXml(raw);
     if (validation !== true) {
       error(`XML parse error: ${validation.err.msg}`);
       return buildValidationResult(rightsPath, metadataPath, roleName, issues, errors, warnings, okCount);

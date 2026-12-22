@@ -1,8 +1,7 @@
 import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
-import { escapeXmlAttribute, escapeXmlText, unescapeXml, writeTextFilePreservingBomAndEol } from './XmlUtils';
+import { escapeXmlAttribute, escapeXmlText, unescapeXml, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
 
 const SPREADSHEET_NS = 'http://v8.1c.ru/8.2/data/spreadsheet';
 
@@ -215,7 +214,7 @@ export class MxlTemplateService {
         issues.push({ severity, message });
       }
     };
-    const syntax = XMLValidator.validate(xml);
+    const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
       return buildValidationResult(templatePath, issues, maxErrors);

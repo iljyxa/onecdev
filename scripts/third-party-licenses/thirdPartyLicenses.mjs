@@ -72,6 +72,12 @@ export function readPackageNotice(root) {
     .map((entry) => entry.name)
     .sort()
     .map((file) => ({ file, text: fs.readFileSync(path.join(root, file), 'utf-8').trim() }));
+  // npm-архив этой версии не содержит LICENSE из коммита публикации:
+  // https://github.com/nodable/val-parsers/blob/ac48e7ea591da372be023a481875c747535812b3/LICENSE
+  if (licenseFiles.length === 0 && pkg.name === '@nodable/entities' && pkg.version === '3.1.0') {
+    const text = fs.readFileSync(new URL('./fallback/nodable-entities-3.1.0.LICENSE', import.meta.url), 'utf-8').trim();
+    licenseFiles.push({ file: 'LICENSE', text });
+  }
   if (licenseFiles.length === 0) {
     throw new Error(
       `${pkg.name}@${pkg.version} (${root}): нет файла лицензии (LICENSE*, COPYING*) — ` +

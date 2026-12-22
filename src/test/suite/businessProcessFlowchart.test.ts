@@ -1,8 +1,9 @@
+import { validateXml } from '../../infra/xml/XmlUtils';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { XMLParser } from 'fast-xml-parser';
 import {
   buildBusinessProcessFlowchartXml,
   ensureTemplateContentFiles,
@@ -162,7 +163,7 @@ function fromExportFile(text: string): string {
 }
 
 function assertWellFormed(xml: string, label: string): void {
-  const result = XMLValidator.validate(xml);
+  const result = validateXml(xml);
   assert.strictEqual(result, true, `${label}: XML не well-formed: ${JSON.stringify(result)}`);
 }
 

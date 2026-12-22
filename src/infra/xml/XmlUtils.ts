@@ -1,6 +1,13 @@
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, XMLValidator, type validationOptions } from 'fast-xml-parser';
 import { preserveBomAndEol } from './LineEndings';
 import { writeFileAtomic } from '../fs/AtomicFileWriter';
+
+/** Проверяет синтаксис XML с прежним форматом результата и диагностик. */
+export function validateXml(xml: string, options?: validationOptions) {
+  // В 5.12.1 встроенный валидатор исправлен; сохраняем его контракт до отдельной миграции.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  return XMLValidator.validate(xml, options);
+}
 
 export interface XmlTextNode { '#text': string }
 export type XmlElementNode = Record<string, XmlNodeList>;

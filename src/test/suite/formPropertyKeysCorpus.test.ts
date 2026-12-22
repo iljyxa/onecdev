@@ -3,7 +3,6 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
 import {
   CONFIGURATION_PROPERTY_KEYS,
   applyFormPropertySection,
@@ -17,7 +16,7 @@ import {
   isFormPropertyKey,
 } from '../../infra/xml/PropertySchema';
 import { extractTopLevelPropertiesChildren } from '../../infra/xml/MetadataPropertiesXml';
-import { detectRootObjectKind } from '../../infra/xml/XmlUtils';
+import { detectRootObjectKind, validateXml } from '../../infra/xml/XmlUtils';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
 import { buildRootMetaObjectProperties } from '../../ui/views/properties/PropertyBuilder';
@@ -338,7 +337,7 @@ suite('Свойства выбора форм — панель на создан
 
     const after = fs.readFileSync(xmlPath, 'utf-8');
     assert.strictEqual(
-      XMLValidator.validate(after, { allowBooleanAttributes: true }),
+      validateXml(after, { allowBooleanAttributes: true }),
       true,
       'после записи свойств формы XML обязан остаться well-formed'
     );

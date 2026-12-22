@@ -83,6 +83,20 @@ suite('THIRD_PARTY_LICENSES — тексты лицензий вшитых npm-�
     assert.match(ssh2.version, /^\d+\.\d+\.\d+/);
   });
 
+  test('readPackageNotice: резервная лицензия @nodable/entities привязана к версии публикации', () => {
+    const notice = mod.readPackageNotice(path.join(NM, '@nodable/entities'));
+    assert.strictEqual(notice.license, 'MIT');
+    assert.ok(notice.licenseFiles[0].text.includes('Copyright (c) 2026 Nodable'));
+
+    const dir = tempDir();
+    try {
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@nodable/entities', version: '3.2.0' }));
+      assert.throws(() => mod.readPackageNotice(dir), /нет файла лицензии/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('readPackageNotice: пакет без текста лицензии — ошибка сборки, а не молча пустая запись', () => {
     const dir = tempDir();
     try {

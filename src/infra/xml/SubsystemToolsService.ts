@@ -2,12 +2,11 @@ import { writeNewExportFile } from '../fs/NewExportFile';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { XMLValidator } from 'fast-xml-parser';
 import { getMetaFolder, META_TYPES } from '../../domain/MetaTypes';
 import { ConfigurationXmlEditor } from './ConfigurationXmlEditor';
 import { CommandInterfaceService, type CommandInterfaceInfoResult, type CommandInterfaceValidationResult } from './CommandInterfaceService';
 import { SubsystemXmlService, type SubsystemInfo } from './SubsystemXmlService';
-import { escapeXmlText, extractMetaDataObjectVersion } from './XmlUtils';
+import { escapeXmlText, extractMetaDataObjectVersion, validateXml } from './XmlUtils';
 
 const DEFAULT_FORMAT_VERSION = '2.18';
 const IDENTIFIER_RE = /^[A-Za-zА-Яа-яЁё_][A-Za-z0-9А-Яа-яЁё_]*$/;
@@ -139,7 +138,7 @@ export class SubsystemToolsService {
     };
 
     let checks = 1;
-    const syntax = XMLValidator.validate(xml);
+    const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
       return buildValidationResult(subsystemPath, '', issues, maxErrors, checks, null);
