@@ -170,6 +170,11 @@
         "category": "onecdev"
       },
       {
+        "command": "onecdev.compareFile",
+        "title": "Сравнить с хранилищем / Git",
+        "enablement": "onecdev.canCompareFile"
+      },
+      {
         "command": "onecdev.formMenu.openFormModule",
         "title": "Модуль формы"
       },
@@ -959,6 +964,11 @@
           "submenu": "onecdev.bslSurroundMenu",
           "when": "editorLangId == bsl && editorHasSelection",
           "group": "1_modification@1"
+        },
+        {
+          "command": "onecdev.compareFile",
+          "when": "onecdev.canCompareFile",
+          "group": "1_modification@2"
         }
       ],
       "onecdev.bslSurroundMenu": [
