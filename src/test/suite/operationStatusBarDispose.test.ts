@@ -58,6 +58,8 @@ suite('Status-bar dispose — RepositoryCommandRunner (B2.4)', () => {
   const windowRef = vscode.window as { createStatusBarItem: typeof vscode.window.createStatusBarItem };
 
   setup(() => {
+    // Предыдущие сьюты могут оставить созданный статус-бар и таймер скрытия.
+    disposeRepositoryCommandStatusBar();
     fakeItems = [];
     originalCreateStatusBarItem = vscode.window.createStatusBarItem;
     windowRef.createStatusBarItem = () => {
@@ -68,6 +70,7 @@ suite('Status-bar dispose — RepositoryCommandRunner (B2.4)', () => {
   });
 
   teardown(() => {
+    disposeRepositoryCommandStatusBar();
     windowRef.createStatusBarItem = originalCreateStatusBarItem;
   });
 
