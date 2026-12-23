@@ -15,6 +15,9 @@ const VERSIONS_METHOD = 'DevDepot_devDepotVersions';
 const NO_DATE = '0001-01-01T00:00:00';
 const NO_VERSION = -1;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Дата фильтра — ISO без пояса, как в запросе Конфигуратора; только дата означает полночь.
+const DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2}))?$/;
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 // Биты crs:mask — какие части фильтра применять (пробы tcp/probe-history-mask-*).
 const MASK_VERSIONS = 1;
 const MASK_OBJECTS = 4;
@@ -23,6 +26,13 @@ export interface CrsHistoryQuery {
   /** Диапазон номеров версий; нет — без ограничения. Целое ≥ 1 и begin ≤ end, иначе RangeError. */
   readonly beginVerNum?: number;
   readonly endVerNum?: number;
+  /**
+   * Границы периода по дате версии включительно: `YYYY-MM-DD` (полночь) или `YYYY-MM-DDTHH:mm:ss`
+   * без пояса, как в ответе. Нет — без ограничения (`0001-01-01T00:00:00`). Невалидная дата или
+   * beginDate > endDate — RangeError до транспорта.
+   */
+  readonly beginDate?: string;
+  readonly endDate?: string;
   /** Включать версии с метками; по умолчанию true. */
   readonly labels?: boolean;
   /** Только версии с метками; по умолчанию false. */
@@ -34,6 +44,12 @@ export interface CrsHistoryQuery {
   readonly objectIds?: readonly string[];
   /** С объектами — и их подчинённые (формы, реквизиты); по умолчанию false. Без objectIds — RangeError. */
   readonly recursive?: boolean;
+  /**
+   * Явная битовая маска crs:mask (1 — диапазон номеров и дат, 2 — авторы, 4 — объекты). По умолчанию
+   * вычисляется по фильтрам: без объектов 1, с объектами без диапазона 4, с диапазоном или датами 5.
+   * Нужна для проб с нестандартной маской (probe-history-date-future-mask-0).
+   */
+  readonly mask?: number;
   /** Привязка (crs:bind). Для истории не нужна: без неё и с чужим bindID ответ тот же (пробы tcp/probe-history-*). */
   readonly bindId?: string;
 }
@@ -104,27 +120,36 @@ export async function devDepotVersions(
   return decodeReturn(VERSIONS_METHOD, root, decodeVersions);
 }
 
-/** Фильтр истории в форме Конфигуратора; неверный диапазон или объекты — RangeError до транспорта. */
+/** Фильтр истории в форме Конфигуратора; неверный диапазон, даты или объекты — RangeError до транспорта. */
 function historyFilter(query: CrsHistoryQuery): CrsElement {
   const begin = versionBound('beginVerNum', query.beginVerNum);
   const end = versionBound('endVerNum', query.endVerNum);
   if (begin !== NO_VERSION && end !== NO_VERSION && begin > end) {
     throw new RangeError(`beginVerNum (${String(begin)}) больше endVerNum (${String(end)})`);
   }
+  const beginDate = dateBound('beginDate', query.beginDate);
+  const endDate = dateBound('endDate', query.endDate);
+  if (beginDate !== NO_DATE && endDate !== NO_DATE && beginDate > endDate) {
+    throw new RangeError(`beginDate (${beginDate}) больше endDate (${endDate})`);
+  }
   const objectIds = objectRefs(query);
-  const ranged = begin !== NO_VERSION || end !== NO_VERSION;
+  // Даты и номера версий — один бит маски (history-by-date*, probe-history-date-*); с mask=0 сервер
+  // игнорирует обе границы (probe-history-date-future-mask-0).
+  const ranged =
+    begin !== NO_VERSION || end !== NO_VERSION || beginDate !== NO_DATE || endDate !== NO_DATE;
   // Маска — как в снятых запросах, чтобы тело совпадало побайтно: Конфигуратор ставит бит 1 и при диапазоне
-  // номеров, и без фильтров вовсе (history-all, history-range); с объектами без диапазона — только бит 4
-  // (probe-history-object-*), с диапазоном — 5 (probe-history-object-catalog-range).
-  const mask = (objectIds === undefined ? 0 : MASK_OBJECTS) | (ranged || objectIds === undefined ? MASK_VERSIONS : 0);
+  // номеров/дат, и без фильтров вовсе (history-all, history-range, history-by-date); с объектами без диапазона —
+  // только бит 4 (probe-history-object-*), с диапазоном — 5 (probe-history-object-catalog-range).
+  const computedMask = (objectIds === undefined ? 0 : MASK_OBJECTS) | (ranged || objectIds === undefined ? MASK_VERSIONS : 0);
+  const mask = query.mask === undefined ? computedMask : maskBound(query.mask);
   const empty = (name: string): CrsElement => ({ name });
   // Порядок и значения элементов фильтра — как у Конфигуратора: сервер сверяет структуру.
   return {
     name: 'filter',
     children: [
       crsValue('mask', mask),
-      crsValue('beginDate', NO_DATE),
-      crsValue('endDate', NO_DATE),
+      crsValue('beginDate', beginDate),
+      crsValue('endDate', endDate),
       crsValue('beginVerNum', begin),
       crsValue('endVerNum', end),
       empty('userIDs'),
@@ -145,6 +170,51 @@ function versionBound(name: string, value: number | undefined): number {
   }
   if (!Number.isInteger(value) || value < 1) {
     throw new RangeError(`${name} должен быть целым числом не меньше 1, получено ${String(value)}`);
+  }
+  return value;
+}
+
+/** Дата границы периода в формате сервера; только дата нормализуется в полночь. */
+function dateBound(name: string, value: string | undefined): string {
+  if (value === undefined) {
+    return NO_DATE;
+  }
+  const match = DATE.exec(value);
+  if (match === null) {
+    throw new RangeError(`${name}: ожидается дата YYYY-MM-DD или YYYY-MM-DDTHH:mm:ss без пояса, получено ${JSON.stringify(value)}`);
+  }
+  if (!isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) {
+    throw new RangeError(`${name}: несуществующая дата ${JSON.stringify(value)}`);
+  }
+  let time = '00:00:00';
+  const hourText = match[4] as string | undefined;
+  if (hourText !== undefined) {
+    const hour = Number(hourText);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) {
+      throw new RangeError(`${name}: недопустимое время ${JSON.stringify(value)}`);
+    }
+    time = `${hourText}:${match[5]}:${match[6]}`;
+  }
+  return `${match[1]}-${match[2]}-${match[3]}T${time}`;
+}
+
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1 || month < 1 || month > 12) {
+    return false;
+  }
+  const maxDay = month === 2 && isLeapYear(year) ? 29 : MONTH_DAYS[month - 1];
+  return day >= 1 && day <= maxDay;
+}
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function maskBound(value: number): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`mask должен быть целым неотрицательным числом, получено ${String(value)}`);
   }
   return value;
 }

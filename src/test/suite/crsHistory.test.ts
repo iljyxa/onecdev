@@ -18,6 +18,23 @@ const CONTRACTORS_ID = '3e33ad69-478f-4f02-bad5-751699f70814';
 const METHOD = 'DevDepot_devDepotReport';
 const AUTH = { user: 'Admin', passwordHash: 'd41d8cd98f00b204e9800998ecf8427e' };
 const NO_DATE = '0001-01-01T00:00:00';
+const BAD_DATES = [
+  '',
+  '2000-01-01T00:00',
+  '2000-01-01T00:00:00Z',
+  '2000-01-01 00:00:00',
+  '2000-1-1',
+  '0000-01-01',
+  '2000-00-01',
+  '2000-13-01',
+  '2000-01-00',
+  '2001-02-29',
+  '1900-02-29',
+  '2000-04-31',
+  '2000-01-01T24:00:00',
+  '2000-01-01T00:60:00',
+  '2000-01-01T00:00:60',
+];
 
 // Оракул ответа — регулярными выражениями, независимо от разбора в src/infra/repository/crs/CrsHistory.ts.
 const COMMENT = String.raw`(?:<crs:comment>([^<]*)</crs:comment>|<crs:comment/>)`;
@@ -73,25 +90,29 @@ function expectedHistory(response: Buffer): CrsDepotHistory {
   return { versions: unique, changes };
 }
 
-/** Запрос Конфигуратора → входы метода; даты фильтра метод не поддерживает — такие запросы не воспроизводятся. */
-function queryOf(request: Buffer): { query: CrsHistoryQuery; reproducible: boolean } {
-  const { bindId, params } = inputsOf(request);
-  const bound = (name: string): Partial<CrsHistoryQuery> => {
+/** Запрос Конфигуратора → входы метода; «без ограничения» (-1 и 0001-01-01T00:00:00) не передаются. */
+function queryOf(request: Buffer): CrsHistoryQuery {
+  const { bindId, params, objRefs } = inputsOf(request);
+  const bound = (name: 'beginVerNum' | 'endVerNum'): Partial<CrsHistoryQuery> => {
     const value = Number(param(params, name));
     return value === -1 ? {} : { [name]: value };
   };
-  const { objRefs } = inputsOf(request);
+  const date = (name: 'beginDate' | 'endDate'): Partial<CrsHistoryQuery> => {
+    const value = param(params, name);
+    return value === NO_DATE ? {} : { [name]: value };
+  };
   const recursive = param(params, 'recursive') === 'true';
-  const query: CrsHistoryQuery = {
+  return {
     ...bound('beginVerNum'),
     ...bound('endVerNum'),
+    ...date('beginDate'),
+    ...date('endDate'),
     labels: param(params, 'labels') === 'true',
     onlyLabels: param(params, 'onlyLabels') === 'true',
     ...(objRefs.length === 0 ? {} : { objectIds: objRefs }),
     ...(recursive ? { recursive } : {}),
     ...(bindId === undefined ? {} : { bindId }),
   };
-  return { query, reproducible: param(params, 'beginDate') === NO_DATE && param(params, 'endDate') === NO_DATE };
 }
 
 function reportExchanges(): CorpusExchange[] {
@@ -109,30 +130,28 @@ function scenario(name: string): CorpusExchange {
 async function decoded(name: string): Promise<CrsDepotHistory> {
   const e = scenario(name);
   const { client } = recordedClient([e.response]);
-  return devDepotReport(client, AUTH, queryOf(e.request).query);
+  return devDepotReport(client, AUTH, queryOf(e.request));
 }
 
 suite('crs history: devDepotReport на снятых телах', () => {
-  test('каждый снятый ответ разбирается как оракул, запрос без дат воспроизводится побайтно', async () => {
+  test('каждый снятый ответ разбирается как оракул, запрос воспроизводится побайтно', async () => {
     let reproduced = 0;
     for (const e of reportExchanges()) {
       const { auth } = inputsOf(e.request);
       assert.ok(auth);
-      const { query, reproducible } = queryOf(e.request);
+      const query = queryOf(e.request);
       const { client, transport } = recordedClient([e.response]);
       const result = await devDepotReport(client, auth, query);
       assert.deepStrictEqual(result, expectedHistory(e.response), e.scenario);
-      if (reproducible) {
-        assert.deepStrictEqual(transport.requests[0].body, e.request, e.scenario);
-        reproduced += 1;
-      }
+      assert.deepStrictEqual(transport.requests[0].body, e.request, e.scenario);
+      reproduced += 1;
       assertNoHashes(result, e.request, e.response);
       // В модели нет хешей версий (crs:version, 40 hex) и внешних файлов.
       const json = JSON.stringify(result);
       assert.ok(!/[0-9a-f]{40}/.test(json), e.scenario);
       assert.ok(!/externals|original|"local"/.test(json), e.scenario);
     }
-    assert.strictEqual(reproduced, 17);
+    assert.strictEqual(reproduced, 21);
   });
 
   test('http (#82): каждый сценарий истории снят и по tcp, и по http; http-ответ разбирается и запрос воспроизводится', async () => {
@@ -145,12 +164,10 @@ suite('crs history: devDepotReport на снятых телах', () => {
     for (const e of byTransport('http')) {
       const { auth } = inputsOf(e.request);
       assert.ok(auth);
-      const { query, reproducible } = queryOf(e.request);
+      const query = queryOf(e.request);
       const { client, transport } = recordedClient([e.response]);
       assert.deepStrictEqual(await devDepotReport(client, auth, query), expectedHistory(e.response), e.scenario);
-      if (reproducible) {
-        assert.deepStrictEqual(transport.requests[0].body, e.request, e.scenario);
-      }
+      assert.deepStrictEqual(transport.requests[0].body, e.request, e.scenario);
     }
   });
 
@@ -197,8 +214,67 @@ suite('crs history: devDepotReport на снятых телах', () => {
     }
   });
 
+  test('history-by-date: период 2000–2100 даёт все версии, даты и mask 1 в запросе', async () => {
+    const { versions, changes } = await decoded('history-by-date');
+    assert.deepStrictEqual(
+      versions.map((v) => v.verNum),
+      [1, 2, 3, 4, 5, 6],
+    );
+    assert.ok(changes.every((c) => c.verNum >= 1 && c.verNum <= 6));
+    const params = inputsOf(scenario('history-by-date').request).params;
+    assert.deepStrictEqual(
+      [params.get('mask'), params.get('beginDate'), params.get('endDate')],
+      ['1', '2000-01-01T00:00:00', '2100-01-01T00:00:00'],
+    );
+  });
+
   test('history-by-date-future: пустая история', async () => {
     assert.deepStrictEqual(await decoded('history-by-date-future'), { versions: [], changes: [] });
+  });
+
+  test('history-by-date*: дата YYYY-MM-DD нормализуется в полночь и воспроизводит запрос побайтно', async () => {
+    const cases: [string, CrsHistoryQuery][] = [
+      ['history-by-date', { beginDate: '2000-01-01', endDate: '2100-01-01' }],
+      ['history-by-date-future', { beginDate: '2100-01-01' }],
+    ];
+    for (const [name, dates] of cases) {
+      const e = scenario(name);
+      const { bindId } = inputsOf(e.request);
+      assert.ok(bindId);
+      const { client, transport } = recordedClient([e.response]);
+      assert.deepStrictEqual(await devDepotReport(client, AUTH, { ...dates, bindId }), expectedHistory(e.response), name);
+      assert.deepStrictEqual(transport.requests[0].body, e.request, name);
+    }
+  });
+
+  test('даты: полный ISO без пояса, високосные даты; с объектами — mask 5, явная mask переопределяет вычисленную', async () => {
+    const response = tcpBodyProbe('probe-history-filter-none').response;
+    const valid: [CrsHistoryQuery, string, string][] = [
+      [
+        { beginDate: '2000-02-29', endDate: '2024-02-29' },
+        '2000-02-29T00:00:00',
+        '2024-02-29T00:00:00',
+      ],
+      [
+        { beginDate: '2024-02-29T23:59:59', endDate: '2024-03-01T00:00:00' },
+        '2024-02-29T23:59:59',
+        '2024-03-01T00:00:00',
+      ],
+    ];
+    for (const [query, begin, end] of valid) {
+      const { client, transport } = recordedClient([response]);
+      await devDepotReport(client, AUTH, query);
+      const params = inputsOf(transport.requests[0].body).params;
+      assert.strictEqual(params.get('mask'), '1');
+      assert.deepStrictEqual([params.get('beginDate'), params.get('endDate')], [begin, end]);
+    }
+    const dated = { beginDate: '2000-01-01', endDate: '2100-01-01' };
+    const withObject = recordedClient([response]);
+    await devDepotReport(withObject.client, AUTH, { ...dated, objectIds: [CONTRACTORS_ID] });
+    assert.strictEqual(inputsOf(withObject.transport.requests[0].body).params.get('mask'), '5');
+    const explicit = recordedClient([response]);
+    await devDepotReport(explicit.client, AUTH, { ...dated, mask: 0 });
+    assert.strictEqual(inputsOf(explicit.transport.requests[0].body).params.get('mask'), '0');
   });
 
   test('без запроса — фильтр без ограничений, как у Конфигуратора в history-all', async () => {
@@ -221,7 +297,15 @@ suite('crs history: devDepotReport на снятых телах', () => {
     assert.deepStrictEqual([params.get('beginVerNum'), params.get('endVerNum')], ['5', '-1']);
   });
 
-  test('неверный диапазон — RangeError до вызова транспорта', async () => {
+  test('только конец диапазона — начало -1 и mask 1', async () => {
+    const e = scenario('history-range');
+    const { client, transport } = recordedClient([e.response]);
+    await devDepotReport(client, AUTH, { endVerNum: 3 });
+    const params = inputsOf(transport.requests[0].body).params;
+    assert.deepStrictEqual([params.get('beginVerNum'), params.get('endVerNum'), params.get('mask')], ['-1', '3', '1']);
+  });
+
+  test('неверный диапазон, даты или маска — RangeError до вызова транспорта', async () => {
     const bad: CrsHistoryQuery[] = [
       { beginVerNum: 0 },
       { endVerNum: -1 },
@@ -229,6 +313,14 @@ suite('crs history: devDepotReport на снятых телах', () => {
       { endVerNum: Number.NaN },
       { beginVerNum: Number.POSITIVE_INFINITY },
       { beginVerNum: 3, endVerNum: 2 },
+      ...BAD_DATES.map((beginDate): CrsHistoryQuery => ({ beginDate })),
+      ...BAD_DATES.map((endDate): CrsHistoryQuery => ({ endDate })),
+      { beginDate: '2100-01-01', endDate: '2000-01-01' },
+      { beginDate: '2026-10-01T05:54:05', endDate: '2026-10-01T05:54:04' },
+      { beginDate: '2026-10-01', endDate: '2026-09-30T23:59:59' },
+      { mask: -1 },
+      { mask: 1.5 },
+      { mask: Number.NaN },
     ];
     for (const query of bad) {
       const { client, transport } = recordedClient([]);
@@ -244,7 +336,7 @@ suite('crs history: devDepotReport на снятых телах', () => {
       const { request, response } = tcpBodyProbe(probe);
       const { auth } = inputsOf(request);
       assert.ok(auth);
-      const { query } = queryOf(request);
+      const query = queryOf(request);
       assert.strictEqual(query.bindId !== undefined, probe === 'probe-history-random-bind', probe);
       const { client, transport } = recordedClient([response]);
       const result = await devDepotReport(client, auth, query);
@@ -263,7 +355,7 @@ suite('crs history: devDepotReport на снятых телах', () => {
     const { auth } = inputsOf(request);
     assert.ok(auth);
     const { client, transport } = recordedClient([response]);
-    const error = await callRejection(devDepotReport(client, auth, queryOf(request).query));
+    const error = await callRejection(devDepotReport(client, auth, queryOf(request)));
     assert.deepStrictEqual(transport.requests[0].body, request);
     assert.strictEqual(error.kind, 'auth-failed');
     assert.strictEqual(error.details.method, METHOD);
@@ -327,7 +419,7 @@ function probeSummary(transport: 'tcp' | 'http', probe: string): ProbeSummary {
 async function probeResult(transport: 'tcp' | 'http', probe: string): Promise<CrsDepotHistory> {
   const { request, response } = bodyProbe(transport, probe);
   const { client } = recordedClient([response]);
-  return devDepotReport(client, AUTH, queryOf(request).query);
+  return devDepotReport(client, AUTH, queryOf(request));
 }
 
 suite('crs history: фильтр объектов на пробах tcp и http', () => {
@@ -337,7 +429,7 @@ suite('crs history: фильтр объектов на пробах tcp и http'
       const { auth } = inputsOf(request);
       assert.ok(auth);
       const { client, transport: recorded } = recordedClient([response]);
-      const result = await devDepotReport(client, auth, queryOf(request).query);
+      const result = await devDepotReport(client, auth, queryOf(request));
       assert.deepStrictEqual(recorded.requests[0].body, request);
       assert.deepStrictEqual(result, expectedHistory(response));
       const summary = probeSummary(transport, probe);
@@ -385,7 +477,7 @@ suite('crs history: фильтр объектов на пробах tcp и http'
     for (const [probe, mask] of masks) {
       const { request, response } = tcpBodyProbe(probe);
       const { client, transport } = recordedClient([response]);
-      await devDepotReport(client, AUTH, queryOf(request).query);
+      await devDepotReport(client, AUTH, queryOf(request));
       assert.strictEqual(inputsOf(transport.requests[0].body).params.get('mask'), mask, probe);
     }
   });
@@ -425,6 +517,60 @@ suite('crs history: фильтр объектов на пробах tcp и http'
       assert.ok(error instanceof RangeError, JSON.stringify(query));
       assert.strictEqual(transport.requests.length, 0);
     }
+  });
+});
+
+const DATE_PROBES = [
+  'probe-history-date-exact',
+  'probe-history-date-begin-after',
+  'probe-history-date-end-at',
+  'probe-history-date-end-before',
+  'probe-history-date-future-mask-0',
+] as const;
+
+suite('crs history: границы дат на пробах tcp и на history-by-date*', () => {
+  for (const probe of DATE_PROBES) {
+    test(`${probe}: запрос побайтно как у пробы, ответ — как оракул и сводка стенда`, async () => {
+      const { request, response } = tcpBodyProbe(probe);
+      const { auth } = inputsOf(request);
+      assert.ok(auth);
+      const query = probe === 'probe-history-date-future-mask-0' ? { ...queryOf(request), mask: 0 } : queryOf(request);
+      const { client, transport } = recordedClient([response]);
+      const result = await devDepotReport(client, auth, query);
+      assert.deepStrictEqual(transport.requests[0].body, request);
+      assert.deepStrictEqual(result, expectedHistory(response));
+      const summary = probeSummary('tcp', probe);
+      assert.deepStrictEqual(
+        result.versions.map((v) => v.verNum),
+        [...new Set(summary.versions)],
+      );
+      assert.deepStrictEqual(
+        result.changes.map((c) => `${String(c.verNum)}:${c.name}`),
+        summary.changes,
+      );
+      assertNoHashes(result, request, response);
+    });
+  }
+
+  test('границы включительные с точностью до секунды: exact, begin-after, end-at, end-before, future', async () => {
+    const versionsOf = async (probe: string): Promise<number[]> =>
+      (await probeResult('tcp', probe)).versions.map((v) => v.verNum);
+    assert.deepStrictEqual(await versionsOf('probe-history-date-exact'), [3]);
+    assert.deepStrictEqual(await versionsOf('probe-history-date-begin-after'), [4, 5, 6, 7]);
+    assert.deepStrictEqual(await versionsOf('probe-history-date-end-at'), [1, 2, 3]);
+    assert.deepStrictEqual(await versionsOf('probe-history-date-end-before'), [1, 2]);
+    assert.deepStrictEqual(await versionsOf('probe-history-date-future-mask-0'), [1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  test('future-mask-0: без явной mask дата включает бит 1; с mask=0 сервер даты игнорирует', async () => {
+    const { request, response } = tcpBodyProbe('probe-history-date-future-mask-0');
+    const { auth } = inputsOf(request);
+    assert.ok(auth);
+    const auto = recordedClient([response]);
+    const result = await devDepotReport(auto.client, auth, queryOf(request));
+    assert.strictEqual(inputsOf(auto.transport.requests[0].body).params.get('mask'), '1');
+    assert.notStrictEqual(auto.transport.requests[0].body.toString('utf-8'), request.toString('utf-8'));
+    assert.deepStrictEqual(result, expectedHistory(response));
   });
 });
 
@@ -482,7 +628,7 @@ const PAGE_PROBES: [string, number, number, string][] = [
 async function listResult(transport: 'tcp' | 'http', probe: string): Promise<readonly CrsDepotVersion[]> {
   const { request, response } = bodyProbe(transport, probe);
   const { client } = recordedClient([response]);
-  return devDepotVersions(client, AUTH, queryOf(request).query);
+  return devDepotVersions(client, AUTH, queryOf(request));
 }
 
 const byVerNum = (versions: readonly CrsDepotVersion[]): CrsDepotVersion[] => [...versions].sort((a, b) => a.verNum - b.verNum);
@@ -504,7 +650,7 @@ for (const transport of ['tcp', 'http'] as const) {
         const { auth } = inputsOf(request);
         assert.ok(auth);
         const { client, transport: recorded } = recordedClient([response]);
-        const result = await devDepotVersions(client, auth, queryOf(request).query);
+        const result = await devDepotVersions(client, auth, queryOf(request));
         assert.deepStrictEqual(recorded.requests[0].body, request);
         assert.deepStrictEqual(result, expectedVersions(response));
         assert.deepStrictEqual(
@@ -551,7 +697,7 @@ for (const transport of ['tcp', 'http'] as const) {
         const { request, response } = bodyProbe(transport, probe);
         const { auth } = inputsOf(request);
         assert.ok(auth);
-        const { query } = queryOf(request);
+        const query = queryOf(request);
         assert.deepStrictEqual([query.beginVerNum, query.endVerNum], [begin, end]);
         const { client, transport: recorded } = recordedClient([response]);
         const result = await devDepotReport(client, auth, query);
@@ -637,13 +783,36 @@ suite('crs history: devDepotVersions — отказы и проверка вхо
     }
   });
 
-  test('неверный диапазон или фильтр объектов — RangeError до вызова транспорта у обоих методов', async () => {
+  test('devDepotVersions с датами и объектами: даты и mask 5 в запросе, ответ разбирается', async () => {
+    const { request, response } = tcpBodyProbe('probe-history-devdepotversions-object-two');
+    const { auth } = inputsOf(request);
+    assert.ok(auth);
+    const query: CrsHistoryQuery = { ...queryOf(request), beginDate: '2000-01-01', endDate: '2100-01-01T12:30:45' };
+    const { client, transport } = recordedClient([response]);
+    const result = await devDepotVersions(client, auth, query);
+    const expected = request
+      .toString('utf-8')
+      .replace('<crs:mask value="4"/>', '<crs:mask value="5"/>')
+      .replace('<crs:beginDate value="0001-01-01T00:00:00"/>', '<crs:beginDate value="2000-01-01T00:00:00"/>')
+      .replace('<crs:endDate value="0001-01-01T00:00:00"/>', '<crs:endDate value="2100-01-01T12:30:45"/>');
+    assert.strictEqual(transport.requests[0].body.toString('utf-8'), expected);
+    assert.deepStrictEqual(result, expectedVersions(response));
+    assertNoHashes(result, request, response);
+  });
+
+  test('неверный диапазон, даты, маска или фильтр объектов — RangeError до вызова транспорта у обоих методов', async () => {
     const bad: CrsHistoryQuery[] = [
       { beginVerNum: 0 },
       { endVerNum: -1 },
       { beginVerNum: 1.5 },
       { endVerNum: Number.NaN },
       { beginVerNum: 3, endVerNum: 2 },
+      { beginDate: '' },
+      { beginDate: '2000-02-30' },
+      { endDate: '2000-01-01T25:00:00' },
+      { beginDate: '2100-01-01', endDate: '2000-01-01' },
+      { mask: -1 },
+      { mask: 1.5 },
       { objectIds: [] },
       { objectIds: ['x'] },
       { recursive: true },
