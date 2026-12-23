@@ -16,6 +16,7 @@ import {
   EXAMPLE_CF_ROOTS,
   MALFORMED_BIN_CASES,
 } from './support/realConfigFixtures';
+import { createFakeOnecExecutable } from './support/onecParamStub';
 
 const FORBIDDEN_REASON = 'изменения конфигурации запрещены в настройках поддержки';
 
@@ -103,8 +104,10 @@ suite('import-configuration: проверка поддержки перед за
     const stubDir = path.join(layout.tempDir, 'platform');
     fs.mkdirSync(stubDir);
     const argsFile = path.join(layout.tempDir, 'designer-args.txt');
-    const stubPath = path.join(stubDir, '1cv8');
-    fs.writeFileSync(stubPath, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit 1\n`, { mode: 0o755 });
+    const stubPath = createFakeOnecExecutable(stubDir, [
+      `fs.writeFileSync(${JSON.stringify(argsFile)}, args.join('\\n') + '\\n');`,
+      'process.exit(1);',
+    ].join('\n'));
     const baseArgs = {
       ProjectRoot: layout.tempDir,
       ConfigDir: layout.configDir,

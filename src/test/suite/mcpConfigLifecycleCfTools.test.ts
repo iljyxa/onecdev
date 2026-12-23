@@ -45,6 +45,7 @@ import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
 import type { McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
 import { EXTENSION_MCP_TOOLS } from '../../infra/ai/AiMcpConfiguration';
 import { tryRequireProductionModule } from './support/tryRequireProductionModule';
+import { createFakeOnecExecutable } from './support/onecParamStub';
 
 type CfFileOperation = 'dump' | 'load';
 
@@ -376,24 +377,16 @@ function absentV8Path(root: string): string {
  * чтобы перенести staging-файл на целевой путь.
  */
 function createFakeDesignerExecutable(dir: string, variant: 'noop' | 'dump'): string {
-  const scriptPath = path.join(dir, '1cv8');
-  const body = variant === 'dump'
+  const handler = variant === 'dump'
     ? [
-      '#!/bin/sh',
-      'prev=""',
-      'for arg in "$@"; do',
-      '  if [ "$prev" = "/DumpCfg" ]; then',
-      '    printf \'fake-cf-bytes\' > "$arg"',
-      '  fi',
-      '  prev="$arg"',
-      'done',
-      'exit 0',
-      '',
+      'let prev = "";',
+      'for (const arg of args) {',
+      '  if (prev === "/DumpCfg") { fs.writeFileSync(arg, "fake-cf-bytes"); }',
+      '  prev = arg;',
+      '}',
     ].join('\n')
-    : '#!/bin/sh\nexit 0\n';
-  fs.writeFileSync(scriptPath, body, 'utf-8');
-  fs.chmodSync(scriptPath, 0o755);
-  return scriptPath;
+    : '';
+  return createFakeOnecExecutable(dir, handler);
 }
 
 /**

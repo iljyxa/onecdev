@@ -17,7 +17,8 @@ import { formatPerfLine, measurePerfPhase } from './infra/support/PerfLog';
 import { ConfigurationCleanWindow } from './infra/fs/ConfigurationCleanWindow';
 import { isWorkspaceServicePath } from './infra/fs/WorkspaceTempDir';
 import { ConfigurationOperationGuard } from './infra/process/ConfigurationOperationGuard';
-import { sweepStaleOperationTemp } from './infra/process/StaleOperationTempSweep';
+import { pruneStaleOnecParamDirs } from './infra/process/OnecParamFile';
+import { STALE_OPERATION_TEMP_MAX_AGE_MS, sweepStaleOperationTemp } from './infra/process/StaleOperationTempSweep';
 import { MetadataTreeProvider } from './ui/tree/MetadataTreeProvider';
 import { WorkingSetFilterController } from './ui/tree/WorkingSetFilterController';
 import { UnloadedChangesScanner } from './infra/cache/UnloadedChangesScanner';
@@ -474,6 +475,7 @@ export class Container {
     c.wireLsp();
     c.startBslAnalyzerMcpServers();
     void c.sweepStaleOperationTemp();
+    void c.sweepStaleOnecParamFiles();
     return c;
   }
 
@@ -488,6 +490,23 @@ export class Container {
     }
     for (const failure of failures) {
       this.outputChannel.appendLine(`[init][warn] очистка устаревших временных каталогов не удалась: ${failure}`);
+    }
+  }
+
+  /**
+   * Осиротевшие файлы параметров 1С в `os.tmpdir()` после аварийного завершения
+   * Extension Host (интерактивный detach-запуск). Возраст защищает файл живого
+   * процесса; вызывается при старте и деактивации.
+   */
+  private async sweepStaleOnecParamFiles(): Promise<void> {
+    try {
+      const removed = await pruneStaleOnecParamDirs(new Date(), STALE_OPERATION_TEMP_MAX_AGE_MS);
+      if (removed.length > 0) {
+        this.outputChannel.appendLine(`[init] удалены устаревшие файлы параметров 1С: ${String(removed.length)}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.outputChannel.appendLine(`[init][warn] очистка устаревших файлов параметров 1С не удалась: ${message}`);
     }
   }
 
@@ -604,6 +623,7 @@ export class Container {
       this.bslAnalyzerMcpService.stopAll(),
       disposeCachedAgentOperationServices(),
       this.lspManager.stop(),
+      this.sweepStaleOnecParamFiles(),
     ]);
   }
 

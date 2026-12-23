@@ -1,3 +1,4 @@
+import { readCliDbPasswordFromEnv } from '../../infra/process';
 import { getString } from './args';
 import type { CliArgs, OnecConnection } from './types';
 import { resolveV8Path } from './onecCommon';
@@ -19,7 +20,7 @@ export function resolveConnection(args: CliArgs): OnecConnection {
     infoBaseServer,
     infoBaseRef,
     userName: getString(args, 'UserName', ''),
-    password: getString(args, 'Password', ''),
+    password: getString(args, 'Password', readCliDbPasswordFromEnv()),
     v8Path: resolveV8Path(getString(args, 'V8Path', '')),
   };
 }

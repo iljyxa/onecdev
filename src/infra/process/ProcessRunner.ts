@@ -15,6 +15,8 @@ export interface ProcessRunOptions {
   args: string[];
   cwd?: string;
   shell?: boolean;
+  /** Окружение процесса; без значения наследуется окружение текущего процесса. */
+  env?: NodeJS.ProcessEnv;
   /** Готовая строка stdout (собрана по границе '\n', декодирована с учётом кодировки). */
   onStdout?: (line: string) => void;
   /** Готовая строка stderr. */
@@ -69,6 +71,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     const child = spawn(options.command, options.args, {
       cwd: options.cwd,
       shell: options.shell ?? false,
+      env: options.env,
     });
 
     const cleanupTimers = (): void => {
