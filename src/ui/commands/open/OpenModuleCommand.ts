@@ -21,6 +21,7 @@ import {
   getRecordSetModulePath,
   getServiceModulePath,
 } from '../../../infra/fs/MetaPathResolver';
+import { type ModuleOpenDiagnosticNode, formatModulePathDiagnostic } from '../../../infra/fs/ModuleOpenDiagnostics';
 import { MetadataNode } from '../../tree/TreeNode';
 import type { CommandServices, NodeArg } from '../_shared';
 import { resolveRepositoryEditProbePath } from '../../views/properties/propertyEditLock';
@@ -35,6 +36,7 @@ export function registerOpenModuleCommands(
     vscode.commands.registerCommand('onecdev.openCommonModuleCode', async (node: NodeArg, options?: OpenModuleOptions) => {
       const modulePath = await resolveModuleForOpen(
         services,
+        'onecdev.openCommonModuleCode',
         node,
         getCommonModuleCodePath,
         ensureCommonModuleFile,
@@ -50,6 +52,7 @@ export function registerOpenModuleCommands(
     vscode.commands.registerCommand('onecdev.openObjectModule', async (node: NodeArg, options?: OpenModuleOptions) => {
       const modulePath = await resolveModuleForOpen(
         services,
+        'onecdev.openObjectModule',
         node,
         getObjectModulePath,
         ensureObjectModulePath,
@@ -65,6 +68,7 @@ export function registerOpenModuleCommands(
     vscode.commands.registerCommand('onecdev.openManagerModule', async (node: NodeArg, options?: OpenModuleOptions) => {
       const modulePath = await resolveModuleForOpen(
         services,
+        'onecdev.openManagerModule',
         node,
         getManagerModulePath,
         ensureManagerModulePath,
@@ -80,6 +84,7 @@ export function registerOpenModuleCommands(
     vscode.commands.registerCommand('onecdev.openRecordSetModule', async (node: NodeArg, options?: OpenModuleOptions) => {
       const modulePath = await resolveModuleForOpen(
         services,
+        'onecdev.openRecordSetModule',
         node,
         getRecordSetModulePath,
         ensureRecordSetModulePath,
@@ -95,6 +100,7 @@ export function registerOpenModuleCommands(
     vscode.commands.registerCommand('onecdev.openConstantModule', async (node: NodeArg, options?: OpenModuleOptions) => {
       const modulePath = await resolveModuleForOpen(
         services,
+        'onecdev.openConstantModule',
         node,
         getConstantModulePath,
         ensureConstantModulePath,
@@ -110,6 +116,7 @@ export function registerOpenModuleCommands(
     vscode.commands.registerCommand('onecdev.openServiceModule', async (node: NodeArg, options?: OpenModuleOptions) => {
       const modulePath = await resolveModuleForOpen(
         services,
+        'onecdev.openServiceModule',
         node,
         getServiceModulePath,
         ensureServiceModulePath,
@@ -127,6 +134,7 @@ export function registerOpenModuleCommands(
       const modulePath = isCommonForm
         ? await resolveModuleForOpen(
           services,
+          'onecdev.openFormModule',
           node,
           getCommonFormModulePath,
           ensureCommonFormModulePath,
@@ -134,6 +142,7 @@ export function registerOpenModuleCommands(
         )
         : await resolveModuleForOpen(
           services,
+          'onecdev.openFormModule',
           node,
           getFormModulePathForChild,
           ensureFormModulePathForChild,
@@ -151,6 +160,7 @@ export function registerOpenModuleCommands(
       const modulePath = isCommonCommand
         ? await resolveModuleForOpen(
           services,
+          'onecdev.openCommandModule',
           node,
           getCommonCommandModulePath,
           ensureCommonCommandModulePath,
@@ -158,6 +168,7 @@ export function registerOpenModuleCommands(
         )
         : await resolveModuleForOpen(
           services,
+          'onecdev.openCommandModule',
           node,
           getCommandModulePathForChild,
           ensureCommandModulePathForChild,
@@ -181,6 +192,7 @@ type ModulePathResolver = (node: { xmlPath?: string; kind?: string; label?: stri
 
 async function resolveModuleForOpen(
   services: CommandServices,
+  commandId: string,
   node: NodeArg,
   resolveExisting: ModulePathResolver,
   ensureMissing: ModulePathResolver,
@@ -200,7 +212,12 @@ async function resolveModuleForOpen(
   try {
     const created = ensureMissing(info);
     if (!created) {
-      await vscode.window.showWarningMessage(`Не удалось определить путь ${moduleLabel}.`);
+      services.outputChannel.appendLine(formatModulePathDiagnostic({
+        commandId,
+        moduleLabel,
+        node: toDiagnosticNode(node),
+        entries: services.treeProvider.getEntries(),
+      }));
       return null;
     }
     return created;
@@ -256,5 +273,17 @@ function toNodePathInfo(node: NodeArg): { xmlPath?: string; kind?: string; label
     xmlPath: node.xmlPath,
     kind: node.nodeKind,
     label: typeof node.label === 'string' ? node.label : undefined,
+  };
+}
+
+function toDiagnosticNode(node: NodeArg): ModuleOpenDiagnosticNode {
+  const info = toNodePathInfo(node);
+  const metadataNode = node instanceof MetadataNode ? node : undefined;
+  return {
+    xmlPath: info.xmlPath,
+    nodeKind: info.kind,
+    label: info.label,
+    metaContext: metadataNode?.metaContext,
+    addMetadataTarget: metadataNode?.addMetadataTarget,
   };
 }

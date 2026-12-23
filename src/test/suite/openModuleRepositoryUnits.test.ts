@@ -10,6 +10,8 @@ import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStora
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { SupportInfoService } from '../../infra/support/SupportInfoService';
 import { MetadataNode } from '../../ui/tree/TreeNode';
+import { formatModulePathDiagnostic } from '../../infra/fs/ModuleOpenDiagnostics';
+import type { ConfigEntry } from '../../domain/Configuration';
 
 /**
  * Issue #53: команды открытия BSL-модулей проверяют хранилище по единице узла
@@ -107,6 +109,7 @@ suite('Открытие BSL-модулей — хранилище по един�
   const originalShowWarningMessage = vscode.window.showWarningMessage;
   let readonlyCalls = 0;
   let warnings: string[] = [];
+  let logs: string[] = [];
   let harness: Harness | undefined;
 
   suiteSetup(() => {
@@ -122,6 +125,7 @@ suite('Открытие BSL-модулей — хранилище по един�
   setup(async () => {
     readonlyCalls = 0;
     warnings = [];
+    logs = [];
     commandsRef.executeCommand = (<T>(command: string, ...rest: unknown[]): Thenable<T> => {
       if (command === READONLY_COMMAND) {
         readonlyCalls++;
@@ -133,8 +137,15 @@ suite('Открытие BSL-модулей — хранилище по един�
       warnings.push(message);
       return Promise.resolve(undefined);
     });
-    harness = await createHarness();
-    currentServices = { repositoryService: harness.repositoryService };
+    const created = await createHarness();
+    harness = created;
+    currentServices = {
+      repositoryService: created.repositoryService,
+      outputChannel: { appendLine: (line: string) => { logs.push(line); } } as unknown as vscode.OutputChannel,
+      treeProvider: {
+        getEntries: () => [{ rootPath: created.configRoot, kind: 'cf' }],
+      } as unknown as CommandServices['treeProvider'],
+    };
   });
 
   teardown(async () => {
@@ -222,13 +233,61 @@ suite('Открытие BSL-модулей — хранилище по един�
     assert.ok(!fs.existsSync(path.join(h.configRoot, 'Catalogs', 'АвансовыйОтчетПрисоединенныеФайлы', 'Ext', 'ObjectModule.bsl')));
   });
 
-  test('узел без xmlPath: блокировка не проверяется, путь модуля не определяется', async function () {
+  test('узел без xmlPath: без предупреждения пишет диагностику в лог', async function () {
     this.timeout(20_000);
+    const h = requireHarness();
 
     await open('onecdev.openObjectModule', { nodeKind: 'Catalog', label: 'Контрагенты' });
 
-    assert.deepStrictEqual(warnings, ['Не удалось определить путь модуля объекта.']);
+    assert.deepStrictEqual(warnings, []);
     assert.strictEqual(readonlyCalls, 0);
+    assert.strictEqual(logs.length, 1);
+    assert.ok(logs[0].includes('onecdev.openObjectModule'));
+    assert.ok(logs[0].includes('Справочник'));
+    assert.ok(logs[0].includes('имя=Контрагенты'));
+    assert.ok(logs[0].includes(`конфигурация=конфигурация (${h.configRoot})`));
+    assert.ok(logs[0].includes('отсутствует xmlPath'));
+    assert.ok(logs[0].includes(path.join(h.configRoot, 'Catalogs', 'Контрагенты', 'Контрагенты.xml')));
+  });
+
+  test('общий модуль без xmlPath: без предупреждения, в логе ожидаемые пути XML', async function () {
+    this.timeout(20_000);
+    const h = requireHarness();
+
+    const node = new MetadataNode(
+      { label: 'НетТакогоМодуля', nodeKind: 'CommonModule' },
+      vscode.TreeItemCollapsibleState.None
+    );
+    await open('onecdev.openCommonModuleCode', node);
+
+    assert.deepStrictEqual(warnings, []);
+    assert.strictEqual(logs.length, 1);
+    assert.ok(logs[0].includes('onecdev.openCommonModuleCode'));
+    assert.ok(logs[0].includes('Общий модуль'));
+    assert.ok(logs[0].includes('имя=НетТакогоМодуля'));
+    assert.ok(logs[0].includes(path.join(h.configRoot, 'CommonModules', 'НетТакогоМодуля', 'НетТакогоМодуля.xml')));
+    assert.ok(logs[0].includes(path.join(h.configRoot, 'CommonModules', 'НетТакогоМодуля.xml')));
+  });
+
+  test('отсутствующий BSL-файл не логируется как ошибка определения пути', async function () {
+    this.timeout(20_000);
+    const h = requireHarness();
+    const modulePath = path.join(h.configRoot, 'CommonModules', 'GoogleПереводчик', 'Ext', 'Module.bsl');
+    fs.rmSync(modulePath);
+    const xmlPath = path.join(h.configRoot, 'CommonModules', 'GoogleПереводчик.xml');
+    const fullName = h.repositoryService.resolveFullName({ xmlPath, nodeKind: 'CommonModule' });
+    assert.ok(fullName, 'фикстура: полное имя единицы хранилища');
+    lockObjectOnly(h, fullName);
+
+    await open('onecdev.openCommonModuleCode', {
+      xmlPath,
+      nodeKind: 'CommonModule',
+      label: 'GoogleПереводчик',
+    });
+
+    assert.deepStrictEqual(warnings, []);
+    assert.deepStrictEqual(logs, []);
+    assert.ok(fs.existsSync(modulePath), 'пустой BSL-файл должен быть создан');
   });
 
   interface SlotCase {
@@ -306,4 +365,136 @@ suite('Открытие BSL-модулей — хранилище по един�
       assert.strictEqual(readonlyCalls, 1, 'незахваченный объект открывается только для чтения');
     });
   }
+});
+
+suite('Диагностика пути модуля', () => {
+  const rootCf = path.join(path.sep, 'project', 'src', 'cf');
+  const rootCfe = path.join(path.sep, 'project', 'src', 'cfe', 'Ext');
+  const entries: ConfigEntry[] = [
+    { rootPath: rootCf, kind: 'cf' },
+    { rootPath: rootCfe, kind: 'cfe' },
+  ];
+  const base = { commandId: 'onecdev.openCommonModuleCode', moduleLabel: 'общего модуля' };
+
+  test('xmlPath есть, но путь модуля не вычислен; конфигурация найдена по корню', () => {
+    const xmlPath = path.join(rootCf, 'CommonModules', 'Модуль.xml');
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries,
+      node: { xmlPath, nodeKind: 'CommonModule', label: 'Модуль' },
+    });
+
+    assert.ok(line.includes('путь модуля не вычислен'));
+    assert.ok(line.includes(`конфигурация=конфигурация (${rootCf})`));
+    assert.ok(line.includes(`xmlPath=${xmlPath}`));
+    assert.ok(line.includes(path.join(rootCf, 'CommonModules', 'Модуль', 'Модуль.xml')));
+  });
+
+  test('владелец из metaContext: расширение определяется по записи дерева', () => {
+    const owner = path.join(rootCfe, 'CommonModules', 'Модуль.xml');
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries,
+      node: {
+        metaContext: { ownerObjectXmlPath: owner },
+        nodeKind: 'CommonModule',
+        label: 'Модуль',
+      },
+    });
+
+    assert.ok(line.includes(`ownerXmlPath=${owner}`));
+    assert.ok(line.includes(`конфигурация=расширение (${rootCfe})`));
+    assert.ok(line.includes(path.join(rootCfe, 'CommonModules', 'Модуль.xml')));
+  });
+
+  test('корневая цель добавления задаёт конфигурацию без путей владельца', () => {
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries: [],
+      node: {
+        nodeKind: 'CommonModule',
+        label: 'Модуль',
+        addMetadataTarget: { kind: 'root', configRoot: rootCfe, configKind: 'cfe' },
+      },
+    });
+
+    assert.ok(line.includes(`конфигурация=расширение (${rootCfe})`));
+    assert.ok(line.includes(`xmlPath=нет`));
+    assert.ok(line.includes(`ownerXmlPath=нет`));
+  });
+
+  test('дочерняя цель добавления задаёт путь владельца', () => {
+    const owner = path.join(rootCf, 'Catalogs', 'Спр.xml');
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries,
+      node: {
+        nodeKind: 'Catalog',
+        label: 'Спр',
+        addMetadataTarget: { kind: 'child', ownerObjectXmlPath: owner },
+      },
+    });
+
+    assert.ok(line.includes(`ownerXmlPath=${owner}`));
+    assert.ok(line.includes(`конфигурация=конфигурация (${rootCf})`));
+  });
+
+  test('без путей перечисляются все конфигурации и расширения', () => {
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries,
+      node: { nodeKind: 'CommonModule', label: 'Модуль' },
+    });
+
+    assert.ok(line.includes(`конфигурация=конфигурация (${rootCf}); расширение (${rootCfe})`));
+    assert.ok(line.includes(path.join(rootCf, 'CommonModules', 'Модуль.xml')));
+    assert.ok(line.includes(path.join(rootCfe, 'CommonModules', 'Модуль.xml')));
+  });
+
+  test('без записей конфигурация неизвестна, ожидаемый путь не вычислим', () => {
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries: [],
+      node: { nodeKind: 'CommonModule', label: 'Модуль' },
+    });
+
+    assert.ok(line.includes('конфигурация=неизвестна'));
+    assert.ok(line.includes('ожидаемыйXml=не вычислима'));
+  });
+
+  test('вид конфигурации неизвестен, если корень не найден в записях', () => {
+    const xmlPath = path.join(rootCf, 'Other', 'Файл.xml');
+    const line = formatModulePathDiagnostic({
+      ...base,
+      entries: [],
+      node: { xmlPath, nodeKind: 'Catalog', label: 'Спр' },
+    });
+
+    assert.ok(line.includes(`конфигурация=вид неизвестен (${rootCf})`));
+  });
+
+  test('неизвестный тип и отсутствие имени или папки дают нейтральные поля', () => {
+    const unknown = formatModulePathDiagnostic({
+      ...base,
+      entries: [],
+      node: { xmlPath: path.join(rootCf, 'Other', 'Файл.xml'), nodeKind: 'НеизвестныйТип' },
+    });
+    assert.ok(unknown.includes('тип=НеизвестныйТип (НеизвестныйТип)'));
+    assert.ok(unknown.includes('имя=—'));
+    assert.ok(unknown.includes('ожидаемыйXml=не вычислима'));
+
+    const noKind = formatModulePathDiagnostic({
+      ...base,
+      entries: [],
+      node: { label: 'Спр' },
+    });
+    assert.ok(noKind.includes('тип=неизвестен (—)'));
+
+    const noFolder = formatModulePathDiagnostic({
+      ...base,
+      entries: [],
+      node: { nodeKind: 'НеизвестныйТип', label: 'Спр' },
+    });
+    assert.ok(noFolder.includes('ожидаемыйXml=не вычислима'));
+  });
 });
