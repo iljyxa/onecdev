@@ -1,0 +1,126 @@
+.format-string {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  color: var(--vscode-foreground);
+}
+
+.format-string h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.format-string .subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.format-string .preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.format-string .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+}
+
+.format-string .field label {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.format-string input[type="text"],
+.format-string select {
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  padding: 4px 6px;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.format-string .preview-result {
+  background: var(--vscode-textCodeBlock-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--vscode-editor-font-family);
+  min-height: 20px;
+}
+
+.format-string .preview-error {
+  color: var(--vscode-errorForeground);
+  font-size: 12px;
+}
+
+.format-string .result-string {
+  font-family: var(--vscode-editor-font-family);
+  background: var(--vscode-textCodeBlock-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  min-height: 20px;
+}
+
+.format-string .warning {
+  background: var(--vscode-inputValidation-warningBackground);
+  border: 1px solid var(--vscode-inputValidation-warningBorder);
+  color: var(--vscode-foreground);
+  padding: 8px;
+  border-radius: 2px;
+  font-size: 12px;
+}
+
+.format-string fieldset {
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.format-string legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.format-string .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.format-string .checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.format-string .actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.format-string .hint {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}

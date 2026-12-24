@@ -133,6 +133,11 @@
         "enablement": "editorLangId == bsl && !editorReadonly"
       },
       {
+        "command": "onecdev.formatString",
+        "title": "1С: Конструктор форматной строки",
+        "enablement": "editorLangId == bsl && !editorReadonly"
+      },
+      {
         "command": "onecdev.bslTemplates.run",
         "title": "1С: Выполнить шаблон BSL"
       },
@@ -955,6 +960,11 @@
         }
       ],
       "editor/context": [
+        {
+          "command": "onecdev.formatString",
+          "when": "editorLangId == bsl && !editorReadonly",
+          "group": "1_modification@0"
+        },
         {
           "submenu": "onecdev.bslSurroundMenu",
           "when": "editorLangId == bsl && editorHasSelection",

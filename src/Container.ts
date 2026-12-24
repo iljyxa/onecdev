@@ -78,6 +78,7 @@ import { BslReadonlyGuard } from './ui/readonly/BslReadonlyGuard';
 import { EditorReadonlyController } from './ui/readonly/EditorReadonlyController';
 import { registerSupportWatcher } from './ui/support/SupportWatcher';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
+import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
 import { RepositoryConnectionViewProvider } from './ui/views/RepositoryConnectionViewProvider';
 import { RepositoryHistoryViewProvider } from './ui/views/repositoryHistory/RepositoryHistoryViewProvider';
 import { updateMetadataCacheAfterRename } from './infra/cache/MetadataCache';
@@ -134,6 +135,7 @@ export class Container {
   private changesConfigRoots: readonly ConfigEntry[] = [];
   readonly repositoryConnectionViewProvider: RepositoryConnectionViewProvider;
   readonly repositoryCommitViewProvider: RepositoryCommitViewProvider;
+  readonly formatStringViewProvider: FormatStringViewProvider;
   readonly repositoryHistoryService: RepositoryHistoryService;
   readonly repositoryHistoryViewProvider: RepositoryHistoryViewProvider;
   readonly bslAnalyzerConfigService: BslAnalyzerConfigService;
@@ -324,6 +326,8 @@ export class Container {
     );
     this.repositoryConnectionViewProvider = new RepositoryConnectionViewProvider(context.extensionUri);
     this.repositoryCommitViewProvider = new RepositoryCommitViewProvider(context.extensionUri);
+    this.formatStringViewProvider = new FormatStringViewProvider(context.extensionUri);
+    context.subscriptions.push(this.formatStringViewProvider);
     this.repositoryHistoryViewProvider = new RepositoryHistoryViewProvider(context.extensionUri, this.repositoryHistoryService);
     context.subscriptions.push(this.repositoryHistoryViewProvider);
     this.projectEnvironmentViewProvider = new ProjectEnvironmentViewProvider(
@@ -700,6 +704,7 @@ export class Container {
       projectSecretStorage: this.projectSecretStorage,
       repositoryConnectionViewProvider: this.repositoryConnectionViewProvider,
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
+      formatStringViewProvider: this.formatStringViewProvider,
       repositoryHistoryService: this.repositoryHistoryService,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       bslAnalyzerConfigService: this.bslAnalyzerConfigService,
