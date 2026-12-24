@@ -57,14 +57,10 @@ export interface ConfigurationImportHooks extends ConfigurationProgressHooks {
 /* c8 ignore start -- внешний CLI-путь импорта: проверка владельца покрыта через DirectorySnapshot/ProjectPathGuard */
 function writeCheckOptions(
   hooks: ConfigurationImportHooks | undefined
-): { beforeWrite: (directory: string) => void } | Record<string, never> {
-  const check = hooks?.assertProjectWriteTarget;
-  if (!check) {
-    return {};
-  }
+): { beforeWrite: (directory: string) => void } {
   return {
     beforeWrite: (directory: string) => {
-      check(directory, { replaceDirectory: true });
+      hooks?.assertProjectWriteTarget?.(directory, { replaceDirectory: true });
     },
   };
 }

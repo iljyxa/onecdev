@@ -770,6 +770,7 @@ suite('Панель навигатора — переключение проек
     });
     const nodeId = fixture.rootNodes[0]?.id;
     assert.ok(nodeId);
+    fixture.send({ type: 'command', command: 'toggleNode', projectId: 'p1', payload: { nodeId, open: true } });
     fixture.send({ type: 'command', command: 'selectNode', projectId: 'p1', payload: { nodeId } });
     fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p2' } });
     fixture.send({ type: 'command', command: 'selectNode', projectId: 'p2', payload: { nodeId } });
