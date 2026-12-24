@@ -128,6 +128,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private restorePropertiesSelection = true;
   private selectedNodeKey: string | undefined;
   private treeGeneration = 0;
+  private projectsSignature: string;
   private cachedRootNodes: TreeNodeDto[] = [];
   private currentOpenNodeIds = new Set<string>();
   private currentSelectedNodeId: string | undefined;
@@ -144,6 +145,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     private readonly services: UniversalPanelServices
   ) {
     this.activeProjectId = services.projects?.activeId() ?? 'default';
+    this.projectsSignature = this.computeProjectsSignature();
     this.selectedNodeKey = this.readSelectedNodeKey(this.activeProjectId);
     this.treeListener = this.services.treeProvider.onDidChangeTreeData(() => {
       this.refresh();
@@ -175,9 +177,24 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     return this.services.projects.list()[0]?.id === projectId ? legacy : undefined;
   }
 
+  private computeProjectsSignature(): string {
+    return (this.services.projects?.list() ?? [])
+      .map((project) => `${project.id}\u0000${project.path}`)
+      .join('\u0000');
+  }
+
   private handleProjectChanged(): void {
     const nextId = this.services.projects?.activeId();
-    if (!nextId || nextId === this.activeProjectId) {
+    if (!nextId) {
+      return;
+    }
+    const signature = this.computeProjectsSignature();
+    const listChanged = signature !== this.projectsSignature;
+    this.projectsSignature = signature;
+    if (nextId === this.activeProjectId) {
+      if (listChanged) {
+        this.postState();
+      }
       return;
     }
     this.openNodeKeysByProject.set(this.activeProjectId, new Set(this.openNodeKeys));
@@ -356,6 +373,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.nodeById.clear();
     this.nodeKeyById.clear();
     this.cachedRootNodes = this.buildRootNodes();
+    this.projectsSignature = this.computeProjectsSignature();
     const processingState = this.services.getProcessingState();
     return {
       initialized: this.services.isProjectInitialized(),

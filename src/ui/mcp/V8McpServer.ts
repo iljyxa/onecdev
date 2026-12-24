@@ -53,7 +53,12 @@ export type McpStartResult =
   | { readonly kind: 'started'; readonly endpoint: string }
   | { readonly kind: 'reuse'; readonly endpoint: string }
   | { readonly kind: 'conflict-foreign'; readonly occupant: McpServerIdentity }
-  | { readonly kind: 'conflict-unknown' };
+  | { readonly kind: 'conflict-unknown' }
+  | { readonly kind: 'stale' };
+
+export interface McpOperationGuard {
+  readonly isCurrent: () => boolean;
+}
 
 type McpCommandServices = Omit<CommandServices, 'aiMcpViewProvider'>;
 
@@ -94,7 +99,10 @@ export class V8McpServer implements vscode.Disposable {
       : { running: false };
   }
 
-  async start(options: V8McpServerOptions): Promise<McpStartResult> {
+  async start(options: V8McpServerOptions, guard?: McpOperationGuard): Promise<McpStartResult> {
+    if (!this.isCurrent(guard)) {
+      return { kind: 'stale' };
+    }
     if (this.endpoint) {
       return this.adopted
         ? { kind: 'reuse', endpoint: this.endpoint }
@@ -106,6 +114,12 @@ export class V8McpServer implements vscode.Disposable {
     });
     const boundPort = await this.tryBind(httpServer, options.host, options.port);
     if (boundPort !== null) {
+      if (!this.isCurrent(guard)) {
+        // Пока шёл bind, поколение устарело: закрываем именно этот слушатель
+        // до выхода, чтобы не публиковать endpoint и не держать порт.
+        await closeBoundServer(httpServer);
+        return { kind: 'stale' };
+      }
       this.httpServer = httpServer;
       this.endpoint = `http://${formatHostForUrl(options.host)}:${String(boundPort)}/mcp`;
       this.allowedHosts = buildAllowedHosts(boundPort);
@@ -116,6 +130,9 @@ export class V8McpServer implements vscode.Disposable {
 
     // Порт занят: один зонд занявшего процесса и решение без авто-инкремента.
     const probe = await probeIdentity(options.host, options.port);
+    if (!this.isCurrent(guard)) {
+      return { kind: 'stale' };
+    }
     const decision = decideMcpStart(probe, this.projectRoot);
     if (decision.kind === 'reuse') {
       this.endpoint = decision.endpoint;
@@ -130,12 +147,25 @@ export class V8McpServer implements vscode.Disposable {
   }
 
   /** Гасит занявший порт наш сервер (`/shutdown` + ожидание release) и стартует заново. */
-  async forceRestart(options: V8McpServerOptions): Promise<McpStartResult> {
+  async forceRestart(options: V8McpServerOptions, guard?: McpOperationGuard): Promise<McpStartResult> {
+    if (!this.isCurrent(guard)) {
+      return { kind: 'stale' };
+    }
     if (this.endpoint) {
       await this.stop();
     }
-    await reclaimPort(options.host, options.port);
-    return this.start(options);
+    if (!this.isCurrent(guard)) {
+      return { kind: 'stale' };
+    }
+    await reclaimPort(options.host, options.port, () => this.isCurrent(guard));
+    if (!this.isCurrent(guard)) {
+      return { kind: 'stale' };
+    }
+    return this.start(options, guard);
+  }
+
+  private isCurrent(guard: McpOperationGuard | undefined): boolean {
+    return !guard || guard.isCurrent();
   }
 
   async stop(): Promise<void> {
@@ -439,6 +469,11 @@ function parseOriginHost(origin: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function closeBoundServer(server: http.Server): Promise<void> {
+  server.closeAllConnections();
+  return new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
 function acceptsEventStream(req: http.IncomingMessage): boolean {

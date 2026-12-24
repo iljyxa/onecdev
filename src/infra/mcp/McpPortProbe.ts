@@ -145,10 +145,19 @@ export function waitForPortRelease(
 /**
  * Гасит занявший порт наш сервер через `/shutdown` и дожидается реального
  * освобождения порта для последующего bind. Возвращает `true` при успехе.
+ * `isCurrent` проверяется перед отправкой `/shutdown` и перед ожиданием
+ * освобождения: устаревшее поколение не должно гасить чужой endpoint.
  */
-export async function reclaimPort(host: string, port: number): Promise<boolean> {
+export async function reclaimPort(
+  host: string,
+  port: number,
+  isCurrent: () => boolean = () => true
+): Promise<boolean> {
+  if (!isCurrent()) {
+    return false;
+  }
   const requested = await requestShutdown(host, port);
-  if (!requested) {
+  if (!requested || !isCurrent()) {
     return false;
   }
   return waitForPortRelease(host, port);

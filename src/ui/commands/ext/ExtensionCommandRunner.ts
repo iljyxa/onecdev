@@ -10,10 +10,15 @@ import type { AgentMessage } from '../../../domain/agent';
 import {
   AgentCommandError,
   AgentOperationService,
+  AgentPortConflictError,
+  AgentPortRegistry,
   DesignerAgentProcess,
   DesignerAgentSessionManager,
   ProcessDesignerAgentTransportFactory,
   buildDesignerAgentModeArgs,
+  isTcpPortAvailable,
+  resolveAgentEndpoint,
+  verifyAgentPortOwner,
   waitForTcpPort,
   type ConfigurationDumpRequest,
   type DesignerAgentInfoBaseConnection,
@@ -75,7 +80,7 @@ export interface ConnectionParams {
   v8Path?: string;
 }
 
-interface AgentCommandSettings {
+export interface AgentCommandSettings {
   readonly host: string;
   readonly listenAddress: string;
   readonly port: number;
@@ -136,6 +141,7 @@ export interface InteractiveDesignerAgentService {
 // Кэшируем именно промис сервиса (а не готовый сервис), чтобы параллельные
 // запросы с одним ключом не запускали конфигуратор/подключение дважды (TOCTOU).
 const agentServices = new Map<string, Promise<CachedAgentService>>();
+const agentPortRegistry = new AgentPortRegistry();
 
 let statusBarItem: vscode.StatusBarItem | undefined;
 let clearStatusTimer: NodeJS.Timeout | undefined;
@@ -143,11 +149,11 @@ let clearStatusTimer: NodeJS.Timeout | undefined;
 // поэтому скрывать его по таймеру можно только когда завершилась ПОСЛЕДНЯЯ (count → 0).
 let activeOperationCount = 0;
 
-export function isAgentConfigurationOperationMode(): boolean {
-  const mode = vscode.workspace
-    .getConfiguration('onecdev.configuration')
-    .get<string>('operationMode', 'batch');
-  return mode === 'agent';
+export function isAgentConfigurationOperationMode(workspaceFolder?: vscode.WorkspaceFolder): boolean {
+  const config = workspaceFolder
+    ? vscode.workspace.getConfiguration('onecdev.configuration', workspaceFolder.uri)
+    : vscode.workspace.getConfiguration('onecdev.configuration');
+  return config.get<string>('operationMode', 'batch') === 'agent';
 }
 
 /**
@@ -218,6 +224,11 @@ export async function disposeCachedAgentOperationServices(workspaceRoot?: string
       await entry.process?.stop();
     }
   }));
+  if (workspaceRoot === undefined) {
+    agentPortRegistry.clear();
+  } else {
+    agentPortRegistry.release(workspaceRoot);
+  }
 }
 
 export async function getAgentOperationServiceForInteractiveDesigner(
@@ -237,24 +248,34 @@ export async function getAgentOperationServiceForInteractiveDesigner(
     const entry = await ensureAgentService(workspaceRoot, async () => {
       const settingsPath = resolveSettingsPath(workspaceRoot, workspaceRoot);
       const connection = await resolveConnectionFromSettings(settingsPath, secrets);
-      const agentSettings = readAgentCommandSettings(connection);
-      const portOpened = await waitForTcpPort({
-        host: agentSettings.host,
-        port: agentSettings.port,
-        timeoutMs: 500,
-      });
-      if (!portOpened) {
-        throw new AgentPortNotOpenError();
+      const agentSettings = readAgentCommandSettings(connection, workspaceFolder);
+      reserveAgentEndpoint(workspaceFolder, agentSettings);
+      try {
+        const portOpened = await waitForTcpPort({
+          host: agentSettings.host,
+          port: agentSettings.port,
+          timeoutMs: 500,
+        });
+        if (!portOpened) {
+          throw new AgentPortNotOpenError();
+        }
+        outputChannel.appendLine(
+          `[agent] Найден запущенный агент конфигуратора: ${agentSettings.host}:${String(agentSettings.port)}.`
+        );
+        return createAgentOperationServiceEntry(workspaceRoot, agentSettings);
+      } catch (error) {
+        agentPortRegistry.release(workspaceRoot);
+        throw error;
       }
-      outputChannel.appendLine(
-        `[agent] Найден запущенный агент конфигуратора: ${agentSettings.host}:${String(agentSettings.port)}.`
-      );
-      return createAgentOperationServiceEntry(workspaceRoot, agentSettings);
     });
     return { service: entry.service, forceDisconnect: true };
   } catch (error) {
     if (error instanceof AgentPortNotOpenError) {
       return undefined;
+    }
+    if (error instanceof AgentPortConflictError) {
+      outputChannel.appendLine(`[agent][error] ${error.message}`);
+      throw error;
     }
     const message = error instanceof Error ? error.message : String(error);
     outputChannel.appendLine(`[agent][warn] Не удалось проверить запущенный агент конфигуратора: ${message}`);
@@ -292,7 +313,7 @@ export async function runDecompileExtension(
   secrets: ProjectSecretStorage,
   hooks?: ConfigurationImportHooks
 ): Promise<boolean> {
-  if (!isAgentConfigurationOperationMode()) {
+  if (!isAgentConfigurationOperationMode(workspaceFolder)) {
     return runBatchDecompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, secrets, hooks);
   }
 
@@ -326,7 +347,7 @@ export async function runDecompileMainConfiguration(
   secrets: ProjectSecretStorage,
   hooks?: ConfigurationImportHooks
 ): Promise<boolean> {
-  if (!isAgentConfigurationOperationMode()) {
+  if (!isAgentConfigurationOperationMode(workspaceFolder)) {
     return runBatchDecompileMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, secrets, hooks);
   }
 
@@ -364,7 +385,7 @@ export async function runApplyDatabaseConfiguration(
   secrets: ProjectSecretStorage,
   showSuccessMessage = false
 ): Promise<boolean> {
-  if (!isAgentConfigurationOperationMode()) {
+  if (!isAgentConfigurationOperationMode(workspaceFolder)) {
     return runBatchApplyDatabaseConfiguration(target, workspaceFolder, outputChannel, secrets, showSuccessMessage);
   }
 
@@ -399,7 +420,7 @@ export async function runCompileExtension(
   showSuccessMessage = true,
   hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
-  if (!isAgentConfigurationOperationMode()) {
+  if (!isAgentConfigurationOperationMode(workspaceFolder)) {
     return runBatchCompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks);
   }
 
@@ -435,7 +456,7 @@ export async function runUpdateExtension(
   hooks?: ConfigurationProgressHooks,
   selection?: readonly string[]
 ): Promise<boolean> {
-  if (!isAgentConfigurationOperationMode()) {
+  if (!isAgentConfigurationOperationMode(workspaceFolder)) {
     return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks, selection);
   }
 
@@ -471,7 +492,7 @@ export async function runUpdateMainConfiguration(
   hooks?: ConfigurationProgressHooks,
   selection?: readonly string[]
 ): Promise<boolean> {
-  if (!isAgentConfigurationOperationMode()) {
+  if (!isAgentConfigurationOperationMode(workspaceFolder)) {
     return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks, selection);
   }
 
@@ -1232,24 +1253,43 @@ async function getAgentOperationService(
   const workspaceRoot = workspaceFolder.uri.fsPath;
   // ensureAgentService закрывает TOCTOU: параллельные операции не запустят
   // конфигуратор дважды, а неудачный старт удалит ключ (getOrCreate).
-  const entry = await ensureAgentService(
-    workspaceRoot,
-    () => startAgentOperationService(workspaceRoot, rootPath, outputChannel, secrets)
-  );
-  return entry.service;
+  try {
+    const entry = await ensureAgentService(
+      workspaceRoot,
+      () => startAgentOperationService(workspaceFolder, rootPath, outputChannel, secrets)
+    );
+    return entry.service;
+  } catch (error) {
+    agentPortRegistry.release(workspaceRoot);
+    throw error;
+  }
 }
 
 async function startAgentOperationService(
-  workspaceRoot: string,
+  workspaceFolder: vscode.WorkspaceFolder,
   rootPath: string,
   outputChannel: vscode.OutputChannel,
   secrets: ProjectSecretStorage
 ): Promise<CachedAgentService> {
+  const workspaceRoot = workspaceFolder.uri.fsPath;
   const settingsPath = resolveSettingsPath(workspaceRoot, rootPath);
   const connection = await resolveConnectionFromSettings(settingsPath, secrets);
-  const agentSettings = readAgentCommandSettings(connection);
+  const agentSettings = readAgentCommandSettings(connection, workspaceFolder);
+  reserveAgentEndpoint(workspaceFolder, agentSettings);
   let agentProcess: DesignerAgentProcess | undefined;
   if (agentSettings.autoStart) {
+    /* c8 ignore start -- запуск реального Конфигуратора 1С и проверка его PID недоступны в unit-окружении */
+    const portAvailable = await isTcpPortAvailable(
+      agentSettings.listenAddress || agentSettings.host,
+      agentSettings.port
+    );
+    if (!portAvailable) {
+      throw new Error(
+        `SSH-порт ${agentSettings.listenAddress || agentSettings.host}:${String(agentSettings.port)} уже занят другим процессом. `
+        + `Для папки «${workspaceFolder.name}» (${workspaceRoot}) укажите другой onecdev.agent.port или переключите `
+        + 'onecdev.configuration.operationMode в batch.'
+      );
+    }
     agentProcess = new DesignerAgentProcess();
     const agentBaseDir = path.join(workspaceRoot, '.onecdev', 'agent');
     fs.mkdirSync(agentBaseDir, { recursive: true });
@@ -1279,12 +1319,27 @@ async function startAgentOperationService(
       isAborted: () => agentProcess?.hasExited() ?? false,
     });
     if (!portOpened) {
+      const description = agentProcess.getExitDescription();
+      await agentProcess.stop();
       throw new Error(
         `Конфигуратор в режиме агента не открыл SSH-порт ${agentSettings.host}:${String(agentSettings.port)}. ` +
-        `Состояние процесса: ${agentProcess.getExitDescription()}. Подробности выше в журнале 1С Редактора.`
+        `Состояние процесса: ${description}. Подробности выше в журнале 1С Редактора.`
+      );
+    }
+    const ownership = await verifyAgentPortOwner(agentProcess.getPid(), agentSettings.host, agentSettings.port);
+    if (!ownership.ok) {
+      await agentProcess.stop();
+      throw new Error(
+        ownership.reason === 'unverifiable'
+          ? `Не удалось подтвердить, что SSH-порт ${agentSettings.host}:${String(agentSettings.port)} принадлежит `
+            + `запущенному Конфигуратору папки «${workspaceFolder.name}». Переключите папку в пакетный режим `
+            + 'onecdev.configuration.operationMode=batch.'
+          : `SSH-порт ${agentSettings.host}:${String(agentSettings.port)} принадлежит другому процессу, а не `
+            + `запущенному Конфигуратору папки «${workspaceFolder.name}». Укажите другой порт или пакетный режим.`
       );
     }
     outputChannel.appendLine(`[agent] SSH-порт ${agentSettings.host}:${String(agentSettings.port)} открыт.`);
+    /* c8 ignore stop */
   }
 
   return createAgentOperationServiceEntry(workspaceRoot, agentSettings, agentProcess);
@@ -1315,20 +1370,64 @@ function createAgentOperationServiceEntry(
   };
 }
 
-function readAgentCommandSettings(connection: ConnectionParams): AgentCommandSettings {
-  const config = vscode.workspace.getConfiguration('onecdev.agent');
+function reserveAgentEndpoint(
+  workspaceFolder: vscode.WorkspaceFolder,
+  settings: AgentCommandSettings
+): void {
+  agentPortRegistry.reserve(workspaceFolder.uri.fsPath, workspaceFolder.name, {
+    host: settings.host,
+    listenAddress: settings.listenAddress,
+    port: settings.port,
+  });
+}
+
+function isMultiRootWorkspace(): boolean {
+  return (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
+}
+
+function hasExplicitFolderSetting(config: vscode.WorkspaceConfiguration, key: string): boolean {
+  const inspected = typeof config.inspect === 'function' ? config.inspect<unknown>(key) : undefined;
+  return inspected?.workspaceFolderValue !== undefined;
+}
+
+export function readAgentCommandSettings(
+  connection: ConnectionParams,
+  workspaceFolder: vscode.WorkspaceFolder
+): AgentCommandSettings {
+  const config = vscode.workspace.getConfiguration('onecdev.agent', workspaceFolder.uri);
   const rawModeArgs = config.get<string>('agentModeArgs', '');
+  const agentModeArgs = splitAgentModeArgs(rawModeArgs);
+  const autoStart = config.get<boolean>('autoStart', true);
+  if (!autoStart && isMultiRootWorkspace()) {
+    const missing: string[] = [];
+    if (!hasExplicitFolderSetting(config, 'host')) {
+      missing.push('host');
+    }
+    if (!hasExplicitFolderSetting(config, 'port')) {
+      missing.push('port');
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `В многопапочном окне при autoStart=false укажите onecdev.agent.${missing.join(' и onecdev.agent.')} `
+        + `в настройках папки «${workspaceFolder.name}» (${workspaceFolder.uri.fsPath}) или переключите `
+        + 'onecdev.configuration.operationMode в batch.'
+      );
+    }
+  }
+  const configuredListenAddress = nonEmptyString(config.get<string>('listenAddress', '127.0.0.1')) ?? '127.0.0.1';
+  const configuredPort = config.get<number>('port', 1543);
+  const endpoint = resolveAgentEndpoint(configuredListenAddress, configuredPort, agentModeArgs);
   const configuredUser = config.get<string>('user', '').trim();
   return {
     host: nonEmptyString(config.get<string>('host', 'localhost')) ?? 'localhost',
-    listenAddress: nonEmptyString(config.get<string>('listenAddress', '127.0.0.1')) ?? '127.0.0.1',
-    port: config.get<number>('port', 1543),
+    listenAddress: endpoint.listenAddress,
+    port: endpoint.port,
     user: configuredUser ? configuredUser : (nonEmptyString(connection.userName) ?? 'admin'),
     password: connection.password ?? '',
     privateKeyPath: config.get<string>('privateKeyPath', '').trim(),
     visible: config.get<boolean>('visible', false),
-    autoStart: config.get<boolean>('autoStart', true),
-    agentModeArgs: splitAgentModeArgs(rawModeArgs),
+    autoStart,
+    agentModeArgs,
     progressInterval: config.get<number>('progressInterval', 0.5),
     startupTimeoutMs: config.get<number>('startupTimeoutMs', 15000),
   };

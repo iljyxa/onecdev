@@ -533,6 +533,94 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
     const parsed = parseIdentity(JSON.parse(stillAlive.body) as unknown);
     assert.strictEqual(parsed?.version, '0.4.1-owner');
   });
+
+  test('устаревший guard до start возвращает stale и не публикует endpoint', async () => {
+    const server = createServer('/tmp/onecdev-fixture/project-stale-before');
+    spawnedServers.push(server);
+    const result = await server.start({ host: HOST, port: await reserveFreePort() }, {
+      isCurrent: () => false,
+    });
+    assert.deepStrictEqual(result, { kind: 'stale' });
+    assert.deepStrictEqual(server.getStatus(), { running: false });
+  });
+
+  test('устаревший guard во время bind закрывает поздний слушатель и не публикует endpoint', async () => {
+    const port = await reserveFreePort();
+    const server = createServer('/tmp/onecdev-fixture/project-stale-bind');
+    spawnedServers.push(server);
+    let current = true;
+    const pending = server.start({ host: HOST, port }, { isCurrent: () => current });
+    current = false;
+    const result = await pending;
+    assert.deepStrictEqual(result, { kind: 'stale' });
+    assert.deepStrictEqual(server.getStatus(), { running: false });
+    assert.strictEqual(await canBindPort(port), true, 'поздний слушатель обязан быть закрыт до выхода из start');
+  });
+
+  test('устаревший guard во время probe не принимает чужой endpoint', async () => {
+    const port = await reserveFreePort();
+    const projectRoot = '/tmp/onecdev-fixture/project-stale-probe';
+    const owner = createServer(projectRoot, '0.4.1-owner-probe');
+    const adopter = createServer(projectRoot, '0.4.1-adopter-probe');
+    spawnedServers.push(owner, adopter);
+    const ownerStarted = await owner.start({ host: HOST, port });
+    assert.strictEqual(ownerStarted.kind, 'started');
+
+    let current = true;
+    const pending = adopter.start({ host: HOST, port }, { isCurrent: () => current });
+    current = false;
+    const result = await pending;
+    assert.deepStrictEqual(result, { kind: 'stale' });
+    assert.deepStrictEqual(adopter.getStatus(), { running: false });
+    const ownerAlive = await httpGet(port, '/identity');
+    assert.strictEqual(ownerAlive.status, 200);
+  });
+
+  test('forceRestart с устаревшим guard не шлёт shutdown и не трогает текущий endpoint', async () => {
+    const port = await reserveFreePort();
+    const server = createServer('/tmp/onecdev-fixture/project-stale-force');
+    spawnedServers.push(server);
+    const started = await server.start({ host: HOST, port });
+    assert.strictEqual(started.kind, 'started');
+    const result = await server.forceRestart({ host: HOST, port }, {
+      isCurrent: () => false,
+    });
+    assert.deepStrictEqual(result, { kind: 'stale' });
+    const identity = await httpGet(port, '/identity');
+    assert.strictEqual(identity.status, 200, 'устаревший forceRestart не должен гасить свой сервер');
+  });
+
+  test('forceRestart проверяет поколение после собственной остановки и после reclaim', async () => {
+    const ownPort = await reserveFreePort();
+    const own = createServer('/tmp/onecdev-fixture/project-stale-after-stop');
+    spawnedServers.push(own);
+    await own.start({ host: HOST, port: ownPort });
+    let ownChecks = 0;
+    const afterStop = await own.forceRestart({ host: HOST, port: ownPort }, {
+      isCurrent: () => ++ownChecks === 1,
+    });
+    assert.deepStrictEqual(afterStop, { kind: 'stale' });
+    assert.strictEqual(await canBindPort(ownPort), true);
+
+    const freePort = await reserveFreePort();
+    const second = createServer('/tmp/onecdev-fixture/project-stale-after-reclaim');
+    spawnedServers.push(second);
+    let reclaimChecks = 0;
+    const afterReclaim = await second.forceRestart({ host: HOST, port: freePort }, {
+      isCurrent: () => ++reclaimChecks <= 3,
+    });
+    assert.deepStrictEqual(afterReclaim, { kind: 'stale' });
+  });
+
+  test('forceRestart с актуальным guard штатно стартует на прежнем порту', async () => {
+    const port = await reserveFreePort();
+    const server = createServer('/tmp/onecdev-fixture/project-current-force');
+    spawnedServers.push(server);
+    const result = await server.forceRestart({ host: HOST, port }, {
+      isCurrent: () => true,
+    });
+    assert.deepStrictEqual(result, { kind: 'started', endpoint: `http://${HOST}:${String(port)}/mcp` });
+  });
 });
 
 /**

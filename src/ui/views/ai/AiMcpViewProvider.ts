@@ -28,9 +28,18 @@ const SECRET_CONFIG_KEYS: Record<AiSecretId, string> = {
 // статуса bsl-analyzer): реальное значение наружу не уходит.
 const SECRET_MASK = '••••';
 
+export interface AiMcpProjectInfo {
+  readonly path: string;
+  readonly available: boolean;
+  readonly reason?: string;
+}
+
 export interface AiMcpSnapshot {
   readonly settings: AiMcpRedactedSettings;
   readonly extensionStatus: V8McpServerStatus;
+  readonly extensionProjectPath: string;
+  readonly extensionProjectAvailable: boolean;
+  readonly extensionProjectUnavailableReason?: string;
   readonly bslAnalyzerStatus: BslAnalyzerMcpStatus;
   readonly extensionTools: typeof EXTENSION_MCP_TOOLS;
   readonly bslAnalyzerTools: typeof BSL_ANALYZER_MCP_TOOLS;
@@ -64,8 +73,20 @@ export class AiMcpViewProvider implements vscode.Disposable {
     private readonly bslAnalyzerMcpService: BslAnalyzerMcpService,
     private readonly secretStorage: AiSecretStorage,
     private readonly startExtensionMcp: () => void,
-    private readonly stopExtensionMcp: () => Promise<void>
+    private readonly stopExtensionMcp: () => Promise<void>,
+    private readonly getProjectInfo?: () => AiMcpProjectInfo
   ) {}
+
+  private projectPath(): string {
+    return this.getProjectInfo?.().path ?? this.workspaceFolder.uri.fsPath;
+  }
+
+  private projectInfo(): AiMcpProjectInfo {
+    return this.getProjectInfo?.() ?? {
+      path: this.workspaceFolder.uri.fsPath,
+      available: true,
+    };
+  }
 
   async show(): Promise<void> {
     // Переносим устаревшие секреты из settings.json в SecretStorage до показа,
@@ -136,7 +157,7 @@ export class AiMcpViewProvider implements vscode.Disposable {
       bslAnalyzerOnecUrl: config.get<string>('aiMcp.bslAnalyzer.onec.url'),
       bslAnalyzerOnecUser: config.get<string>('aiMcp.bslAnalyzer.onec.user'),
       bslAnalyzerOnecPassword: config.get<string>(SECRET_CONFIG_KEYS.onecPassword),
-    }, this.workspaceFolder.uri.fsPath);
+    }, this.projectPath());
   }
 
   /**
@@ -175,9 +196,13 @@ export class AiMcpViewProvider implements vscode.Disposable {
     // Статус считаем по настройкам с замаскированными секретами: иначе пароль
     // 1С утёк бы наружу через commandLine профиля (он содержит --onec-password).
     const maskedSettings = maskAiMcpSecrets(settings, SECRET_MASK);
+    const project = this.projectInfo();
     return {
       settings: redactAiMcpSettings(settings),
       extensionStatus: this.mcpServer.getStatus(),
+      extensionProjectPath: project.path,
+      extensionProjectAvailable: project.available,
+      ...(project.reason ? { extensionProjectUnavailableReason: project.reason } : {}),
       bslAnalyzerStatus: this.bslAnalyzerMcpService.getStatus(maskedSettings),
       extensionTools: EXTENSION_MCP_TOOLS,
       bslAnalyzerTools: BSL_ANALYZER_MCP_TOOLS,

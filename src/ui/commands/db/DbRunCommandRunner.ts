@@ -38,7 +38,7 @@ export async function runDbClientFromWorkspace(
     const connection = await readDbLaunchContextForRun(workspaceFolder.uri.fsPath, secrets);
     const v8Path = connection.executable;
     const args = buildLaunchArguments(options, connection);
-    const agentService = options.mode === 'DESIGNER' && isAgentConfigurationOperationMode()
+    const agentService = options.mode === 'DESIGNER' && isAgentConfigurationOperationMode(workspaceFolder)
       ? await getAgentOperationServiceForInteractiveDesigner(workspaceFolder, outputChannel, secrets)
       : undefined;
 

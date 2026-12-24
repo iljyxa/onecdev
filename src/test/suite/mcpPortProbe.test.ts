@@ -301,4 +301,30 @@ suite('infra/mcp/McpPortProbe — reclaimPort', () => {
       'reclaimPort обязан выйти сразу после неудачного requestShutdown, не дожидаясь waitForPortRelease',
     );
   });
+
+  test('устаревшее поколение до /shutdown не трогает владельца порта', async () => {
+    const server = startIdentityServer(buildIdentity());
+    const port = await listen(server);
+    try {
+      const reclaimed = await reclaimPort(HOST, port, () => false);
+      assert.strictEqual(reclaimed, false);
+      assert.strictEqual(server.listening, true);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  test('устаревшее поколение после /shutdown не ждёт release', async () => {
+    const server = startIdentityServer(buildIdentity(), { shutdownDelayMs: 5000 });
+    const port = await listen(server);
+    try {
+      let checks = 0;
+      const startedAt = Date.now();
+      const reclaimed = await reclaimPort(HOST, port, () => ++checks === 1);
+      assert.strictEqual(reclaimed, false);
+      assert.ok(Date.now() - startedAt < 1000);
+    } finally {
+      server.close();
+    }
+  });
 });

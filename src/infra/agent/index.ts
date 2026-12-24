@@ -3,6 +3,8 @@ export * from './AgentOperationService';
 export * from './AgentTransport';
 export * from './ConfigLoadFileCollector';
 export * from './DesignerAgentProcess';
+export * from './AgentPortRegistry';
+export * from './AgentPortProbe';
 export * from './DesignerAgentJsonReader';
 export * from './DesignerAgentSessionManager';
 export * from './DirectorySnapshot';

@@ -132,6 +132,10 @@ export class DesignerAgentProcess {
     return this.exited;
   }
 
+  getPid(): number | undefined {
+    return this.child?.pid;
+  }
+
   getExitDescription(): string {
     if (!this.exited) {
       return 'процесс ещё работает';
@@ -190,6 +194,73 @@ export function buildDesignerAgentArgs(options: DesignerAgentProcessOptions): st
     args.push('/Visible');
   }
   return args;
+}
+
+export interface EffectiveAgentEndpoint {
+  readonly port: number;
+  readonly listenAddress: string;
+  readonly portOverridden: boolean;
+  readonly listenAddressOverridden: boolean;
+}
+
+/**
+ * Вычисляет фактические `/AgentPort` и `/AgentListenAddress` с учётом
+ * пользовательских `agentModeArgs`: платформа не добавляет свои значения,
+ * если пользователь уже передал переключатель, поэтому проверять нужно итог.
+ */
+export function resolveAgentEndpoint(
+  listenAddress: string,
+  port: number,
+  agentModeArgs: readonly string[]
+): EffectiveAgentEndpoint {
+  let effectivePort = port;
+  let effectiveListenAddress = listenAddress;
+  let portOverridden = false;
+  let listenAddressOverridden = false;
+  for (let index = 0; index < agentModeArgs.length; index += 1) {
+    const token = agentModeArgs[index];
+    const equalsIndex = token.indexOf('=');
+    const rawSwitch = equalsIndex >= 0 ? token.slice(0, equalsIndex) : token;
+    const switchName = normalizeAgentSwitch(rawSwitch);
+    if (switchName !== 'agentport' && switchName !== 'agentlistenaddress') {
+      continue;
+    }
+    const value: string | undefined = equalsIndex >= 0
+      ? token.slice(equalsIndex + 1)
+      : agentModeArgs[index + 1];
+    if (equalsIndex < 0) {
+      index += 1;
+    }
+    if (switchName === 'agentport') {
+      const parsed = parseAgentPort(value, token);
+      effectivePort = parsed;
+      portOverridden = true;
+    } else {
+      effectiveListenAddress = parseAgentListenAddress(value, token);
+      listenAddressOverridden = true;
+    }
+  }
+  return { port: effectivePort, listenAddress: effectiveListenAddress, portOverridden, listenAddressOverridden };
+}
+
+function parseAgentListenAddress(value: string | undefined, token: string): string {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    throw new Error(`Некорректный параметр /AgentListenAddress в onecdev.agent.agentModeArgs: ${token}`);
+  }
+  return trimmed;
+}
+
+function parseAgentPort(value: string | undefined, token: string): number {
+  const trimmed = value?.trim() ?? '';
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Некорректный параметр /AgentPort в onecdev.agent.agentModeArgs: ${token}`);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(`Некорректный параметр /AgentPort в onecdev.agent.agentModeArgs: ${token}`);
+  }
+  return parsed;
 }
 
 export function buildDesignerAgentModeArgs(options: DesignerAgentProcessOptions): string[] {

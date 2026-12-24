@@ -681,6 +681,14 @@ suite('Панель навигатора — переключение проек
     activeId = 'p2';
     assert.strictEqual(activeId, 'p2');
 
+    // Список проектов изменился без смены активного — панель публикует новый состав.
+    const postedBeforeListChange = fixture.postedMessages.length;
+    projects = [...projects, { id: 'p3', name: 'C', path: '/workspace/C' }];
+    listeners[0]?.();
+    assert.ok(fixture.postedMessages.length > postedBeforeListChange);
+    const listState = fixture.postedMessages.at(-1) as { state?: { projects?: readonly { id: string }[] } } | undefined;
+    assert.deepStrictEqual(listState?.state?.projects?.map((project) => project.id), ['p1', 'p2', 'p3']);
+
     // Свежее сообщение B выполняется в проекте B.
     fixture.send({ type: 'command', command: panelCommand, projectId: 'p2' });
     await flush();
