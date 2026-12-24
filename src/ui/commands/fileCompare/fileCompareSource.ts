@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { pathKey } from '../../../infra/fs/PathKey';
 import type { RepositoryService, RepositoryTarget } from '../../../infra/repository/RepositoryService';
+import { resolveRepositoryFileScope } from './RepositoryFileReference';
 
 /** Источник эталонной версии для сравнения текущего файла. */
 export type FileCompareSource =
@@ -29,7 +30,7 @@ export function resolveFileCompareSource(
   gitRoot: string | null
 ): FileCompareSource | null {
   const target = repositoryService.resolveTargetByXmlPath(filePath);
-  if (target && repositoryService.isConnected(target)) {
+  if (target && repositoryService.isConnected(target) && resolveRepositoryFileScope(target, filePath)) {
     return { kind: 'repository', target };
   }
   if (gitRoot !== null && isFileInsideRoot(filePath, gitRoot)) {

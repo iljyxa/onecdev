@@ -266,9 +266,35 @@ suite('fileCompareSource — выбор источника эталонной в
       harness.dispose();
     }
   });
+
+  test('файл без единицы хранилища сравнивается с Git даже при активном подключении', async () => {
+    const harness = createRepositoryHarness();
+    try {
+      await connectRepository(harness);
+      const readme = path.join(harness.configRoot, 'readme.txt');
+      fs.writeFileSync(readme, 'Документация проекта');
+      const gitRoot = harness.workspaceRoot;
+      assert.deepStrictEqual(resolveFileCompareSource(readme, harness.repositoryService, gitRoot), { kind: 'git', gitRoot });
+      assert.strictEqual(resolveFileCompareSource(readme, harness.repositoryService, null), null);
+    } finally {
+      harness.dispose();
+    }
+  });
 });
 
 suite('OnecRepositoryContentProvider — содержимое эталонной версии хранилища', () => {
+  test('закрытие документа освобождает только его эталонную версию', () => {
+    const provider = new OnecRepositoryContentProvider();
+    const first = provider.store('/project/Module.bsl', 'первая версия');
+    const second = provider.store('/project/Module.bsl', 'вторая версия');
+
+    provider.release(first.with({ scheme: 'file' }));
+    assert.strictEqual(provider.provideTextDocumentContent(first), 'первая версия');
+    provider.release(first);
+    assert.strictEqual(provider.provideTextDocumentContent(first), '');
+    assert.strictEqual(provider.provideTextDocumentContent(second), 'вторая версия');
+  });
+
   test('store сохраняет содержимое, URI кодирует схему и имя файла', () => {
     const provider = new OnecRepositoryContentProvider();
     const uri = provider.store('/project/src/cf/Catalogs/Валюты/Ext/ObjectModule.bsl', 'версия хранилища');
@@ -818,6 +844,32 @@ suite('FileCompareController — команда и контекст доступ
       assert.ok(opened);
       assert.strictEqual(provider.provideTextDocumentContent(opened.original), '');
       assert.strictEqual(opened.modified.fsPath, vscode.Uri.file(newFile).fsPath);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  test('сбой открытия сравнения освобождает эталонную версию', async () => {
+    const harness = createRepositoryHarness();
+    try {
+      await connectRepository(harness);
+      const filePath = path.join(harness.configRoot, MODULE_REL);
+      const scope = resolveObjectScope(harness.configRoot, CATALOG, harness.target, 'unit');
+      assert.ok(scope);
+      harness.repositoryService.snapshots.captureFromProject(harness.target, CATALOG, scope);
+      const provider = new OnecRepositoryContentProvider();
+      let originalUri: vscode.Uri | undefined;
+      const controller = new FileCompareController(harness.services, () => null, provider, fileCompareDeps({
+        openDiff: (original) => {
+          originalUri = original;
+          assert.ok(provider.provideTextDocumentContent(original));
+          return Promise.reject(new Error('сбой редактора'));
+        },
+      }));
+
+      await assert.rejects(controller.run(vscode.Uri.file(filePath)), /сбой редактора/);
+      assert.ok(originalUri);
+      assert.strictEqual(provider.provideTextDocumentContent(originalUri), '');
     } finally {
       harness.dispose();
     }

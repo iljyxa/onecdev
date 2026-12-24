@@ -17,6 +17,13 @@ export class OnecRepositoryContentProvider implements vscode.TextDocumentContent
     return this.contents.get(key) ?? '';
   }
 
+  release(uri: vscode.Uri): void {
+    if (uri.scheme === ONEC_REPOSITORY_SCHEME) {
+      const key = new URLSearchParams(uri.query).get('key') ?? '';
+      this.contents.delete(key);
+    }
+  }
+
   /** Запоминает эталонную версию и возвращает URI для её левой стороны diff. */
   store(filePath: string, content: string): vscode.Uri {
     this.sequence += 1;

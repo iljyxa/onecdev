@@ -643,6 +643,7 @@ export class Container {
   private wireFileCompareContext(): void {
     this.context.subscriptions.push(
       vscode.window.onDidChangeActiveTextEditor(() => this.fileCompareController.refreshContext()),
+      vscode.workspace.onDidCloseTextDocument(({ uri }) => this.onecRepositoryContentProvider.release(uri)),
       this.repositoryService.onDidChangeConnection(() => this.fileCompareController.refreshContext())
     );
     this.fileCompareController.refreshContext();

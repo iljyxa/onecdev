@@ -79,7 +79,12 @@ export class FileCompareController {
       return;
     }
     const original = this.repositoryContentProvider.store(filePath, result.content ?? '');
-    await this.deps.openDiff(original, vscode.Uri.file(filePath), formatFileCompareTitle(path.basename(filePath), 'хранилище 1С'));
+    try {
+      await this.deps.openDiff(original, vscode.Uri.file(filePath), formatFileCompareTitle(path.basename(filePath), 'хранилище 1С'));
+    } catch (error) {
+      this.repositoryContentProvider.release(original);
+      throw error;
+    }
   }
 }
 
