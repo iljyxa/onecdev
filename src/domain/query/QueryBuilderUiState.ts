@@ -146,8 +146,79 @@ export function hasQueryBuilderExpressionErrors(ui: QueryBuilderUiState): boolea
   return Object.keys(ui.expressionErrors).length > 0;
 }
 
+interface QueryDocumentCloneFrame {
+  readonly source: object;
+  readonly target: Record<string, unknown> | unknown[];
+}
+
+function isCloneableObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
+}
+
+function createQueryDocumentCloneTarget(source: object): Record<string, unknown> | unknown[] {
+  if (Array.isArray(source)) {
+    return new Array<unknown>(source.length);
+  }
+  // Сохраняем прототип: Object.create(null) в документе должен остаться без
+  // прототипа, а обычный объект — с Object.prototype.
+  return Object.create(Object.getPrototypeOf(source) as object | null) as Record<string, unknown>;
+}
+
+function assignQueryDocumentCloneProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
+  // defineProperty, а не присваивание: собственный ключ __proto__ из JSON
+  // должен попасть в клон как обычное свойство, не меняя его прототип.
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+/**
+ * Итеративный клон DTO: JSON.stringify переполняет стек на разрешённых
+ * бюджетом плоских цепочках fieldAccess и бинарных операторов. Явный стек
+ * читает свойства через Object.keys/индексы, поэтому reactive Proxy Vue
+ * тоже клонируется без structuredClone.
+ */
 export function cloneQueryDocument(document: QueryDocument): QueryDocument {
-  return JSON.parse(JSON.stringify(document)) as QueryDocument;
+  const rootTarget = createQueryDocumentCloneTarget(document);
+  const stack: QueryDocumentCloneFrame[] = [{ source: document, target: rootTarget }];
+  // Итератор массива видит кадры, добавленные в хвост stack во время обхода.
+  for (const frame of stack) {
+    if (Array.isArray(frame.source)) {
+      const target = frame.target as unknown[];
+      const source = frame.source as readonly unknown[];
+      for (let index = 0; index < source.length; index++) {
+        const value: unknown = source[index];
+        if (!isCloneableObject(value)) {
+          target[index] = value;
+          continue;
+        }
+        const childTarget = createQueryDocumentCloneTarget(value);
+        target[index] = childTarget;
+        stack.push({ source: value, target: childTarget });
+      }
+      continue;
+    }
+    const source = frame.source as Record<string, unknown>;
+    const target = frame.target as Record<string, unknown>;
+    for (const key of Object.keys(source)) {
+      const value: unknown = source[key];
+      if (!isCloneableObject(value)) {
+        assignQueryDocumentCloneProperty(target, key, value);
+        continue;
+      }
+      const childTarget = createQueryDocumentCloneTarget(value);
+      assignQueryDocumentCloneProperty(target, key, childTarget);
+      stack.push({ source: value, target: childTarget });
+    }
+  }
+  return rootTarget as unknown as QueryDocument;
 }
 
 export function activeQueryStatement(ui: QueryBuilderUiState): QueryStatement | undefined {

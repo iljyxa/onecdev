@@ -19,6 +19,7 @@ import {
   appendExpressionComments,
   appendQueryPreTotalsComments,
   appendQueryTrailingComments,
+  appendSelectItemTrailingComments,
   appendSourceComments,
   prependSourceComments,
 } from './QueryDocumentComments';
@@ -298,13 +299,9 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       }
       intoComments.push(...commentsOf(nameToken));
       this.index++;
-      if (intoComments.length > 0) {
-        const last = selectItems[selectItems.length - 1];
-        selectItems[selectItems.length - 1] = {
-          ...last,
-          expression: appendExpressionComments(last.expression, intoComments),
-        };
-      }
+      const lastSelectItem = selectItems[selectItems.length - 1];
+      selectItems[selectItems.length - 1] =
+        appendSelectItemTrailingComments(lastSelectItem, intoComments);
       into = nameToken.raw;
     }
 
@@ -440,6 +437,7 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     }
 
     let alias: string | undefined;
+    let aliasComments: readonly QueryComment[] = [];
     if (this.isKeywordHere('КАК')) {
       const gapComments = commentsOf(this.current());
       this.index++;
@@ -452,14 +450,15 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       }
       gapComments.push(...commentsOf(aliasToken));
       this.index++;
-      expression = appendExpressionComments(expression, gapComments);
+      aliasComments = gapComments;
       alias = aliasToken.raw;
     }
-    return {
+    const item: QuerySelectItem = {
       expression,
       ...(nestedFields === undefined ? {} : { nestedFields }),
       ...(alias === undefined ? {} : { alias }),
     };
+    return appendSelectItemTrailingComments(item, aliasComments);
   }
 
   /**

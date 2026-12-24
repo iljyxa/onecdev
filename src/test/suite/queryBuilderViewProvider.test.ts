@@ -11,7 +11,7 @@ import {
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { encodeBslStringLiteral } from '../../infra/sdbl/BslLiterals';
-import { QueryMetadataService } from '../../infra/query/QueryMetadataService';
+import { QueryMetadataService, type QueryTablesResult } from '../../infra/query/QueryMetadataService';
 import {
   QueryBuilderViewProvider,
   collectQueryTables,
@@ -84,16 +84,29 @@ const JOIN_DOCUMENT = parseOk([
 
 const SIMPLE_DOCUMENT = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
 
+class CountingMetadataService extends QueryMetadataService {
+  readTablesCalls = 0;
+
+  override readTables(configRoot: string): QueryTablesResult {
+    this.readTablesCalls++;
+    return super.readTables(configRoot);
+  }
+}
+
 /**
  * Закрывает редакторы и удаляет временный каталог с реальными файлами.
  * На Windows VS Code освобождает watcher-ы и дескрипторы асинхронно, поэтому
- * синхронный rmSync сразу после closeAllEditors может упереться в EPERM:
- * даём extension host обработать закрытие и только потом удаляем каталог.
+ * асинхронное удаление с ограниченными повторами ждёт освобождения ресурсов
+ * без фиксированной паузы; ошибка удаления возвращается вызывающему тесту.
  */
 async function closeEditorsAndRemove(temp: string): Promise<void> {
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  await fs.promises.rm(temp, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 50,
+  });
 }
 
 function stateOf(panel: FakeWebviewPanel): QueryBuilderStateDto {
@@ -814,7 +827,7 @@ suite('Конструктор запросов 1С: панель и правки
       assert.ok(editor.document.getText().includes('Справочник.Валюты'));
       assert.strictEqual(editor.document.getText().startsWith('Текст = "ВЫБРАТЬ'), true);
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -848,7 +861,7 @@ suite('Конструктор запросов 1С: панель и правки
       await waitFor(() => panel.isDisposed(), 'панель закрыта после подтверждения с неполным каталогом');
       assert.ok(editor.document.getText().includes('Справочник.Валюты'));
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -928,7 +941,7 @@ suite('Конструктор запросов 1С: панель и правки
       assert.deepStrictEqual(stateOf(panels.panels[1]).tables, []);
       panels.panels[1].receive({ type: 'cancel' });
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -1228,12 +1241,47 @@ suite('Конструктор запросов 1С: панель и правки
       writeWithTime(path.join(temp, 'Catalogs', 'Новый.xml'), catalogXml('Новый'));
       const query = parseOk('ВЫБРАТЬ 1 ИЗ Справочник.Новый КАК Н');
       panel.receive({ type: 'update', document: query });
-      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      const preview = lastPreview(panel);
+      assert.ok(
+        preview.validationErrors.some((message) => message.includes('Справочник.Новый')),
+        preview.validationErrors.join('\n')
+      );
       panel.receive({ type: 'confirm', document: query });
       await waitFor(() => panel.isDisposed(), 'панель закрыта после проверки свежего каталога');
       assert.ok(editor.document.getText().includes('Справочник.Новый'));
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  test('предпросмотр и update используют снимок каталога, readTables перечитывается при confirm', async () => {
+    const counting = new CountingMetadataService();
+    const localProvider = new QueryBuilderViewProvider(EXTENSION_URI, counting);
+    try {
+      const content = 'Текст = "ВЫБРАТЬ А ИЗ Справочник.Валюты";';
+      const editor = await openEditor(content);
+      const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+      editor.selection = new vscode.Selection(cursor, cursor);
+      localProvider.open(editor, ENTRIES);
+      assert.strictEqual(counting.readTablesCalls, 1);
+      const panel = panels.panels[0];
+
+      const query = parseOk('ВЫБРАТЬ Код ИЗ Справочник.Валюты');
+      panel.receive({ type: 'update', document: query });
+      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      panel.receive({
+        type: 'update',
+        document: parseOk('ВЫБРАТЬ Наименование ИЗ Справочник.Валюты'),
+      });
+      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      assert.strictEqual(counting.readTablesCalls, 1);
+
+      panel.receive({ type: 'confirm', document: query });
+      await waitFor(() => panel.isDisposed(), 'панель закрыта после перечитывания каталога при confirm');
+      assert.strictEqual(counting.readTablesCalls, 2);
+      assert.ok(editor.document.getText().includes('Код'));
+    } finally {
+      localProvider.dispose();
     }
   });
 });

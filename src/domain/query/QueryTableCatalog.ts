@@ -46,6 +46,8 @@ export interface QueryVirtualTableDef {
    * отсутствующего тега доступны все три таблицы.
    */
   readonly requiresBalanceRegister?: boolean;
+  /** Виртуальная таблица доступна только при `<ActionPeriod>true</ActionPeriod>`. */
+  readonly requiresActionPeriod?: boolean;
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -405,6 +407,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
         name: 'ДанныеГрафика',
         aliases: ['ScheduleData'],
         requiresPeriodicity: false,
+        requiresActionPeriod: true,
         parameters: GRAPH_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -496,11 +499,40 @@ const QUERY_TABLE_KIND_BY_PREFIX: ReadonlyMap<string, MetaKind> = new Map(
   })
 );
 
+const BASE_REGISTER_TABLE_PREFIX_RU = 'Базовые';
+const BASE_REGISTER_TABLE_PREFIX_EN = 'Base';
+
+function hasLatinBaseRegisterName(name: string): boolean {
+  return /^[A-Za-z]/u.test(name);
+}
+
+function canonicalBaseRegisterTableName(baseRegisterName: string): string {
+  return hasLatinBaseRegisterName(baseRegisterName)
+    ? `${BASE_REGISTER_TABLE_PREFIX_EN}${baseRegisterName}`
+    : `${BASE_REGISTER_TABLE_PREFIX_RU}${baseRegisterName}`;
+}
+
+/** Суффикс имени таблицы `Базовые<Имя>`/`Base<Имя>`; пустой суффикс не таблица. */
+function parseBaseRegisterTableSuffix(virtualTableName: string): string | undefined {
+  const trimmed = virtualTableName.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith(BASE_REGISTER_TABLE_PREFIX_RU.toLowerCase())) {
+    const suffix = trimmed.slice(BASE_REGISTER_TABLE_PREFIX_RU.length);
+    return suffix === '' ? undefined : suffix;
+  }
+  if (lower.startsWith(BASE_REGISTER_TABLE_PREFIX_EN.toLowerCase())) {
+    const suffix = trimmed.slice(BASE_REGISTER_TABLE_PREFIX_EN.length);
+    return suffix === '' ? undefined : suffix;
+  }
+  return undefined;
+}
+
 /**
  * Каноническое имя таблицы запроса: русский и английский префиксы вида
  * (`Справочник`/`Catalog`, `РегистрНакопления`/`AccumulationRegister`)
  * сводятся к виду из META_TYPES, псевдонимы виртуальных таблиц — к канону,
- * остальные части — к верхнему регистру.
+ * динамические таблицы базы регистра расчёта (`Базовые<Имя>`/`Base<Имя>`)
+ * канонизируются по алфавиту суффикса, остальные части — к верхнему регистру.
  */
 export function normalizeQueryTableName(name: string): string {
   const parts = name.split('.').map((part) => part.trim());
@@ -514,6 +546,12 @@ export function normalizeQueryTableName(name: string): string {
         const virtualTable = findQueryVirtualTableDef(kind, trimmed);
         if (virtualTable !== undefined) {
           return virtualTable.name.toUpperCase();
+        }
+        const baseSuffix = kind === 'CalculationRegister'
+          ? parseBaseRegisterTableSuffix(trimmed)
+          : undefined;
+        if (baseSuffix !== undefined) {
+          return canonicalBaseRegisterTableName(baseSuffix).toUpperCase();
         }
       }
       return trimmed.toUpperCase();
@@ -534,16 +572,86 @@ export function getQueryTableKindDef(kind: MetaKind): QueryTableKindDef | undefi
   return QUERY_TABLE_KIND_DEFS[kind];
 }
 
+const BASE_REGISTER_TABLE_DEFS = new Map<string, QueryVirtualTableDef>();
+
+/**
+ * Виртуальная таблица базы конкретного базового регистра расчёта:
+ * русский канон `Базовые<Имя>` и английский алиас `Base<Имя>`; для имени
+ * регистра на латинице каноном становится `Base<Имя>`, чтобы печатать
+ * естественное имя платформы, а второй вариант остаётся алиасом.
+ */
+function baseRegisterVirtualTableDef(baseRegisterName: string): QueryVirtualTableDef {
+  const name = baseRegisterName.trim();
+  const cached = BASE_REGISTER_TABLE_DEFS.get(name);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const russian = `${BASE_REGISTER_TABLE_PREFIX_RU}${name}`;
+  const english = `${BASE_REGISTER_TABLE_PREFIX_EN}${name}`;
+  const latin = hasLatinBaseRegisterName(name);
+  const def: QueryVirtualTableDef = {
+    name: latin ? english : russian,
+    aliases: [latin ? russian : english],
+    requiresPeriodicity: false,
+    parameters: CALCULATION_PARAMETERS,
+    fields: [
+      objectField('dimensions'),
+      objectField('resources'),
+      objectField('attributes'),
+      PERIOD_FIELD,
+    ],
+  };
+  BASE_REGISTER_TABLE_DEFS.set(name, def);
+  return def;
+}
+
+function matchesVirtualTableName(table: QueryVirtualTableDef, lower: string): boolean {
+  return (
+    table.name.toLowerCase() === lower ||
+    table.aliases.some((alias) => alias.toLowerCase() === lower)
+  );
+}
+
+export function getQueryVirtualTableDefs(
+  kind: MetaKind,
+  baseCalculationRegisters: readonly string[] = []
+): readonly QueryVirtualTableDef[] {
+  const def = getQueryTableKindDef(kind);
+  if (def === undefined) {
+    return [];
+  }
+  if (baseCalculationRegisters.length === 0) {
+    return def.virtualTables;
+  }
+  return [
+    ...def.virtualTables,
+    ...baseCalculationRegisters.map(baseRegisterVirtualTableDef),
+  ];
+}
+
+export function isQueryBaseRegisterTableName(virtualTableName: string): boolean {
+  return parseBaseRegisterTableSuffix(virtualTableName) !== undefined;
+}
+
 export function findQueryVirtualTableDef(
   kind: MetaKind,
-  virtualTableName: string
+  virtualTableName: string,
+  baseCalculationRegisters: readonly string[] = []
 ): QueryVirtualTableDef | undefined {
   const lower = virtualTableName.trim().toLowerCase();
-  return getQueryTableKindDef(kind)?.virtualTables.find(
-    (table) =>
-      table.name.toLowerCase() === lower ||
-      table.aliases.some((alias) => alias.toLowerCase() === lower)
-  );
+  const def = getQueryTableKindDef(kind);
+  if (def !== undefined) {
+    const staticDef = def.virtualTables.find((table) => matchesVirtualTableName(table, lower));
+    if (staticDef !== undefined) {
+      return staticDef;
+    }
+  }
+  if (kind !== 'CalculationRegister') {
+    return undefined;
+  }
+  return baseCalculationRegisters
+    .map(baseRegisterVirtualTableDef)
+    .find((table) => matchesVirtualTableName(table, lower));
 }
 
 export interface QueryObjectFieldGroups {

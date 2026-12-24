@@ -14,7 +14,11 @@ import type {
   QuerySource,
   QueryStatement,
 } from './QueryModel';
-import { QUERY_TABLE_KIND_DEFS, normalizeQueryTempTableName } from './QueryTableCatalog';
+import {
+  QUERY_TABLE_KIND_DEFS,
+  isQueryBaseRegisterTableName,
+  normalizeQueryTempTableName,
+} from './QueryTableCatalog';
 
 export interface QueryResolvedField extends QueryMetadataFieldDto {
   readonly qualifiedName: string;
@@ -108,7 +112,11 @@ function unknownField(): QueryMetadataFieldDto {
 
 function isVirtualTableName(table: string): boolean {
   const parts = table.split('.').map((part) => part.trim());
-  return parts.length === 3 && VIRTUAL_TABLE_NAMES.has(parts[2].toUpperCase());
+  return (
+    parts.length === 3 &&
+    (VIRTUAL_TABLE_NAMES.has(parts[2].toUpperCase()) ||
+      isQueryBaseRegisterTableName(parts[2]))
+  );
 }
 
 /**

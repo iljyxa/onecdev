@@ -118,7 +118,7 @@ suite('Конструктор запросов 1С: текстовые спис�
     assert.strictEqual(formatQueryNestedFieldsText(english), 'Name КАК N, Qty');
   });
 
-  test('вложенные поля: редактирование списка сохраняет псевдоним и комментарии прежних полей', () => {
+  test('вложенные поля: редактирование списка сохраняет комментарии, но не возвращает удалённый псевдоним', () => {
     const comments = [{ kind: 'line' as const, raw: '// комментарий' }];
     const previous: readonly QuerySelectNestedField[] = [
       { name: 'Номенклатура', alias: 'Ном', comments },
@@ -126,10 +126,13 @@ suite('Конструктор запросов 1С: текстовые спис�
     ];
     const edited = parseNestedFields('Номенклатура, Количество, Цена', previous);
     assert.deepStrictEqual(edited, [
-      { name: 'Номенклатура', alias: 'Ном', comments },
+      { name: 'Номенклатура', comments },
       { name: 'Количество' },
       { name: 'Цена' },
     ]);
+
+    const removedAlias = parseNestedFields('Номенклатура', previous);
+    assert.deepStrictEqual(removedAlias, [{ name: 'Номенклатура', comments }]);
 
     const changedAlias = parseNestedFields('Номенклатура КАК Другое', previous);
     assert.deepStrictEqual(changedAlias, [

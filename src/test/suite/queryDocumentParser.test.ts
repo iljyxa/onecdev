@@ -1448,4 +1448,78 @@ suite('Конструктор запросов 1С: парсер докумен�
       assert.ok(parsed.reason.includes('Не закрыта скобка полей вложенной таблицы'), parsed.reason);
     }
   });
+
+  test('хвостовые комментарии элемента выбора с вложенными полями идут к последнему полю', () => {
+    const cases: readonly {
+      readonly source: string;
+      readonly check: (statement: QuerySelectStatement) => void;
+    }[] = [
+      {
+        source: 'ВЫБРАТЬ Т.Товары.(А //a\n) //b\nКАК //c\nСтроки ИЗ Документ.Заказ КАК Т',
+        check: (statement) => {
+          assert.strictEqual(statement.query.head.select[0].alias, 'Строки');
+        },
+      },
+      {
+        source: 'ВЫБРАТЬ Т.Товары.(А //a\n) //b\nПОМЕСТИТЬ //c\nВт ИЗ Документ.Заказ КАК Т',
+        check: (statement) => {
+          assert.strictEqual(statement.into, 'Вт');
+        },
+      },
+      {
+        source: 'ВЫБРАТЬ Т.Товары.(А //a\n) //b\n;',
+        check: (statement) => {
+          assert.strictEqual(statement.terminated, true);
+        },
+      },
+    ];
+    for (const { source, check } of cases) {
+      const document = parseOk(source);
+      const statement = asSelect(document);
+      check(statement);
+      const item = statement.query.head.select[0];
+      assert.strictEqual(item.expression.comments, undefined, source);
+      assert.deepStrictEqual(
+        item.nestedFields,
+        [
+          {
+            name: 'А',
+            comments: [
+              { kind: 'line', raw: '//a' },
+              { kind: 'line', raw: '//b' },
+              ...(source.includes('//c') ? [{ kind: 'line', raw: '//c' }] : []),
+            ],
+          },
+        ],
+        source
+      );
+      assertCommentsPreserved(source, document);
+    }
+    const withoutInnerComment = parseOk(
+      'ВЫБРАТЬ Т.Товары.(А) //b\nКАК С ИЗ Документ.Заказ КАК Т'
+    );
+    assert.deepStrictEqual(
+      asSelect(withoutInnerComment).query.head.select[0].nestedFields,
+      [{ name: 'А', comments: [{ kind: 'line', raw: '//b' }] }]
+    );
+  });
+
+  test('комментарий перед ; после ИНДЕКСИРОВАТЬ ПО идёт к последнему полю индекса', () => {
+    const source = 'ВЫБРАТЬ 1 КАК Поле ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО //a\nПоле //b\n;';
+    const document = parseOk(source);
+    const statement = asSelect(document);
+    assert.strictEqual(statement.terminated, true);
+    assert.deepStrictEqual(statement.indexBy, [
+      {
+        kind: 'name',
+        parts: ['Поле'],
+        comments: [
+          { kind: 'line', raw: '//a' },
+          { kind: 'line', raw: '//b' },
+        ],
+      },
+    ]);
+    assert.strictEqual(statement.query.head.select[0].expression.comments, undefined);
+    assertCommentsPreserved(source, document);
+  });
 });

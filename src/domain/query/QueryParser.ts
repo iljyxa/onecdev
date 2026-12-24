@@ -182,7 +182,7 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
       }
       let query: QuerySelectQuery = parsed.query;
       const into = parsed.into;
-      const indexBy = parsed.indexBy;
+      let indexBy = parsed.indexBy;
       if (into !== undefined && query.totals !== undefined) {
         return invalid('ИТОГИ не допускаются в запросе с ПОМЕСТИТЬ.');
       }
@@ -190,7 +190,17 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
       let terminated = false;
       if (index < tokens.length && tokens[index].raw === ';') {
         const semicolonComments = commentsOf(tokens[index]);
-        query = appendQueryTrailingComments(query, semicolonComments);
+        if (indexBy !== undefined) {
+          // Комментарий перед ; стоит после списка индексирования, а генератор
+          // печатает его позже запроса: прикрепляем к последнему полю списка.
+          const lastIndex = indexBy.length - 1;
+          indexBy = [
+            ...indexBy.slice(0, lastIndex),
+            appendExpressionComments(indexBy[lastIndex], semicolonComments),
+          ];
+        } else {
+          query = appendQueryTrailingComments(query, semicolonComments);
+        }
         terminated = true;
         index++;
       } else if (index < tokens.length) {

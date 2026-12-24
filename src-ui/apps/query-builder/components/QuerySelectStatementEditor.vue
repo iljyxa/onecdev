@@ -183,16 +183,17 @@ const emit = defineEmits<{
 
 const ui = inject(QUERY_BUILDER_UI_KEY, null);
 const statement = computed(() => props.statement);
-const showIndexBy = computed(
-  () =>
-    props.allowInto &&
-    statement.value.into !== undefined &&
-    statement.value.into.trim() !== ''
-);
 const indexByText = ref(formatQueryExpressionListText(statement.value.indexBy ?? []));
 const indexByError = ref('');
 const indexByFocused = ref(false);
 const indexByErrorId = nextQueryExpressionInputId();
+const showIndexBy = computed(
+  () =>
+    props.allowInto &&
+    ((statement.value.into !== undefined && statement.value.into.trim() !== '') ||
+      (statement.value.indexBy !== undefined && statement.value.indexBy.length > 0) ||
+      indexByError.value !== '')
+);
 const unionKeys = ref(
   createQueryBuilderRowKeys(statement.value.query.unions.length, 'union')
 );

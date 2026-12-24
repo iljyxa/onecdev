@@ -75,8 +75,9 @@
     объединения, сортировка, параметры источника, агрегаты и группировки итогов), не зависящие от индекса;
   - `QueryExpressionListText.ts` (новый) — разбор/форматирование текстовых списков конструктора:
     `parseQueryExpressionListText`/`formatQueryExpressionListText` для `ИНДЕКСИРОВАТЬ ПО` и
-    `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText` для `nestedFields` (сохранение псевдонимов и
-    комментариев прежних полей по имени при правке списка);
+    `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText` для `nestedFields` (сохранение
+    комментариев прежних полей по имени при правке списка; псевдоним берётся только из разобранного
+    текста, явно удалённый псевдоним не восстанавливается);
   - `QueryDocumentBudget.ts` — общий бюджет DTO (`MAX_DOCUMENT_DEPTH = 512`, `MAX_DOCUMENT_NODES = 50_000`,
     `withinDocumentSize`, `withinDocumentDepth`, `queryDocumentBudgetViolation`) для строгого разбора
     сообщений webview, проверки в самом webview перед `update`/`confirm` и проверки запроса до открытия
@@ -84,25 +85,32 @@
     `comments` глубину не наращивают, чередование unary/binary и ветви `case` учитываются теми же
     правилами.
 - `src/domain/MetaObject.ts` (аддитивно) — `MetaObjectProperties.periodicity`, `MetaObjectProperties.registerType`
-  (`<RegisterType>` регистра накопления: `Balance`/`Turnovers`), `MetaChild.types` для корректных типов
+  (`<RegisterType>` регистра накопления: `Balance`/`Turnovers`), `MetaObjectProperties.actionPeriod`
+  (`<ActionPeriod>` регистра расчёта), `MetaObjectProperties.baseCalculationRegisters`
+  (`<BaseCalculationRegisters>`), `MetaChild.types` для корректных типов
   полей/периодичности/вида регистров; `src/infra/xml/ObjectXmlReader.ts` заполняет их без regex-парсинга
   XML вне `infra/xml`.
 - `src/infra/query/`:
   - `QueryMetadataService.ts` — полный каталог таблиц, табличные части, виртуальные таблицы, параметры, поля,
     типы, кэш полей; использует `MetaPathResolver.resolveXml`, `parseConfigXml`, `parseObjectXml` и
     `ONE_C_TYPE_NAMES`, без новых реестров префиксов; единая проверка доступности виртуальной таблицы
-    (`isVirtualTableAvailable`: `requiresPeriodicity` и `requiresBalanceRegister`) для списка таблиц, схемы,
-    параметров, групп полей и проверки дочерних таблиц;
+    (`isVirtualTableAvailable`: `requiresPeriodicity`, `requiresBalanceRegister` и `requiresActionPeriod`)
+    для списка таблиц, схемы, параметров, групп полей и проверки дочерних таблиц; динамические виртуальные
+    таблицы базовых регистров расчёта (`Базовые<Имя>`/`Base<Имя>`) добавляются в список, поиск, параметры,
+    поля и валидацию по `baseCalculationRegisters`;
   - `BslQueryLiteral.ts` — открытие/замена литерала с ведущими комментариями и пакетами; возвращает
     `QueryDocument`; `renderQueryLiteralEdit`/`renderQueryInsertion` и проверки конкатенации/шаблонов
     сохраняются;
   - `QueryConfigSelector.ts` — без изменений контракта.
 - `src/ui/views/queryBuilder/`:
-  - `QueryBuilderViewProvider.ts` — сессия хранит `QueryDocument`, `configKind`, `expressionErrors`,
-    `lostDraft`, `pendingDocument`; собирает все таблицы документа рекурсивно (пакет, объединения,
-    подзапросы), валидирует и применяет правку с прежними guard'ами; каталог таблиц и параметры ВТ для
-    валидации перечитываются через `QueryMetadataService.readTables` при построении состояния,
-    предпросмотре и подтверждении (изменения XML после открытия панели подхватываются);
+  - `QueryBuilderViewProvider.ts` — сессия хранит `QueryDocument`, `configKind`, `catalogIncomplete`,
+    `expressionErrors`, `lostDraft`, `pendingDocument`; собирает все таблицы документа рекурсивно (пакет,
+    объединения, подзапросы), валидирует и применяет правку с прежними guard'ами; состояние и
+    предпросмотр (`update`) валидируются по снимку каталога сессии (`validationOptions`, без повторного
+    `readTables`), подтверждение перечитывает актуальный каталог через `freshValidationOptions` →
+    `QueryMetadataService.readTables` (изменения XML после открытия панели подхватываются; для CFE и
+    неполного каталога признак неполноты сохраняется); флаги `lostDraft`/`pendingDocument` снимает только
+    валидный `update`, `confirm` при них отклоняется;
   - `queryBuilderMessages.ts` — публичная точка входа входящих сообщений (реэкспорт строгого разбора
     `parseQueryBuilderUiMessage`/`parseQueryDocumentDto` из `queryDocumentMessageParser.ts` без `any`,
     с ограничением глубины), чтобы не растить God-файл;
@@ -111,8 +119,9 @@
   - `shared/types/queryBuilder.ts` — реэкспорт новых типов из `QueryBuilderProtocol.ts`;
   - `apps/query-builder/QueryBuilderApp.vue` — оболочка, список/вкладки инструкций, предпросмотр всего пакета,
     ошибки/статус; редакторы выносятся в `apps/query-builder/components/`:
-    `QuerySelectStatementEditor.vue` (включая поле «ИНДЕКСИРОВАТЬ ПО», видимое при заполненном
-    `ПОМЕСТИТЬ`), `QuerySelectBranchEditor.vue` (включая «Вложенные поля» у элемента выбора),
+    `QuerySelectStatementEditor.vue` (включая поле «ИНДЕКСИРОВАТЬ ПО», видимое пока есть `indexBy`, его
+    ошибочный черновик или заполненное `ПОМЕСТИТЬ`), `QuerySelectBranchEditor.vue` (включая «Вложенные
+    поля» у элемента выбора; удаление строки выбора очищает ошибку и черновик вложенных полей),
     `QuerySourceEditor.vue`, `QueryTotalsEditor.vue`, `QueryExpressionInput.vue` (AST ↔ текст через
     `parseQueryExpression`/`formatQueryExpression`), `styles.css`.
 - Тесты (`src/test/suite/`): новые `queryKeywordsTokenizer.test.ts`, `queryExpressionAst.test.ts`,
@@ -125,9 +134,11 @@
 
 ## Привязка к контрактам
 
-- **`META_TYPES`**: `META_TYPES` остаётся единым реестром типов метаданных (новый вид — одна запись в
-  нём), а `QUERY_TABLE_KIND_DEFS` — доменный каталог таблиц запросов поверх `MetaKind`, не параллельный
-  реестр типов метаданных: в нём перечислены только виды, у которых есть таблицы запросов.
+- **`META_TYPES`**: `META_TYPES` — единый реестр типов метаданных (новый вид — одна запись в нём), а
+  `QUERY_TABLE_KIND_DEFS` — доменный каталог таблиц запросов поверх `MetaKind`, не параллельный реестр
+  типов метаданных. Запись в каталоге нужна только для видов, у которых есть таблицы запросов или особые
+  правила запросов (префикс/ВТ/ТЧ); отсутствие вида в каталоге не означает отсутствия типа в `META_TYPES`,
+  и формировать `QUERY_TABLE_KIND_DEFS` из `META_TYPES` не требуется.
   `QueryTableCatalog.ts` хранит декларации только для существующих `MetaKind`
   (`Catalog`, `Document`, `DocumentJournal`, `Enum`, `Constant`, `InformationRegister`,
   `AccumulationRegister`, `AccountingRegister`, `CalculationRegister`, `ChartOfCharacteristicTypes`,
@@ -203,7 +214,9 @@ export interface QueryDropStatement {
 без точек; принадлежность к ВТ определяет валидатор/резолвер по предыдущим инструкциям пакета.
 `ИНДЕКСИРОВАТЬ ПО <поля>` (`INDEX BY`) допустим только в конце инструкции с `ПОМЕСТИТЬ`: список
 выражений через запятую непустой, комментарии перед ключевым словом и первым полем сохраняются в
-первом выражении; генератор печатает `ИНДЕКСИРОВАТЬ ПО`, а каждое поле — с новой строки с отступом
+первом выражении, а комментарий перед `;` после списка индексирования привязывается к последнему
+выражению `indexBy` (генератор печатает его после списка), поэтому порядок комментариев сохраняется
+при roundtrip; генератор печатает `ИНДЕКСИРОВАТЬ ПО`, а каждое поле — с новой строки с отступом
 табуляцией и запятой у всех, кроме последнего. `ИНДЕКСИРОВАТЬ ПО` без `ПОМЕСТИТЬ`, без `ПО`, с пустым
 списком или пустым полем — ошибка `invalid`.
 
@@ -271,7 +284,10 @@ export type QueryTotalsGroup =
 `Т.Товары.(*)` и `Т.Товары.*`. Для формы со скобками путь остаётся в `expression` (`QueryNameExpression`),
 а поля — в `nestedFields` (`{ name, alias?, comments? }`; `*` — `name: '*'`); `Т.Товары.*` разбирается как
 имя из трёх частей без `nestedFields`. Псевдоним элемента и полей, комментарии пути и полей сохраняются;
-генератор и форматтер печатают `Т.Товары.(Поле1, Поле2 КАК П)` и roundtrip сохраняет структуру. Пустой
+хвостовые комментарии элемента с `nestedFields` (перед `КАК`, `ПОМЕСТИТЬ` или `;`) привязываются к
+последнему вложенному полю (генератор печатает путь раньше списка полей, иначе порядок комментариев
+нарушился бы), поэтому roundtrip сохраняет порядок; у элемента без `nestedFields` они относятся к
+выражению. Генератор и форматтер печатают `Т.Товары.(Поле1, Поле2 КАК П)` и roundtrip сохраняет структуру. Пустой
 список, висячая запятая, число/оператор вместо имени, зарезервированное имя или псевдоним, незакрытая
 скобка — ошибка `invalid`; незавершённый `Т.Товары.` без списка полей отклоняет парсер выражений.
 
@@ -484,15 +500,19 @@ export interface QueryParenExpression {
   `ОстаткиИОбороты`; `Остатки` и `ОстаткиИОбороты` доступны только балансовому регистру —
   `requiresBalanceRegister: true`, у оборотного `RegisterType = Turnovers` их нет, `Обороты` есть у
   всех), `РегистрБухгалтерии` (`Остатки`, `Обороты`, `ОстаткиИОбороты`,
-  `ДвиженияССубконто`, `ОборотыДтКт`), `РегистрРасчета` (`ДействияПериода`, `ДанныеГрафика`,
-  `БазовыеДанные`, `ФактическиеДействия`), а также виртуальные таблицы планов/иных видов, где их
+  `ДвиженияССубконто`, `ОборотыДтКт`), `РегистрРасчета` (`ДействияПериода`, `ДанныеГрафика` только при
+  `<ActionPeriod>true</ActionPeriod>`, `БазовыеДанные`, `ФактическиеДействия`, а также динамические
+  `Базовые<Имя>`/`Base<Имя>` по каждому базовому регистру из `<BaseCalculationRegisters>`), а также
+  виртуальные таблицы планов/иных видов, где их
   предоставляет платформа (реестр расширяемый, тест сверяет состав ключей с `META_TYPES`).
   `QueryMetadataService` (`listTables`/`readTables`, `getTableSchema`/`getTableFields`,
   `getVirtualTableParameters`, `getTableFieldGroups`, проверка дочерних таблиц) через единую
   `isVirtualTableAvailable` скрывает виртуальные таблицы с `requiresPeriodicity: true` у
-  непериодического регистра и с `requiresBalanceRegister: true` у регистра накопления с
-  `MetaObjectProperties.registerType = 'Turnovers'`; для `Balance` или регистра без тега доступны все
-  три таблицы. Канонические имена виртуальных таблиц —
+  непериодического регистра, с `requiresBalanceRegister: true` у регистра накопления с
+  `MetaObjectProperties.registerType = 'Turnovers'` и с `requiresActionPeriod: true` у регистра расчёта
+  без `<ActionPeriod>true</ActionPeriod>` (`false`, отсутствие или пустой тег — `actionPeriod` не
+  `true`); для `Balance` или регистра без тега доступны все три таблицы. Канонические имена статических
+  виртуальных таблиц —
   русские; английские имена платформы хранятся как `aliases` (`SliceLast`, `SliceFirst`, `Balance`,
   `Turnovers`, `BalanceAndTurnovers`, `RecordsWithSubconto`, `TurnoversDrCr`, `ActionPeriod`,
   `ScheduleData`, `BaseData`, `ActualActionPeriod`) и сводятся к русскому канону при
@@ -517,15 +537,33 @@ export interface QueryParenExpression {
     типы из XML/декларации. У `ОстаткиИОбороты` (накопительных и бухгалтерских) ресурсы получают и поле
     с суффиксом `Оборот` (`...Оборот`) в дополнение к `НачальныйОстаток`, `Приход`, `Расход`,
     `КонечныйОстаток`; поле раскрывается через `*` и переносится в ВТ через `ПОМЕСТИТЬ` (резолвер).
+- динамические виртуальные таблицы базовых регистров расчёта: `ObjectXmlReader` читает
+  `<BaseCalculationRegisters>` в `MetaObjectProperties.baseCalculationRegisters` (элементы
+  `<xr:Item>CalculationRegister.Имя</xr:Item>` — берётся часть после последней точки — или прямой
+  дочерний элемент с именем регистра; пустые пропускаются). `getQueryVirtualTableDefs(kind, baseRegisters?)`
+  и `findQueryVirtualTableDef(kind, name, baseRegisters?)` для каждого базового регистра дают
+  `Базовые<Имя>`/`Base<Имя>`: канон зависит от алфавита имени (начинается с латинской буквы →
+  `Base<Имя>`, иначе `Базовые<Имя>`), второй вариант — алиас; параметры совпадают с `БазовыеДанные`
+  (`НачалоПериода`, `КонецПериода`, `ВидРасчета`, `Условие`), поля — измерения, ресурсы, реквизиты и
+  `Период`, `requiresPeriodicity: false`. Общая `БазовыеДанные`/`BaseData` сохранена; регистр без
+  базовых регистров (или с пустым `<BaseCalculationRegisters/>`) динамических таблиц не получает.
+  `normalizeQueryTableName` сводит варианты `Базовые<Имя>`/`Base<Имя>` к канону по алфавиту суффикса
+  только для трёхчастного имени регистра расчёта, `isQueryBaseRegisterTableName` отличает их от
+  `Базовые`/`Base` без суффикса, а резолвер полей помечает такие таблицы происхождением `virtual`.
 - `QueryMetadataFieldDto.type?: string` — тип поля; `MetaChild.types?: readonly string[]` (локальные
   имена `<Type>` из XML) заполняется `ObjectXmlReader.toMetaChild`; `MetaObjectProperties.periodicity?`
   заполняется из `<InformationRegisterPeriodicity>`/`<Periodicity>` для периодических регистров;
-  `MetaObjectProperties.registerType?` — из `<RegisterType>` регистра накопления (`Balance`/`Turnovers`).
+  `MetaObjectProperties.registerType?` — из `<RegisterType>` регистра накопления (`Balance`/`Turnovers`);
+  `MetaObjectProperties.actionPeriod?` — из `<ActionPeriod>` (`true`/`false`, пустой/отсутствующий тег —
+  `undefined`); `MetaObjectProperties.baseCalculationRegisters?` — из `<BaseCalculationRegisters>`.
 - `QueryMetadataService`:
   - `listTables`/`readTables` возвращают объекты, их табличные части и виртуальные таблицы (с
-    `virtualTable?: string`, `parameters?: readonly QueryVirtualTableParameter[]`);
+    `virtualTable?: string`, `parameters?: readonly QueryVirtualTableParameter[]`), включая статические
+    ВТ, доступные по свойствам объекта, и динамические таблицы базовых регистров расчёта;
   - `getTableFields(configRoot, tableName)` понимает 3-частное имя: для регистров третья часть
-    разрешается как виртуальная таблица по каталогу, для справочников/документов — как табличная часть;
+    разрешается как виртуальная таблица по каталогу (с учётом базовых регистров и алиасов), для
+    справочников/документов — как табличная часть; `getVirtualTableParameters`, `getTableSchema`,
+    `getTableFieldGroups` и проверка дочерних таблиц применяют ту же доступность и тот же список;
   - кэш таблиц по отпечатку `Configuration.xml` дополняется кэшем полей объекта по отпечатку XML (без
     повторного `parseObjectXml` на каждый запрос поля); битый/отсутствующий XML не бросает исключение.
 
@@ -545,7 +583,8 @@ export interface QueryParenExpression {
   `options.metadataTables`, проверяется существование квалифицированной таблицы (неизвестные — явная
   ошибка, а не молчаливый пропуск; имена без точки этой проверке не подлежат);
 - проверка параметров виртуальных таблиц по `options.virtualTables` (количество
-  опциональных/повторяемых, `null`-пропуск только для необязательного);
+  опциональных/повторяемых, `null`-пропуск только для необязательного; в том числе динамических ВТ
+  базовых регистров `Базовые<Имя>`/`Base<Имя>`);
 - `QuerySelectItem` с `*`: допустим без агрегата или в `КОЛИЧЕСТВО(*)`; `*` с `РАЗЛИЧНЫЕ`/другими
   агрегатами — ошибка; проверка AST выражений (непустые списки `В`, `in.values` — массив из двух и
   более выражений, скобки, типы `ВЫРАЗИТЬ` и т.д. уже обеспечена парсером, но валидация проверяет
@@ -592,16 +631,19 @@ export interface QueryParenExpression {
 локальный документ изменён, но не отправлен (например, сверх бюджета DTO). Vue-оболочка показывает
 список инструкций пакета (вкладки с подписями «ВЫБРАТЬ … ПОМЕСТИТЬ Вт», «УНИЧТОЖИТЬ Вт»), кнопки
 добавления/удаления/перемещения, выбор активной, редактор активной инструкции (поля/источники/соединения/
-ветви объединения/итоги/сортировка/параметры ВТ/подзапросы, `ИНДЕКСИРОВАТЬ ПО` при заполненном
-`ПОМЕСТИТЬ`, «Вложенные поля» у элемента выбора), предпросмотр всего пакета и ошибки.
+ветви объединения/итоги/сортировка/параметры ВТ/подзапросы, `ИНДЕКСИРОВАТЬ ПО` пока есть `indexBy`, его
+ошибочный черновик или заполненное `ПОМЕСТИТЬ`, «Вложенные поля» у элемента выбора), предпросмотр всего
+пакета и ошибки. Удаление строки выбора очищает ошибку и черновик вложенных полей этой строки, чтобы
+подтверждение не осталось заблокированным.
 Выражения редактируются как текст через `QueryExpressionInput.vue`: на blur/ввод текст разбирается
 `parseQueryExpression`, при ошибке показывается локальная ошибка без отправки некорректного AST, при
 успехе — обновляется AST с сохранением существующих `comments`. Текстовые списки `ИНДЕКСИРОВАТЬ ПО` и
 «Вложенные поля» разбираются/форматируются `QueryExpressionListText.ts` (`parseQueryExpressionListText`/
 `formatQueryExpressionListText`, `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText`); невалидный
 ввод списка `ИНДЕКСИРОВАТЬ ПО` или вложенных полей показывает локальную ошибку и регистрируется в
-`ui.expressionErrors`, блокируя подтверждение; у вложенных полей псевдонимы и комментарии прежних полей
-сохраняются по имени поля. Комментарии модели показываются в редакторе и не теряются при структурных
+`ui.expressionErrors`, блокируя подтверждение; у вложенных полей комментарии прежнего поля с тем же именем
+сохраняются, а псевдоним берётся только из разобранного текста (явно удалённый псевдоним не
+восстанавливается). Комментарии модели показываются в редакторе и не теряются при структурных
 правках. Строковые списки редактируются со стабильными ключами из `QueryBuilderRowKeys` (поля выбора,
 соединения, группировки, объединения, сортировка, параметры источника, агрегаты и группировки итогов)
 вместо индексов; Vue-редакторы сравнивают `props` и локальный объект через `toRaw`, чтобы собственное
@@ -616,21 +658,29 @@ Webview проверяет документ общим бюджетом DTO (`Qu
 отправляется `documentPending` без документа, локальный документ сохраняется, показывается понятное
 сообщение (`QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE`). Подсчёт глубины согласован с DTO-парсером: плоские
 цепочки `binary`/`fieldAccess` и `comments` глубину не наращивают (600+ слагаемых проходят `confirm`),
-а чередование unary/binary и вложенные `case` ограничиваются так же, как в парсере. Хост хранит в сессии
+а чередование unary/binary и вложенные `case` ограничиваются так же, как в парсере. `cloneQueryDocument`
+итеративный (без `JSON.stringify`), сохраняет прототип и собственный ключ `__proto__`,
+`undefined`/`null`, работает с reactive Proxy Vue; плоские цепочки `fieldAccess` из 5000+ `.Б` и суммы
+из 5000 слагаемых проходят клон, `update` и `confirm` без `RangeError`. Хост хранит в сессии
 `expressionErrors`, `lostDraft` и `pendingDocument`: подтверждение блокируется при `lostDraft` (приоритет),
 затем при `pendingDocument`, затем при ошибках выражений; при перезагрузке webview (`ready`) с
-`expressionErrors` или `pendingDocument` хост фиксирует потерю ввода (`lostDraft = true`, `pendingDocument`
-сохраняется), показывает сообщение и блокирует `confirm` до валидного `update`/`confirm` с документом
-(они сбрасывают `lostDraft` и `pendingDocument`); `documentPending` снимается только успешной
-синхронизацией. При открытии статического запроса до показа панели документ проверяется тем же разбором
+`expressionErrors` или `pendingDocument` хост фиксирует потерю ввода (`lostDraft = true`, `expressionErrors`
+очищается, `pendingDocument` сохраняется, если был), показывает сообщение и блокирует `confirm` до
+валидного `update` с документом. Флаги `lostDraft`/`pendingDocument` снимает только валидный `update`;
+`confirm` при выставленных флагах хост отклоняет без обработки документа (успешный `confirm` возможен
+только когда флагов нет). `documentPending` только выставляет `pendingDocument`. При открытии статического запроса до показа панели документ проверяется тем же разбором
 `parseQueryDocumentDto` и бюджетом DTO: при превышении показывается предупреждение, панель не открывается.
-Сессия хранит `configKind` выбранной конфигурации; для CFE (`kind !== 'cf'`) каталог таблиц расширения не
-считается полным каталогом доступных таблиц, поэтому проверка отсутствия таблицы в метаданных
-отключается, структурная валидация и контрольный roundtrip сохраняются; для основной конфигурации
-проверка остаётся (оба пути `create`/`open`). Каталог для валидации перечитывается через
-`QueryMetadataService.readTables` при построении состояния/предпросмотре и при подтверждении (сервис
-инвалидирует кэш по отпечаткам XML), поэтому таблица, добавленная в XML после открытия панели,
-подхватывается; при `error` или `incomplete` передаются только структурные опции.
+Сессия хранит `configKind` выбранной конфигурации и `catalogIncomplete`; для CFE (`kind !== 'cf'`) каталог
+таблиц расширения не считается полным каталогом доступных таблиц, поэтому проверка отсутствия таблицы в
+метаданных отключается, структурная валидация и контрольный roundtrip сохраняются; для основной
+конфигурации проверка остаётся (оба пути `create`/`open`). Состояние и предпросмотр (`update`)
+валидируются по снимку каталога сессии (`validationOptions`, без повторного `readTables` на каждое
+изменение), поэтому таблица или параметр, добавленные в XML после открытия панели, могут не появиться в
+предпросмотре/`validationErrors` до подтверждения; подтверждение перечитывает актуальный каталог через
+`freshValidationOptions` → `QueryMetadataService.readTables` (сервис инвалидирует кэш по отпечаткам XML),
+поэтому такие изменения подхватываются при `confirm`. При `error` или `incomplete` передаются только
+структурные опции; признак неполноты снимка (`catalogIncomplete`) сохраняется для состояния, предпросмотра
+и подтверждения.
 
 ### Безопасная замена BSL-литерала
 
@@ -781,6 +831,7 @@ export interface QueryVirtualTableDef {
   readonly aliases: readonly string[];
   readonly requiresPeriodicity: boolean;
   readonly requiresBalanceRegister?: boolean;
+  readonly requiresActionPeriod?: boolean;
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -793,7 +844,16 @@ export interface QueryTableKindDef {
 }
 export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTableKindDef>>>;
 export function getQueryTableKindDef(kind: MetaKind): QueryTableKindDef | undefined;
-export function findQueryVirtualTableDef(kind: MetaKind, virtualTableName: string): QueryVirtualTableDef | undefined;
+export function findQueryVirtualTableDef(
+  kind: MetaKind,
+  virtualTableName: string,
+  baseCalculationRegisters?: readonly string[]
+): QueryVirtualTableDef | undefined;
+export function getQueryVirtualTableDefs(
+  kind: MetaKind,
+  baseCalculationRegisters?: readonly string[]
+): readonly QueryVirtualTableDef[];
+export function isQueryBaseRegisterTableName(virtualTableName: string): boolean;
 export interface QueryObjectFieldGroups {
   readonly dimensions: readonly QueryMetadataFieldDto[];
   readonly resources: readonly QueryMetadataFieldDto[];
@@ -1005,6 +1065,8 @@ export interface MetaObjectProperties {
   readonly hasOwners?: boolean;
   readonly periodicity?: string;
   readonly registerType?: string;
+  readonly actionPeriod?: boolean;
+  readonly baseCalculationRegisters?: readonly string[];
 }
 export interface MetaChild {
   // ... существующие поля ...
@@ -1123,9 +1185,11 @@ export interface MetaChild {
   `src/infra/query/QueryMetadataService.ts`; тесты `queryTableCatalog.test.ts`, обновление
   `queryMetadata.test.ts`.
 - Сигнатуры: `QUERY_TABLE_KIND_DEFS`, `getQueryTableKindDef`, `findQueryVirtualTableDef`,
-  `buildVirtualTableFields`, `QueryVirtualTableParameter`, `QueryVirtualTableDef`, `QueryTableKindDef`;
+  `getQueryVirtualTableDefs`, `isQueryBaseRegisterTableName`, `buildVirtualTableFields`,
+  `QueryVirtualTableParameter`, `QueryVirtualTableDef`, `QueryTableKindDef`;
   `QueryMetadataTableDto.virtualTable?`, `parameters?`, `QueryMetadataFieldDto.type?`;
-  `MetaObjectProperties.periodicity?`, `MetaChild.types?`; методы `QueryMetadataService` из раздела
+  `MetaObjectProperties.periodicity?`, `actionPeriod?`, `baseCalculationRegisters?`, `MetaChild.types?`;
+  методы `QueryMetadataService` из раздела
   сигнатур (`getVirtualTableParameters`, `getTableSchema`, `getTableFieldGroups`), расширенный
   `getTableFields`.
 - Тесты:
@@ -1137,14 +1201,19 @@ export interface MetaChild {
     Document, DocumentJournal, Enum, Constant, InformationRegister с `InformationRegisterPeriodicity`,
     AccumulationRegister, AccountingRegister, CalculationRegister, ChartOf*, ExchangePlan, BusinessProcess,
     Task): список таблиц, поля `Перечисление` (`Ссылка`, `Порядок`), `Константа` (`Значение`), типы из
-    `types`; `periodicity` и `registerType` парсятся `ObjectXmlReader` из XML и без блока;
+    `types`; `periodicity`, `registerType`, `actionPeriod` и `baseCalculationRegisters` парсятся
+    `ObjectXmlReader` из XML и без блока;
   - виртуальные таблицы: `СрезПоследних`/`СрезПервых` (периодический/непериодический, `Период`),
     `Остатки`/`Обороты`/`ОстаткиИОбороты` накопления (суффиксы ресурсов, включая `Оборот` у
     `ОстаткиИОбороты`), бухгалтерии (счёт/субконто/корсчёт; у `ОстаткиИОбороты` 7 позиций, у
-    накопительных — 5), расчёта; параметры (обязательные/опциональные/повторяемые); `RegisterType`:
+    накопительных — 5), расчёта (включая `ДанныеГрафика` только при `<ActionPeriod>true</ActionPeriod>`);
+    параметры (обязательные/опциональные/повторяемые); `RegisterType`:
     у оборотного регистра накопления (`Turnovers`) доступна только `Обороты`, у балансового (`Balance`)
     и регистра без тега — все три, ограничение единое для списка таблиц, схемы, параметров ВТ, групп
-    полей и дочерних таблиц; неизвестная виртуальная
+    полей и дочерних таблиц; базовые регистры расчёта (`<BaseCalculationRegisters>`): динамические
+    `Базовые<Имя>`/`Base<Имя>` с каноном по алфавиту, алиасом, параметрами `БазовыеДанные` и полями
+    измерения/ресурсы/реквизиты/`Период`, без динамических таблиц у регистра без базовых регистров;
+    неизвестная виртуальная
     таблица/неизвестный объект/битый XML/отсутствующий `Configuration.xml` — пустой результат/ошибка без
     исключения; кэш таблиц и полей (повторный вызов не читает XML заново — проверить по mtime/смене
     файла и инвалидации);
@@ -1245,10 +1314,16 @@ export interface MetaChild {
     активная инструкция `УНИЧТОЖИТЬ` не даёт полей; смена активной; операции добавления/удаления/
     перемещения сохраняют комментарии и `terminated`; `trailingSemicolon` переключает завершение
     последней инструкции; предпросмотр (через `update`) содержит весь пакет; ошибки валидации
-    показываются, но локальный документ не откатывается;
+    показываются, но локальный документ не откатывается; итеративный `cloneQueryDocument` сохраняет
+    прототип/собственный `__proto__`/`undefined` и работает с reactive Proxy; плоские цепочки
+    `fieldAccess` 5000+ `.Б` и суммы из 5000 слагаемых проходят клон, `update` и `confirm` без
+    `RangeError`;
   - ViewProvider: запрос полей для виртуальной таблицы (`РегистрНакопления.ТоварыНаСкладах.Остатки`),
     подзапроса и пакета; повторный запрос не дублирует; `collectQueryMetadataTables` не просит поля ВТ;
     подтверждение пакета с ВТ проходит `validateQueryDocument` и сохраняет порядок/комментарии;
+    состояние/предпросмотр используют снимок каталога без повторного `readTables`, а `confirm`
+    перечитывает каталог и подхватывает объект, добавленный в XML после открытия панели; потеря
+    черновика (`lostDraft`/`pendingDocument`) блокирует `confirm` до валидного `update`;
   - Vue-компоненты проверяются compile/typecheck и E2E (fake webview получает/отправляет новый протокол,
     начальное состояние содержит документ/активную инструкцию/таблицы); поведенческая логика — в
     `QueryBuilderUiState` и `QueryFieldResolver`, чтобы не тащить Vue-рантайм в unit.
@@ -1322,8 +1397,10 @@ export interface MetaChild {
   файлов (с отпечатками обоих путей-кандидатов XML), ленивая загрузка полей по `requestTableFields`,
   линейный лексер/парсер без regex-бэктрекинга, лимиты `MAX_QUERY_DEPTH = 64` (глубина вложенности) и
   `MAX_QUERY_FLAT_CHAIN = 1024` (плоские бинарные цепочки) с явным отказом `unsupported`, итеративные
-  разбор/форматирование/валидация/обход резолвера, отсутствие повторного `parseObjectXml` на каждый
-  запрос; тест большого запроса.
+  разбор/форматирование/валидация/обход резолвера и клонирование документа (`cloneQueryDocument` без
+  `JSON.stringify`), устойчивость к плоским цепочкам 5000+ узлов, отсутствие повторного `parseObjectXml`
+  на каждый запрос и `readTables` на каждое `update` (снимок каталога, перечитывание при `confirm`);
+  тест большого запроса.
 - **God-объекты (~800 строк)**: парсер/генератор/валидация/резолвер/форматтер/парсер сообщений и Vue
   дробятся на отдельные модули/компоненты (см. «Затрагиваемые слои/файлы»); контролировать размер при
   ревью, не складывать все ветки AST в один `QueryParser.ts`/`queryBuilderMessages.ts`.

@@ -10,7 +10,11 @@ import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
 import {
   QUERY_TABLE_KIND_DEFS,
   getQueryTableKindDef,
+  type QueryVirtualTableParameter,
 } from '../../domain/query/QueryTableCatalog';
+import { generateQueryDocument } from '../../domain/query/QueryGenerator';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { validateQueryDocument } from '../../domain/query/QueryValidation';
 import { ONE_C_TYPE_NAMES } from '../../infra/repository/RepositoryObjectNames';
 
 const CF_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cf');
@@ -26,7 +30,7 @@ function xmlForKind(kind: MetaKind, name: string, supportsTabularSections: boole
     kind === 'InformationRegister'
       ? '<InformationRegisterPeriodicity>Day</InformationRegisterPeriodicity>'
       : kind === 'CalculationRegister'
-        ? '<Periodicity>Month</Periodicity>'
+        ? '<Periodicity>Month</Periodicity><ActionPeriod>true</ActionPeriod>'
         : kind === 'Constant'
           ? '<Type><v8:Type>xs:boolean</v8:Type></Type>'
           : '';
@@ -666,7 +670,6 @@ suite('Конструктор запросов 1С: метаданные и вы
       ['AccountingRegister.Хозрасчетный.RecordsWithSubconto', 'РегистрБухгалтерии.Хозрасчетный.ДвиженияССубконто'],
       ['AccountingRegister.Хозрасчетный.TurnoversDrCr', 'РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт'],
       ['CalculationRegister.Начисления.ActionPeriod', 'РегистрРасчета.Начисления.ДействияПериода'],
-      ['CalculationRegister.Начисления.ScheduleData', 'РегистрРасчета.Начисления.ДанныеГрафика'],
       ['CalculationRegister.Начисления.BaseData', 'РегистрРасчета.Начисления.БазовыеДанные'],
       ['CalculationRegister.Начисления.ActualActionPeriod', 'РегистрРасчета.Начисления.ФактическиеДействия'],
     ];
@@ -817,6 +820,7 @@ suite('Конструктор запросов 1С: метаданные и вы
 
       const calculationXml = path.join(root, 'CalculationRegisters', 'Объект_CalculationRegister.xml');
       assert.strictEqual(parseObjectXml(calculationXml)?.properties?.periodicity, 'Month');
+      assert.strictEqual(parseObjectXml(calculationXml)?.properties?.actionPeriod, true);
       assert.deepStrictEqual(
         parseObjectXml(path.join(root, 'Catalogs', 'Объект_Catalog.xml'))?.properties,
         undefined
@@ -881,6 +885,7 @@ suite('Конструктор запросов 1С: метаданные и вы
       <Name>Типы</Name>
       <InformationRegisterPeriodicity></InformationRegisterPeriodicity>
       <RegisterType></RegisterType>
+      <ActionPeriod></ActionPeriod>
     </Properties>
     <ChildObjects>
       <Attribute><Name>БезСвойств</Name></Attribute>
@@ -1301,6 +1306,333 @@ suite('Конструктор запросов 1С: метаданные и вы
         'Справочник.Объект',
         'Справочник.Объект.НоваяТЧ',
       ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('ActionPeriod: ДанныеГрафика доступна только у регистра расчёта с периодом действия', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-action-period-'));
+    try {
+      fs.mkdirSync(path.join(root, 'CalculationRegisters'), { recursive: true });
+      const objects: readonly [string, string][] = [
+        ['СПериодом', '<ActionPeriod>true</ActionPeriod>'],
+        ['БезПериода', '<ActionPeriod>false</ActionPeriod>'],
+        ['БезТега', ''],
+        ['ПустойТег', '<ActionPeriod></ActionPeriod>'],
+      ];
+      const calcXml = (name: string, actionTag: string): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <CalculationRegister>
+    <Properties>
+      <Name>${name}</Name>
+      <Periodicity>Month</Periodicity>
+      ${actionTag}
+    </Properties>
+    <ChildObjects>
+      <Dimension>${typedProperty('Организация', ['cfg:CatalogRef.Организации'])}</Dimension>
+      <Resource>${typedProperty('Сумма', ['xs:decimal'])}</Resource>
+    </ChildObjects>
+  </CalculationRegister>
+</MetaDataObject>`;
+      for (const [name, actionTag] of objects) {
+        fs.writeFileSync(
+          path.join(root, 'CalculationRegisters', `${name}.xml`),
+          calcXml(name, actionTag),
+          'utf-8'
+        );
+      }
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>${objects
+      .map(([name]) => `<CalculationRegister>${name}</CalculationRegister>`)
+      .join('')}</ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+
+      assert.strictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'СПериодом.xml'))?.properties
+          ?.actionPeriod,
+        true
+      );
+      assert.strictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'БезПериода.xml'))?.properties
+          ?.actionPeriod,
+        false
+      );
+      assert.strictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'БезТега.xml'))?.properties
+          ?.actionPeriod,
+        undefined
+      );
+      assert.strictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'ПустойТег.xml'))?.properties
+          ?.actionPeriod,
+        undefined
+      );
+
+      const names = new Set(service.listTables(root).map((table) => table.name));
+      assert.ok(names.has('РегистрРасчета.СПериодом.ДанныеГрафика'));
+      assert.ok(service.getTableSchema(root, 'РегистрРасчета.СПериодом.ДанныеГрафика'));
+      assert.ok(
+        service.getTableSchema(root, 'CalculationRegister.СПериодом.ScheduleData')
+      );
+      assert.ok(
+        service.getVirtualTableParameters(
+          root,
+          'РегистрРасчета.СПериодом',
+          'ДанныеГрафика'
+        ).length > 0
+      );
+      for (const [name] of objects.filter(([objectName]) => objectName !== 'СПериодом')) {
+        assert.ok(!names.has(`РегистрРасчета.${name}.ДанныеГрафика`), name);
+        assert.strictEqual(
+          service.getTableSchema(root, `РегистрРасчета.${name}.ДанныеГрафика`),
+          undefined,
+          name
+        );
+        assert.strictEqual(
+          service.getTableSchema(root, `CalculationRegister.${name}.ScheduleData`),
+          undefined,
+          name
+        );
+        assert.deepStrictEqual(
+          service.getTableFields(root, `РегистрРасчета.${name}.ДанныеГрафика`),
+          [],
+          name
+        );
+        assert.deepStrictEqual(
+          service.getVirtualTableParameters(root, `РегистрРасчета.${name}`, 'ДанныеГрафика'),
+          [],
+          name
+        );
+        assert.strictEqual(
+          service.getTableFieldGroups(root, `РегистрРасчета.${name}.ДанныеГрафика`),
+          undefined,
+          name
+        );
+        for (const virtualTable of ['ДействияПериода', 'БазовыеДанные', 'ФактическиеДействия']) {
+          const tableName = `РегистрРасчета.${name}.${virtualTable}`;
+          assert.ok(names.has(tableName), tableName);
+          assert.ok(service.getTableSchema(root, tableName), tableName);
+          assert.ok(
+            service.getVirtualTableParameters(root, `РегистрРасчета.${name}`, virtualTable).length > 0,
+            tableName
+          );
+        }
+      }
+
+      assert.ok(
+        !service
+          .listTables(CF_ROOT)
+          .some((table) => table.name === 'РегистрРасчета.Начисления.ДанныеГрафика')
+      );
+      assert.strictEqual(
+        service.getTableSchema(CF_ROOT, 'РегистрРасчета.Начисления.ДанныеГрафика'),
+        undefined
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('базовые регистры расчёта: таблицы Базовые<Имя>/Base<Имя>, параметры, валидация и roundtrip', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-base-regs-'));
+    try {
+      fs.mkdirSync(path.join(root, 'CalculationRegisters'), { recursive: true });
+      const calculationXml = (
+        name: string,
+        properties: string,
+        actionPeriod: string
+      ): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <CalculationRegister>
+    <Properties>
+      <Name>${name}</Name>
+      <Periodicity>Month</Periodicity>
+      <ActionPeriod>${actionPeriod}</ActionPeriod>
+      ${properties}
+    </Properties>
+    <ChildObjects>
+      <Dimension>${typedProperty('Организация', ['cfg:CatalogRef.Организации'])}</Dimension>
+      <Resource>${typedProperty('Сумма', ['xs:decimal'])}</Resource>
+    </ChildObjects>
+  </CalculationRegister>
+</MetaDataObject>`;
+      const baseRegisters = `<BaseCalculationRegisters>
+        <xr:Item xsi:type="xr:MDObjectRef">CalculationRegister.Базовый</xr:Item>
+        <xr:Item xsi:type="xr:MDObjectRef">CalculationRegister.Accruals</xr:Item>
+        <CalculationRegister>Прямой</CalculationRegister>
+        <xr:Item/>
+      </BaseCalculationRegisters>`;
+      fs.writeFileSync(
+        path.join(root, 'CalculationRegisters', 'Начисления.xml'),
+        calculationXml('Начисления', baseRegisters, 'true'),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(root, 'CalculationRegisters', 'БезБазовых.xml'),
+        calculationXml('БезБазовых', '', 'true'),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(root, 'CalculationRegisters', 'ПустыеБазовые.xml'),
+        calculationXml('ПустыеБазовые', '<BaseCalculationRegisters/>', 'false'),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>
+      <CalculationRegister>Начисления</CalculationRegister>
+      <CalculationRegister>БезБазовых</CalculationRegister>
+      <CalculationRegister>ПустыеБазовые</CalculationRegister>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+
+      const info = parseObjectXml(path.join(root, 'CalculationRegisters', 'Начисления.xml'));
+      assert.deepStrictEqual(info?.properties?.baseCalculationRegisters, [
+        'Базовый',
+        'Accruals',
+        'Прямой',
+      ]);
+      assert.deepStrictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'БезБазовых.xml'))?.properties,
+        { periodicity: 'Month', actionPeriod: true }
+      );
+      assert.deepStrictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'ПустыеБазовые.xml'))?.properties,
+        { periodicity: 'Month', actionPeriod: false }
+      );
+
+      const result = service.readTables(root);
+      assert.strictEqual(result.incomplete, undefined);
+      const names = new Set(result.tables.map((table) => table.name));
+      const cases: readonly [string, string, string][] = [
+        ['БазовыеБазовый', 'BaseБазовый', 'Базовый'],
+        ['BaseAccruals', 'БазовыеAccruals', 'Accruals'],
+        ['БазовыеПрямой', 'BaseПрямой', 'Прямой'],
+      ];
+      for (const [canonical, alias, baseName] of cases) {
+        const canonicalTable = `РегистрРасчета.Начисления.${canonical}`;
+        assert.ok(names.has(canonicalTable), canonicalTable);
+        const table = result.tables.find((item) => item.name === canonicalTable);
+        assert.ok(table, canonicalTable);
+        assert.strictEqual(table.virtualTable, canonical);
+        assert.deepStrictEqual(
+          table.parameters?.map((parameter) => parameter.name),
+          ['НачалоПериода', 'КонецПериода', 'ВидРасчета', 'Условие']
+        );
+        const schema = service.getTableSchema(root, canonicalTable);
+        assert.ok(schema, canonicalTable);
+        assert.strictEqual(schema.table.name, canonicalTable);
+        assert.strictEqual(schema.virtualTable?.name, canonical);
+        assert.ok(schema.fields.some((field) => field.name === 'Сумма' && field.type === 'Число'));
+        assert.ok(
+          schema.fields.some(
+            (field) => field.name === 'Организация' && field.type === 'Справочник.Организации'
+          )
+        );
+        assert.deepStrictEqual(service.getTableFields(root, `CalculationRegister.Начисления.${alias}`), schema.fields);
+        const aliasSchema = service.getTableSchema(
+          root,
+          `CalculationRegister.Начисления.${alias}`
+        );
+        assert.ok(aliasSchema, alias);
+        assert.strictEqual(aliasSchema.table.name, canonicalTable);
+        assert.deepStrictEqual(
+          service.getVirtualTableParameters(root, 'РегистрРасчета.Начисления', canonical),
+          table.parameters
+        );
+        assert.deepStrictEqual(
+          service.getVirtualTableParameters(root, 'CalculationRegister.Начисления', alias),
+          table.parameters
+        );
+        assert.ok(service.getTableFieldGroups(root, `CalculationRegister.Начисления.${alias}`), baseName);
+      }
+
+      const noBaseTables = service
+        .listTables(root)
+        .filter((table) => table.objectName === 'БезБазовых' || table.objectName === 'ПустыеБазовые')
+        .map((table) => table.name);
+      for (const tableName of noBaseTables) {
+        assert.ok(
+          !tableName.includes('.БазовыеБазовый') &&
+            !tableName.includes('.BaseAccruals') &&
+            !tableName.includes('.БазовыеПрямой'),
+          tableName
+        );
+      }
+      assert.ok(noBaseTables.includes('РегистрРасчета.БезБазовых.БазовыеДанные'));
+      assert.strictEqual(
+        service.getTableSchema(root, 'РегистрРасчета.БезБазовых.БазовыеБазовый'),
+        undefined
+      );
+      assert.deepStrictEqual(
+        service.getVirtualTableParameters(root, 'РегистрРасчета.БезБазовых', 'БазовыеБазовый'),
+        []
+      );
+      assert.strictEqual(
+        service.getTableSchema(root, 'РегистрРасчета.Начисления.БазовыеЧужой'),
+        undefined
+      );
+
+      const metadataTables = new Set<string>();
+      const virtualTables: Record<string, readonly QueryVirtualTableParameter[]> = {};
+      for (const table of result.tables) {
+        metadataTables.add(table.name);
+        if (table.virtualTable !== undefined && table.parameters !== undefined) {
+          virtualTables[table.name] = table.parameters;
+        }
+      }
+      for (const source of [
+        'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазовыеБазовый(&MainDimensions, &BaseDimensions, , Recorder = &Recorder)',
+        'ВЫБРАТЬ * ИЗ CalculationRegister.Начисления.BaseБазовый',
+        'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазовыеAccruals',
+        'ВЫБРАТЬ * ИЗ CalculationRegister.Начисления.BaseAccruals',
+      ]) {
+        const parsed = parseQueryDocument(source);
+        if (!parsed.ok) {
+          assert.fail(`${source}: ${parsed.reason}`);
+        }
+        assert.deepStrictEqual(
+          validateQueryDocument(parsed.document, { metadataTables, virtualTables }),
+          [],
+          source
+        );
+        const generated = generateQueryDocument(parsed.document);
+        const reparsed = parseQueryDocument(generated);
+        if (!reparsed.ok) {
+          assert.fail(`${source}\n${generated}\n${reparsed.reason}`);
+        }
+        assert.deepStrictEqual(reparsed.document, parsed.document, source);
+        assert.strictEqual(generateQueryDocument(reparsed.document), generated, source);
+      }
+      const unavailable = parseQueryDocument(
+        'ВЫБРАТЬ * ИЗ РегистрРасчета.БезБазовых.БазовыеБазовый'
+      );
+      if (!unavailable.ok) {
+        assert.fail(unavailable.reason);
+      }
+      assert.ok(
+        validateQueryDocument(unavailable.document, { metadataTables, virtualTables }).some(
+          (error) => error.includes('отсутствует в метаданных')
+        )
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

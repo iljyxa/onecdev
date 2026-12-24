@@ -764,6 +764,43 @@ suite('Конструктор запросов 1С: резолвер полей 
     ]);
   });
 
+  test('таблицы базовых регистров расчёта получают происхождение virtual', () => {
+    const dynamicMetadata = {
+      ...metadataFields,
+      'РегистрРасчета.Начисления.БазовыеБазовый': [
+        { name: 'Сумма', type: 'Число' },
+      ],
+      'РегистрРасчета.Начисления.BaseAccruals': [
+        { name: 'Организация', type: 'Справочник.Организации' },
+      ],
+    };
+    const document = parseOk(
+      'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазовыеБазовый КАК Б ВНУТРЕННЕЕ СОЕДИНЕНИЕ РегистрРасчета.Начисления.BaseAccruals КАК А ПО 1 = 1'
+    );
+    const result = resolveQueryDocumentFields(document, { metadataFields: dynamicMetadata });
+    assert.deepStrictEqual(result.statementSources[0].head, [
+      {
+        alias: 'Б',
+        table: 'РегистрРасчета.Начисления.БазовыеБазовый',
+        fields: [
+          { name: 'Сумма', type: 'Число', qualifiedName: 'Б.Сумма', origin: 'virtual' },
+        ],
+      },
+      {
+        alias: 'А',
+        table: 'РегистрРасчета.Начисления.BaseAccruals',
+        fields: [
+          {
+            name: 'Организация',
+            type: 'Справочник.Организации',
+            qualifiedName: 'А.Организация',
+            origin: 'virtual',
+          },
+        ],
+      },
+    ]);
+  });
+
   test('бюджет раскрытия полей: 24 шага *, * не раздувают результат', () => {
     const statements = ['ВЫБРАТЬ 1 КАК Х ПОМЕСТИТЬ Вт0;'];
     for (let step = 1; step <= 24; step++) {

@@ -282,6 +282,33 @@ function appendJoinConditions(from: QueryFromClause, extra: readonly QueryCommen
   return { ...from, joins: [...joins.slice(0, -1), updated] };
 }
 
+/**
+ * Хвостовые комментарии элемента выбора: у элемента с вложенными полями
+ * генератор печатает путь раньше списка полей, поэтому комментарий после
+ * элемента должен идти к последнему вложенному полю, иначе порядок комментариев
+ * поменяется при печати.
+ */
+export function appendSelectItemTrailingComments(
+  item: QuerySelectItem,
+  extra: readonly QueryComment[]
+): QuerySelectItem {
+  if (extra.length === 0) {
+    return item;
+  }
+  const nested = item.nestedFields;
+  if (nested === undefined || nested.length === 0) {
+    return { ...item, expression: appendExpressionComments(item.expression, extra) };
+  }
+  const last = nested[nested.length - 1];
+  return {
+    ...item,
+    nestedFields: [
+      ...nested.slice(0, -1),
+      { ...last, comments: [...(last.comments ?? []), ...extra] },
+    ],
+  };
+}
+
 function appendSelectItemComments(
   select: readonly QuerySelectItem[],
   extra: readonly QueryComment[]
@@ -290,7 +317,7 @@ function appendSelectItemComments(
     return select;
   }
   const last = select[select.length - 1];
-  return [...select.slice(0, -1), { ...last, expression: appendExpressionComments(last.expression, extra) }];
+  return [...select.slice(0, -1), appendSelectItemTrailingComments(last, extra)];
 }
 
 export function appendBranchComments(

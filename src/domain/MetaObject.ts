@@ -30,6 +30,10 @@ export interface MetaObjectProperties {
   readonly periodicity?: string;
   /** Вид регистра накопления (`RegisterType`: `Balance` или `Turnovers`). */
   readonly registerType?: string;
+  /** Признак периода действия регистра расчёта (`<ActionPeriod>`). */
+  readonly actionPeriod?: boolean;
+  /** Имена базовых регистров расчёта из `<BaseCalculationRegisters>`. */
+  readonly baseCalculationRegisters?: readonly string[];
 }
 
 /**

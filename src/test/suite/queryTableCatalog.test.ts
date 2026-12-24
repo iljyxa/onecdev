@@ -6,6 +6,8 @@ import {
   findQueryVirtualTableDef,
   formatQueryFieldType,
   getQueryTableKindDef,
+  getQueryVirtualTableDefs,
+  isQueryBaseRegisterTableName,
   normalizeQueryTableName,
   normalizeQueryTempTableName,
   type QueryObjectFieldGroups,
@@ -267,6 +269,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
     );
     const graph = findQueryVirtualTableDef('CalculationRegister', 'ДанныеГрафика');
     assert.ok(graph);
+    assert.strictEqual(graph.requiresActionPeriod, true);
     assert.deepStrictEqual(
       graph.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
       [['Условие', true, true]]
@@ -274,6 +277,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
 
     const baseData = findQueryVirtualTableDef('CalculationRegister', 'БазовыеДанные');
     assert.ok(baseData);
+    assert.notStrictEqual(baseData.requiresActionPeriod, true);
     const calcType = baseData.parameters.find((parameter) => parameter.name === 'ВидРасчета');
     assert.ok(calcType);
     assert.strictEqual(calcType.optional, true);
@@ -281,6 +285,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
 
     const actualActions = findQueryVirtualTableDef('CalculationRegister', 'ФактическиеДействия');
     assert.ok(actualActions);
+    assert.notStrictEqual(actualActions.requiresActionPeriod, true);
     for (const alias of ['ActualActionPeriod', 'ФактическийПериодДействия']) {
       assert.strictEqual(findQueryVirtualTableDef('CalculationRegister', alias), actualActions, alias);
       assert.strictEqual(
@@ -336,6 +341,109 @@ suite('Конструктор запросов 1С: каталог таблиц 
         `${kind}.${alias}`
       );
     }
+  });
+
+  test('базовые регистры расчёта: динамические ВТ Базовые<Имя>/Base<Имя> и алиасы', () => {
+    const staticNames = ['ДействияПериода', 'ДанныеГрафика', 'БазовыеДанные', 'ФактическиеДействия'];
+    assert.deepStrictEqual(
+      getQueryVirtualTableDefs('CalculationRegister').map((table) => table.name),
+      staticNames
+    );
+    assert.deepStrictEqual(getQueryVirtualTableDefs('Report'), []);
+
+    const withBases = getQueryVirtualTableDefs('CalculationRegister', ['Базовый', 'Accruals']);
+    assert.deepStrictEqual(withBases.map((table) => table.name), [
+      ...staticNames,
+      'БазовыеБазовый',
+      'BaseAccruals',
+    ]);
+    assert.deepStrictEqual(withBases.slice(staticNames.length).map((table) => table.aliases), [
+      ['BaseБазовый'],
+      ['БазовыеAccruals'],
+    ]);
+
+    const russianBase = findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый', ['Базовый']);
+    assert.ok(russianBase);
+    assert.strictEqual(russianBase.name, 'БазовыеБазовый');
+    assert.strictEqual(
+      findQueryVirtualTableDef('CalculationRegister', 'BaseБазовый', ['Базовый']),
+      russianBase
+    );
+    assert.strictEqual(
+      findQueryVirtualTableDef('CalculationRegister', 'baseбазовый', ['Базовый']),
+      russianBase
+    );
+    assert.deepStrictEqual(
+      russianBase.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
+        ['ВидРасчета', true, true],
+        ['Условие', true, false],
+      ]
+    );
+    assert.deepStrictEqual(
+      russianBase.fields.map((rule) => (rule.kind === 'static' ? rule.field.name : rule.source)),
+      ['dimensions', 'resources', 'attributes', 'Период']
+    );
+
+    const latinBase = findQueryVirtualTableDef('CalculationRegister', 'BaseAccruals', ['Accruals']);
+    assert.ok(latinBase);
+    assert.strictEqual(latinBase.name, 'BaseAccruals');
+    assert.strictEqual(
+      findQueryVirtualTableDef('CalculationRegister', 'базовыеaccruals', ['Accruals']),
+      latinBase
+    );
+    assert.strictEqual(
+      findQueryVirtualTableDef('CalculationRegister', 'БазовыеЧужой', ['Базовый']),
+      undefined
+    );
+    assert.strictEqual(
+      findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый'),
+      undefined
+    );
+    assert.strictEqual(
+      findQueryVirtualTableDef('Catalog', 'БазовыеБазовый', ['Базовый']),
+      undefined
+    );
+
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.БазовыеБазовый'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕБАЗОВЫЙ'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('CalculationRegister.Начисления.BaseБазовый'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕБАЗОВЫЙ'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.BaseAccruals'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.BASEACCRUALS'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.БазовыеAccruals'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.BASEACCRUALS'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.Базовые'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕ'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.Base'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.BASE'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.Неизвестная'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.НЕИЗВЕСТНАЯ'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('Справочник.Товары.БазовыеПоле'),
+      'CATALOG.ТОВАРЫ.БАЗОВЫЕПОЛЕ'
+    );
+    assert.strictEqual(isQueryBaseRegisterTableName('БазовыеБазовый'), true);
+    assert.strictEqual(isQueryBaseRegisterTableName('BaseAccruals'), true);
+    assert.strictEqual(isQueryBaseRegisterTableName('Базовые'), false);
+    assert.strictEqual(isQueryBaseRegisterTableName('Base'), false);
+    assert.strictEqual(isQueryBaseRegisterTableName('Остатки'), false);
   });
 
   test('buildVirtualTableFields применяет правила полей, суффиксы, типы и периодичность', () => {

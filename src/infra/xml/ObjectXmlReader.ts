@@ -170,6 +170,8 @@ export class ObjectXmlReader {
       hasOwners?: boolean;
       periodicity?: string;
       registerType?: string;
+      actionPeriod?: boolean;
+      baseCalculationRegisters?: readonly string[];
     } = {};
     const hierarchicalNode = findDirectChildren(nodes, 'Hierarchical').at(0);
     if (hierarchicalNode) {
@@ -198,6 +200,22 @@ export class ObjectXmlReader {
       const value = collectDirectText(getElementChildren(registerTypeNode));
       if (value !== '') {
         result.registerType = value;
+      }
+    }
+    const actionPeriodNode = findDirectChildren(nodes, 'ActionPeriod').at(0);
+    if (actionPeriodNode) {
+      const value = collectDirectText(getElementChildren(actionPeriodNode));
+      if (value === 'true') {
+        result.actionPeriod = true;
+      } else if (value === 'false') {
+        result.actionPeriod = false;
+      }
+    }
+    const baseRegistersNode = findDirectChildren(nodes, 'BaseCalculationRegisters').at(0);
+    if (baseRegistersNode) {
+      const names = collectBaseCalculationRegisterNames(baseRegistersNode);
+      if (names.length > 0) {
+        result.baseCalculationRegisters = names;
       }
     }
     return Object.keys(result).length > 0 ? result : undefined;
@@ -606,6 +624,27 @@ function findFirstElementByLocalName(nodes: XmlNodeList, tagName: string): XmlEl
     }
   }
   return null;
+}
+
+/**
+ * Список базовых регистров расчёта: `<xr:Item>CalculationRegister.Имя</xr:Item>`
+ * (стандартный вид ссылки в `<Properties>`) либо прямой дочерний элемент с
+ * именем регистра; пустые элементы и текст между ними пропускаются.
+ */
+function collectBaseCalculationRegisterNames(node: XmlElementNode): string[] {
+  const names: string[] = [];
+  for (const child of getElementChildren(node)) {
+    if (isTextNode(child)) {
+      continue;
+    }
+    const raw = collectDirectText(getElementChildren(child));
+    if (raw === '') {
+      continue;
+    }
+    const dot = raw.lastIndexOf('.');
+    names.push(dot === -1 ? raw : raw.slice(dot + 1));
+  }
+  return names;
 }
 
 function collectDirectText(nodes: XmlNodeList): string {

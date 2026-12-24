@@ -195,9 +195,9 @@ function parseNestedFieldItem(item: string): NestedFieldItemParseResult {
 }
 
 /**
- * Комментарии и псевдоним в текстовом списке не редактируются явно:
- * сохраняем их от прежнего поля с тем же именем, чтобы правка списка
- * не теряла метаданные строки.
+ * Комментарии в текстовом списке не редактируются явно — сохраняем их от
+ * прежнего поля с тем же именем. Псевдоним берём только из разобранного
+ * текста: его отсутствие означает явное удаление, и старый возвращать нельзя.
  */
 function mergeNestedFieldMetadata(
   field: QuerySelectNestedField,
@@ -210,10 +210,8 @@ function mergeNestedFieldMetadata(
   if (match === undefined) {
     return field;
   }
-  const alias = field.alias ?? match.alias;
   return {
-    name: field.name,
-    ...(alias === undefined ? {} : { alias }),
+    ...field,
     ...(match.comments === undefined ? {} : { comments: match.comments }),
   };
 }

@@ -9,6 +9,7 @@ export {
   appendExpressionComments,
   appendQueryPreTotalsComments,
   appendQueryTrailingComments,
+  appendSelectItemTrailingComments,
   appendSourceComments,
   appendTableSourceComments,
   prependSourceComments,

@@ -18,6 +18,7 @@ import {
   findQueryVirtualTableDef,
   formatQueryFieldType,
   getQueryTableKindDef,
+  getQueryVirtualTableDefs,
   type QueryObjectFieldGroups,
   type QueryTableKindDef,
   type QueryVirtualTableDef,
@@ -196,7 +197,11 @@ export class QueryMetadataService {
             });
           }
         }
-        for (const virtualTable of entry.def.virtualTables) {
+        const virtualTables = getQueryVirtualTableDefs(
+          entry.kind,
+          objectInfo.properties?.baseCalculationRegisters
+        );
+        for (const virtualTable of virtualTables) {
           if (!isVirtualTableAvailable(virtualTable, objectInfo)) {
             continue;
           }
@@ -243,7 +248,11 @@ export class QueryMetadataService {
     if (resolved === undefined) {
       return [];
     }
-    const def = findQueryVirtualTableDef(resolved.entry.kind, virtualTable);
+    const def = findQueryVirtualTableDef(
+      resolved.entry.kind,
+      virtualTable,
+      resolved.objectInfo.properties?.baseCalculationRegisters
+    );
     if (def === undefined || !isVirtualTableAvailable(def, resolved.objectInfo)) {
       return [];
     }
@@ -263,7 +272,11 @@ export class QueryMetadataService {
     const baseName = `${entry.prefix}.${actualName}`;
     if (parsed.third !== undefined) {
       const third = parsed.third;
-      const virtualDef = findQueryVirtualTableDef(entry.kind, third);
+      const virtualDef = findQueryVirtualTableDef(
+        entry.kind,
+        third,
+        objectInfo.properties?.baseCalculationRegisters
+      );
       if (virtualDef !== undefined) {
         if (!isVirtualTableAvailable(virtualDef, objectInfo)) {
           return undefined;
@@ -331,7 +344,11 @@ export class QueryMetadataService {
   }
 
   private hasChildTable(resolved: ResolvedObject, third: string): boolean {
-    const virtualDef = findQueryVirtualTableDef(resolved.entry.kind, third);
+    const virtualDef = findQueryVirtualTableDef(
+      resolved.entry.kind,
+      third,
+      resolved.objectInfo.properties?.baseCalculationRegisters
+    );
     if (virtualDef !== undefined) {
       return isVirtualTableAvailable(virtualDef, resolved.objectInfo);
     }
@@ -517,6 +534,12 @@ function isVirtualTableAvailable(def: QueryVirtualTableDef, objectInfo: MetaObje
   if (
     def.requiresBalanceRegister === true &&
     objectInfo.properties?.registerType === 'Turnovers'
+  ) {
+    return false;
+  }
+  if (
+    def.requiresActionPeriod === true &&
+    objectInfo.properties?.actionPeriod !== true
   ) {
     return false;
   }

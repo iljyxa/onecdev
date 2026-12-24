@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import { reactive } from 'vue';
 import {
   activeQueryStatement,
   addQueryBuilderDropStatement,
@@ -49,6 +50,7 @@ import {
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import { queryDocumentBudgetViolation } from '../../domain/query/QueryDocumentBudget';
+import { parseQueryBuilderUiMessage } from '../../ui/views/queryBuilder/queryBuilderMessages';
 
 function parseOk(source: string): QueryDocument {
   const result = parseQueryDocument(source);
@@ -1107,6 +1109,106 @@ suite('Конструктор запросов 1С: чистая UI-логика
     confirmQueryBuilderDocument(ui, sink);
     assert.strictEqual(sink.messages.length, 2);
     assert.strictEqual(sink.messages[1].type, 'confirm');
+  });
+
+  test('клон документа сохраняет прототип, собственный __proto__, undefined/null и работает с reactive Proxy', () => {
+    const parsed = parseOk('ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т');
+    const withParameters = withTableSource(parsed, {
+      kind: 'table',
+      table: 'Справочник.Т',
+      parameters: [null, { kind: 'parameter', name: 'П' }],
+    });
+    const withUndefined = { ...withParameters, trailingComments: undefined } as QueryDocument;
+    const cloned = cloneQueryDocument(withUndefined);
+    assert.notStrictEqual(cloned, withUndefined);
+    assert.notStrictEqual(cloned.statements, withUndefined.statements);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(cloned, 'trailingComments'), true);
+    assert.strictEqual((cloned as unknown as Record<string, unknown>).trailingComments, undefined);
+    const clonedSource = tableSourceOf(cloned);
+    assert.deepStrictEqual(clonedSource.parameters, [null, { kind: 'parameter', name: 'П' }]);
+
+    const proxied = reactive(parsed);
+    const proxiedClone = cloneQueryDocument(proxied);
+    assert.notStrictEqual(proxiedClone, parsed);
+    assert.notStrictEqual(proxiedClone.statements, parsed.statements);
+    assert.deepStrictEqual(proxiedClone, parsed);
+
+    const nullPrototype = Object.assign(Object.create(null) as Record<string, unknown>, {
+      statements: [],
+    }) as unknown as QueryDocument;
+    const nullPrototypeClone = cloneQueryDocument(nullPrototype);
+    assert.strictEqual(Object.getPrototypeOf(nullPrototypeClone), null);
+    assert.notStrictEqual(nullPrototypeClone, nullPrototype);
+    assert.deepStrictEqual(nullPrototypeClone.statements, []);
+
+    const ownProtoSource = JSON.parse(
+      '{"statements":[],"__proto__":{"marker":true}}'
+    ) as QueryDocument;
+    const ownProtoClone = cloneQueryDocument(ownProtoSource);
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(ownProtoClone, '__proto__'), {
+      value: { marker: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    assert.strictEqual(Object.getPrototypeOf(ownProtoClone), Object.prototype);
+  });
+
+  test('плоские цепочки из 5000 узлов проходят клон, update и confirm без RangeError', () => {
+    const fieldChain = parseOk(`ВЫБРАТЬ (А).${Array.from({ length: 5000 }, () => 'Б').join('.')}`);
+    let sumExpression: QueryExpression = { kind: 'literal', literalKind: 'number', raw: '1' };
+    for (let index = 1; index < 5000; index++) {
+      sumExpression = {
+        kind: 'binary',
+        operator: '+',
+        left: sumExpression,
+        right: { kind: 'literal', literalKind: 'number', raw: '1' },
+      };
+    }
+    const sumChain = withSingleExpression(baseDocument(), sumExpression);
+
+    for (const document of [fieldChain, sumChain]) {
+      assert.strictEqual(queryDocumentBudgetViolation(document), undefined);
+      const cloned = cloneQueryDocument(document);
+      assert.notStrictEqual(cloned, document);
+      const expectedText = generateQueryDocument(document);
+      assert.strictEqual(generateQueryDocument(cloned), expectedText);
+
+      const initialUi = createQueryBuilderUiState(initialState(document));
+      assert.notStrictEqual(initialUi.document, document);
+      assert.strictEqual(generateQueryDocument(initialUi.document), expectedText);
+
+      const ui = createQueryBuilderUiState(initialState(baseDocument()));
+      const sink = createSink();
+      applyQueryBuilderDocument(ui, sink, document);
+      assert.strictEqual(ui.document, document);
+      assert.strictEqual(sink.messages.length, 1);
+      const updateMessage = sink.messages[0];
+      if (updateMessage.type !== 'update') {
+        assert.fail(`ожидалось update, получено ${updateMessage.type}`);
+      }
+      assert.notStrictEqual(updateMessage.document, document);
+      assert.strictEqual(generateQueryDocument(updateMessage.document), expectedText);
+      const parsedUpdate = parseQueryBuilderUiMessage(updateMessage);
+      if (parsedUpdate?.type !== 'update') {
+        assert.fail('хост должен принять update с глубокой плоской цепочкой');
+      }
+      assert.strictEqual(generateQueryDocument(parsedUpdate.document), expectedText);
+
+      confirmQueryBuilderDocument(ui, sink);
+      assert.strictEqual(sink.messages.length, 2);
+      const confirmMessage = sink.messages[1];
+      if (confirmMessage.type !== 'confirm') {
+        assert.fail(`ожидалось confirm, получено ${confirmMessage.type}`);
+      }
+      assert.notStrictEqual(confirmMessage.document, document);
+      assert.strictEqual(generateQueryDocument(confirmMessage.document), expectedText);
+      const parsedConfirm = parseQueryBuilderUiMessage(confirmMessage);
+      if (parsedConfirm?.type !== 'confirm') {
+        assert.fail('хост должен принять confirm с глубокой плоской цепочкой');
+      }
+      assert.strictEqual(generateQueryDocument(parsedConfirm.document), expectedText);
+    }
   });
 
   test('confirmQueryBuilderDocument блокируется при ошибках выражений', () => {

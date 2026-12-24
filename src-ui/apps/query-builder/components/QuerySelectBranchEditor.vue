@@ -515,6 +515,14 @@ function addStarItem(): void {
 }
 
 function removeSelectItem(index: number): void {
+  const key = selectKeys.value.keys[index];
+  if (key !== undefined) {
+    // Ошибкой вложенных полей владеет редактор ветви, а не строка: при
+    // размонтировании строки её нужно снять, иначе подтверждение останется
+    // заблокированным. Ошибки остальных строк не трогаем.
+    setNestedFieldsError(key, '');
+    clearNestedDraft(key);
+  }
   selectKeys.value = removeQueryBuilderRowKey(selectKeys.value, index);
   updateBranch((current) => ({
     ...current,
