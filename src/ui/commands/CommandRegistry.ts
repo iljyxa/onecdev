@@ -7,6 +7,7 @@ import { registerAiMcpCommands } from './ai/AiMcpCommands';
 import { registerConfigurationReportCommands } from './configuration/ConfigurationReportCommands';
 import { registerDbCommands } from './db/DbCommands';
 import { registerExternalObjectCommands } from './external/ExternalObjectCommands';
+import { registerFileCompareCommands } from './fileCompare/FileCompareController';
 import { registerBorrowToExtensionCommand } from './ext/BorrowToExtensionCommand';
 import { registerBslBaselineCommands } from './bsl/BslBaselineCommands';
 import { registerCfFileCommands } from './ext/CfFileCommands';
@@ -74,6 +75,7 @@ export function registerCommands(
   registerExternalObjectCommands(context, services);
   registerFormToolsCommands(context, services);
   registerTreeSearchCommands(context, services);
+  registerFileCompareCommands(context, services);
   registerInitializeProjectCommand(context, services);
   registerAiMcpCommands(context, services);
   registerDbCommands(context, services, debugController);

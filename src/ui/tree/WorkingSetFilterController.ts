@@ -1,8 +1,7 @@
-import * as path from 'path';
 import type { ReportFiles } from '../../domain/OperationProgress';
 import type { ConfigEntry } from '../../domain/Configuration';
 import type { UnloadedChanges, UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
-import { pathKey } from '../../infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
 import type { RepositoryService, RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { WorkingSetIndex, type WorkingSetSource } from '../../infra/repository/WorkingSetIndex';
 import type { MetadataTreeProvider } from './MetadataTreeProvider';
@@ -172,7 +171,7 @@ export class WorkingSetFilterController {
       return;
     }
     for (const [key, current] of this.changes) {
-      const ownFiles = files.filter((file) => isInside(file, current.entry.rootPath));
+      const ownFiles = files.filter((file) => isPathInsideRoot(current.entry.rootPath, file));
       if (ownFiles.length > 0) {
         this.changes.set(key, this.deps.scanner.refreshFiles(current, ownFiles));
       }
@@ -273,10 +272,6 @@ export class WorkingSetFilterController {
       this.fileTimer = undefined;
     }
   }
-}
-
-function isInside(filePath: string, rootPath: string): boolean {
-  return pathKey(filePath).startsWith(`${pathKey(rootPath)}${path.sep}`);
 }
 
 class ScanProgress {

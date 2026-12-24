@@ -223,9 +223,12 @@ async function restoreCommand(services: BslBaselineCommandServices, uriArg?: unk
     if (!picked) {
       return;
     }
-    const selection: BaselineRestoreSelection = picked.action === 'all'
-      ? { kind: 'all' }
-      : { kind: 'fingerprints', fingerprints: [String(picked.fingerprint)] };
+    const selection: BaselineRestoreSelection = {
+      kind: 'fingerprints',
+      fingerprints: picked.action === 'all'
+        ? accepted.map((entry) => entry.fingerprint)
+        : [String(picked.fingerprint)],
+    };
     const prepared = await services.bslBaselineService.prepareRestore(document.uri.fsPath, selection);
     if (document.version !== version) {
       showFailure(services, 'Документ изменился во время подготовки операции. Повторите действие.');
@@ -248,9 +251,10 @@ async function resolveActionDocument(
   uriArg?: unknown
 ): Promise<vscode.TextDocument | undefined> {
   let document: vscode.TextDocument | undefined;
-  if (typeof uriArg === 'string') {
+  if (typeof uriArg === 'string' || uriArg instanceof vscode.Uri) {
     try {
-      document = await vscode.workspace.openTextDocument(vscode.Uri.parse(uriArg));
+      const uri = typeof uriArg === 'string' ? vscode.Uri.parse(uriArg) : uriArg;
+      document = await vscode.workspace.openTextDocument(uri);
     } catch (error) {
       showFailure(services, errorMessage(error));
       return undefined;
@@ -283,10 +287,15 @@ async function resolveActionDocument(
     showFailure(services, lspProblem);
     return undefined;
   }
+  const version = document.version;
   try {
     await services.bslBaselineService.assertAnalyzerCompatible();
   } catch (error) {
     showFailure(services, errorMessage(error));
+    return undefined;
+  }
+  if (document.version !== version) {
+    showFailure(services, 'Документ изменился во время проверки версии BSL Analyzer. Повторите действие.');
     return undefined;
   }
   return document;

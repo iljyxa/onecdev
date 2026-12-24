@@ -811,6 +811,66 @@ suite('BslDiagnosticsBaselineService — принятие и восстанов�
     await assert.rejects(svc.commitPrepared(prepared2), /изменён другим процессом/);
   });
 
+  test('baseline через ссылку за пределы workspace отклоняется', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-bsl-baseline-outside-'));
+    try {
+      fs.symlinkSync(outside, path.join(root, 'linked'), 'junction');
+      fs.writeFileSync(path.join(root, 'bsl-analyzer.toml'), '[diagnostics.baseline]\npath = "linked/baseline.json"\n');
+      const svc = makeService(makeCheckRunner([]));
+      await assert.rejects(svc.getAcceptedForFile(path.join(root, 'src', 'Main.bsl')), /вне управляемого каталога/);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('смена цели ссылки внутри проекта отменяет подготовленную запись', async () => {
+    const first = writeFileBaseline(root, 'first/baseline.json', [makeEntry()]);
+    const second = writeFileBaseline(root, 'second/baseline.json', [makeEntry()]);
+    fs.writeFileSync(path.join(root, 'bsl-analyzer.toml'), '[diagnostics.baseline]\npath = "linked/baseline.json"\n');
+    const alias = path.join(root, 'linked');
+    fs.symlinkSync(path.dirname(first), alias, 'junction');
+    const svc = makeService(makeCheckRunner([]));
+    const prepared = await svc.prepareRestore(path.join(root, 'src', 'Main.bsl'), { kind: 'all' });
+    fs.unlinkSync(alias);
+    fs.symlinkSync(path.dirname(second), alias, 'junction');
+    await assert.rejects(svc.commitPrepared(prepared), /изменилась во время операции/);
+    assert.strictEqual(parseBaselineFile(fs.readFileSync(second, 'utf8')).diagnostics.length, 1);
+  });
+
+  test('занятая блокировка сохраняет существующий baseline', async () => {
+    const baseline = writeFileBaseline(root, 'baseline.json', [makeEntry()]);
+    const original = fs.readFileSync(baseline, 'utf8');
+    const svc = makeService(makeCheckRunner([]));
+    const prepared = await svc.prepareRestore(path.join(root, 'src', 'Main.bsl'), { kind: 'all' });
+    const lock = path.join(root, '.baseline.json.onecdev-baseline-lock');
+    fs.mkdirSync(lock);
+    await assert.rejects(svc.commitPrepared(prepared), /блокировк/);
+    assert.strictEqual(fs.readFileSync(baseline, 'utf8'), original);
+    assert.ok(fs.existsSync(lock));
+  });
+
+  test('каталог baseline публикуется только после подготовки манифеста', async () => {
+    fs.writeFileSync(path.join(root, 'bsl-analyzer.toml'), '[diagnostics.baseline]\ndirectory = "baselines"\n');
+    const svc = makeService(makeSnapshotRunner([makeEntry()]));
+    const prepared = await svc.prepareAccept(path.join(root, 'src', 'Main.bsl'), { kind: 'all' });
+    const fsModule = require('fs') as Record<string, unknown>;
+    const renameSync = fs.renameSync;
+    fsModule.renameSync = (oldPath: fs.PathLike, newPath: fs.PathLike): void => {
+      if (path.basename(String(newPath)) === 'manifest.json') {
+        throw new Error('Не удалось записать манифест');
+      }
+      renameSync(oldPath, newPath);
+    };
+    try {
+      await assert.rejects(svc.commitPrepared(prepared), /Не удалось записать манифест/);
+      assert.strictEqual(fs.existsSync(path.join(root, 'baselines')), false);
+      assert.strictEqual(fs.existsSync(path.join(root, '.baselines.onecdev-baseline-lock')), false);
+    } finally {
+      fsModule.renameSync = renameSync;
+    }
+    assert.deepStrictEqual(await svc.commitPrepared(prepared), { added: 1, removed: 0 });
+  });
+
   test('каталог baseline: ошибка удаления старого объекта не срывает публикацию', async () => {
     fs.writeFileSync(
       path.join(root, 'bsl-analyzer.toml'),

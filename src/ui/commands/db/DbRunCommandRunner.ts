@@ -1,11 +1,17 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
 import type { ConfigEntry } from '../../../domain/Configuration';
 import { launchInteractiveDesignerWithAgentPause } from '../../../infra/agent';
 import type { ProjectSecretStorage } from '../../../infra/environment';
 import { readDbLaunchContextForRun, type DbLaunchContext } from '../../../infra/environment/DbLaunchContext';
-import { formatCommandLineForLog } from '../../../infra/process';
+import {
+  formatCommandLineForLog,
+  fusedOnecParamArg,
+  onecParamArgsToStrings,
+  spawnWithOnecParamFile,
+  type OnecParamArg,
+} from '../../../infra/process';
 import type { RepositoryBinding, RepositoryService } from '../../../infra/repository/RepositoryService';
 import { getAgentOperationServiceForInteractiveDesigner, isAgentConfigurationOperationMode } from '../ext/ExtensionCommandRunner';
 import { buildRepositoryDesignerArgs } from '../../../infra/repository/RepositoryDesignerArgs';
@@ -33,18 +39,21 @@ export async function runDbClientFromWorkspace(
     const v8Path = connection.executable;
     const args = buildLaunchArguments(options, connection);
     const agentService = options.mode === 'DESIGNER' && isAgentConfigurationOperationMode()
-      ? await getAgentOperationServiceForInteractiveDesigner(workspaceFolder, outputChannel)
+      ? await getAgentOperationServiceForInteractiveDesigner(workspaceFolder, outputChannel, secrets)
       : undefined;
 
     // Пароли базы (слитно, `/P<пароль>`) и хранилища (`/ConfigurationRepositoryP <пароль>`)
     // уходят в маскер ЗНАЧЕНИЯМИ: правило по префиксу намеренно узкое, чтобы не съедать пути.
     const secretValues = [connection.password, options.repository?.repoPassword]
       .filter((value): value is string => value !== undefined);
-    outputChannel.appendLine(`[db-run] Запуск: ${formatCommandLineForLog(v8Path, args, secretValues)}`);
+    outputChannel.appendLine(`[db-run] Запуск: ${formatCommandLineForLog(v8Path, onecParamArgsToStrings(args), secretValues)}`);
     await launchInteractiveDesignerWithAgentPause({
       agentSession: agentService?.service,
       forceAgentDisconnect: agentService?.forceDisconnect,
-      launch: () => spawnDetached(v8Path, args, workspaceFolder.uri.fsPath),
+      launch: () => spawnDetached(v8Path, args, workspaceFolder.uri.fsPath, (message) => {
+        outputChannel.appendLine(`[db-run][error] Не удалось запустить 1С: ${message}`);
+        void vscode.window.showErrorMessage(`Не удалось запустить 1С.\n${message}`);
+      }),
       hooks: {
         onMessage: (message) => outputChannel.appendLine(`[db-run][agent] ${message}`),
       },
@@ -67,8 +76,8 @@ export async function runDbClientFromWorkspace(
   }
 }
 
-function buildLaunchArguments(options: DbRunOptions, params: DbLaunchContext & { password: string }): string[] {
-  const args: string[] = [options.mode];
+function buildLaunchArguments(options: DbRunOptions, params: DbLaunchContext & { password: string }): OnecParamArg[] {
+  const args: OnecParamArg[] = [options.mode];
 
   if (params.target.kind === 'server') {
     args.push('/S', `${params.target.server}/${params.target.ref}`);
@@ -77,10 +86,10 @@ function buildLaunchArguments(options: DbRunOptions, params: DbLaunchContext & {
   }
 
   if (params.userName) {
-    args.push(`/N${params.userName}`);
+    args.push(fusedOnecParamArg('/N', params.userName));
   }
   if (params.password) {
-    args.push(`/P${params.password}`);
+    args.push(fusedOnecParamArg('/P', params.password));
   }
   if (options.mode === 'DESIGNER' && options.repository) {
     args.push(...buildRepositoryDesignerArgs(options.repository));
@@ -128,13 +137,21 @@ export function resolveDesignerRepositoryBinding(
   return Promise.resolve(null);
 }
 
-function spawnDetached(command: string, args: string[], cwd: string): ChildProcess {
-  const child = spawn(command, args, {
+function spawnDetached(
+  command: string,
+  args: readonly OnecParamArg[],
+  cwd: string,
+  onSpawnError: (message: string) => void
+): ChildProcess {
+  // Файл параметров живёт до выхода интерактивного процесса: helper удаляет
+  // его по событию exit/error, а в argv остаётся только `/@<файл>`.
+  const { child } = spawnWithOnecParamFile(command, args, {
     cwd,
     shell: false,
     detached: true,
     stdio: 'ignore',
   });
+  child.on('error', (error) => onSpawnError(error.message));
   child.unref();
   return child;
 }

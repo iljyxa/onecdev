@@ -5,6 +5,7 @@ import * as path from 'path';
 import { StandaloneServerService } from '../../infra/standalone/StandaloneServerService';
 import type { Logger } from '../../infra/support/Logger';
 import { resolveConnectionFromSettings } from '../../ui/commands/ext/ExtensionCommandRunner';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 
 /**
  * Issue #137: `env.json`, сохранённый редактором Windows с UTF-8 BOM, обязан читаться всеми
@@ -31,7 +32,7 @@ suite('env.json с UTF-8 BOM (issue #137)', () => {
     const infoBasePath = path.join(root, 'build', 'ib');
     writeEnvWithBom({ '--ibconnection': `/F${infoBasePath}`, '--db-user': 'Админ' });
 
-    const connection = await resolveConnectionFromSettings(envPath);
+    const connection = await resolveConnectionFromSettings(envPath, createTestProjectSecretStorage(root));
 
     assert.strictEqual(connection.infoBasePath, infoBasePath);
     assert.strictEqual(connection.userName, 'Админ');
@@ -41,7 +42,7 @@ suite('env.json с UTF-8 BOM (issue #137)', () => {
     fs.writeFileSync(envPath, '\uFEFF{ не json', 'utf-8');
 
     await assert.rejects(
-      () => resolveConnectionFromSettings(envPath),
+      () => resolveConnectionFromSettings(envPath, createTestProjectSecretStorage(root)),
       (error: Error) => error.message.startsWith(`env.json повреждён (${envPath})`)
     );
   });

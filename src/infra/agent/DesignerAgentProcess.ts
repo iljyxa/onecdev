@@ -1,5 +1,5 @@
-import { spawn, type ChildProcess } from 'child_process';
-import { resolveV8ExecutablePath, decodeProcessOutput } from '../process';
+import type { ChildProcess } from 'child_process';
+import { resolveV8ExecutablePath, decodeProcessOutput, spawnWithOnecParamFile } from '../process';
 
 export interface DesignerAgentInfoBaseConnection {
   readonly infoBasePath: string;
@@ -39,11 +39,12 @@ export class DesignerAgentProcess {
     this.spawnError = undefined;
     const args = buildDesignerAgentArgs(options);
     try {
-      this.child = spawn(resolveV8ExecutablePath(options.connection.v8Path), args, {
+      const spawned = spawnWithOnecParamFile(resolveV8ExecutablePath(options.connection.v8Path), args, {
         cwd: options.cwd,
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      this.child = spawned.child;
     } catch (err) {
       // На части платформ ошибка запуска (ENOEXEC/EACCES) бросается синхронно
       // прямо из spawn(), минуя событие 'error'. Обрабатываем тем же путём.

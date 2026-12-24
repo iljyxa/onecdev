@@ -135,6 +135,7 @@ function createServices(overrides: Partial<CommandServices> = {}): CommandServic
     repositoryCommitViewProvider: {
       show: notCalled('repositoryCommitViewProvider.show'),
     } as unknown as CommandServices['repositoryCommitViewProvider'],
+    projectSecretStorage: {} as unknown as CommandServices['projectSecretStorage'],
     configurationOperationGuard: new ConfigurationOperationGuard(),
   };
   return { ...base, ...overrides } as unknown as CommandServices;
@@ -304,7 +305,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         setTreeProcessingState: () => undefined,
         refreshChangedConfigurationState: () => { refreshed++; },
       });
-      const update: ExtensionCommandsDeps['updateMainConfiguration'] = (_name, _root, _workspace, _out, _success, _hooks, names) => {
+      const update: ExtensionCommandsDeps['updateMainConfiguration'] = (_name, _root, _workspace, _out, _secrets, _success, _hooks, names) => {
         assert.ok(guard.isBusy);
         calls.push(names);
         return Promise.resolve(choice !== 'failure');
@@ -449,7 +450,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     });
     depsBox.current = createDeps({
       pickChangedConfigurations: () => { pickCalls += 1; return Promise.resolve(undefined); },
-      updateMainConfiguration: (_name, _root, _workspaceFolder, _outputChannel, showSuccessMessage) => {
+      updateMainConfiguration: (_name, _root, _workspaceFolder, _outputChannel, _secrets, showSuccessMessage) => {
         observedShowSuccessMessage = showSuccessMessage;
         return Promise.resolve(true);
       },
@@ -705,7 +706,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     servicesBox.current = services;
     depsBox.current = createDeps({
       pickImportTargets: targets => Promise.resolve(targets),
-      decompileMainConfiguration: (_name, _root, _folder, _output, hooks) => {
+      decompileMainConfiguration: (_name, _root, _folder, _output, _secrets, hooks) => {
         hooks?.onImportIncomplete?.(error);
         return Promise.resolve(false);
       },
@@ -808,7 +809,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         },
       });
       depsBox.current = createDeps({
-        decompileMainConfiguration: (_name, _root, _workspace, _output, hooks) => {
+        decompileMainConfiguration: (_name, _root, _workspace, _output, _secrets, hooks) => {
           assert.strictEqual(guard.heldBy, 'Импорт конфигураций');
           hooks?.onProgressMessage?.('выгрузка');
           hooks?.beforeProjectFilesChanged?.(['Configuration.xml']);
@@ -1297,7 +1298,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
             markConfigurationsClean: () => undefined,
           });
           depsBox.current = createDeps({
-            updateMainConfiguration: (_name, _root, _workspaceFolder, _outputChannel, showSuccessMessage) => {
+            updateMainConfiguration: (_name, _root, _workspaceFolder, _outputChannel, _secrets, showSuccessMessage) => {
               observedShowSuccessMessage = showSuccessMessage;
               return Promise.resolve(true);
             },

@@ -1,5 +1,4 @@
-import * as path from 'path';
-import { pathKey } from './PathKey';
+import { isPathInsideRoot, pathKey } from './PathKey';
 
 /**
  * Окно «тишины» по корню конфигурации, открываемое после успешной операции с базой
@@ -29,7 +28,7 @@ export class ConfigurationCleanWindow {
    */
   static readonly defaultDurationMs = 15_000;
 
-  private readonly openedUntil = new Map<string, number>();
+  private readonly openedUntil = new Map<string, { readonly rootPath: string; readonly expiresAt: number }>();
 
   constructor(
     private readonly durationMs = ConfigurationCleanWindow.defaultDurationMs,
@@ -41,7 +40,7 @@ export class ConfigurationCleanWindow {
   open(rootPaths: readonly string[]): void {
     const expiresAt = this.now() + this.durationMs;
     for (const rootPath of rootPaths) {
-      this.openedUntil.set(pathKey(rootPath, this.platform), expiresAt);
+      this.openedUntil.set(pathKey(rootPath, this.platform), { rootPath, expiresAt });
     }
   }
 
@@ -49,20 +48,15 @@ export class ConfigurationCleanWindow {
   isOpenFor(filePath: string): boolean {
     const normalizedFilePath = pathKey(filePath, this.platform);
     const currentTime = this.now();
-    for (const [rootPath, expiresAt] of this.openedUntil) {
-      if (!isPathInside(normalizedFilePath, rootPath)) {
+    for (const [rootKey, entry] of this.openedUntil) {
+      if (normalizedFilePath === rootKey || !isPathInsideRoot(entry.rootPath, filePath, this.platform)) {
         continue;
       }
-      if (expiresAt >= currentTime) {
+      if (entry.expiresAt >= currentTime) {
         return true;
       }
-      this.openedUntil.delete(rootPath);
+      this.openedUntil.delete(rootKey);
     }
     return false;
   }
-}
-
-function isPathInside(normalizedFilePath: string, normalizedRootPath: string): boolean {
-  const relative = path.relative(normalizedRootPath, normalizedFilePath);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
 }

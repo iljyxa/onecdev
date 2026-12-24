@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import {
   disposeCachedAgentOperationServices,
@@ -199,5 +201,17 @@ suite('Status-bar счётчик активных операций — Extension
         }
       }, 5300);
     });
+  });
+
+  test('dispose с корнем проекта не трогает оконный статус-бар и его таймер', async () => {
+    setConfigurationOperationStatus('Операция', 'начало', true);
+    setConfigurationOperationStatus('Операция', 'завершено', false);
+    const item = fakeItems.at(-1);
+    assert.ok(item);
+
+    await disposeCachedAgentOperationServices(path.join(os.tmpdir(), 'onecdev-agent-scope-empty'));
+
+    assert.strictEqual(item.disposed, false);
+    assert.strictEqual(item.visible, true);
   });
 });

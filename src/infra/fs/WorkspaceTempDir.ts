@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { isPathInsideRoot } from './PathKey';
 import { FS_RM_MAX_RETRIES, FS_RM_RETRY_DELAY_MS } from './PathRemoval';
 
 /**
@@ -78,8 +79,7 @@ export function mkdirInsideServiceDir(workspaceRoot: string, dir: string): void 
  * рабочей области.
  */
 export function isInsideWorkspaceServiceDir(workspaceRoot: string, filePath: string): boolean {
-  const relative = path.relative(getWorkspaceServiceRoot(workspaceRoot), filePath);
-  return relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative);
+  return isPathInsideRoot(getWorkspaceServiceRoot(workspaceRoot), filePath);
 }
 
 /**

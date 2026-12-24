@@ -26,6 +26,7 @@ import {
   validateCfeDirectory,
   type CfeBatchReport,
 } from '../../../infra/cfFile';
+import type { ProjectSecretStorage } from '../../../infra/environment';
 import { createImportTempDir as createWorkspaceTempDir } from '../../../infra/fs/WorkspaceTempDir';
 import {
   buildConnectionCliArgs,
@@ -39,6 +40,7 @@ interface CfeBatchRunnerContext {
   readonly report?: ReportProgress;
   readonly workspaceFolder: vscode.WorkspaceFolder;
   readonly outputChannel: vscode.OutputChannel;
+  readonly secrets: ProjectSecretStorage;
   /** MCP-вызовы подавляют popup-уведомления: результат возвращается вызывающему агенту. */
   readonly silent?: boolean;
 }
@@ -132,7 +134,7 @@ async function runBatchCli(
 ): Promise<CfeBatchRunResult> {
   const workspaceRoot = context.workspaceFolder.uri.fsPath;
   const connectionArgs = buildConnectionCliArgs(
-    await resolveConnectionFromSettings(resolveProjectSettingsPath(workspaceRoot))
+    await resolveConnectionFromSettings(resolveProjectSettingsPath(workspaceRoot), context.secrets)
   );
 
   const tempRoot = createWorkspaceTempDir(workspaceRoot, 'cfe-batch-');

@@ -413,6 +413,15 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     assert.match(errors[0], /Файл не сохранён/);
   });
 
+  test('команда контекстного меню открывает переданный объект Uri', async () => {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    fakeDocument = fakeDoc();
+    impl.prepareAccept = () => Promise.resolve(preparedChange(root));
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.acceptFile, fileUri);
+    assert.deepStrictEqual(calls, ['prepareAccept:all']);
+    assert.deepStrictEqual(errors, []);
+  });
+
   test('ошибка открытия документа по URI показывается пользователю', async () => {
     openDocumentError = new Error('Файл недоступен');
     await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.acceptFile, fileUri.toString());
@@ -446,6 +455,19 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     };
     await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.acceptFile, fileUri.toString());
     assert.deepStrictEqual(errors, ['Требуется версия 0.4.7 или новее']);
+    assert.deepStrictEqual(calls, []);
+  });
+
+  test('отклоняет изменения документа во время проверки версии анализатора', async () => {
+    fakeDocument = fakeDoc();
+    impl = {
+      assertAnalyzerCompatible: async () => {
+        await Promise.resolve();
+        docValues.version = 2;
+      },
+    };
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.acceptFile, fileUri.toString());
+    assert.match(errors[0], /Документ изменился/);
     assert.deepStrictEqual(calls, []);
   });
 
@@ -566,7 +588,10 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     fakeDocument = fakeDoc();
     impl = {
       getAcceptedForFile: () => Promise.resolve([first]),
-      prepareRestore: () => Promise.resolve(preparedChange(root, { operation: 'restore', removedEntries: [first] })),
+      prepareRestore: (_target, selection) => {
+        assert.deepStrictEqual(selection, { kind: 'fingerprints', fingerprints: [first.fingerprint] });
+        return Promise.resolve(preparedChange(root, { operation: 'restore', removedEntries: [first] }));
+      },
       commitPrepared: () => Promise.resolve({ added: 0, removed: 0 }),
     };
     quickPickResult = {
@@ -575,7 +600,7 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     } as vscode.QuickPickItem;
     await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.restore, fileUri.toString());
     assert.deepStrictEqual(infos, ['Принятые замечания уже восстановлены.']);
-    assert.deepStrictEqual(calls, [`getAccepted:${vscode.Uri.file(filePath).fsPath}`, 'prepareRestore:all', 'commitPrepared']);
+    assert.deepStrictEqual(calls, [`getAccepted:${vscode.Uri.file(filePath).fsPath}`, 'prepareRestore:fingerprints', 'commitPrepared']);
     assert.deepStrictEqual(notifications, []);
 
     reset();

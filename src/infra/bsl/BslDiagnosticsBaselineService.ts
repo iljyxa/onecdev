@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { writeFileAtomic } from '../fs/AtomicFileWriter';
+import { realPathOfExistingPrefix } from '../fs/WorkspaceWritePath';
 import { buildSnapshotBaselineConfig, parseDiagnosticsBaselineConfig } from '../environment/BslAnalyzerToml';
 import {
   BSL_ANALYZER_DIAGNOSTICS_BASELINE_MIN_VERSION,
@@ -311,12 +312,25 @@ export class BslDiagnosticsBaselineService {
     const config = this.resolveConfig();
     if (config.kind !== prepared.config.kind
         || config.relativePath !== prepared.config.relativePath
+        || config.absPath !== prepared.config.absPath
         || config.configContent !== prepared.config.configContent) {
       throw new Error('Настройка [diagnostics.baseline] изменилась во время операции. Повторите действие.');
     }
-    return config.kind === 'file'
-      ? this.commitFileBaseline(prepared, config)
-      : this.commitDirectoryBaseline(prepared, config);
+    const parent = path.dirname(config.absPath);
+    fs.mkdirSync(parent, { recursive: true });
+    const lockPath = path.join(parent, `.${path.basename(config.absPath)}.onecdev-baseline-lock`);
+    try {
+      fs.mkdirSync(lockPath);
+    } catch (error) {
+      throw new Error(`Не удалось получить блокировку baseline «${lockPath}»: ${String(error)}`, { cause: error });
+    }
+    try {
+      return config.kind === 'file'
+        ? this.commitFileBaseline(prepared, config)
+        : this.commitDirectoryBaseline(prepared, config, lockPath);
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
+    }
   }
 
   private resolveConfig(): ResolvedBaselineConfig {
@@ -345,7 +359,7 @@ export class BslDiagnosticsBaselineService {
     return {
       kind: parsed.status,
       relativePath,
-      absPath: path.resolve(this.workspaceRoot, ...relativePath.split('/')),
+      absPath: realPathOfExistingPrefix(resolveManagedBaselinePath(this.workspaceRoot, relativePath)),
       configContent,
     };
   }
@@ -405,7 +419,7 @@ export class BslDiagnosticsBaselineService {
     if (!fs.existsSync(config.absPath)) {
       return { kind: 'directory', exists: false, snapshot: { kind: 'directory', exists: false } };
     }
-    const manifestPath = path.join(config.absPath, 'manifest.json');
+    const manifestPath = resolveManagedBaselinePath(config.absPath, 'manifest.json');
     if (!fs.existsSync(manifestPath)) {
       throw new Error(
         `Каталог baseline ${config.relativePath} существует, но не содержит manifest.json. `
@@ -612,7 +626,8 @@ export class BslDiagnosticsBaselineService {
 
   private commitDirectoryBaseline(
     prepared: PreparedBaselineChange,
-    config: ResolvedBaselineConfig
+    config: ResolvedBaselineConfig,
+    lockPath: string
   ): BaselineMutationResult {
     const snapshot = prepared.snapshot as Extract<BaselineStorageSnapshot, { kind: 'directory' }>;
     if (!snapshot.exists) {
@@ -640,7 +655,9 @@ export class BslDiagnosticsBaselineService {
         project_scope_fingerprint: seed.projectScopeFingerprint,
         partitions: [partition],
       };
-      this.writeDirectoryBaseline(config, manifest, objectText, newFile, undefined);
+      const staging = path.join(lockPath, 'baseline');
+      this.writeDirectoryBaseline(staging, manifest, objectText, newFile, undefined);
+      fs.renameSync(staging, config.absPath);
       this.logger.appendLine(
         `[bsl-baseline] Создан каталог baseline ${config.relativePath}: добавлено ${String(result.added)}, удалено ${String(result.removed)}`
       );
@@ -674,7 +691,7 @@ export class BslDiagnosticsBaselineService {
       project_scope_fingerprint: current.manifest.project_scope_fingerprint,
       partitions: [partition],
     };
-    this.writeDirectoryBaseline(config, manifest, objectText, newFile, current.partition.file);
+    this.writeDirectoryBaseline(config.absPath, manifest, objectText, newFile, current.partition.file);
     this.logger.appendLine(
       `[bsl-baseline] Обновлён каталог baseline ${config.relativePath}: добавлено ${String(result.added)}, удалено ${String(result.removed)}`
     );
@@ -682,18 +699,18 @@ export class BslDiagnosticsBaselineService {
   }
 
   private writeDirectoryBaseline(
-    config: ResolvedBaselineConfig,
+    baselineDir: string,
     manifest: BaselineManifest,
     objectText: string,
     newFile: string,
     oldFile: string | undefined
   ): void {
-    const newAbs = resolveManagedBaselinePath(config.absPath, newFile);
+    const newAbs = resolveManagedBaselinePath(baselineDir, newFile);
     fs.mkdirSync(path.dirname(newAbs), { recursive: true });
     writeFileAtomic(newAbs, objectText);
-    writeFileAtomic(path.join(config.absPath, 'manifest.json'), serializeBaselineManifest(manifest));
+    writeFileAtomic(resolveManagedBaselinePath(baselineDir, 'manifest.json'), serializeBaselineManifest(manifest));
     if (oldFile !== undefined) {
-      const oldAbs = resolveManagedBaselinePath(config.absPath, oldFile);
+      const oldAbs = resolveManagedBaselinePath(baselineDir, oldFile);
       try {
         fs.rmSync(oldAbs, { force: true });
       } catch (error) {
@@ -702,5 +719,3 @@ export class BslDiagnosticsBaselineService {
     }
   }
 }
-
-

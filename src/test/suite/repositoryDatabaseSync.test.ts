@@ -24,6 +24,7 @@ import { CONFIGURATION_OPERATION_BUSY_MESSAGE } from '../../ui/commands/ext/conf
 import type { RepositoryTarget } from '../../infra/repository/RepositoryService';
 import type { ChangedConfiguration } from '../../infra/fs/ConfigurationChangeDetector';
 import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
@@ -60,6 +61,7 @@ function createHarness(overrides: Partial<RepositoryDatabaseSyncServices> = {}):
     configurationOperationGuard: guard,
     workspaceFolder: { uri: vscode.Uri.file(WORKSPACE_ROOT), name: 'fixture', index: 0 },
     outputChannel: { appendLine: (line: string) => outputLines.push(line) } as unknown as vscode.OutputChannel,
+    projectSecretStorage: createTestProjectSecretStorage(WORKSPACE_ROOT),
     getChangedConfigurations: notCalled('getChangedConfigurations'),
     markConfigurationsClean: (roots: string[]) => markCleanCalls.push(roots),
     reloadEntries: () => {
@@ -126,7 +128,7 @@ suite('RepositoryDatabaseSync — runPostRepositorySync', () => {
       const expectedDecompileName = target.extensionName ?? target.displayName;
 
       const deps = baseDeps({
-        applyDatabaseConfiguration: (applyTarget, wsFolder, outputChannel, showSuccessMessage) => {
+        applyDatabaseConfiguration: (applyTarget, wsFolder, outputChannel, secrets, showSuccessMessage) => {
           calls.push('apply');
           assert.strictEqual(harness.guard.isBusy, true);
           assert.deepStrictEqual(applyTarget, {
@@ -137,28 +139,31 @@ suite('RepositoryDatabaseSync — runPostRepositorySync', () => {
           });
           assert.strictEqual(wsFolder, harness.services.workspaceFolder);
           assert.strictEqual(outputChannel, harness.services.outputChannel);
+          assert.strictEqual(secrets, harness.services.projectSecretStorage);
           assert.strictEqual(showSuccessMessage, false);
           return Promise.resolve(true);
         },
         decompileMainConfiguration: target.configKind === 'cf'
-          ? (name, root, wsFolder, outputChannel) => {
+          ? (name, root, wsFolder, outputChannel, secrets) => {
               calls.push('decompile');
               assert.strictEqual(harness.guard.isBusy, true);
               assert.strictEqual(name, expectedDecompileName);
               assert.strictEqual(root, target.configRoot);
               assert.strictEqual(wsFolder, harness.services.workspaceFolder);
               assert.strictEqual(outputChannel, harness.services.outputChannel);
+              assert.strictEqual(secrets, harness.services.projectSecretStorage);
               return Promise.resolve(true);
             }
           : notCalled('decompileMainConfiguration'),
         decompileExtension: target.configKind === 'cfe'
-          ? (name, root, wsFolder, outputChannel) => {
+          ? (name, root, wsFolder, outputChannel, secrets) => {
               calls.push('decompile');
               assert.strictEqual(harness.guard.isBusy, true);
               assert.strictEqual(name, expectedDecompileName);
               assert.strictEqual(root, target.configRoot);
               assert.strictEqual(wsFolder, harness.services.workspaceFolder);
               assert.strictEqual(outputChannel, harness.services.outputChannel);
+              assert.strictEqual(secrets, harness.services.projectSecretStorage);
               return Promise.resolve(true);
             }
           : notCalled('decompileExtension'),
@@ -209,7 +214,7 @@ suite('RepositoryDatabaseSync — runPostRepositorySync', () => {
     const harness = createHarness();
     const deps = baseDeps({
       applyDatabaseConfiguration: () => Promise.resolve(true),
-      decompileMainConfiguration: (_name, _root, _folder, _output, hooks) => {
+      decompileMainConfiguration: (_name, _root, _folder, _output, _secrets, hooks) => {
         hooks?.onImportIncomplete?.('Файлы проекта заменены, кэш не обновлён');
         return Promise.resolve(false);
       },
@@ -436,25 +441,27 @@ suite('RepositoryDatabaseSync — ensureTargetUpdatedBeforeCommit', () => {
       const deps = baseDeps({
         confirmUpdateBeforeCommit: () => Promise.resolve(true),
         updateMainConfiguration: parametrizedTarget.configKind === 'cf'
-          ? (name, root, wsFolder, outputChannel, showSuccessMessage) => {
+          ? (name, root, wsFolder, outputChannel, secrets, showSuccessMessage) => {
               updateCalls += 1;
               assert.strictEqual(harness.guard.isBusy, true);
               assert.strictEqual(name, expectedName);
               assert.strictEqual(root, parametrizedTarget.configRoot);
               assert.strictEqual(wsFolder, harness.services.workspaceFolder);
               assert.strictEqual(outputChannel, harness.services.outputChannel);
+              assert.strictEqual(secrets, harness.services.projectSecretStorage);
               assert.strictEqual(showSuccessMessage, false);
               return Promise.resolve(true);
             }
           : notCalled('updateMainConfiguration'),
         updateExtension: parametrizedTarget.configKind === 'cfe'
-          ? (name, root, wsFolder, outputChannel, showSuccessMessage) => {
+          ? (name, root, wsFolder, outputChannel, secrets, showSuccessMessage) => {
               updateCalls += 1;
               assert.strictEqual(harness.guard.isBusy, true);
               assert.strictEqual(name, expectedName);
               assert.strictEqual(root, parametrizedTarget.configRoot);
               assert.strictEqual(wsFolder, harness.services.workspaceFolder);
               assert.strictEqual(outputChannel, harness.services.outputChannel);
+              assert.strictEqual(secrets, harness.services.projectSecretStorage);
               assert.strictEqual(showSuccessMessage, false);
               return Promise.resolve(true);
             }

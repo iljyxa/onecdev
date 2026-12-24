@@ -44,6 +44,8 @@ import {
   runDumpConfigurationToCf,
   runLoadConfigurationFromCf,
 } from '../../ui/commands/ext/CfFileCommandRunner';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
+import { createFakeOnecExecutable } from './support/onecParamStub';
 
 const REAL_PASSWORD = 'Qz7!SuperSecretDbPwd_42';
 const MASK = '********';
@@ -98,31 +100,25 @@ function fakeWorkspaceFolder(root: string): vscode.WorkspaceFolder {
  * чтобы перенести staging-файл на целевой путь.
  */
 function createFakeDesignerExecutable(dir: string, variant: 'noop' | 'dump'): string {
-  const scriptPath = path.join(dir, '1cv8');
-  const body = variant === 'dump'
+  const handler = variant === 'dump'
     ? [
-      '#!/bin/sh',
-      'prev=""',
-      'for arg in "$@"; do',
-      '  if [ "$prev" = "/DumpCfg" ]; then',
-      '    printf \'fake-cf-bytes\' > "$arg"',
-      '  fi',
-      '  prev="$arg"',
-      'done',
-      'exit 0',
-      '',
+      'let prev = "";',
+      'for (const arg of args) {',
+      '  if (prev === "/DumpCfg") { fs.writeFileSync(arg, "fake-cf-bytes"); }',
+      '  prev = arg;',
+      '}',
     ].join('\n')
-    : '#!/bin/sh\nexit 0\n';
-  fs.writeFileSync(scriptPath, body, 'utf-8');
-  fs.chmodSync(scriptPath, 0o755);
-  return scriptPath;
+    : '';
+  return createFakeOnecExecutable(dir, handler);
 }
 
 suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFromCf (прямой тест раннера)', () => {
   let tempDir: string;
+  let secrets: ReturnType<typeof createTestProjectSecretStorage>;
 
   setup(() => {
     tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cf-runner-')));
+    secrets = createTestProjectSecretStorage(tempDir);
   });
 
   teardown(() => {
@@ -143,6 +139,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
       runDumpConfigurationToCf({
         workspaceFolder: bogusWorkspaceFolder,
         outputChannel: channel,
+        secrets,
         outputFile,
         silent: true,
       }),
@@ -164,6 +161,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
       runLoadConfigurationFromCf({
         workspaceFolder: bogusWorkspaceFolder,
         outputChannel: channel,
+        secrets,
         inputFile,
         silent: true,
       }),
@@ -194,6 +192,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     const result = await runDumpConfigurationToCf({
       workspaceFolder,
       outputChannel: channel,
+      secrets,
       outputFile,
       overwrite: true,
       silent: true,
@@ -227,6 +226,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     const result = await runDumpConfigurationToCf({
       workspaceFolder,
       outputChannel: channel,
+      secrets,
       outputFile,
       extensionName: 'EVOLC',
       silent: true,
@@ -252,6 +252,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     const result = await runLoadConfigurationFromCf({
       workspaceFolder,
       outputChannel: channel,
+      secrets,
       inputFile,
       silent: true,
     });
@@ -276,6 +277,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     const result = await runLoadConfigurationFromCf({
       workspaceFolder,
       outputChannel: channel,
+      secrets,
       inputFile,
       extensionName: 'EVOLC',
       silent: true,
@@ -308,6 +310,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     const result = await runLoadConfigurationFromCf({
       workspaceFolder,
       outputChannel: channel,
+      secrets,
       inputFile,
       silent: true,
     });
@@ -332,6 +335,7 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     const result = await runDumpConfigurationToCf({
       workspaceFolder,
       outputChannel: channel,
+      secrets,
       outputFile,
       silent: true,
     });

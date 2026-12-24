@@ -150,6 +150,37 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     return harnessFor(ws);
   }
 
+  async function databaseHarness(initialDatabase: string): Promise<{ harness: Harness; database: string }> {
+    const harness = await fileHarness();
+    const directory = path.join(harness.ws.workspaceRoot, 'depot');
+    fs.mkdirSync(directory);
+    const database = path.join(directory, '1cv8ddb.1CD');
+    fs.copyFileSync(initialDatabase, database);
+    await harness.ws.service.saveBinding(harness.ws.target, { repoPath: directory, repoUser: 'Admin', repoPassword: '' });
+    return { harness, database };
+  }
+
+  function syncDriver(mode: 'фоновая' | 'ручная', harness: Harness): { sync: () => Promise<void>; warnings: () => string[] } {
+    const notifier = spyNotifier();
+    if (mode === 'ручная') {
+      return {
+        sync: () => refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier),
+        warnings: () => notifier.messages.filter(({ level }) => level === 'warning').map(({ message }) => message),
+      };
+    }
+    const notifications: string[] = [];
+    let time = 0;
+    const polling = new RepositoryLockStatusPolling(harness.services, () => true, (message) => notifications.push(message), () => time);
+    disposables.push(polling);
+    return {
+      sync: async () => {
+        await polling.poll();
+        time += 30_000;
+      },
+      warnings: () => notifications,
+    };
+  }
+
   const rootNode = (harness: Harness): { nodeKind: string; label: string; xmlPath: string } =>
     ({ nodeKind: 'configuration', label: 'ТорговыйУчет', xmlPath: path.join(harness.ws.configRoot, 'Configuration.xml') });
 
@@ -296,7 +327,7 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.deepStrictEqual(harness.log, []);
   });
 
-  test('смена снимка 1CD снимает свой захват и показывает обоих внешних держателей одной сводкой', async () => {
+  test('смена снимка 1CD снимает свой захват и сообщает только о потере локального захвата', async () => {
     const harness = await fileHarness();
     const { ws } = harness;
     const directory = path.join(ws.workspaceRoot, 'depot');
@@ -322,7 +353,8 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     assert.ok(foreign.state === 'foreign');
     assert.strictEqual(foreign.user, 'Petrov');
     assert.strictEqual(notifications.length, 1);
-    assert.match(notifications[0], /Потерян локальный захват.*Захвачено вне проекта/);
+    assert.match(notifications[0], /Потерян локальный захват/);
+    assert.doesNotMatch(notifications[0], /Захвачено вне проекта/);
     assert.doesNotMatch(notifications[0], /журнал/);
     assert.deepStrictEqual(harness.log, []);
     time += 30_000;
@@ -335,6 +367,82 @@ suite('RepositoryLockStatusCommands — обновление и автообно
     await polling.poll();
     assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'free');
   });
+
+  test('ручная сверка при потере своего захвата и новом чужом предупреждает только о потере своего', async () => {
+    const { harness, database } = await databaseHarness(lockFixturePath('8.5.1', '1cv8ddb.1CD'));
+    const { ws } = harness;
+    const lost = 'Справочник.Контрагенты';
+    ws.service.lockState.applyLock(ws.target, { anchor: lost, members: [lost], mode: 'object' });
+    const notifier = spyNotifier();
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
+    assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'own');
+
+    fs.copyFileSync(scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', '1cv8ddb.1CD'), database);
+    const logBefore = harness.log.length;
+    await refreshRepositoryLockStatuses(rootNode(harness), harness.services, notifier);
+    const warnings = notifier.messages.filter(({ level }) => level === 'warning');
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0].message, /Потерян локальный захват/);
+    assert.doesNotMatch(warnings[0].message, /Захвачено вне проекта/);
+    assert.strictEqual(ws.service.getLockInfo(ws.target, lost).state, 'free');
+    assert.ok(harness.log.slice(logBefore).some((line) => line.includes('Потерян локальный захват') && line.includes(lost)));
+    assert.ok(!harness.log.slice(logBefore).some((line) => line.includes('Захвачено вне проекта')));
+  });
+
+  for (const mode of ['фоновая', 'ручная'] as const) {
+    test(`${mode} сверка: появление и освобождение чужих захватов обновляют дерево без уведомлений и записей журнала`, async () => {
+      const { harness, database } = await databaseHarness(lockFixturePath('8.5.1', '1cv8ddb.1CD'));
+      const { ws } = harness;
+      const driver = syncDriver(mode, harness);
+      await driver.sync();
+      assert.strictEqual(harness.refreshes, 1);
+      assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'foreign');
+
+      fs.copyFileSync(scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', '1cv8ddb.1CD'), database);
+      let logBefore = harness.log.length;
+      await driver.sync();
+      assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.Банки').state, 'free');
+      const appeared = ws.service.getLockInfo(ws.target, 'Справочник.РолиКонтактныхЛиц');
+      assert.ok(appeared.state === 'foreign' && appeared.user === 'Petrov');
+      assert.strictEqual(harness.refreshes, 2);
+      assert.deepStrictEqual(driver.warnings(), []);
+      assert.ok(!harness.log.slice(logBefore).some((line) => line.includes('Захвачено вне проекта')
+        || line.includes('Справочник.РолиКонтактныхЛиц (Petrov)')));
+
+      fs.copyFileSync(lockFixturePath('8.5.1', '1cv8ddb.1CD'), database);
+      logBefore = harness.log.length;
+      await driver.sync();
+      assert.strictEqual(ws.service.getLockInfo(ws.target, 'Справочник.РолиКонтактныхЛиц').state, 'free');
+      const returned = ws.service.getLockInfo(ws.target, 'Справочник.Банки');
+      assert.ok(returned.state === 'foreign' && returned.user === 'Petrov');
+      assert.strictEqual(harness.refreshes, 3);
+      assert.deepStrictEqual(driver.warnings(), []);
+      assert.ok(!harness.log.slice(logBefore).some((line) => line.includes('Захвачено вне проекта')
+        || line.includes('Справочник.Банки (Petrov)')));
+    });
+
+    test(`${mode} сверка: смена владельца чужого захвата обновляет дерево без уведомлений и записей журнала`, async () => {
+      const { harness } = await databaseHarness(lockFixturePath('8.5.1', '1cv8ddb.1CD'));
+      const { ws } = harness;
+      const unit = 'Справочник.Банки';
+      const driver = syncDriver(mode, harness);
+      await driver.sync();
+      const initial = ws.service.getLockInfo(ws.target, unit);
+      assert.ok(initial.state === 'foreign' && initial.user === 'Petrov');
+
+      ws.service.lockState.applyLockRefusals(ws.target, [{ fullName: unit, user: 'Ivanov' }], '2026-09-27T13:00:00');
+      const refused = ws.service.getLockInfo(ws.target, unit);
+      assert.ok(refused.state === 'foreign' && refused.user === 'Ivanov');
+      const logBefore = harness.log.length;
+      await driver.sync();
+      const updated = ws.service.getLockInfo(ws.target, unit);
+      assert.ok(updated.state === 'foreign' && updated.user === 'Petrov');
+      assert.strictEqual(harness.refreshes, 2);
+      assert.deepStrictEqual(driver.warnings(), []);
+      assert.ok(!harness.log.slice(logBefore).some((line) => line.includes('Захвачено вне проекта')
+        || line.includes(`${unit} (Petrov)`)));
+    });
+  }
 
   for (const mode of ['фоновая', 'ручная', 'сначала фоновая', 'сначала ручная'] as const) {
     test(`групповое уведомление о потере захватов: ${mode} сверка`, async () => {

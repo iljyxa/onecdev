@@ -137,6 +137,7 @@ async function dumpRepositoryTargetToTemp(
     request,
     services.workspaceFolder,
     services.outputChannel,
+    services.projectSecretStorage,
     onProgress
   );
   return result.ok ? { ok: true, dir: result.handle.dir, dispose: () => result.handle.dispose() } : result;

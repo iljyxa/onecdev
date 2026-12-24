@@ -52,6 +52,7 @@ import {
   makeListFail,
   partFiles,
   readInvocations,
+  readRawInvocations,
   runCli,
   setDbExtensions,
   setFakeControl,
@@ -199,6 +200,16 @@ suite('CLI dump-cfe-all — цикл выгрузки на заглушке Ко
     // Обе стороны асимметрии одним взглядом: -AllExtensions есть ТОЛЬКО у списка.
     const withAll = invocations.filter((argv) => argv.includes('-AllExtensions'));
     assert.deepStrictEqual(withAll.map((argv) => argv[5]), ['/DumpDBCfgList']);
+    // Сырой argv процесса Конфигуратора — только файл параметров, без пароля,
+    // и все временные файлы удалены после завершения CLI.
+    const rawInvocations = readRawInvocations(ws);
+    assert.strictEqual(rawInvocations.length, invocations.length);
+    for (const argv of rawInvocations) {
+      assert.strictEqual(argv.length, 1, `в argv процесса только /@: ${argv.join(' ')}`);
+      assert.ok(argv[0]?.startsWith('/@'), argv[0]);
+      assert.ok(!argv[0]?.includes('Secret'), 'пароль не должен быть в argv процесса');
+      assert.ok(!fs.existsSync((argv[0] ?? '').slice(2)), 'временный файл параметров удаляется после запуска');
+    }
   });
 
   test('staging-пути разных итераций различны (по индексу элемента) — файлы не наступают друг на друга', async () => {

@@ -30,6 +30,7 @@ import { registerConfigLifecycleTools } from '../../ui/mcp/registration/McpConfi
 import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
 import type { McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 import {
   IS_WINDOWS,
   absentV8Path,
@@ -122,7 +123,12 @@ function createDepsWithWorkspace(
 ): McpRegistrationDeps {
   const workspaceFolder: vscode.WorkspaceFolder = { uri: vscode.Uri.file(ws.root), name: 'mcp-cfe-batch-test', index: 0 };
   const outputChannel = { appendLine: () => undefined } as unknown as vscode.OutputChannel;
-  const services = { workspaceFolder, outputChannel, configurationOperationGuard };
+  const services = {
+    workspaceFolder,
+    outputChannel,
+    configurationOperationGuard,
+    projectSecretStorage: createTestProjectSecretStorage(ws.root),
+  };
   return {
     services,
     xmlEditor: {},
