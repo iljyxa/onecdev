@@ -484,12 +484,13 @@ suite('Конструктор запросов 1С: панель и правки
       fs.writeFileSync(file, original, 'utf-8');
       const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
       const editor = await vscode.window.showTextDocument(document);
+      const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
       const dirtyEdit = new vscode.WorkspaceEdit();
-      dirtyEdit.insert(document.uri, new vscode.Position(0, 0), '// dirty\r\n');
+      dirtyEdit.insert(document.uri, new vscode.Position(0, 0), `// dirty${eol}`);
       assert.ok(await vscode.workspace.applyEdit(dirtyEdit));
       assert.strictEqual(document.isDirty, true);
       const dirtyText = document.getText();
-      assert.ok(dirtyText.startsWith('// dirty\r\n'));
+      assert.ok(dirtyText.startsWith(`// dirty${eol}`));
       const cursor = document.positionAt(dirtyText.indexOf('ВЫБРАТЬ'));
       editor.selection = new vscode.Selection(cursor, cursor);
       provider.open(editor, ENTRIES);
@@ -504,7 +505,7 @@ suite('Конструктор запросов 1С: панель и правки
         model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
       });
       await waitFor(() => panel.isDisposed(), 'панель закрыта после сохранения dirty-документа');
-      assert.ok(document.getText().startsWith('// dirty\r\nТекст = "ВЫБРАТЬ'));
+      assert.ok(document.getText().startsWith(`// dirty${eol}Текст = "ВЫБРАТЬ`));
       assert.strictEqual(document.isDirty, true);
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 
