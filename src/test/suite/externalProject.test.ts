@@ -11,6 +11,7 @@ import { ExternalObjectService } from '../../infra/xml';
 import { conversionSteps, discoverExternalObjects, importExternalObject, publishExternalObject, runConversionSteps } from '../../infra/xml/external/externalProject';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { collectNodeActions } from '../../ui/views/universal/nodeContextMenu';
+import { removeTempDir } from './support/tempDirectory';
 
 suite('ExternalProject', () => {
   let root: string;
@@ -20,7 +21,7 @@ suite('ExternalProject', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-external-'));
     source = service.createExternalDataProcessor({ name: 'Пример', outputDir: root }).rootPath;
   });
-  teardown(() => fs.rmSync(root, { recursive: true, force: true }));
+  teardown(() => removeTempDir(root));
 
   test('импортирует обе выгрузки, открывает исходники независимо от CF/CFE', async () => {
     assert.deepStrictEqual(await discoverExternalObjects(root), []);
@@ -139,7 +140,9 @@ suite('ExternalProject', () => {
       assert.ok(!fs.existsSync(path.join(root, 'src')));
       await vscode.commands.executeCommand(command, vscode.Uri.file(source));
       const xml = path.join(root, 'src/epf/Пример/Пример.xml');
-      assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, xml);
+      const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+      assert.ok(activePath);
+      assert.strictEqual(fs.realpathSync.native(activePath), fs.realpathSync.native(xml));
       await vscode.commands.executeCommand(command, vscode.Uri.file(source));
       assert.deepStrictEqual(fs.readFileSync(xml), fs.readFileSync(source));
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');

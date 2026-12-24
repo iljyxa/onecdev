@@ -11,6 +11,7 @@ import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { SupportInfoService } from '../../infra/support/SupportInfoService';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import { formatModulePathDiagnostic } from '../../infra/fs/ModuleOpenDiagnostics';
+import { pathKey } from '../../infra/fs/PathKey';
 import type { ConfigEntry } from '../../domain/Configuration';
 
 /**
@@ -167,13 +168,20 @@ suite('Открытие BSL-модулей — хранилище по един�
     await vscode.commands.executeCommand(command, node);
   }
 
+  /** VS Code отдаёт `uri.fsPath` со строчной буквой диска — сравниваем ключи путей. */
+  function assertActiveEditorPath(expected: string): void {
+    const actual = vscode.window.activeTextEditor?.document.uri.fsPath;
+    assert.ok(actual, `активный редактор не открыт, ожидался ${expected}`);
+    assert.strictEqual(pathKey(actual), pathKey(expected));
+  }
+
   test('захвачена только форма: модуль формы редактируем, модуль объекта — только чтение', async function () {
     this.timeout(20_000);
     const h = requireHarness();
     lockObjectOnly(h, FORMA_ELEMENTA);
 
     await open('onecdev.openFormModule', formNode(h));
-    assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, formModulePath(h));
+    assertActiveEditorPath(formModulePath(h));
     assert.strictEqual(readonlyCalls, 0, 'модуль захваченной формы не должен открываться только для чтения');
 
     await open('onecdev.openObjectModule', catalogNode(h));
@@ -357,7 +365,7 @@ suite('Открытие BSL-модулей — хранилище по един�
 
       lockObjectOnly(h, fullName);
       await open(slotCase.command, node);
-      assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, slotCase.modulePath(h));
+      assertActiveEditorPath(slotCase.modulePath(h));
       assert.strictEqual(readonlyCalls, 0, 'захваченный объект открывается редактируемым');
 
       h.repositoryService.lockState.resetScope(h.target, true);

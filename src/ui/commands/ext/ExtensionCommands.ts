@@ -1,4 +1,5 @@
 import { importPhase, uploadPhase } from '../../../domain/ConfigurationProgress';
+import type { McpDecision } from '../../../domain/McpDecisions';
 import { startOperationProgress } from '../operationProgress';
 import * as vscode from 'vscode';
 import type { CommandServices, NodeArg } from '../_shared';
@@ -22,12 +23,23 @@ import {
 import { notifyConfigurationOperationBusy } from './configurationOperationBusy';
 import { type ConfigurationCommandOutcome, failedOutcome } from './configurationCommandOutcome';
 import { isConfigurationTargetRequest, orderConfigurationTargets, selectConfigurationTargets } from './configurationTargetSelection';
+import {
+  addConfigurationWarning,
+  configurationContinueCall,
+  createConfigurationFeedback,
+  withConfigurationContinueCall,
+} from './configurationInteraction';
 import { pickChangedConfigurations, pickImportTargets } from './configurationTargetPickers';
 import { loadSelectedObjects } from './SelectiveLoadCommand';
 import { type ConnectExtensionDeps, connectExtension } from './connectExtension';
 
-import { resumeRepositoryLocks } from '../repository/RepositoryExistingLocks';
-import type { RepositoryFileSyncDeps } from '../repository/RepositoryFileSyncShared';
+import { resumeRepositoryLocks, type RepositoryResumeSummary } from '../repository/RepositoryExistingLocks';
+import {
+  DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  createNonInteractiveRepositoryDeps,
+  createRepositoryFeedbackCollector,
+  type RepositoryFileSyncDeps,
+} from '../repository/RepositoryFileSyncShared';
 
 interface ActionItem extends vscode.QuickPickItem {
   actionId: 'import' | 'update' | 'compileAndUpdateExt';
@@ -61,13 +73,35 @@ export const DEFAULT_EXTENSION_COMMANDS_DEPS: ExtensionCommandsDeps = {
 async function resumeLocksAfterImport(
   rootPath: string,
   services: CommandServices,
-  deps?: RepositoryFileSyncDeps
-): Promise<void> {
+  deps?: RepositoryFileSyncDeps,
+  nonInteractive = false
+): Promise<{ readonly summary?: RepositoryResumeSummary; readonly warnings: readonly string[] }> {
   const repository = services.repositoryService;
   const target = repository.resolveTargetByConfigRoot(rootPath);
-  if (target && repository.isConnected(target)) {
-    await resumeRepositoryLocks(target, services, deps);
+  if (!(target && repository.isConnected(target))) {
+    return { warnings: [] };
   }
+  if (!nonInteractive) {
+    await resumeRepositoryLocks(target, services, deps);
+    return { warnings: [] };
+  }
+  const capture = createRepositoryFeedbackCollector();
+  const flow = createNonInteractiveRepositoryDeps(deps ?? DEFAULT_REPOSITORY_FILE_SYNC_DEPS, capture);
+  const summary = await resumeRepositoryLocks(target, services, flow);
+  return { summary, warnings: summary.warnings };
+}
+
+function withNonInteractiveFeedback(
+  outcome: ConfigurationCommandOutcome,
+  warnings: readonly string[],
+  lockSync: readonly RepositoryResumeSummary[]
+): ConfigurationCommandOutcome {
+  const withWarnings = warnings.length > 0 ? { warnings: [...warnings] } : {};
+  const withLocks = lockSync.length > 0 ? { lockSync: [...lockSync] } : {};
+  if (Object.keys(withWarnings).length === 0 && Object.keys(withLocks).length === 0) {
+    return outcome;
+  }
+  return { ...outcome, ...withWarnings, ...withLocks };
 }
 
 /** Регистрирует команды управления расширением 1С. */
@@ -80,11 +114,36 @@ export function registerExtensionCommands(
     // Аргумент — запрос выбора от MCP-моста; UI передаёт undefined или узел
     // дерева, и тогда выбор остаётся интерактивным.
     vscode.commands.registerCommand('onecdev.importConfigurations', async (request?: unknown): Promise<ConfigurationCommandOutcome> => {
+      const targetRequest = isConfigurationTargetRequest(request) ? request : undefined;
+      const nonInteractive = targetRequest !== undefined;
+      const feedback = createConfigurationFeedback();
+      let decisionRequired: McpDecision | undefined;
+      const addWarning = (message: string): void => { addConfigurationWarning(feedback, message); };
+      const onFailureReason = (reason: string): void => { feedback.failureReasons.push(reason); };
+      const onDecisionRequired = (decision: McpDecision): void => {
+        if (!targetRequest) {
+          return;
+        }
+        decisionRequired = withConfigurationContinueCall(
+          decision,
+          configurationContinueCall('onecdev.importConfigurations', targetRequest)
+        );
+      };
+      const interaction = nonInteractive ? {
+        silent: true,
+        onWarning: addWarning,
+        onFailureReason,
+        onDecisionRequired,
+        confirmFullSyncFallback: targetRequest.confirm === true,
+        confirmAgentQuestions: targetRequest.confirm === true,
+      } : undefined;
       // Ранняя проверка — чтобы не показывать выбор конфигураций, когда импорт
       // всё равно не стартует; окончательный захват — после выбора.
       const heldBy = services.configurationOperationGuard.heldBy;
       if (heldBy !== undefined) {
-        notifyConfigurationOperationBusy();
+        if (!nonInteractive) {
+          notifyConfigurationOperationBusy();
+        }
         return { status: 'busy', heldBy };
       }
 
@@ -93,15 +152,17 @@ export function registerExtensionCommands(
         services.workspaceFolder.uri.fsPath
       );
       if (targets.length === 0) {
-        // Без await: вызывающий (MCP-мост) ждёт исход команды, а не закрытия
-        // предупреждения человеком.
-        void vscode.window.showWarningMessage('Нет каталога src/cf для импорта основной конфигурации.');
+        if (!nonInteractive) {
+          // Без await: вызывающий (MCP-мост) ждёт исход команды, а не закрытия
+          // предупреждения человеком.
+          void vscode.window.showWarningMessage('Нет каталога src/cf для импорта основной конфигурации.');
+        }
         return { status: 'no-targets' };
       }
 
       const selection = await selectConfigurationTargets(
         targets,
-        isConfigurationTargetRequest(request) ? request : undefined,
+        targetRequest,
         'import',
         deps.pickImportTargets
       );
@@ -111,7 +172,9 @@ export function registerExtensionCommands(
 
       const acquired = services.configurationOperationGuard.tryAcquireOrHeldBy('Импорт конфигураций');
       if (!acquired.acquired) {
-        notifyConfigurationOperationBusy();
+        if (!nonInteractive) {
+          notifyConfigurationOperationBusy();
+        }
         return { status: 'busy', heldBy: acquired.heldBy };
       }
       const { lease } = acquired;
@@ -120,20 +183,21 @@ export function registerExtensionCommands(
       await yieldToUi();
       const completedRootPaths: string[] = [];
       const completedNames: string[] = [];
-      // Заполняется одновременно с `return false` операции, поэтому при
-      // неуспехе всегда содержит имя; `string`, а не `string | undefined` — TS
-      // не видит присваивания внутри замыкания и сузил бы тип до `undefined`.
+      // Заполняется при неуспехе или decision-required до возврата из операции,
+      // поэтому в этих исходах всегда содержит имя; `string`, а не `string | undefined` —
+      // TS не видит присваивания внутри замыкания и сузил бы тип до `undefined`.
       let stoppedAt = '';
       let incomplete: string | undefined;
+      let outcome!: ConfigurationCommandOutcome;
       try {
-        const ok = await runWithStandaloneServerStopped(services, 'Импорт конфигураций', async () => {
+        const standalone = await runWithStandaloneServerStopped(services, 'Импорт конфигураций', async () => {
           const ordered = orderConfigurationTargets(selection.targets);
           try {
             for (let index = 0; index < ordered.length; index += 1) {
               const target = ordered[index];
               const hooks = {
                 ...configurationHooks(services, progress.report, 'Импорт конфигураций', target.name,
-                  { done: index, total: ordered.length }),
+                  { done: index, total: ordered.length }, interaction),
                 onImportIncomplete: (reason: string) => { incomplete = reason; },
               };
               hooks.onProgress?.(importPhase(1, 'подготовка'));
@@ -157,7 +221,7 @@ export function registerExtensionCommands(
 
               if (!imported) {
                 stoppedAt = target.name;
-                return false;
+                return decisionRequired === undefined ? false : { ok: false, restartServer: true };
               }
               completedRootPaths.push(target.rootPath);
               completedNames.push(target.name);
@@ -171,18 +235,36 @@ export function registerExtensionCommands(
               await services.reloadEntries();
             }
           }
-          if (ordered.length > 1 && progress.visible) {
+          if (!nonInteractive && ordered.length > 1 && progress.visible) {
             void vscode.window.showInformationMessage(`Импортировано конфигураций: ${String(ordered.length)}.`);
           }
           return true;
-        }, progress.report);
-        if (incomplete) {
-          return { status: 'failed', completed: completedNames, stoppedAt, error: incomplete };
+        }, progress.report, nonInteractive ? (_level, message) => addWarning(message) : undefined);
+        const ok = standalone.ok;
+        if (decisionRequired !== undefined) {
+          outcome = {
+            status: 'decision-required',
+            completed: completedNames,
+            decision: decisionRequired,
+            ...(feedback.warnings.length > 0 ? { warnings: [...feedback.warnings] } : {}),
+          };
+        } else if (incomplete) {
+          outcome = { status: 'failed', completed: completedNames, stoppedAt, error: incomplete };
+        } else if (ok) {
+          outcome = { status: 'done', completed: completedNames };
+        } else {
+          const reason = feedback.failureReasons.at(-1);
+          outcome = nonInteractive && reason
+            ? { status: 'failed', completed: completedNames, stoppedAt, error: reason }
+            : failedOutcome(completedNames, { stoppedAt });
         }
-        return ok ? { status: 'done', completed: completedNames } : failedOutcome(completedNames, { stoppedAt });
       } catch (error) {
-        showConfigurationCommandError('Ошибка импорта конфигураций.', error, services);
-        return failedOutcome(completedNames, { error });
+        if (nonInteractive) {
+          showConfigurationCommandError('Ошибка импорта конфигураций.', error, services, message => onFailureReason(message));
+        } else {
+          showConfigurationCommandError('Ошибка импорта конфигураций.', error, services);
+        }
+        outcome = failedOutcome(completedNames, { error });
       } finally {
         lease.release();
         try {
@@ -190,28 +272,70 @@ export function registerExtensionCommands(
         } finally {
           progress.dispose();
         }
-        for (const rootPath of completedRootPaths) {
-          await resumeLocksAfterImport(rootPath, services, deps.repositoryFileSync);
+        if (nonInteractive) {
+          const lockSync: RepositoryResumeSummary[] = [];
+          for (const rootPath of completedRootPaths) {
+            const resumed = await resumeLocksAfterImport(rootPath, services, deps.repositoryFileSync, true);
+            if (resumed.summary) {
+              lockSync.push(resumed.summary);
+              for (const warning of resumed.warnings) {
+                addWarning(warning);
+              }
+            }
+          }
+          outcome = withNonInteractiveFeedback(outcome, feedback.warnings, lockSync);
+        } else {
+          for (const rootPath of completedRootPaths) {
+            await resumeLocksAfterImport(rootPath, services, deps.repositoryFileSync, false);
+          }
         }
       }
+      return outcome;
     }),
 
     vscode.commands.registerCommand('onecdev.updateChangedConfigurations', async (request?: unknown): Promise<ConfigurationCommandOutcome> => {
+      const targetRequest = isConfigurationTargetRequest(request) ? request : undefined;
+      const nonInteractive = targetRequest !== undefined;
+      const feedback = createConfigurationFeedback();
+      let decisionRequired: McpDecision | undefined;
+      const addWarning = (message: string): void => { addConfigurationWarning(feedback, message); };
+      const onFailureReason = (reason: string): void => { feedback.failureReasons.push(reason); };
+      const onDecisionRequired = (decision: McpDecision): void => {
+        if (!targetRequest) {
+          return;
+        }
+        decisionRequired = withConfigurationContinueCall(
+          decision,
+          configurationContinueCall('onecdev.updateChangedConfigurations', targetRequest)
+        );
+      };
+      const interaction = nonInteractive ? {
+        silent: true,
+        onWarning: addWarning,
+        onFailureReason,
+        onDecisionRequired,
+        confirmFullSyncFallback: targetRequest.confirm === true,
+        confirmAgentQuestions: targetRequest.confirm === true,
+      } : undefined;
       // Выбор целей идёт до аренды: открытый picker не должен держать guard,
       // а исход «изменений нет»/«неверный выбор» не трогает индикатор дерева.
       const heldBy = services.configurationOperationGuard.heldBy;
       if (heldBy !== undefined) {
-        notifyConfigurationOperationBusy();
+        if (!nonInteractive) {
+          notifyConfigurationOperationBusy();
+        }
         return { status: 'busy', heldBy };
       }
       const changed = services.getChangedConfigurations();
       if (changed.length === 0) {
-        void vscode.window.showInformationMessage('Изменений в конфигурациях не обнаружено.');
+        if (!nonInteractive) {
+          void vscode.window.showInformationMessage('Изменений в конфигурациях не обнаружено.');
+        }
         return { status: 'no-changes' };
       }
       const selection = await selectConfigurationTargets(
         changed,
-        isConfigurationTargetRequest(request) ? request : undefined,
+        targetRequest,
         'update',
         (candidates) => candidates.length === 1 ? Promise.resolve(candidates) : deps.pickChangedConfigurations(candidates)
       );
@@ -221,7 +345,9 @@ export function registerExtensionCommands(
 
       const acquired = services.configurationOperationGuard.tryAcquireOrHeldBy('Обновление конфигураций');
       if (!acquired.acquired) {
-        notifyConfigurationOperationBusy();
+        if (!nonInteractive) {
+          notifyConfigurationOperationBusy();
+        }
         return { status: 'busy', heldBy: acquired.heldBy };
       }
       const { lease } = acquired;
@@ -230,15 +356,16 @@ export function registerExtensionCommands(
       await yieldToUi();
       const completedRootPaths: string[] = [];
       const completedNames: string[] = [];
-      // См. одноимённую переменную импорта: заполняется вместе с `return false`.
+      // См. одноимённую переменную импорта: заполняется при неуспехе или decision-required до возврата.
       let stoppedAt = '';
+      let outcome!: ConfigurationCommandOutcome;
       try {
-        const ok = await runWithStandaloneServerStopped(services, 'Обновление конфигураций', async () => {
+        const standalone = await runWithStandaloneServerStopped(services, 'Обновление конфигураций', async () => {
           const ordered = orderConfigurationTargets(selection.targets);
           for (let index = 0; index < ordered.length; index += 1) {
             const target = ordered[index];
             const hooks = configurationHooks(services, progress.report, 'Обновление конфигураций', target.name,
-              { done: index, total: ordered.length });
+              { done: index, total: ordered.length }, interaction);
             hooks.onProgress?.(uploadPhase(1, 'подготовка'));
             const updated = target.kind === 'cf'
               ? await deps.updateMainConfiguration(
@@ -262,21 +389,40 @@ export function registerExtensionCommands(
 
             if (!updated) {
               stoppedAt = target.name;
-              return false;
+              return decisionRequired === undefined ? false : { ok: false, restartServer: true };
             }
             completedRootPaths.push(target.rootPath);
             completedNames.push(target.name);
           }
 
-          if (progress.visible) {
+          if (!nonInteractive && progress.visible) {
             void vscode.window.showInformationMessage(`Обновлено конфигураций: ${String(ordered.length)}.`);
           }
           return true;
-        }, progress.report);
-        return ok ? { status: 'done', completed: completedNames } : failedOutcome(completedNames, { stoppedAt });
+        }, progress.report, nonInteractive ? (_level, message) => addWarning(message) : undefined);
+        const ok = standalone.ok;
+        if (decisionRequired !== undefined) {
+          outcome = {
+            status: 'decision-required',
+            completed: completedNames,
+            decision: decisionRequired,
+            ...(feedback.warnings.length > 0 ? { warnings: [...feedback.warnings] } : {}),
+          };
+        } else if (ok) {
+          outcome = { status: 'done', completed: completedNames };
+        } else {
+          const reason = feedback.failureReasons.at(-1);
+          outcome = nonInteractive && reason
+            ? { status: 'failed', completed: completedNames, stoppedAt, error: reason }
+            : failedOutcome(completedNames, { stoppedAt });
+        }
       } catch (error) {
-        showConfigurationCommandError('Ошибка обновления конфигураций.', error, services);
-        return failedOutcome(completedNames, { error });
+        if (nonInteractive) {
+          showConfigurationCommandError('Ошибка обновления конфигураций.', error, services, message => onFailureReason(message));
+        } else {
+          showConfigurationCommandError('Ошибка обновления конфигураций.', error, services);
+        }
+        outcome = failedOutcome(completedNames, { error });
       } finally {
         lease.release();
         try {
@@ -284,7 +430,11 @@ export function registerExtensionCommands(
         } finally {
           progress.dispose();
         }
+        if (nonInteractive) {
+          outcome = withNonInteractiveFeedback(outcome, feedback.warnings, []);
+        }
       }
+      return outcome;
     }),
 
     vscode.commands.registerCommand('onecdev.loadSelectedObjects', () => loadSelectedObjects(services, deps)),

@@ -234,7 +234,9 @@ suite('CLI и запуск процессов', () => {
   // установленному killTimer, а не поставить второй SIGKILL-таймер поверх первого.
   // Процесс сам игнорирует SIGTERM, чтобы дожить до обоих срабатываний и реально
   // проверить повторный вызов forceKill(), а не просто закрыться по первому SIGTERM.
-  test('гонка таймаута и отмены: повторный forceKill не ставит второй SIGKILL-таймер', async () => {
+  // На Windows нет POSIX SIGTERM: child.kill() немедленно завершает процесс,
+  // поэтому проверить гонку повторного forceKill с живым процессом нельзя.
+  (process.platform === 'win32' ? test.skip : test)('гонка таймаута и отмены: повторный forceKill не ставит второй SIGKILL-таймер', async () => {
     let cancelListener: (() => void) | undefined;
     const cancellationToken = {
       isCancellationRequested: false,
@@ -311,7 +313,9 @@ suite('CLI и запуск процессов', () => {
   // Волна 2 (C1): killGraceMs не указан явно — должен применяться DEFAULT_KILL_GRACE_MS.
   // Ждать полные 5с в тесте нельзя, но процесс, который сам выходит по SIGTERM,
   // проверяет именно факт вычисления дефолтной паузы (грациозный путь), а не таймер SIGKILL.
-  test('таймаут без явного killGraceMs использует значение по умолчанию (грациозный SIGTERM)', async () => {
+  // Грациозный выход по SIGTERM — POSIX-семантика; на Windows обработчик
+  // SIGTERM в дочернем процессе не вызывается, процесс убивается сразу.
+  (process.platform === 'win32' ? test.skip : test)('таймаут без явного killGraceMs использует значение по умолчанию (грациозный SIGTERM)', async () => {
     const result = await runProcess({
       command: process.execPath,
       args: ['-e', "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);"],

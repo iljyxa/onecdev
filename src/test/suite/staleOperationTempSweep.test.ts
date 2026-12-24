@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { mock } from 'node:test';
 import {
   AgentOperationService,
   AgentWorkspaceService,
@@ -152,10 +153,34 @@ suite('WorkspaceTempDir — readMtimeMs', () => {
     assert.strictEqual(await readMtimeMs(dir), undefined);
   });
 
-  test('прочие ошибки пробрасываются (путь внутри обычного файла — ENOTDIR)', async () => {
+  test('путь внутри обычного файла: ошибка ОС не ENOENT пробрасывается', async () => {
     const file = path.join(makeWorkspace(), 'file.txt');
     fs.writeFileSync(file, '', 'utf-8');
-    await assert.rejects(readMtimeMs(path.join(file, 'child')), /ENOTDIR/);
+    const nested = path.join(file, 'child');
+    let statError: NodeJS.ErrnoException | undefined;
+    try {
+      await fs.promises.stat(nested);
+    } catch (error) {
+      statError = error as NodeJS.ErrnoException;
+    }
+    // Windows для stat пути внутри файла отдаёт ENOENT, а не ENOTDIR: по контракту это
+    // «запись уже исчезла» и должно давать undefined, а не исключение.
+    if (statError?.code === 'ENOENT') {
+      assert.strictEqual(await readMtimeMs(nested), undefined);
+      return;
+    }
+    assert.strictEqual(statError?.code, 'ENOTDIR');
+    await assert.rejects(readMtimeMs(nested), /ENOTDIR/);
+  });
+
+  test('не-ENOENT ошибка stat пробрасывается наружу', async () => {
+    const failure = Object.assign(new Error('отказано в доступе'), { code: 'EACCES' });
+    mock.method(fs.promises, 'stat', () => Promise.reject(failure));
+    try {
+      await assert.rejects(readMtimeMs(makeWorkspace()), (error: unknown) => error === failure);
+    } finally {
+      mock.reset();
+    }
   });
 });
 

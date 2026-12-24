@@ -19,6 +19,7 @@ import {
   requestVersion,
   startTcpReplayServer,
   tcpRequestBody,
+  writeFileShiftingMtime,
   type LoopbackServer,
   type LockWorkspace,
 } from './support/repositoryLockFixtures';
@@ -252,7 +253,7 @@ suite('RepositoryLockStatusService — файловое хранилище (issu
 
   test('повреждённый env.json → failed/unknown, без исключения наружу', async () => {
     const ws = await workspace('Admin');
-    fs.writeFileSync(ws.service.getEnvJsonPath(), '{ битый', 'utf-8');
+    writeFileShiftingMtime(ws.service.getEnvJsonPath(), '{ битый');
     const result = await ws.service.lockStatus.syncTarget(ws.target);
     assert.ok(result.status === 'failed');
     assert.strictEqual(result.code, 'unknown');

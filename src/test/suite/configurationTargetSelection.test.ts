@@ -47,6 +47,9 @@ suite('configurationTargetSelection (issue #42)', () => {
       { mode: 'auto' },
       { mode: 'all' },
       { mode: 'names', names: ['A'] },
+      { mode: 'auto', confirm: true },
+      { mode: 'all', confirm: false },
+      { mode: 'names', names: ['A'], confirm: true },
     ];
     VALID.forEach((value) => {
       test(`true: ${JSON.stringify(value)}`, () => {
@@ -86,6 +89,32 @@ suite('configurationTargetSelection (issue #42)', () => {
 
     test('{all:true} → all', () => {
       assert.deepStrictEqual(parseConfigurationSelectionArgs({ all: true }), { ok: true, request: { mode: 'all' } });
+    });
+
+    test('{confirm:true} → auto с confirm', () => {
+      assert.deepStrictEqual(parseConfigurationSelectionArgs({ confirm: true }), {
+        ok: true, request: { mode: 'auto', confirm: true },
+      });
+    });
+
+    test('{all:true, confirm:true} → all с confirm', () => {
+      assert.deepStrictEqual(parseConfigurationSelectionArgs({ all: true, confirm: true }), {
+        ok: true, request: { mode: 'all', confirm: true },
+      });
+    });
+
+    test('{configurations:[EVOLC], confirm:true} → names с confirm', () => {
+      assert.deepStrictEqual(parseConfigurationSelectionArgs({ configurations: ['EVOLC'], confirm: true }), {
+        ok: true, request: { mode: 'names', names: ['EVOLC'], confirm: true },
+      });
+    });
+
+    test('{confirm:false} → confirm не переносится (только явный true)', () => {
+      assert.deepStrictEqual(parseConfigurationSelectionArgs({ confirm: false }), { ok: true, request: { mode: 'auto' } });
+      assert.deepStrictEqual(
+        parseConfigurationSelectionArgs({ all: true, confirm: false }),
+        { ok: true, request: { mode: 'all' } }
+      );
     });
 
     test('{configurations:[EVOLC]} → names', () => {

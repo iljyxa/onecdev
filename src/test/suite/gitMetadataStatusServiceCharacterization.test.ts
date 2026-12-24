@@ -1,10 +1,10 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { GitMetadataStatusService } from '../../infra/git/GitMetadataStatusService';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 /**
  * ХАРАКТЕРИЗАЦИОННЫЙ тест (ВЕХА 1 «Изменения метаданных», компонент №2 плана).
@@ -40,11 +40,12 @@ suite('GitMetadataStatusService — характеризация текущег�
   let service: GitMetadataStatusService;
 
   suiteSetup(() => {
-    // realpathSync обязателен: на macOS os.tmpdir() отдаёт путь через симлинк
-    // /var → /private/var, а `git rev-parse --show-toplevel` резолвит симлинк.
+    // Канонический путь обязателен: на macOS os.tmpdir() отдаёт путь через симлинк
+    // /var → /private/var, на Windows — короткую 8.3-форму, а
+    // `git rev-parse --show-toplevel` возвращает длинный физический путь.
     // Без этого все абсолютные пути ниже разойдутся с git-root и статус
     // всегда будет undefined.
-    repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-git-status-char-')));
+    repo = createTempDir('onecdev-git-status-char-');
     catalogsDir = path.join(repo, 'Catalogs');
     fs.mkdirSync(catalogsDir, { recursive: true });
 
@@ -80,7 +81,7 @@ suite('GitMetadataStatusService — характеризация текущег�
   });
 
   suiteTeardown(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    removeTempDir(repo);
   });
 
   test('модифицированный файл объекта получает статус modified', () => {

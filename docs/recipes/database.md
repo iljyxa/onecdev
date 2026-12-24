@@ -70,13 +70,20 @@
   логику захвата можно было протестировать без реального процесса 1С → **если команда доступна MCP-мосту
   `onecdev_execute_command`** (`V8McpServer`/`McpConfigLifecycleTools.ts`), она обязана на КАЖДОМ пути
   возвращать `ConfigurationCommandOutcome` (`ui/commands/ext/configurationCommandOutcome.ts`:
-  `done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`), а при занятости —
-  `{ status: 'busy', heldBy }`; мост транслирует этот исход как есть и НЕ опрашивает guard заранее (второй
-  источник правды + TOCTOU между проверкой и запуском команды). **Команда с выбором целей** принимает
-  `ConfigurationTargetRequest`; при его наличии диалог не открывает, а выбор делает через
-  `selectConfigurationTargets` (`ui/commands/ext/configurationTargetSelection.ts`) строго вне аренды guard;
-  ошибки по данным — исход `invalid-selection`, ошибки формы входа — `isError` в мосте. Подробности —
-  [architecture.md](../architecture.md#сериализация-операций-конфигуратора-с-базой-configurationoperationguard).
+  `done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`), а
+  при занятости — `{ status: 'busy', heldBy }`; мост транслирует этот исход как есть и НЕ опрашивает guard
+  заранее (второй источник правды + TOCTOU между проверкой и запуском команды). **Команда с выбором целей**
+  принимает `ConfigurationTargetRequest` (включая `confirm?: boolean`); при его наличии диалог не
+  открывает, а выбор делает через `selectConfigurationTargets`
+  (`ui/commands/ext/configurationTargetSelection.ts`) строго вне аренды guard; ошибки по данным — исход
+  `invalid-selection`, ошибки формы входа — `isError` в мосте. В неинтерактивном режиме команды не
+  показывают уведомлений и не ждут UI: им передаются `silent`/`hooks` (сбор `warnings`/`failureReasons`,
+  `onDecisionRequired`, `confirmFullSyncFallback`/`confirmAgentQuestions` по `confirm: true`), секреты
+  агента берутся из `ProjectSecretStorage` и `env.json` (`configurationInteraction.ts`); требующие решения
+  ветки (полная загрузка после отказа быстрой, вопрос агента `Да/Нет/Отмена`) возвращают
+  `decision-required` с `McpDecision` и `continueWith`. Подробности —
+  [architecture.md](../architecture.md#сериализация-операций-конфигуратора-с-базой-configurationoperationguard)
+  и [mcp-paths.md](../mcp-paths.md#66-неинтерактивный-выбор-целей-и-решения-в-onecdev_execute_command).
 
 - **Отладка BSL (запуск и жизненный цикл)**: `infra/environment/DbLaunchContext.ts` (общее чтение окружения
   для обычного запуска и отладчика, отдельное получение пароля обычным запуском)

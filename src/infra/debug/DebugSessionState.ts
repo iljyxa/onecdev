@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 
 export type DebugState = 'starting' | 'running' | 'stopped' | 'stopping' | 'terminated' | 'failed';
-export type DebugAccess = 'pending' | 'granted' | 'denied';
+export type DebugAccess = 'granted' | 'denied';
 export interface DebugThread { threadId: number; name?: string; stopId?: string; reason?: string }
 export interface DebugSessionSnapshot { debugId: string; state: DebugState; revision: number; threads: DebugThread[]; access: DebugAccess }
 export interface DebugReference { threadId: number; dapId: number }
@@ -20,7 +20,7 @@ function threadNumber(value: unknown): number | undefined {
 export class DebugSessionState {
   private state: DebugState = 'starting';
   private revision = 0;
-  private access: DebugAccess = 'pending';
+  private access: DebugAccess = 'denied';
   private readonly threads = new Map<number, DebugThread>();
   private allStoppedReason?: string;
   private readonly frames = new Map<string, ScopedReference>();
@@ -30,7 +30,7 @@ export class DebugSessionState {
   private readonly executing = new Map<number, Execution>();
   private tail: Promise<unknown> = Promise.resolve();
 
-  constructor(readonly debugId: string) {}
+  constructor(readonly debugId: string, access: DebugAccess = 'denied') { this.access = access; }
 
   snapshot(): DebugSessionSnapshot {
     return { debugId: this.debugId, state: this.state, revision: this.revision, threads: [...this.threads.values()].map(thread => ({ ...thread })), access: this.access };

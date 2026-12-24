@@ -1,12 +1,12 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 // ВЕХА 1 «Изменения метаданных»: чистый парсер `git status --porcelain`.
 // Модуль ещё не реализован — импорт обязан провалиться до появления
 // `src/infra/git/GitPorcelainReader.ts` (компонент №1 плана).
 import { parsePorcelain, type PorcelainEntry } from '../../infra/git/GitPorcelainReader';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 /**
  * Готовит временный git-репозиторий с полным набором сочетаний
@@ -15,10 +15,10 @@ import { parsePorcelain, type PorcelainEntry } from '../../infra/git/GitPorcelai
  * это защищает тест от расхождения с фактическим форматом git.
  */
 function buildProbeRepo(): string {
-  // realpathSync: на macOS os.tmpdir() отдаёт путь через симлинк /var → /private/var,
-  // а git резолвит его в выводе `status`/`show-toplevel` — без этого абсолютные
-  // пути в тесте разойдутся с тем, что вернёт git-процесс.
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-porcelain-')));
+  // Канонический путь: на macOS os.tmpdir() отдаёт путь через симлинк
+  // /var → /private/var, на Windows — короткую 8.3-форму, а git резолвит его
+  // в выводе `status`/`show-toplevel` — иначе абсолютные пути разойдутся.
+  const root = createTempDir('onecdev-porcelain-');
   const run = (args: string[]): string =>
     execFileSync('git', ['-C', root, ...args], { encoding: 'utf-8' });
 
@@ -81,7 +81,7 @@ suite('GitPorcelainReader', () => {
   });
 
   suiteTeardown(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    removeTempDir(repo);
   });
 
   function findByRelPath(relPath: string): PorcelainEntry {
@@ -154,8 +154,13 @@ suite('GitPorcelainReader', () => {
   suite('unquotePorcelainPath — C-style escape-последовательности реального git', () => {
     let escRepo: string;
 
-    suiteSetup(() => {
-      escRepo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-porcelain-escapes-')));
+    suiteSetup(function () {
+      // Windows NTFS запрещает управляющие символы, `"` и `\` в именах файлов —
+      // сценарий с реальными именами git возможен только на POSIX.
+      if (process.platform === 'win32') {
+        return;
+      }
+      escRepo = createTempDir('onecdev-porcelain-escapes-');
       execFileSync('git', ['-C', escRepo, 'init', '-q']);
       fs.writeFileSync(path.join(escRepo, 'file\twith\ttab.txt'), '', 'utf-8');
       fs.writeFileSync(path.join(escRepo, 'file\nwith\nnewline.txt'), '', 'utf-8');
@@ -169,10 +174,15 @@ suite('GitPorcelainReader', () => {
     });
 
     suiteTeardown(() => {
-      fs.rmSync(escRepo, { recursive: true, force: true });
+      if (escRepo) {
+        removeTempDir(escRepo);
+      }
     });
 
-    test('таб/перевод строки/CR/обратный слеш/кавычка декодируются в исходные символы', () => {
+    test('таб/перевод строки/CR/обратный слеш/кавычка декодируются в исходные символы', function () {
+      if (process.platform === 'win32') {
+        this.skip();
+      }
       const output = execFileSync('git', ['-C', escRepo, 'status', '--porcelain', '--untracked-files=all'], {
         encoding: 'utf-8',
       });

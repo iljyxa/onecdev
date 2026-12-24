@@ -12,7 +12,9 @@ import {
   disposeOnErrorAsync,
   getRepositoryMergeRoot,
   getRepositoryObjectsDir,
+  getRepositoryPendingRoot,
   pruneMergeBackups,
+  prunePendingDecisions,
   OBJECTS_FILE_MAX_AGE_MS,
   pruneRepositoryObjectsFiles,
   readDirOrEmpty,
@@ -67,10 +69,11 @@ function writeFile(filePath: string, content = ''): void {
 }
 
 suite('RepositoryTempCleanup — раскладка каталогов (issue #64)', () => {
-  test('objects/ и merge/ лежат под .onecdev/repository рабочей области', () => {
+  test('objects/, merge/ и pending/ лежат под .onecdev/repository рабочей области', () => {
     const root = path.join(os.tmpdir(), 'ws');
     assert.strictEqual(getRepositoryObjectsDir(root), path.join(root, '.onecdev', 'repository', 'objects'));
     assert.strictEqual(getRepositoryMergeRoot(root), path.join(root, '.onecdev', 'repository', 'merge'));
+    assert.strictEqual(getRepositoryPendingRoot(root), path.join(root, '.onecdev', 'repository', 'pending'));
   });
 
   test('createObjectsFileForNode пишет файл в getRepositoryObjectsDir, buildMergeBackupDir — под getRepositoryMergeRoot', () => {
@@ -239,6 +242,58 @@ suite('RepositoryTempCleanup — pruneMergeBackups', () => {
     const workspaceRoot = makeWorkspace();
     writeFile(getRepositoryMergeRoot(workspaceRoot), 'не каталог');
     assert.throws(() => pruneMergeBackups(workspaceRoot, NOW), /ENOTDIR/);
+  });
+});
+
+suite('RepositoryTempCleanup — prunePendingDecisions', () => {
+  test('каталога pending/ нет — пустой результат', () => {
+    assert.deepStrictEqual(prunePendingDecisions(makeWorkspace(), NOW), []);
+  });
+
+  test('истёкший манифест удаляется, свежий остаётся; файлы и каталоги без манифеста — по возрасту mtime', () => {
+    const workspaceRoot = makeWorkspace();
+    const root = getRepositoryPendingRoot(workspaceRoot);
+    const expired = path.join(root, 'expired');
+    const fresh = path.join(root, 'fresh');
+    writeFile(path.join(expired, 'manifest.json'), JSON.stringify({ expiresAt: new Date(NOW.getTime() - 1).toISOString() }));
+    writeFile(path.join(fresh, 'manifest.json'), JSON.stringify({ expiresAt: new Date(NOW.getTime() + HOUR).toISOString() }));
+    writeFile(path.join(root, 'not-a-dir.txt'), 'x');
+    const oldWithoutManifest = path.join(root, 'old-without-manifest');
+    const freshWithoutManifest = path.join(root, 'fresh-without-manifest');
+    fs.mkdirSync(oldWithoutManifest, { recursive: true });
+    fs.mkdirSync(freshWithoutManifest, { recursive: true });
+    const oldTime = NOW.getTime() / 1000 - 2 * DAY / 1000;
+    const freshTime = NOW.getTime() / 1000 - HOUR / 1000;
+    fs.utimesSync(oldWithoutManifest, oldTime, oldTime);
+    fs.utimesSync(freshWithoutManifest, freshTime, freshTime);
+    writeFile(path.join(root, 'broken', 'manifest.json'), 'не json');
+    const brokenTime = NOW.getTime() / 1000 - 2 * DAY / 1000;
+    fs.utimesSync(path.join(root, 'broken'), brokenTime, brokenTime);
+    const oldWithoutExpiry = path.join(root, 'old-without-expiry');
+    writeFile(path.join(oldWithoutExpiry, 'manifest.json'), '{}');
+    fs.utimesSync(oldWithoutExpiry, brokenTime, brokenTime);
+    const oldInvalidExpiry = path.join(root, 'old-invalid-expiry');
+    writeFile(path.join(oldInvalidExpiry, 'manifest.json'), JSON.stringify({ expiresAt: 'не дата' }));
+    fs.utimesSync(oldInvalidExpiry, brokenTime, brokenTime);
+    const freshInvalidExpiry = path.join(root, 'fresh-invalid-expiry');
+    writeFile(path.join(freshInvalidExpiry, 'manifest.json'), JSON.stringify({ expiresAt: 'не дата' }));
+    fs.utimesSync(freshInvalidExpiry, freshTime, freshTime);
+    const futureWithoutManifest = path.join(root, 'future-without-manifest');
+    fs.mkdirSync(futureWithoutManifest, { recursive: true });
+    const futureTime = NOW.getTime() / 1000 + HOUR / 1000;
+    fs.utimesSync(futureWithoutManifest, futureTime, futureTime);
+
+    const removed = prunePendingDecisions(workspaceRoot, NOW);
+
+    assert.deepStrictEqual(
+      [...removed].sort(),
+      [expired, oldWithoutManifest, path.join(root, 'broken'), oldWithoutExpiry, oldInvalidExpiry].sort()
+    );
+    assert.ok(fs.existsSync(fresh));
+    assert.ok(fs.existsSync(freshInvalidExpiry));
+    assert.ok(fs.existsSync(freshWithoutManifest));
+    assert.ok(fs.existsSync(futureWithoutManifest));
+    assert.ok(fs.existsSync(path.join(root, 'not-a-dir.txt')));
   });
 });
 

@@ -101,10 +101,13 @@ suite('resolveWritePathInsideRoot — запись только внутри wor
     assert.strictEqual(resolveWritePathInsideRoot(target, linkedRoot), target);
   });
 
-  test('на регистронезависимой ФС регистр букв пути не влияет на вложенность', () => {
-    const target = path.join(root.toUpperCase(), 'src');
-    assert.strictEqual(resolveWritePathInsideRoot(target, root, 'win32'), path.resolve(target));
-    assert.throws(() => resolveWritePathInsideRoot(target, root, 'linux'), /вне рабочего пространства/);
+  test('регистр букв пути: win32 не влияет на вложенность, linux учитывает', () => {
+    // Несуществующий корень: на регистронезависимой ФС realpath схлопнул бы регистр
+    // существующего пути и скрыл бы различие платформенных правил сравнения.
+    const virtualRoot = path.join(sandbox, 'CaseRoot');
+    const target = path.join(sandbox, 'caseroot', 'src', 'new');
+    assert.strictEqual(resolveWritePathInsideRoot(target, virtualRoot, 'win32'), path.resolve(target));
+    assert.throws(() => resolveWritePathInsideRoot(target, virtualRoot, 'linux'), /вне рабочего пространства/);
   });
 });
 

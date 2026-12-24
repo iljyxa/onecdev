@@ -11,6 +11,10 @@ import { registerBslTemplateCompletionProvider } from '../../lsp/BslTemplateComp
 import { createRenderContext, runBslTemplate, snapshotEditor } from '../../ui/commands/snippets/BslTemplateSession';
 import { toSnippetString } from '../../ui/commands/snippets/BslSnippetAdapter';
 
+function withEditorEol(editor: vscode.TextEditor, text: string): string {
+  return text.replace(/\n/g, editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n');
+}
+
 suite('Шаблоны BSL в редакторе', () => {
   test('сохраняет буквальные подстановки и связывает повторы поля средствами VS Code', async () => {
     const document = await vscode.workspace.openTextDocument({ language: 'bsl', content: '' });
@@ -182,19 +186,25 @@ suite('Сессия шаблона BSL', () => {
   });
 });
 
-function waitFor(check: () => boolean, description: string): Promise<void> {
+function poll(check: () => boolean, timeoutMs: number): Promise<boolean> {
   const started = Date.now();
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const timer = setInterval(() => {
       if (check()) {
         clearInterval(timer);
-        resolve();
-      } else if (Date.now() - started > 5_000) {
+        resolve(true);
+      } else if (Date.now() - started >= timeoutMs) {
         clearInterval(timer);
-        reject(new Error(description));
+        resolve(false);
       }
     }, 40);
   });
+}
+
+async function waitFor(check: () => boolean, description: string, timeoutMs = 5_000): Promise<void> {
+  if (!await poll(check, timeoutMs)) {
+    throw new Error(description);
+  }
 }
 
 function personalTemplate(name: string): string {
@@ -205,8 +215,10 @@ function personalTemplate(name: string): string {
 
 suite('Наблюдатель каталогов шаблонов BSL', () => {
   test('сохраняет последний корректный снимок, замечает внешнее создание и удаление', async function () {
-    // Каждое из последовательных событий FileSystemWatcher ожидается до 5 секунд.
-    this.timeout(40_000);
+    // Готовность FileSystemWatcher VS Code асинхронна: до неё события могут теряться.
+    // После ручной синхронизации каждое последовательное событие ожидается до 10 секунд.
+    const watcherTimeout = 10_000;
+    this.timeout(120_000);
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onecdev-bsl-watcher-'));
     const hidden = new Map<string, unknown>();
     const watcher = new BslTemplateCatalogWatcher({
@@ -226,7 +238,18 @@ suite('Наблюдатель каталогов шаблонов BSL', () => {
       await fs.mkdir(path.dirname(uri.fsPath), { recursive: true });
       await fs.writeFile(uri.fsPath, personalTemplate('Первая запись'));
       watcher.start();
-      await waitFor(() => find()?.compiled.entry.name === 'Первая запись', 'Внешний каталог появился');
+      await waitFor(() => find()?.compiled.entry.name === 'Первая запись', 'Внешний каталог появился', watcherTimeout);
+      // У FileSystemWatcher нет события готовности: перезаписываем файл, пока наблюдатель
+      // не доставит внешнее изменение. Это исключает потерю первого события на старте Windows-watcher.
+      const readinessDeadline = Date.now() + watcherTimeout;
+      let watcherReady = false;
+      while (!watcherReady && Date.now() < readinessDeadline) {
+        await fs.writeFile(uri.fsPath, personalTemplate('Проверка наблюдателя'));
+        watcherReady = await poll(() => find()?.compiled.entry.name === 'Проверка наблюдателя', 500);
+      }
+      assert.ok(watcherReady, 'Наблюдатель доставляет внешние изменения');
+      await fs.writeFile(uri.fsPath, personalTemplate('Первая запись'));
+      await waitFor(() => find()?.compiled.entry.name === 'Первая запись', 'Каталог перечитан после проверки наблюдателя', watcherTimeout);
       const first = find();
       assert.ok(first);
       const directoryUri = vscode.Uri.file(directory);
@@ -241,10 +264,10 @@ suite('Наблюдатель каталогов шаблонов BSL', () => {
       await watcher.setHidden(first.id, false);
       assert.strictEqual(watcher.isCurrent(first), true);
       await fs.writeFile(uri.fsPath, '{invalid');
-      await waitFor(() => vscode.languages.getDiagnostics(uri).length > 0, 'Ошибка JSON отмечена диагностикой');
+      await waitFor(() => vscode.languages.getDiagnostics(uri).length > 0, 'Ошибка JSON отмечена диагностикой', watcherTimeout);
       assert.deepStrictEqual(find(), first);
       await fs.writeFile(uri.fsPath, personalTemplate('Следующая запись'));
-      await waitFor(() => find()?.compiled.entry.name === 'Следующая запись', 'Каталог перечитан без перезапуска');
+      await waitFor(() => find()?.compiled.entry.name === 'Следующая запись', 'Каталог перечитан без перезапуска', watcherTimeout);
       assert.strictEqual(watcher.isCurrent(first), false);
       assert.deepStrictEqual(vscode.languages.getDiagnostics(uri), []);
       const doc = await vscode.workspace.openTextDocument(uri);
@@ -252,11 +275,11 @@ suite('Наблюдатель каталогов шаблонов BSL', () => {
       edit.replace(uri, new vscode.Range(new vscode.Position(0, 0), doc.positionAt(doc.getText().length)), personalTemplate('Запись через сохранение'));
       assert.strictEqual(await vscode.workspace.applyEdit(edit), true);
       assert.strictEqual(await doc.save(), true);
-      await waitFor(() => find()?.compiled.entry.name === 'Запись через сохранение', 'Сохранённый каталог перечитан');
+      await waitFor(() => find()?.compiled.entry.name === 'Запись через сохранение', 'Сохранённый каталог перечитан', watcherTimeout);
       await fs.unlink(uri.fsPath);
-      await waitFor(() => find() === undefined, 'Удалённый каталог исключён');
+      await waitFor(() => find() === undefined, 'Удалённый каталог исключён', watcherTimeout);
       await fs.writeFile(uri.fsPath, personalTemplate('Каталог создан снова'));
-      await waitFor(() => find()?.compiled.entry.name === 'Каталог создан снова', 'Внешнее создание каталога замечено');
+      await waitFor(() => find()?.compiled.entry.name === 'Каталог создан снова', 'Внешнее создание каталога замечено', watcherTimeout);
       const folders: vscode.WorkspaceFolder[] = ['a', 'b'].map((name, index) => ({
         name, index, uri: vscode.Uri.file(path.join(directory, name))
       }));
@@ -267,31 +290,124 @@ suite('Наблюдатель каталогов шаблонов BSL', () => {
       }
       watcher.syncWorkspaceFolders(folders);
       await waitFor(() => folders.every(folder => watcher.snapshot(folder).entries[0]?.compiled.entry.name === folder.name),
-        'Проектный каталог определяется по папке');
+        'Проектный каталог определяется по папке', watcherTimeout);
       watcher.syncWorkspaceFolders(folders.slice(0, 1));
       assert.strictEqual(watcher.snapshot(folders[0]).entries[0]?.compiled.entry.name, 'a');
       assert.strictEqual(watcher.snapshot(folders[1]).entries[0]?.compiled.entry.name, 'Каталог создан снова');
     } finally {
       watcher.dispose();
-      await fs.rm(directory, { recursive: true, force: true });
+      // Несколько повторов: на Windows FileSystemWatcher отпускает дескриптор каталога асинхронно.
+      await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });
 
+let pendingQuickPicks = 0;
+let pendingQuickPickWaiters: (() => void)[] = [];
+
+function signalQuickPickReady(): void {
+  const waiters = pendingQuickPickWaiters;
+  pendingQuickPickWaiters = [];
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
+function waitForQuickPickReady(): { promise: Promise<void>; cancel: () => void } {
+  if (pendingQuickPicks > 0) {
+    return { promise: Promise.resolve(), cancel: () => undefined };
+  }
+  let waiter: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    waiter = () => resolve();
+    pendingQuickPickWaiters.push(waiter);
+  });
+  return {
+    promise,
+    cancel: () => { pendingQuickPickWaiters = pendingQuickPickWaiters.filter(item => item !== waiter); }
+  };
+}
+
+function installQuickPickTracking(): () => void {
+  const windowApi = vscode.window as Pick<typeof vscode.window, 'showQuickPick' | 'showInputBox' | 'createQuickPick'>;
+  const originalShowQuickPick = windowApi.showQuickPick;
+  const originalShowInputBox = windowApi.showInputBox;
+  const originalCreateQuickPick = windowApi.createQuickPick;
+  const trackQuickInput = (original: (...args: unknown[]) => Thenable<unknown>, args: unknown[]): Thenable<unknown> => {
+    const result = original.apply(windowApi, args);
+    pendingQuickPicks++;
+    signalQuickPickReady();
+    const settle = () => { pendingQuickPicks = Math.max(0, pendingQuickPicks - 1); };
+    void Promise.resolve(result).then(settle, settle);
+    return result;
+  };
+  windowApi.showQuickPick = ((...args: unknown[]) =>
+    trackQuickInput(originalShowQuickPick as (...input: unknown[]) => Thenable<unknown>, args)) as typeof vscode.window.showQuickPick;
+  windowApi.showInputBox = ((...args: unknown[]) =>
+    trackQuickInput(originalShowInputBox as (...input: unknown[]) => Thenable<unknown>, args)) as typeof vscode.window.showInputBox;
+  windowApi.createQuickPick = <T extends vscode.QuickPickItem>() => {
+    const pick = originalCreateQuickPick<T>();
+    let active = false;
+    let signaled = false;
+    pick.onDidHide(() => {
+      if (active) {
+        active = false;
+        pendingQuickPicks = Math.max(0, pendingQuickPicks - 1);
+      }
+    });
+    return new Proxy(pick, {
+      get(target, property, receiver) {
+        if (property === 'show') {
+          return () => {
+            const show: () => void = Reflect.get(target, property, receiver);
+            Reflect.apply(show, receiver, []);
+            if (!active) {
+              active = true;
+              pendingQuickPicks++;
+            }
+            if (!signaled) {
+              signaled = true;
+              signalQuickPickReady();
+            }
+          };
+        }
+        return Reflect.get(target, property, receiver) as unknown;
+      }
+    });
+  };
+  return () => {
+    windowApi.showQuickPick = originalShowQuickPick;
+    windowApi.showInputBox = originalShowInputBox;
+    windowApi.createQuickPick = originalCreateQuickPick;
+  };
+}
+
 async function driveQuickPick<T>(result: Thenable<T>, accept: boolean): Promise<T> {
-  let timer: ReturnType<typeof setInterval> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let rejectAction: ((error: unknown) => void) | undefined;
+  const state = { settled: false, active: true };
   const command = accept ? 'workbench.action.acceptSelectedQuickOpenItem' : 'workbench.action.closeQuickOpen';
+  const waiter = waitForQuickPickReady();
+  const resultPromise = Promise.resolve(result);
+  void resultPromise.then(() => { state.settled = true; }, () => { state.settled = true; });
+  void (async () => {
+    await waiter.promise;
+    while (!state.settled && state.active) {
+      await vscode.commands.executeCommand(command);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  })().catch((error: unknown) => rejectAction?.(error));
   try {
     return await Promise.race([
-      Promise.resolve(result),
+      resultPromise,
       new Promise<never>((_, reject) => {
-        timer = setInterval(() => { void vscode.commands.executeCommand(command); }, 40);
+        rejectAction = reject;
         timeout = setTimeout(() => reject(new Error('Палитра не завершила ожидаемое действие.')), 5_000);
       })
     ]);
   } finally {
-    clearInterval(timer);
+    state.active = false;
+    waiter.cancel();
     clearTimeout(timeout);
     await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
   }
@@ -303,9 +419,13 @@ suite('Команды встроенного каталога BSL', () => {
   let watcher: BslTemplateCatalogWatcher;
   let subscriptions: vscode.Disposable[];
   let catalogContext: vscode.ExtensionContext;
+  let restoreQuickPickTracking: () => void;
   const fixturePrefix = 'onecdev.test.editor:';
 
   setup(async () => {
+    pendingQuickPicks = 0;
+    pendingQuickPickWaiters = [];
+    restoreQuickPickTracking = installQuickPickTracking();
     issueAvailable = true;
     fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'onecdev-bsl-commands-'));
     const snippetFolder = path.join(fixture, 'snippets');
@@ -342,11 +462,15 @@ suite('Команды встроенного каталога BSL', () => {
   });
 
   teardown(async () => {
+    restoreQuickPickTracking();
+    pendingQuickPicks = 0;
+    pendingQuickPickWaiters = [];
     for (const subscription of subscriptions) {
       subscription.dispose();
     }
     watcher.dispose();
-    await fs.rm(fixture, { recursive: true, force: true });
+    // Несколько повторов: на Windows FileSystemWatcher отпускает дескриптор storage/bsl-templates асинхронно.
+    await fs.rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   async function createEditor() {
@@ -359,7 +483,7 @@ suite('Команды встроенного каталога BSL', () => {
   test('запускает команду с идентификатором, копирует результат и позволяет отменить вставку', async () => {
     const editor = await createEditor();
     const clipboard = await vscode.env.clipboard.readText();
-    const expected = '#Вставка\nВозврат;\n#КонецВставки';
+    const expected = withEditorEol(editor, '#Вставка\nВозврат;\n#КонецВставки');
     const command = fixturePrefix + 'onecdev.bslTemplates.run';
     try {
       await vscode.commands.executeCommand(command, { id: 'builtin.extension-insert', action: 'copy' });
@@ -379,13 +503,21 @@ suite('Команды встроенного каталога BSL', () => {
 
   test('показывает неизменённый предпросмотр перед вставкой', async () => {
     const editor = await createEditor();
-    const expected = '#Удаление\nВозврат;\n#КонецУдаления';
+    const expected = withEditorEol(editor, '#Удаление\nВозврат;\n#КонецУдаления');
     let preview: string | undefined;
     const subscription = vscode.workspace.onDidOpenTextDocument(doc => {
       if (doc.uri.scheme === 'test-bsl-preview') {
         preview = doc.getText();
       }
     });
+    const windowApi = vscode.window as Pick<typeof vscode.window, 'showTextDocument'>;
+    const originalShowTextDocument = windowApi.showTextDocument;
+    // Команда открывает предпросмотр с preserveFocus; переводим фокус в него до показа
+    // выбора действия, чтобы детерминированно проверить возврат к целевому редактору.
+    windowApi.showTextDocument = ((document: vscode.TextDocument, options?: vscode.TextDocumentShowOptions) =>
+      originalShowTextDocument(document, document.uri.scheme === 'test-bsl-preview'
+        ? { ...options, preserveFocus: false }
+        : options)) as typeof vscode.window.showTextDocument;
     try {
       const result = vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.run', {
         id: 'builtin.extension-delete', action: 'preview'
@@ -395,11 +527,13 @@ suite('Команды встроенного каталога BSL', () => {
       assert.strictEqual(editor.document.getText(), 'Возврат;');
       const previewDocument = vscode.workspace.textDocuments.find(doc => doc.uri.scheme === 'test-bsl-preview');
       assert.ok(previewDocument);
-      await vscode.window.showTextDocument(previewDocument, { viewColumn: vscode.ViewColumn.Beside });
+      await waitFor(() => vscode.window.activeTextEditor?.document === previewDocument, 'Фокус в предпросмотре');
       await driveQuickPick(result, true);
       assert.strictEqual(editor.document.getText(), expected);
+      assert.strictEqual(previewDocument.getText(), expected);
     } finally {
       subscription.dispose();
+      windowApi.showTextDocument = originalShowTextDocument;
       await vscode.window.showTextDocument(editor.document, editor.viewColumn);
       await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
       if (vscode.window.activeTextEditor?.document.uri.scheme === 'test-bsl-preview') {
@@ -414,7 +548,7 @@ suite('Команды встроенного каталога BSL', () => {
       await driveQuickPick(vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.hide'), true);
       assert.deepStrictEqual(watcher.hidden(), ['builtin.extension-insert']);
       await driveQuickPick(vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.run'), true);
-      assert.strictEqual(editor.document.getText(), '#Удаление\nВозврат;\n#КонецУдаления');
+      assert.strictEqual(editor.document.getText(), withEditorEol(editor, '#Удаление\nВозврат;\n#КонецУдаления'));
       await vscode.commands.executeCommand('undo');
       assert.strictEqual(editor.document.getText(), 'Возврат;');
     } finally {
@@ -567,14 +701,14 @@ suite('Команды встроенного каталога BSL', () => {
     });
     try {
       await vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.run');
-      assert.strictEqual(await vscode.env.clipboard.readText(), '#Вставка\nВозврат;\n#КонецВставки');
+      assert.strictEqual(await vscode.env.clipboard.readText(), withEditorEol(editor, '#Вставка\nВозврат;\n#КонецВставки'));
       assert.strictEqual(editor.document.getText(), 'Возврат;');
       tooltip = 'Предпросмотр шаблона';
       await driveQuickPick(vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.run'), false);
       assert.strictEqual(editor.document.getText(), 'Возврат;');
       windowPicks.createQuickPick = original;
       await driveQuickPick(vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.run', { action: 'copy' }), true);
-      assert.strictEqual(await vscode.env.clipboard.readText(), '#Вставка\nВозврат;\n#КонецВставки');
+      assert.strictEqual(await vscode.env.clipboard.readText(), withEditorEol(editor, '#Вставка\nВозврат;\n#КонецВставки'));
       assert.strictEqual(editor.document.getText(), 'Возврат;');
       const emptyPreview = await vscode.workspace.openTextDocument(vscode.Uri.parse('test-bsl-preview:/unknown.bsl'));
       assert.strictEqual(emptyPreview.getText(), '');

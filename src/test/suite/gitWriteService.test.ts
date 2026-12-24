@@ -1,12 +1,12 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 // ВЕХА 1 «Изменения метаданных», компонент №6 плана: мутации git над набором
 // файлов, без vscode. `push`/`pull` добавлены для вариантов кнопки «Фиксация»
 // (Фиксация и отправка / Фиксация и синхронизация).
 import { stage, unstage, discard, commit, push, pull, type DiscardEntry } from '../../infra/git/GitWriteService';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const TRACKED_CONTENT = 'исходное содержимое\n';
 const DELETED_CONTENT = 'будет удалён\n';
@@ -27,11 +27,13 @@ function statusOf(repo: string, relPath: string): string {
 }
 
 function buildBaselineRepo(): string {
-  // realpathSync: см. комментарий в gitPorcelainReader.test.ts.
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-git-write-service-')));
+  const repo = createTempDir('onecdev-git-write-service-');
   git(repo, ['init', '-q', '-b', 'main']);
   git(repo, ['config', 'user.email', 'test@test.local']);
   git(repo, ['config', 'user.name', 'test']);
+  // Иначе глобальный core.autocrlf разработчика перепишет LF в CRLF при
+  // checkout/discard и сравнение с исходным содержимым упадёт.
+  git(repo, ['config', 'core.autocrlf', 'false']);
 
   fs.writeFileSync(path.join(repo, 'tracked.txt'), TRACKED_CONTENT, 'utf-8');
   fs.writeFileSync(path.join(repo, 'deleted.txt'), DELETED_CONTENT, 'utf-8');
@@ -49,7 +51,7 @@ function buildBaselineRepo(): string {
  * поднятого remote — вызывающий обязан удалить его в teardown.
  */
 function attachBareRemote(repo: string): string {
-  const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-git-remote-')));
+  const remote = createTempDir('onecdev-git-remote-');
   git(remote, ['init', '-q', '--bare', '-b', 'main']);
   git(repo, ['remote', 'add', 'origin', remote]);
   git(repo, ['push', '-q', '-u', 'origin', 'HEAD']);
@@ -64,7 +66,7 @@ suite('GitWriteService — мутации git над набором файлов
   });
 
   teardown(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    removeTempDir(repo);
   });
 
   test('stage() индексирует переданные файлы: untracked → "A "', () => {
@@ -165,7 +167,7 @@ suite('GitWriteService — мутации git над набором файлов
   });
 
   test('отсутствие git-репозитория — мутирующие операции падают управляемой ошибкой, а не тихо теряют изменение', () => {
-    const outsideAnyRepo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-no-git-write-')));
+    const outsideAnyRepo = createTempDir('onecdev-no-git-write-');
     const somePath = path.join(outsideAnyRepo, 'файл.txt');
     fs.writeFileSync(somePath, 'содержимое\n', 'utf-8');
     try {
@@ -174,7 +176,7 @@ suite('GitWriteService — мутации git над набором файлов
       assert.throws(() => discard(outsideAnyRepo, [{ absPath: somePath, status: 'modified' }]));
       assert.throws(() => commit(outsideAnyRepo, 'сообщение'));
     } finally {
-      fs.rmSync(outsideAnyRepo, { recursive: true, force: true });
+      removeTempDir(outsideAnyRepo);
     }
   });
 
@@ -219,7 +221,7 @@ suite('GitWriteService — мутации git над набором файлов
         'сам bare-remote должен принять коммит'
       );
     } finally {
-      fs.rmSync(remote, { recursive: true, force: true });
+      removeTempDir(remote);
     }
   });
 
@@ -227,7 +229,7 @@ suite('GitWriteService — мутации git над набором файлов
     const remote = attachBareRemote(repo);
     // Второй клон правит remote «извне» — так в origin появляется коммит,
     // которого нет локально; pull обязан привести его fast-forward'ом.
-    const otherClone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-git-clone-')));
+    const otherClone = createTempDir('onecdev-git-clone-');
     try {
       git(otherClone, ['clone', '-q', remote, '.']);
       git(otherClone, ['config', 'user.email', 'other@test.local']);
@@ -247,8 +249,8 @@ suite('GitWriteService — мутации git над набором файлов
         'после pull файл из remote должен появиться в рабочем дереве'
       );
     } finally {
-      fs.rmSync(remote, { recursive: true, force: true });
-      fs.rmSync(otherClone, { recursive: true, force: true });
+      removeTempDir(remote);
+      removeTempDir(otherClone);
     }
   });
 

@@ -46,6 +46,7 @@ import {
 } from '../../ui/commands/ext/CfFileCommandRunner';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createFakeOnecExecutable } from './support/onecParamStub';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 const REAL_PASSWORD = 'Qz7!SuperSecretDbPwd_42';
 const MASK = '********';
@@ -347,4 +348,101 @@ suite('CfFileCommandRunner — runDumpConfigurationToCf/runLoadConfigurationFrom
     assert.ok(lines.some((line) => line.startsWith('[actions] Завершено:')), 'ожидалась строка завершения успеха');
     assert.ok(!lines.some((line) => line.startsWith('[actions][error]')), 'на успешной ветке не должно быть строки ошибки');
   });
+
+  test('runDumpConfigurationToCf: silent + onFailureReason — причина возвращается, UI не вызывается', async function () {
+    this.timeout(15_000);
+    const workspaceFolder = fakeWorkspaceFolder(tempDir);
+    writeEnvJson(tempDir, absentV8Path(tempDir));
+    const { channel } = createOutputChannel();
+    const reasons: string[] = [];
+    const ui = new UiInteractionGuard();
+    try {
+      const result = await runDumpConfigurationToCf({
+        workspaceFolder,
+        outputChannel: channel,
+        secrets,
+        outputFile: path.join(tempDir, 'reason-dump.cf'),
+        silent: true,
+        onFailureReason: reason => reasons.push(reason),
+      });
+      ui.assertNoUi();
+      assert.strictEqual(result, false);
+      assert.ok(reasons.length >= 1);
+      assert.ok(!reasons.join('\n').includes(REAL_PASSWORD));
+    } finally {
+      ui.dispose();
+    }
+  });
+
+  test('runLoadConfigurationFromCf: silent + onFailureReason — причина возвращается, UI не вызывается', async function () {
+    this.timeout(15_000);
+    const workspaceFolder = fakeWorkspaceFolder(tempDir);
+    writeEnvJson(tempDir, absentV8Path(tempDir));
+    const { channel } = createOutputChannel();
+    const inputFile = path.join(tempDir, 'reason-load.cf');
+    fs.writeFileSync(inputFile, Buffer.from([1, 2, 3]));
+    const reasons: string[] = [];
+    const ui = new UiInteractionGuard();
+    try {
+      const result = await runLoadConfigurationFromCf({
+        workspaceFolder,
+        outputChannel: channel,
+        secrets,
+        inputFile,
+        silent: true,
+        onFailureReason: reason => reasons.push(reason),
+      });
+      ui.assertNoUi();
+      assert.strictEqual(result, false);
+      assert.ok(reasons.length >= 1);
+      assert.ok(!reasons.join('\n').includes(REAL_PASSWORD));
+    } finally {
+      ui.dispose();
+    }
+  });
+
+  for (const silent of [true, false]) {
+    test(`прерывание CLI: silent=${String(silent)} — ${silent ? 'без уведомления' : 'уведомление показывается'}, причина передаётся`, async function () {
+      this.timeout(15_300);
+      if (process.platform === 'win32') {
+        this.skip();
+      }
+      const workspaceFolder = fakeWorkspaceFolder(tempDir);
+      const slowDesigner = path.join(tempDir, 'sleep-designer');
+      fs.writeFileSync(slowDesigner, '#!/bin/sh\nsleep 2\n');
+      fs.chmodSync(slowDesigner, 0o755);
+      writeEnvJson(tempDir, slowDesigner);
+      const { channel } = createOutputChannel();
+      const reasons: string[] = [];
+      const infos: string[] = [];
+      const originalProgress = vscode.window.withProgress;
+      const originalInfo = vscode.window.showInformationMessage;
+      try {
+        vscode.window.showInformationMessage = (message: string) => {
+          infos.push(message);
+          return Promise.resolve(undefined);
+        };
+        vscode.window.withProgress = ((_options: unknown, run: (progress: unknown, token: vscode.CancellationToken) => Thenable<unknown>) => {
+          const source = new vscode.CancellationTokenSource();
+          const result = run({ report: () => undefined }, source.token);
+          source.cancel();
+          return result;
+        }) as typeof vscode.window.withProgress;
+        const result = await runDumpConfigurationToCf({
+          workspaceFolder,
+          outputChannel: channel,
+          secrets,
+          outputFile: path.join(tempDir, `interrupt-${String(silent)}.cf`),
+          silent,
+          onFailureReason: reason => reasons.push(reason),
+        });
+        assert.strictEqual(result, false);
+        assert.ok(reasons.some(reason => /прерван|отмен|прерыва/i.test(reason)), reasons.join('\n'));
+        assert.strictEqual(infos.length, silent ? 0 : 1);
+      } finally {
+        vscode.window.withProgress = originalProgress;
+        vscode.window.showInformationMessage = originalInfo;
+      }
+    });
+  }
 });

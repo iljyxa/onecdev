@@ -16,10 +16,10 @@
  */
 import * as assert from 'assert';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { findConfigurations, type ConfigEntry } from '../../infra/fs/ConfigLocator';
+import { pathKey } from '../../infra/fs/PathKey';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { ONEC_GIT_SCHEME } from '../../ui/git/OnecGitContentProvider';
 // ПИВОТ, новый webview-провайдер представления «Изменения метаданных».
@@ -44,6 +44,12 @@ import {
   type ChangesFixture,
 } from './support/changesFixtures';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
+
+/** Относительный путь в форме, которую git печатает в `status --porcelain` (разделитель `/`). */
+function gitRelative(root: string, filePath: string): string {
+  return path.relative(root, filePath).split(path.sep).join('/');
+}
 
 // Корень расширения нужен реальный — WebviewHtmlFactory читает настоящий
 // dist/ui/manifest.json, собранный шагом pretest (см. treeSearchViewProvider.test.ts).
@@ -154,13 +160,13 @@ function findDescendantByLabel(node: TreeNodeDto, label: string): TreeNodeDto | 
  * файл и ломал бы точные проверки количества «Прочих» изменений в других тестах.
  */
 function createTreeProvider(entries: ConfigEntry[]): { treeProvider: MetadataTreeProvider; dispose: () => void } {
-  const cacheRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-changes-treecache-')));
+  const cacheRoot = createTempDir('onecdev-changes-treecache-');
   const treeProvider = new MetadataTreeProvider(entries, vscode.Uri.file(EXTENSION_ROOT), cacheRoot);
   return {
     treeProvider,
     dispose: () => {
       treeProvider.dispose();
-      fs.rmSync(cacheRoot, { recursive: true, force: true });
+      removeTempDir(cacheRoot);
     },
   };
 }
@@ -348,7 +354,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
       assert.notStrictEqual(git(fixture.gitRoot, ['rev-parse', 'HEAD']), head);
       assert.strictEqual(git(fixture.gitRoot, ['rev-parse', '@{u}']), git(fixture.gitRoot, ['rev-parse', 'HEAD']));
     } finally {
-      fs.rmSync(remote, { recursive: true, force: true });
+      removeTempDir(remote);
     }
   });
 
@@ -369,7 +375,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('бейдж контейнера снимается после коммита ВСЕХ изменений через панель', async () => {
     appendLine(fixture.objectModuleBsl, '// правка для проверки бейджа');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     const view = resolve();
     assert.ok(view.badge, 'предусловие: до коммита бейдж выставлен (есть изменение)');
     assert.strictEqual(view.badge.value, 1, 'ровно одно изменение');
@@ -389,7 +395,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('показ вью переустанавливает бейдж по актуальной модели (обход потери обновления скрытой вью)', async () => {
     appendLine(fixture.objectModuleBsl, '// правка для бейджа при показе');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
 
     // Вью с управляемой видимостью и доступным эмиттером — чтобы сымитировать
     // скрытие/показ, чего статичная `resolve()` не позволяет.
@@ -438,7 +444,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('resolveWebviewView не бросает и постит state с секциями staged/unstaged/unresolved по внесённым правкам', () => {
     appendLine(fixture.objectModuleBsl, '// staged-правка модуля объекта');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     fs.rmSync(fixture.formXml);
 
     assert.doesNotThrow(() => resolve());
@@ -460,7 +466,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
     await fakeWebview.receiveMessage({ type: 'command', command: 'stage', payload: { nodeId: unstagedNode.id } });
 
-    const relPath = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relPath = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     assert.strictEqual(statusOf(fixture.gitRoot, relPath), `M  ${relPath}`, 'файл должен реально проиндексироваться');
     assert.ok(fakeWebview.postedMessages.length > postedBefore, 'после stage должен быть отправлен обновлённый state');
 
@@ -476,7 +482,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     const loosePath = path.join(fixture.gitRoot, looseRel);
     fs.writeFileSync(loosePath, 'файл вне структуры\n', 'utf-8');
     resolve();
-    const relModule = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relModule = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
 
     await fakeWebview.receiveMessage({ type: 'command', command: 'stageAll' });
 
@@ -499,7 +505,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('команда unstageAll снимает индексацию со ВСЕХ застейдженных файлов и пере-постит state', async () => {
     appendLine(fixture.objectModuleBsl, '// правка для unstageAll');
-    const relModule = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relModule = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     git(fixture.gitRoot, ['add', relModule]);
     resolve();
     const before = lastState(fakeWebview.postedMessages);
@@ -522,7 +528,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('команда unstage возвращает застейдженный файл в рабочее дерево, не теряя правку', async () => {
     appendLine(fixture.objectModuleBsl, '// правка, которую застейджим вручную');
-    const relPath = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relPath = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     git(fixture.gitRoot, ['add', relPath]);
     resolve();
     const before = lastState(fakeWebview.postedMessages);
@@ -612,7 +618,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('команда commit коммитит застейдженное с сообщением из payload, без showInputBox', async () => {
     appendLine(fixture.objectModuleBsl, '// правка для коммита');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     resolve();
 
     const beforeLog = git(fixture.gitRoot, ['log', '--oneline']).trim().split('\n').length;
@@ -635,7 +641,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     const remote = attachBareRemote(fixture.gitRoot);
     try {
       appendLine(fixture.objectModuleBsl, '// правка для коммита с отправкой');
-      git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+      git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
       resolve();
 
       await fakeWebview.receiveMessage({
@@ -653,25 +659,27 @@ suite('MetadataChangesViewProvider — webview-презентация предс
       assert.strictEqual(git(fixture.gitRoot, ['log', '-1', '--pretty=%s']).trim(), 'фиксация и отправка');
       assert.strictEqual(errorCalls.length, 0, 'при успешной отправке ошибка не показывается');
     } finally {
-      fs.rmSync(remote, { recursive: true, force: true });
+      removeTempDir(remote);
     }
   });
 
-  test('commit mode=sync коммитит, подтягивает чужой коммит из remote (pull) и отправляет свой (push)', async () => {
+  test('commit mode=sync коммитит, подтягивает чужой коммит из remote (pull) и отправляет свой (push)', async function () {
+    this.timeout(15_000);
     const remote = attachBareRemote(fixture.gitRoot);
-    const otherClone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-changes-clone-')));
+    const otherClone = createTempDir('onecdev-changes-clone-');
     try {
       // «Чужой» клон добавляет коммит в remote — его обязан подтянуть pull внутри sync.
       git(otherClone, ['clone', '-q', remote, '.']);
       git(otherClone, ['config', 'user.email', 'other@test.local']);
       git(otherClone, ['config', 'user.name', 'other']);
+      git(otherClone, ['config', 'core.autocrlf', 'false']);
       fs.writeFileSync(path.join(otherClone, 'from-remote.txt'), 'добавлено извне\n', 'utf-8');
       git(otherClone, ['add', '-A']);
       git(otherClone, ['commit', '-q', '-m', 'коммит из чужого клона']);
       git(otherClone, ['push', '-q', 'origin', 'HEAD']);
 
       appendLine(fixture.objectModuleBsl, '// локальная правка для синхронизации');
-      git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+      git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
       resolve();
 
       await fakeWebview.receiveMessage({
@@ -692,14 +700,14 @@ suite('MetadataChangesViewProvider — webview-презентация предс
       );
       assert.strictEqual(errorCalls.length, 0, 'при успешной синхронизации ошибка не показывается');
     } finally {
-      fs.rmSync(remote, { recursive: true, force: true });
-      fs.rmSync(otherClone, { recursive: true, force: true });
+      removeTempDir(remote);
+      removeTempDir(otherClone);
     }
   });
 
   test('commit mode=push без remote: коммит СОХРАНЯЕТСЯ, но показывается ошибка отправки', async () => {
     appendLine(fixture.objectModuleBsl, '// правка для коммита без remote');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     resolve();
     const beforeLog = git(fixture.gitRoot, ['log', '--oneline']).trim().split('\n').length;
 
@@ -719,7 +727,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('commit mode=sync без remote: коммит СОХРАНЯЕТСЯ, ошибка синхронизации показывается', async () => {
     appendLine(fixture.objectModuleBsl, '// правка для синхронизации без remote');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     resolve();
     const beforeLog = git(fixture.gitRoot, ['log', '--oneline']).trim().split('\n').length;
 
@@ -756,12 +764,12 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     assert.strictEqual(leftUri.scheme, ONEC_GIT_SCHEME);
     assert.ok(leftUri.query.includes('ref=index'), `unstaged слева сравнивается с индексом, query=${leftUri.query}`);
     assert.strictEqual(rightUri.scheme, 'file');
-    assert.strictEqual(rightUri.fsPath, fixture.objectModuleBsl);
+    assert.strictEqual(pathKey(rightUri.fsPath), pathKey(fixture.objectModuleBsl), `правый URI должен указывать на рабочий файл: ${rightUri.fsPath}`);
   });
 
   test('staged-часть: openDiff — обе стороны onec-git (HEAD слева, index справа), а не рабочий файл', async () => {
     appendLine(fixture.objectModuleBsl, '// staged-правка для diff');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     resolve();
     const state = lastState(fakeWebview.postedMessages);
     const node = findNode(state, (n) => n.label === 'МодульОбъекта');
@@ -848,7 +856,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     appendLine(fixture.objectModuleBsl, '// правка, которая не должна быть тронута');
     resolve();
     const postedBefore = fakeWebview.postedMessages.length;
-    const relPath = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relPath = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     const statusBefore = statusOf(fixture.gitRoot, relPath);
 
     await fakeWebview.receiveMessage({ type: 'command', command: 'stage', payload: {} });
@@ -860,10 +868,10 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('unstage с невалидным nodeId — мягкий no-op, без git-эффектов', async () => {
     appendLine(fixture.objectModuleBsl, '// unstaged-правка');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     resolve();
     const postedBefore = fakeWebview.postedMessages.length;
-    const relPath = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relPath = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     const statusBefore = statusOf(fixture.gitRoot, relPath);
 
     await fakeWebview.receiveMessage({ type: 'command', command: 'unstage', payload: { nodeId: 'other#999' } });
@@ -887,7 +895,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('commit с пустым/пробельным сообщением НЕ коммитит и не сбрасывает staged', async () => {
     appendLine(fixture.objectModuleBsl, '// staged-правка, которая должна остаться в индексе');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     resolve();
     const beforeLog = git(fixture.gitRoot, ['log', '--oneline']).trim().split('\n').length;
     const postedBefore = fakeWebview.postedMessages.length;
@@ -898,7 +906,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     const afterLog = git(fixture.gitRoot, ['log', '--oneline']).trim().split('\n').length;
     assert.strictEqual(afterLog, beforeLog, 'пустое/пробельное сообщение не должно порождать коммит');
     assert.strictEqual(fakeWebview.postedMessages.length, postedBefore, 'без реального коммита state не должен пере-поститься');
-    const relPath = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relPath = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     assert.strictEqual(statusOf(fixture.gitRoot, relPath), `M  ${relPath}`, 'файл должен остаться застейдженным');
   });
 
@@ -1015,8 +1023,8 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
     await fakeWebview.receiveMessage({ type: 'command', command: 'stage', payload: { nodeId: objectNode.id } });
 
-    const relModule = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
-    const relCommand = path.relative(fixture.gitRoot, fixture.commandModuleBsl);
+    const relModule = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relCommand = gitRelative(fixture.gitRoot, fixture.commandModuleBsl);
     assert.strictEqual(statusOf(fixture.gitRoot, relModule), `M  ${relModule}`, 'модуль объекта должен реально проиндексироваться');
     assert.strictEqual(statusOf(fixture.gitRoot, relCommand), `M  ${relCommand}`, 'модуль команды должен реально проиндексироваться');
 
@@ -1059,8 +1067,8 @@ suite('MetadataChangesViewProvider — webview-презентация предс
   });
 
   test('удалённый объект (git rm xml + каталог) — синтезированная коллекция «Справочники», статус deleted (объекта нет в кэше навигатора)', () => {
-    const relDir = path.relative(fixture.gitRoot, path.join(fixture.catalogsDir, 'РолиКонтактныхЛиц'));
-    const relXml = path.relative(fixture.gitRoot, path.join(fixture.catalogsDir, 'РолиКонтактныхЛиц.xml'));
+    const relDir = gitRelative(fixture.gitRoot, path.join(fixture.catalogsDir, 'РолиКонтактныхЛиц'));
+    const relXml = gitRelative(fixture.gitRoot, path.join(fixture.catalogsDir, 'РолиКонтактныхЛиц.xml'));
     git(fixture.gitRoot, ['rm', '-r', '-q', relDir]);
     git(fixture.gitRoot, ['rm', '-q', relXml]);
 
@@ -1100,8 +1108,8 @@ suite('MetadataChangesViewProvider — webview-презентация предс
   });
 
   test('удалённый ОБЩИЙ модуль (git rm) — синтезированная обёртка «Общие» → «Общие модули» → объект (group===\'common\')', () => {
-    const relDir = path.relative(fixture.gitRoot, path.join(fixture.cfRoot, 'CommonModules', 'GoogleПереводчик'));
-    const relXml = path.relative(fixture.gitRoot, path.join(fixture.cfRoot, 'CommonModules', 'GoogleПереводчик.xml'));
+    const relDir = gitRelative(fixture.gitRoot, path.join(fixture.cfRoot, 'CommonModules', 'GoogleПереводчик'));
+    const relXml = gitRelative(fixture.gitRoot, path.join(fixture.cfRoot, 'CommonModules', 'GoogleПереводчик.xml'));
     git(fixture.gitRoot, ['rm', '-r', '-q', relDir]);
     git(fixture.gitRoot, ['rm', '-q', relXml]);
 
@@ -1149,7 +1157,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     const groupNode = collectAllNodes(state.unstaged.nodes).find((n) => !ACTIONABLE_NODE_ID_RE.test(n.id));
     assert.ok(groupNode, 'ожидался хотя бы один промежуточный group-узел навигаторной иерархии (например, «Справочники»)');
 
-    const relPath = path.relative(fixture.gitRoot, fixture.objectModuleBsl);
+    const relPath = gitRelative(fixture.gitRoot, fixture.objectModuleBsl);
     const statusBefore = statusOf(fixture.gitRoot, relPath);
     const postedBefore = fakeWebview.postedMessages.length;
 
@@ -1200,7 +1208,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('handleMessage selectCommit по реальному коммиту — постит {type:"commitChanges", hash, section} с ожидаемым объектным узлом', async () => {
     appendLine(fixture.objectModuleBsl, '// правка модуля объекта для истории коммитов панели изменений');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     git(fixture.gitRoot, ['commit', '-q', '-m', 'правка для панели «История» внутри «Изменения метаданных»']);
     const editCommit = git(fixture.gitRoot, ['rev-parse', 'HEAD']).trim();
     resolve();
@@ -1252,7 +1260,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
 
   test('handleMessage openCommitDiff по одиночному файлу после selectCommit — vscode.diff с ref-диапазоном коммит^..коммит (не HEAD/index)', async () => {
     appendLine(fixture.objectModuleBsl, '// правка модуля объекта для openCommitDiff');
-    git(fixture.gitRoot, ['add', path.relative(fixture.gitRoot, fixture.objectModuleBsl)]);
+    git(fixture.gitRoot, ['add', gitRelative(fixture.gitRoot, fixture.objectModuleBsl)]);
     git(fixture.gitRoot, ['commit', '-q', '-m', 'правка для openCommitDiff']);
     const editCommit = git(fixture.gitRoot, ['rev-parse', 'HEAD']).trim();
     resolve();

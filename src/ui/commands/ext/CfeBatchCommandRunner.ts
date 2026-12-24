@@ -59,6 +59,10 @@ export interface CfeBatchRunResult {
   readonly success: boolean;
   /** Отчёт прогона; `undefined` — CLI не дошёл даже до его записи. */
   readonly report: CfeBatchReport | undefined;
+  /** Причина неуспеха/прерывания для неинтерактивного ответа. */
+  readonly failureReason?: string;
+  /** Предупреждения прогона (частичный отказ, прерывание). */
+  readonly warnings?: readonly string[];
 }
 
 /** Выгружает все расширения базы в каталог через CLI `dump-cfe-all`. */
@@ -139,6 +143,7 @@ async function runBatchCli(
 
   const tempRoot = createWorkspaceTempDir(workspaceRoot, 'cfe-batch-');
   const resultFile = path.join(tempRoot, 'cfe-batch-report.json');
+  let failureReason = '';
   try {
     const success = await runInternalCliCommand(
       {
@@ -152,14 +157,40 @@ async function runBatchCli(
         logPrefix: messages.logPrefix,
         showSuccessMessage: context.silent !== true && !context.report,
         showErrorMessage: context.silent !== true,
+        silent: context.silent === true,
+        onFailureReason: (reason) => { failureReason = reason; },
+        onInterruption: (reason) => { failureReason = reason; },
       },
       context.workspaceFolder,
       context.outputChannel
     );
-    return { success, report: readReport(resultFile) };
+    const report = readReport(resultFile);
+    const warnings = collectBatchWarnings(report);
+    return {
+      success,
+      report,
+      ...(failureReason ? { failureReason } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   } finally {
     removeTempDir(tempRoot, context.outputChannel);
   }
+}
+
+export function collectBatchWarnings(report: CfeBatchReport | undefined): string[] {
+  if (!report) {
+    return [];
+  }
+  const warnings: string[] = [];
+  for (const item of report.items) {
+    if (item.status === 'failed') {
+      warnings.push(`${item.extensionName}: ${item.message ?? 'ошибка операции'}`);
+    }
+  }
+  if (report.interrupted) {
+    warnings.push('Операция прервана: обработаны не все расширения.');
+  }
+  return warnings;
 }
 
 /** Отчёт прогона; недоступный или битый файл — `undefined`, а не исключение. */

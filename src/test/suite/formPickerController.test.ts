@@ -1,6 +1,5 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { BasedOnXmlService } from '../../infra/xml/BasedOnXmlService';
@@ -14,6 +13,7 @@ import { PropertiesViewController } from '../../ui/views/properties/PropertiesVi
 import { TypeRegistryService } from '../../ui/views/properties/TypeRegistryService';
 import { getEmptyFormPickerMessage } from '../../ui/views/properties/formPickerOptions';
 import type { ObjectPropertiesCollection } from '../../ui/views/properties/_types';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 /**
  * Путь пикера форм ЦЕЛИКОМ, от сообщения webview до записи в XML.
@@ -90,13 +90,17 @@ function restoreDialogStubs(): void {
   originals = undefined;
 }
 
+let activeBasedOnService: BasedOnXmlService | undefined;
+
 function createController(): PropertiesViewController {
+  const basedOnService = new BasedOnXmlService();
+  activeBasedOnService = basedOnService;
   return new PropertiesViewController(
     new SubsystemXmlService(),
     new ExchangePlanContentService(),
     new TypeRegistryService(),
     new ConfigurationXmlEditor(),
-    new BasedOnXmlService(),
+    basedOnService,
     {
       refreshActiveView: () => undefined,
       replaceActiveNode: () => undefined,
@@ -108,13 +112,16 @@ function makeNode(nodeKind: NodeKind, label: string, xmlPath?: string): Metadata
   return new MetadataNode({ label, nodeKind, xmlPath }, vscode.TreeItemCollapsibleState.None);
 }
 
+let createdRoots: string[] = [];
+
 /** Временная выгрузка: Configuration.xml с общими формами (по списку) и отчёт. */
 function createDump(commonForms: readonly string[], options: { withOwnForm?: boolean } = {}): {
   configRoot: string;
   configXmlPath: string;
   reportXmlPath: string;
 } {
-  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-form-picker-'));
+  const configRoot = createTempDir('onecdev-form-picker-');
+  createdRoots.push(configRoot);
   const configXmlPath = path.join(configRoot, 'Configuration.xml');
   fs.writeFileSync(
     configXmlPath,
@@ -144,18 +151,38 @@ function createDump(commonForms: readonly string[], options: { withOwnForm?: boo
   return { configRoot, configXmlPath, reportXmlPath };
 }
 
+/**
+ * Дожидается фонового preload индекса BasedOn перед удалением временной выгрузки:
+ * на Windows его незавершённое чтение XML блокирует rmSync каталогов (EPERM).
+ */
+async function cleanupRoots(roots: readonly string[]): Promise<void> {
+  const unique = [...new Set(roots)];
+  for (const root of unique) {
+    if (activeBasedOnService) {
+      try { await activeBasedOnService.preloadReverseIndex(root); } catch { /* каталог мог быть уже удалён */ }
+    }
+  }
+  for (const root of unique) {
+    removeTempDir(root);
+  }
+  createdRoots = createdRoots.filter((root) => !unique.includes(root));
+}
+
 suite('Пикер формы — путь от сообщения webview до записи в XML', () => {
   setup(() => {
     quickPickCalls = [];
     infoMessages = [];
     warningMessages = [];
     errorMessages = [];
+    createdRoots = [];
     quickPickSelector = () => undefined;
     installDialogStubs();
   });
 
-  teardown(() => {
+  teardown(async () => {
     restoreDialogStubs();
+    await cleanupRoots(createdRoots);
+    createdRoots = [];
   });
 
   test('отчёт с общими формами: в XML записана ровно CommonForm.<Имя>', async () => {
@@ -257,8 +284,7 @@ suite('Пикер формы — путь от сообщения webview до �
         'ожидавшая в очереди правка попала во второй отчёт');
       assert.strictEqual(secondAfter, secondXml);
     } finally {
-      fs.rmSync(first.configRoot, { recursive: true, force: true });
-      fs.rmSync(second.configRoot, { recursive: true, force: true });
+      await cleanupRoots([first.configRoot, second.configRoot]);
     }
   });
 
@@ -300,7 +326,7 @@ suite('Пикер формы — путь от сообщения webview до �
       await controller.handleWebviewMessage({ type: 'openTypePicker' });
       assert.strictEqual(fs.readFileSync(catalogXml, 'utf-8'), updated);
     } finally {
-      fs.rmSync(configRoot, { recursive: true, force: true });
+      await cleanupRoots([configRoot]);
     }
   });
 
@@ -331,7 +357,7 @@ suite('Пикер формы — путь от сообщения webview до �
       assert.strictEqual(fs.readFileSync(secondXml, 'utf-8'), untouched);
       assert.strictEqual(quickPickCalls.length, 2);
     } finally {
-      fs.rmSync(configRoot, { recursive: true, force: true });
+      await cleanupRoots([configRoot]);
     }
   });
 
@@ -366,7 +392,7 @@ suite('Пикер формы — путь от сообщения webview до �
       assert.strictEqual(fs.readFileSync(otherSubsystemXml, 'utf-8'), untouched);
       assert.strictEqual(quickPickCalls.length, 3);
     } finally {
-      fs.rmSync(configRoot, { recursive: true, force: true });
+      await cleanupRoots([configRoot]);
     }
   });
 
@@ -381,7 +407,7 @@ suite('Пикер формы — путь от сообщения webview до �
       assert.ok(fs.existsSync(renamedXml));
       assert.strictEqual(controller.getActiveNode()?.xmlPath, renamedXml);
     } finally {
-      fs.rmSync(configRoot, { recursive: true, force: true });
+      await cleanupRoots([configRoot]);
     }
   });
 

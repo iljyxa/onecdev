@@ -4,8 +4,9 @@ import { removePathWithRetries } from '../fs/PathRemoval';
 
 /**
  * Временные артефакты операций хранилища в `.onecdev/repository`: файлы `Objects.xml`
- * для `-ObjectsFile` и каталоги резервных копий слияния. Единственное место, знающее их
- * раскладку, — и запись, и очистка опираются на функции этого модуля.
+ * для `-ObjectsFile`, каталоги резервных копий слияния и отложенные решения конфликтов
+ * `pending/`. Единственное место, знающее их раскладку, — и запись, и очистка опираются
+ * на функции этого модуля.
  */
 
 export interface MergeBackupRetention {
@@ -36,6 +37,59 @@ export function getRepositoryObjectsDir(workspaceRoot: string): string {
 
 export function getRepositoryMergeRoot(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'merge');
+}
+
+export function getRepositoryPendingRoot(workspaceRoot: string): string {
+  return path.join(getRepositoryTempRoot(workspaceRoot), 'pending');
+}
+
+/** TTL отложенных решений конфликтов; манифест хранит собственный `expiresAt`. */
+export const PENDING_DECISION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function readPendingExpiryMs(manifestPath: string): number | undefined {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as { expiresAt?: unknown } | null;
+    if (typeof parsed?.expiresAt !== 'string') {
+      return undefined;
+    }
+    const expiresMs = Date.parse(parsed.expiresAt);
+    return Number.isNaN(expiresMs) ? undefined : expiresMs;
+  } catch {
+    return undefined;
+  }
+}
+
+function isDirectoryOlderThan(dir: string, nowMs: number, maxAgeMs: number): boolean {
+  const mtimeMs = fs.statSync(dir).mtimeMs;
+  return mtimeMs <= nowMs && nowMs - mtimeMs > maxAgeMs;
+}
+
+/**
+ * Подметает отложенные решения конфликтов по истечении TTL из манифеста;
+ * каталог без читаемого манифеста (недописанный хвост) или с неразборчивым/`NaN`
+ * `expiresAt` удаляется по возрасту mtime.
+ */
+export function prunePendingDecisions(
+  workspaceRoot: string,
+  now: Date,
+  maxAgeMs = PENDING_DECISION_TTL_MS
+): string[] {
+  const root = getRepositoryPendingRoot(workspaceRoot);
+  const nowMs = now.getTime();
+  const removed: string[] = [];
+  for (const entry of readDirOrEmpty(root)) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const dir = path.join(root, entry.name);
+    const expiresMs = readPendingExpiryMs(path.join(dir, 'manifest.json'));
+    const expired = expiresMs !== undefined ? expiresMs <= nowMs : isDirectoryOlderThan(dir, nowMs, maxAgeMs);
+    if (expired) {
+      removePathWithRetries(dir);
+      removed.push(dir);
+    }
+  }
+  return removed;
 }
 
 /** Отсутствие каталога — нормальное состояние «чистить нечего»; прочие сбои — наружу. */

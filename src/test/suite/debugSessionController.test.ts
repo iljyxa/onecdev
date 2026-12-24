@@ -38,7 +38,7 @@ suite('DebugSessionController: подготовка и владение', functi
   let importCount:number;let stopCount:number;
   function restore(){vscode.debug.startDebugging=originalStart;vscode.debug.stopDebugging=originalStop;vscode.window.showWarningMessage=originalWarn;vscode.window.showInformationMessage=originalInfo;vscode.window.showErrorMessage=originalError;vscode.window.showQuickPick=originalPick;vscode.workspace.getWorkspaceFolder=originalFolder;vscode.window.showOpenDialog=originalOpen;vscode.window.withProgress=originalProgress;vscode.commands.executeCommand=originalExecute;Object.defineProperty(vscode.window,'activeTextEditor',activeDescriptor);}
   setup(()=>{
-    root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'onec-debug-controller-')));cf=path.join(root,'cf');db=path.join(root,'db');env=path.join(root,'env.json');
+    root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'onec-debug-controller-')));cf=path.join(root,'cf');db=path.join(root,'db');env=path.join(root,'env.json');
     fs.cpSync(path.resolve(__dirname,'../../../src/test/fixtures/debug-probe'),cf,{recursive:true});fs.mkdirSync(db);
     const bin=path.join(root,'8.3.27.2342');fs.mkdirSync(bin);for(const n of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,n),'',{mode:0o700});}
     fs.writeFileSync(env,JSON.stringify({default:{'--ibconnection':`/F${db}`,'--path':path.join(bin,'1cv8')}}));
@@ -72,6 +72,18 @@ suite('DebugSessionController: подготовка и владение', functi
     return inner.resolve(workspace,config,token??new vscode.CancellationTokenSource().token);
   }
   function session(config:vscode.DebugConfiguration,id='id'):vscode.DebugSession{return {id,type:DEBUG_TYPE,workspaceFolder:folder,configuration:config} as vscode.DebugSession;}
+  function prepareCurrentPlatform():void{
+    const versionDir=path.join(root,'8.3.27.2342');
+    const envData=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,string>};
+    if(process.platform==='win32'){
+      const bin=path.join(versionDir,'bin');fs.mkdirSync(bin,{recursive:true});
+      for(const name of ['1cv8.exe','1cv8c.exe','dbgs.exe']){fs.writeFileSync(path.join(bin,name),'');}
+      envData.default['--path']=path.join(bin,'1cv8.exe');
+    }else{
+      envData.default['--path']=path.join(versionDir,'1cv8');
+    }
+    fs.writeFileSync(env,JSON.stringify(envData));
+  }
   function installStart(reject=false){vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const resolved=await resolve(value as vscode.DebugConfiguration);if(!resolved){return false;}if(reject){return false;}await controller.createDebugAdapterDescriptor(session(resolved));return true;});}
   supportedTest('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
     controller.register({subscriptions});assert.ok(subscriptions.length>=5);
@@ -175,6 +187,22 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(controller.getSources(debugSession),undefined);
     assert.equal(controller.hasSourceChanged(debugSession),false);
     await controller.stop(debugSession);
+  });
+
+  supportedTest('неинтерактивный сеанс не показывает предупреждение, но фиксирует изменение исходника',async()=>{
+    controller.register({subscriptions});
+    installStart();
+    const started=await controller.start({interactive:false});assert.ok(started);
+    const tracker=controller.createDebugAdapterTracker(started);
+    tracker.onDidSendMessage?.({event:'stopped'});
+    const source=await vscode.workspace.openTextDocument(path.join(cf,'Ext','ManagedApplicationModule.bsl'));
+    const edit=new vscode.WorkspaceEdit();
+    edit.insert(source.uri,new vscode.Position(0,0),'// неинтерактивное изменение\n');
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.equal(controller.hasSourceChanged(started),true);
+    assert.equal(warningCount,0);
+    await source.save();
+    await controller.stop(started);
   });
 
   supportedTest('отмена между установкой и началом процесса не удерживает аренду',async()=>{
@@ -303,6 +331,78 @@ suite('DebugSessionController: подготовка и владение', functi
       await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/проверенного/);
     } finally {globalThis.setTimeout=original;}
   });
+  test('предупреждение об изменении исходника в интерактивном сеансе (переносимо, без платформенного skip)',async()=>{
+    const trustedController=controller as unknown as {trusted:(folder:vscode.WorkspaceFolder|undefined)=>unknown};
+    const originalTrusted=trustedController.trusted;
+    const installer=(controller as unknown as {deps:{installer:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.installer;
+    const originalEnsure=installer.ensure;
+    const errors:string[]=[];
+    vscode.window.showErrorMessage=(message:string)=>{errors.push(message);return Promise.resolve(undefined);};
+    prepareCurrentPlatform();
+    let started:vscode.DebugSession|undefined;
+    let source:vscode.TextDocument|undefined;
+    try {
+      trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
+      if(process.platform==='win32'){installer.ensure=()=>Promise.resolve(process.env.ComSpec??'cmd.exe');}
+      controller.register({subscriptions});
+      installStart();
+      started=await controller.start({interactive:true});assert.ok(started,errors.join('\n'));
+      const tracker=controller.createDebugAdapterTracker(started);
+      tracker.onDidSendMessage?.({event:'stopped'});
+      source=await vscode.workspace.openTextDocument(path.join(cf,'Ext','ManagedApplicationModule.bsl'));
+      const edit=new vscode.WorkspaceEdit();
+      edit.insert(source.uri,new vscode.Position(0,0),'// интерактивное изменение\n');
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      await new Promise(resolve=>setTimeout(resolve,50));
+      assert.equal(controller.hasSourceChanged(started),true);
+      assert.equal(warningCount,1);
+      await source.save();
+      const active=started;started=undefined;
+      await controller.stop(active);
+    } finally {
+      if(source){try{await source.save();}catch{/* после сбоя теста сохранение может не требоваться */}}
+      if(started){try{await controller.stop(started);}catch{/* остановка уже могла завершиться */}}
+      installer.ensure=originalEnsure;
+      trustedController.trusted=originalTrusted;
+    }
+  });
+
+  test('неинтерактивный сеанс не показывает предупреждение об изменении исходника (переносимо)',async()=>{
+    const trustedController=controller as unknown as {trusted:(folder:vscode.WorkspaceFolder|undefined)=>unknown};
+    const originalTrusted=trustedController.trusted;
+    const installer=(controller as unknown as {deps:{installer:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.installer;
+    const originalEnsure=installer.ensure;
+    const errors:string[]=[];
+    vscode.window.showErrorMessage=(message:string)=>{errors.push(message);return Promise.resolve(undefined);};
+    prepareCurrentPlatform();
+    let started:vscode.DebugSession|undefined;
+    let source:vscode.TextDocument|undefined;
+    try {
+      trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
+      if(process.platform==='win32'){installer.ensure=()=>Promise.resolve(process.env.ComSpec??'cmd.exe');}
+      controller.register({subscriptions});
+      installStart();
+      started=await controller.start({interactive:false});assert.ok(started,errors.join('\n'));
+      const tracker=controller.createDebugAdapterTracker(started);
+      tracker.onDidSendMessage?.({event:'stopped'});
+      source=await vscode.workspace.openTextDocument(path.join(cf,'Ext','ManagedApplicationModule.bsl'));
+      const edit=new vscode.WorkspaceEdit();
+      edit.insert(source.uri,new vscode.Position(0,0),'// неинтерактивное изменение\n');
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      await new Promise(resolve=>setTimeout(resolve,50));
+      assert.equal(controller.hasSourceChanged(started),true);
+      assert.equal(warningCount,0);
+      await source.save();
+      const active=started;started=undefined;
+      await controller.stop(active);
+    } finally {
+      if(source){try{await source.save();}catch{/* после сбоя теста сохранение может не требоваться */}}
+      if(started){try{await controller.stop(started);}catch{/* остановка уже могла завершиться */}}
+      installer.ensure=originalEnsure;
+      trustedController.trusted=originalTrusted;
+    }
+  });
+
   supportedTest('прогресс передачи внешнему установщику сообщает отмену до начала работы',async()=>{
     const cancelled=new vscode.CancellationTokenSource();
     cancelled.cancel();

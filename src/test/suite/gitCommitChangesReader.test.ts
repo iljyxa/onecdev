@@ -92,7 +92,9 @@ suite('GitCommitChangesReader — разбор `git diff-tree --name-status`', (
     let fixture: ReturnType<typeof buildHistoryRepo>;
     let entries: PorcelainEntry[];
 
-    suiteSetup(() => {
+    suiteSetup(function () {
+      // Построение истории запускает больше 20 процессов git и на CI уже превышало 2 секунды.
+      this.timeout(10_000);
       fixture = buildHistoryRepo();
       const output = git(fixture.repoRoot, [
         'diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--first-parent', fixture.renameCommit,
@@ -139,7 +141,9 @@ suite('GitCommitChangesReader — readCommitChanges: реальный запус
 
   let fixture: ReturnType<typeof buildHistoryRepo>;
 
-  suiteSetup(() => {
+  suiteSetup(function () {
+    // Построение истории запускает больше 20 процессов git и на CI уже превышало 2 секунды.
+    this.timeout(10_000);
     fixture = buildHistoryRepo();
   });
 

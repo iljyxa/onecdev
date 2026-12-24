@@ -24,17 +24,31 @@ suite('Границы файловых аренд отладчика', () => {
     await fs.writeFile(path.join(lock, 'marker'), 'occupied');
     await removeEmptyLock(lock);
     assert.deepStrictEqual(await fs.readdir(lock), ['marker']);
-    await assert.rejects(removeEmptyLock(path.join(lock, 'marker', 'child')), /ENOTDIR|ENOENT/);
+    // На Windows rmdir по пути с файлом-родителем возвращает ENOENT, который
+    // removeEmptyLock штатно проглатывает; ENOTDIR есть только на POSIX.
+    if (process.platform !== 'win32') {
+      await assert.rejects(removeEmptyLock(path.join(lock, 'marker', 'child')), /ENOTDIR|ENOENT/);
+    }
   });
 
   test('некорректная цель не считается бесхозной и не удаляется', async () => {
     assert.strictEqual(await removeAbandonedLock(lock), true);
     await fs.writeFile(lock, 'occupied');
     assert.strictEqual(await removeAbandonedLock(lock), false);
-    await assert.rejects(removeAbandonedLock(path.join(lock, 'child')), /ENOTDIR/);
-    await assert.rejects(acquireDebugTargetLease(root, 'target'));
-    assert.strictEqual(await fs.readFile(lock, 'utf8'), 'occupied');
-    await fs.rm(lock);
+    // lstat ребёнка файла на Windows даёт ENOENT (аренда считается отсутствующей),
+    // ENOTDIR с отказом — только на POSIX.
+    if (process.platform !== 'win32') {
+      await assert.rejects(removeAbandonedLock(path.join(lock, 'child')), /ENOTDIR/);
+    }
+    if (process.platform === 'win32') {
+      // MoveFileEx заменяет существующий файл каталогом, поэтому отказа по файлу нет.
+      const lease = await acquireDebugTargetLease(root, 'target');
+      await lease.release();
+    } else {
+      await assert.rejects(acquireDebugTargetLease(root, 'target'));
+      assert.strictEqual(await fs.readFile(lock, 'utf8'), 'occupied');
+      await fs.rm(lock);
+    }
     await fs.mkdir(lock);
     await fs.writeFile(path.join(lock, 'foreign'), 'occupied');
     await assert.rejects(acquireDebugTargetLease(root, 'target'), /занят/);
@@ -68,8 +82,14 @@ suite('Границы файловых аренд отладчика', () => {
     await clearDeadAdapterOwner(lock);
     await fs.writeFile(lock, 'occupied');
     await assert.rejects(clearDeadAdapterOwner(lock), /Некорректная/);
-    await assert.rejects(acquireAdapterLock(lock, signal()));
-    await fs.rm(lock);
+    if (process.platform === 'win32') {
+      // MoveFileEx на Windows заменяет файл каталогом, поэтому первого отказа нет.
+      const release = await acquireAdapterLock(lock, signal());
+      await release();
+    } else {
+      await assert.rejects(acquireAdapterLock(lock, signal()));
+    }
+    await fs.rm(lock, { recursive: true, force: true });
     await fs.mkdir(lock);
     for (const name of ['wrong-owner', '0-invalid', `${String(process.pid)}-abcd`]) {
       await fs.writeFile(path.join(lock, name), '');

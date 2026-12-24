@@ -192,7 +192,9 @@ suite('GitLogParser — разбор вывода `git log --pretty=format`', ()
     let fixture: ReturnType<typeof buildHistoryRepo>;
     let commits: RawCommit[];
 
-    suiteSetup(() => {
+    suiteSetup(function () {
+      // Построение истории запускает больше 20 процессов git и на CI уже превышало 2 секунды.
+      this.timeout(10_000);
       fixture = buildHistoryRepo();
       const output = git(fixture.repoRoot, [
         'log', '--all', '--decorate=full', '--parents', '--topo-order',

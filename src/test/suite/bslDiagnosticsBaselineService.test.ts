@@ -891,7 +891,9 @@ suite('BslDiagnosticsBaselineService — принятие и восстанов�
     const first = makeEntry();
     const second = makeEntry({ snippet: 'Б = Б;', occurrence: 1 });
     const { manifest, dirAbs } = writeDirectoryBaseline(root, 'baselines', [first, second]);
-    const oldObjectAbs = path.join(dirAbs, ...manifest.partitions[0].file.split('/'));
+    // Сервис работает с каноническим путём (realpathSync.native): на Windows краткое имя tmp
+    // (ILJAFE~1) иначе не совпадает с подменяемым путём в моке rmSync.
+    const oldObjectAbs = path.join(fs.realpathSync.native(dirAbs), ...manifest.partitions[0].file.split('/'));
     const svc = makeService(makeCheckRunner([]));
     const prepared = await svc.prepareRestore(path.join(root, 'src', 'Main.bsl'), {
       kind: 'fingerprints',

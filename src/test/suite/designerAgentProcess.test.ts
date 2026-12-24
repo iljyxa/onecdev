@@ -147,10 +147,11 @@ suite('DesignerAgentProcess', () => {
   // Волна 2 (C2): describeSpawnError переводит EACCES (запуск файла без прав
   // на выполнение) в понятную причину — самостоятельная ветка switch, не
   // покрытая ENOEXEC-сценарием выше (там файл именно исполняемый, но "битый").
-  test('spawn-ошибка EACCES (файл без права на выполнение) отражается в getExitDescription', async () => {
+  test('spawn-ошибка EACCES (файл без права на выполнение) отражается в getExitDescription', async function () {
+    // На Windows нет POSIX-бита исполнения: chmod 0644 не мешает запуску .exe.
+    if (process.platform === 'win32') { this.skip(); }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-eacces-v8-'));
-    const executableName = process.platform === 'win32' ? '1cv8.exe' : '1cv8';
-    const noExecPath = path.join(dir, executableName);
+    const noExecPath = path.join(dir, '1cv8');
     fs.writeFileSync(noExecPath, '#!/bin/sh\nexit 0\n');
     fs.chmodSync(noExecPath, 0o644); // без бита +x — реальный EACCES при spawn()
 
@@ -206,10 +207,11 @@ suite('DesignerAgentProcess', () => {
   // должен пройти через один и тот же exit-обработчик с guard'ом alreadyExited —
   // без этого теста ветка нормального onExit (без предшествующей spawn-ошибки)
   // осталась бы непокрытой.
-  test('штатный запуск и нормальное завершение процесса: код/сигнал попадают в getExitDescription', async () => {
+  test('штатный запуск и нормальное завершение процесса: код/сигнал попадают в getExitDescription', async function () {
+    // POSIX shebang-скрипт с exit 7 нельзя выполнить как 1cv8.exe на Windows.
+    if (process.platform === 'win32') { this.skip(); }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-real-v8-'));
-    const executableName = process.platform === 'win32' ? '1cv8.exe' : '1cv8';
-    const scriptPath = path.join(dir, executableName);
+    const scriptPath = path.join(dir, '1cv8');
     fs.writeFileSync(scriptPath, '#!/bin/sh\necho stdout-строка\necho stderr-строка 1>&2\nexit 7\n');
     fs.chmodSync(scriptPath, 0o755);
 

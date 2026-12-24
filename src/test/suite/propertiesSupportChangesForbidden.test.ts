@@ -37,13 +37,17 @@ class TestLogger implements Logger {
 }
 
 /** Образец — propertiesViewControllerCharacterization.test.ts: createController/createController-хелперы. */
-function createController(supportService?: SupportInfoService, repositoryService?: RepositoryService): PropertiesViewController {
+function createController(
+  supportService?: SupportInfoService,
+  repositoryService?: RepositoryService,
+  basedOnService: BasedOnXmlService = new BasedOnXmlService()
+): PropertiesViewController {
   return new PropertiesViewController(
     new SubsystemXmlService(),
     new ExchangePlanContentService(),
     new TypeRegistryService(),
     new ConfigurationXmlEditor(),
-    new BasedOnXmlService(),
+    basedOnService,
     {
       refreshActiveView: () => undefined,
       replaceActiveNode: () => undefined,
@@ -149,12 +153,13 @@ suite('propertyEditLock.isChangesForbiddenBySupport (issue #22)', () => {
 
 suite('PropertiesViewController.getViewState — readonlyReason при issue #22', () => {
   for (const objectCase of OBJECT_CASES) {
-    test(`forbidden: ${objectCase.label} → readonly=true, readonlyReason='supportChangesForbidden'`, () => {
+    test(`forbidden: ${objectCase.label} → readonly=true, readonlyReason='supportChangesForbidden'`, async () => {
       const fixture = buildSupportFixtureRoot('forbidden');
+      const basedOnService = new BasedOnXmlService();
       try {
         const supportService = new SupportInfoService(new TestLogger());
         supportService.loadConfig(fixture.configRoot);
-        const controller = createController(supportService);
+        const controller = createController(supportService, undefined, basedOnService);
         const node = makeNode(objectCase.nodeKind, objectCase.label, objectCase.xmlPathOf(fixture));
         controller.setActiveNode(node);
 
@@ -164,17 +169,19 @@ suite('PropertiesViewController.getViewState — readonlyReason при issue #22
         assert.strictEqual(state.readonly, true);
         assert.strictEqual(state.readonlyReason, 'supportChangesForbidden');
       } finally {
+        await basedOnService.preloadReverseIndex(fixture.configRoot);
         fixture.dispose();
       }
     });
   }
 
-  test("normal: АвансовыйОтчетПрисоединенныеФайлы (a=0, Locked без флага) → readonly=true, readonlyReason='support'", () => {
+  test("normal: АвансовыйОтчетПрисоединенныеФайлы (a=0, Locked без флага) → readonly=true, readonlyReason='support'", async () => {
     const fixture = buildSupportFixtureRoot('normal');
+    const basedOnService = new BasedOnXmlService();
     try {
       const supportService = new SupportInfoService(new TestLogger());
       supportService.loadConfig(fixture.configRoot);
-      const controller = createController(supportService);
+      const controller = createController(supportService, undefined, basedOnService);
       const node = makeNode('Catalog', 'АвансовыйОтчетПрисоединенныеФайлы', fixture.avansovyOtchetXmlPath);
       controller.setActiveNode(node);
 
@@ -188,16 +195,18 @@ suite('PropertiesViewController.getViewState — readonlyReason при issue #22
       assert.strictEqual(comment.readonly, true);
       assert.doesNotMatch(comment.hint ?? '', /только для чтения/);
     } finally {
+      await basedOnService.preloadReverseIndex(fixture.configRoot);
       fixture.dispose();
     }
   });
 
-  test('normal: ПриходТовара (a=1, Editable) → readonly=false, readonlyReason не задан', () => {
+  test('normal: ПриходТовара (a=1, Editable) → readonly=false, readonlyReason не задан', async () => {
     const fixture = buildSupportFixtureRoot('normal');
+    const basedOnService = new BasedOnXmlService();
     try {
       const supportService = new SupportInfoService(new TestLogger());
       supportService.loadConfig(fixture.configRoot);
-      const controller = createController(supportService);
+      const controller = createController(supportService, undefined, basedOnService);
       const node = makeNode('Document', 'ПриходТовара', fixture.prihodTovaraXmlPath);
       controller.setActiveNode(node);
 
@@ -207,16 +216,18 @@ suite('PropertiesViewController.getViewState — readonlyReason при issue #22
       assert.strictEqual(state.readonly, false);
       assert.strictEqual(state.readonlyReason, undefined);
     } finally {
+      await basedOnService.preloadReverseIndex(fixture.configRoot);
       fixture.dispose();
     }
   });
 
-  test('normal: Контрагенты (a=2, снят с поддержки → Removed, issue #21) → readonly=false, readonlyReason не задан', () => {
+  test('normal: Контрагенты (a=2, снят с поддержки → Removed, issue #21) → readonly=false, readonlyReason не задан', async () => {
     const fixture = buildSupportFixtureRoot('normal');
+    const basedOnService = new BasedOnXmlService();
     try {
       const supportService = new SupportInfoService(new TestLogger());
       supportService.loadConfig(fixture.configRoot);
-      const controller = createController(supportService);
+      const controller = createController(supportService, undefined, basedOnService);
       const node = makeNode('Catalog', 'Контрагенты', fixture.kontragentyXmlPath);
       controller.setActiveNode(node);
 
@@ -226,6 +237,7 @@ suite('PropertiesViewController.getViewState — readonlyReason при issue #22
       assert.strictEqual(state.readonly, false);
       assert.strictEqual(state.readonlyReason, undefined);
     } finally {
+      await basedOnService.preloadReverseIndex(fixture.configRoot);
       fixture.dispose();
     }
   });

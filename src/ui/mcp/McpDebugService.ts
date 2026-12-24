@@ -18,7 +18,6 @@ interface OwnedSession {
   sources: DebugSources;
   session?: vscode.DebugSession;
   started: boolean;
-  accessRequested: boolean;
   cancelled: boolean;
   abort: AbortController;
 }
@@ -30,14 +29,18 @@ const SENSITIVE = /password|passwd|secret|token|credential|api.?key|парол|�
 
 interface DebugServiceRuntime {
   asset: () => AdapterAsset | undefined;
-  askAccess: () => Thenable<string | undefined>;
+  isVariableAccessAllowed: () => boolean;
   isTrusted: () => boolean;
   onTerminate: vscode.Event<vscode.DebugSession>;
 }
 
+export function isMcpDebugVariablesAccessAllowed(): boolean {
+  return vscode.workspace.getConfiguration('onecdev').get<boolean>('mcp.debugVariablesAccess', false);
+}
+
 const DEFAULT_RUNTIME: DebugServiceRuntime = {
   asset: () => selectAdapterAsset(process.platform, process.arch),
-  askAccess: () => vscode.window.showWarningMessage('Разрешить MCP-агенту читать значения переменных этой отладки?', 'Разрешить', 'Отказать'),
+  isVariableAccessAllowed: isMcpDebugVariablesAccessAllowed,
   isTrusted: () => vscode.workspace.isTrusted,
   onTerminate: vscode.debug.onDidTerminateDebugSession,
 };
@@ -55,7 +58,7 @@ export class McpDebugService implements DebugToolOperations {
   private closing?: Promise<void>;
 
   constructor(private readonly controller: Pick<DebugSessionController, 'start' | 'stop' | 'hasSourceChanged' | 'onDidProtocolMessage'>,
-    private readonly services: Pick<McpCommandServices, 'treeProvider' | 'workspaceFolder' | 'getChangedConfigurations' | 'projectSecretStorage'>, paths: McpMetadataPathService,
+    private readonly services: Pick<McpCommandServices, 'treeProvider' | 'workspaceFolder' | 'getChangedConfigurations' | 'projectSecretStorage' | 'outputChannel'>, paths: McpMetadataPathService,
     private readonly runtime: DebugServiceRuntime = DEFAULT_RUNTIME) {
     this.sources = new McpDebugSources(paths);
     this.subscriptions = [controller.onDidProtocolMessage(({ session, direction, message }) => {
@@ -105,7 +108,8 @@ export class McpDebugService implements DebugToolOperations {
     if (new Set(locations.map(location => location.file)).size !== locations.length) { throw new McpDebugError('INVALID_BREAKPOINTS', 'Повторяющиеся группы точек одного модуля'); }
     if (this.closed) { throw new McpDebugError('NOT_FOUND', 'Подключение завершено'); }
     const debugId = randomUUID();
-    const owned: OwnedSession = { state: new DebugSessionState(debugId), sources, started: false, accessRequested: false, cancelled: false, abort: new AbortController() };
+    const access = this.runtime.isVariableAccessAllowed() && this.runtime.isTrusted() ? 'granted' : 'denied';
+    const owned: OwnedSession = { state: new DebugSessionState(debugId, access), sources, started: false, cancelled: false, abort: new AbortController() };
     this.owned.set(debugId, owned);
     for (const location of locations) { this.points.replace(debugId, location); }
     void this.runStart(owned);
@@ -215,30 +219,21 @@ export class McpDebugService implements DebugToolOperations {
 
   async variables(args: DebugToolArguments<'variables'>): Promise<unknown> {
     const owned = this.get(args.debugId);
+    if (owned.state.snapshot().access !== 'granted') {
+      throw new McpDebugError('ACCESS_DENIED', 'Чтение значений переменных отключено. Включите настройку onecdev.mcp.debugVariablesAccess и запустите новый сеанс отладки.', false);
+    }
     return this.safe(async () => {
       const ref = owned.state.resolveVariables(args.stopId, args.variablesRef);
-      this.requestAccess(owned);
       const offset = args.offset ?? 0;
       const limit = args.limit ?? 50;
       const values = (await this.client(owned).variables(ref.dapId)).slice(offset, offset + limit + 1);
-      const granted = owned.state.snapshot().access === 'granted';
-      const password = granted ? await this.services.projectSecretStorage.getDbPassword() : undefined;
+      const password = await this.services.projectSecretStorage.getDbPassword();
       owned.state.requireStop(ref.threadId, args.stopId);
-      const access = owned.state.snapshot().access;
-      const reveal = granted && access === 'granted';
       return { ...this.snapshot(owned), variables: values.slice(0, limit).map(variable => {
-        const masked = !reveal || SENSITIVE.test(variable.name) || Boolean(password && variable.value.includes(password));
-        return { name: variable.name.slice(0, 512), type: variable.type?.slice(0, 200), masked, value: masked ? undefined : variable.value.slice(0, 512), truncated: !masked && variable.value.length > 512,
-          variablesRef: (SENSITIVE.test(variable.name) || Boolean(password && variable.value.includes(password))) ? undefined : owned.state.variablesRef(ref.threadId, args.stopId, variable.variablesReference) };
+        const sensitive = SENSITIVE.test(variable.name) || Boolean(password && variable.value.includes(password));
+        return { name: variable.name.slice(0, 512), type: variable.type?.slice(0, 200), masked: sensitive, value: sensitive ? undefined : variable.value.slice(0, 512), truncated: !sensitive && variable.value.length > 512,
+          variablesRef: sensitive ? undefined : owned.state.variablesRef(ref.threadId, args.stopId, variable.variablesReference) };
       }), nextOffset: values.length > limit ? offset + limit : undefined };
-    });
-  }
-
-  private requestAccess(owned: OwnedSession): void {
-    if (owned.accessRequested || this.closed) { return; }
-    owned.accessRequested = true;
-    void this.runtime.askAccess().then(answer => {
-      if (!this.closed && this.owned.has(owned.state.debugId)) { owned.state.setAccess(answer === 'Разрешить' ? 'granted' : 'denied'); }
     });
   }
 
@@ -336,13 +331,13 @@ export class McpDebugService implements DebugToolOperations {
         this.points.clear(owned.state.debugId);
       } else if (!['terminated', 'failed'].includes(owned.state.snapshot().state)) {
         releases.push(this.points.release(owned.state.debugId));
-        void vscode.window.showInformationMessage('MCP-подключение закрыто. Запущенная отладка остаётся под управлением VS Code.');
+        this.services.outputChannel.appendLine(`[mcp][debug] MCP-подключение закрыто. Запущенная отладка остаётся под управлением VS Code (${owned.state.debugId}).`);
       }
       owned.state.finish();
     }
     const results = await Promise.allSettled(releases);
     if (results.every(result => result.status === 'fulfilled')) { this.points.dispose(); }
-    else { void vscode.window.showWarningMessage('Не удалось восстановить точки пользователя. Перезапустите отладку.'); }
+    else { this.services.outputChannel.appendLine('[mcp][debug] Не удалось восстановить точки пользователя. Перезапустите отладку.'); }
     this.owned.clear(); this.bySession.clear(); this.requests.clear();
   }
 }

@@ -1,18 +1,37 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { randomUUID } from 'crypto';
 import * as z from 'zod/v4';
+import type { McpDecision } from '../../../domain/McpDecisions';
+import type { MergeChoice } from '../../../infra/repository/RepositoryMergeApplier';
+import type { RepositoryConflictInfo } from '../../../infra/repository/RepositoryConflictContract';
+import { buildRepositoryScopeKey } from '../../../infra/repository/RepositoryLockState';
 import { getRootLockName, isRootLockName } from '../../../infra/repository/RepositoryObjectNames';
-import { isRepositoryUnitNode, type RepositoryNodeRef } from '../../../infra/repository/RepositoryService';
-import { confirmRepositoryOperation } from '../../commands/repository/RepositoryCommandDialogs';
+import {
+  PENDING_DECISION_TTL_MS,
+  isValidPendingDecisionId,
+  readPendingRepositoryDecision,
+  writePendingRepositoryDecision,
+  type PendingDecisionPayload,
+  type PendingRepositoryDecision,
+} from '../../../infra/repository/RepositoryPendingDecisions';
+import { isRepositoryUnitNode, type RepositoryNodeRef, type RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import { resolveRepositoryTarget } from '../../commands/repository/RepositoryCommandRunner';
 import { refreshRepositoryUi } from '../../commands/repository/RepositoryDatabaseSync';
 import {
   DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  createNonInteractiveRepositoryDeps,
+  createRepositoryFeedbackCollector,
   ensureRepositoryGuardFree,
+  type RepositoryFeedbackCollector,
   type RepositoryFileSyncDeps,
   type RepositoryFlowOutcome,
 } from '../../commands/repository/RepositoryFileSyncShared';
 import { runRepositoryLockFlow, runRepositoryUpdateFlow } from '../../commands/repository/RepositoryLockSync';
-import { syncTargets } from '../../commands/repository/RepositoryLockStatusCommands';
+import {
+  createNonInteractiveLockStatusContinuation,
+  syncTargets,
+} from '../../commands/repository/RepositoryLockStatusCommands';
+import { resolveRepositoryPendingDecision } from '../../commands/repository/RepositoryResolution';
 import { runRepositoryUnlockFlow } from '../../commands/repository/RepositoryUnlockSync';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
@@ -23,18 +42,36 @@ interface RepositoryOperationInput {
   version?: number;
   force?: boolean;
   rollbackFiles?: boolean;
+  confirm?: boolean;
+  conflictDecisionId?: string;
+  conflictResolution?: MergeChoice;
 }
 
 type RepositoryOperation = 'lock' | 'unlock' | 'update';
 
 interface McpRepositoryOperationDeps {
   flow: RepositoryFileSyncDeps;
-  confirmOperation(message: string, button: string): Promise<boolean>;
+  pendingRoot?: string;
+}
+
+export interface RepositoryOperationOutput {
+  path: string;
+  target: string;
+  outcome: RepositoryFlowOutcome | 'cancelled';
+  recursive: boolean;
+  units: string[];
+  changedFiles: string[];
+  conflicts: string[];
+  conflictDetails: RepositoryConflictInfo[];
+  warnings: string[];
+  messages: string[];
+  decision?: McpDecision;
+  completed?: string[];
+  replay?: boolean;
 }
 
 const DEFAULT_DEPS: McpRepositoryOperationDeps = {
   flow: DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
-  confirmOperation: confirmRepositoryOperation,
 };
 
 const subjectInput = {
@@ -42,6 +79,8 @@ const subjectInput = {
   configuration: z.string().optional(),
   recursive: z.boolean().optional(),
 };
+
+const conflictResolutionSchema = z.enum(['compare', 'replace', 'keep-local']);
 
 export function registerRepositoryOperations(
   server: McpServer,
@@ -51,14 +90,24 @@ export function registerRepositoryOperations(
   const { gate } = deps;
   server.registerTool('onecdev_repository_lock', {
     title: 'Захватить в хранилище',
-    description: 'Захватывает единицу хранилища по каноническому пути перед редактированием. Запуск Конфигуратора требует подтверждения в редакторе.',
-    inputSchema: z.object(subjectInput),
+    description: 'Захватывает единицу хранилища по каноническому пути перед редактированием. Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith. Повторный захват собственной единицы идемпотентен и не требует подтверждения.',
+    inputSchema: z.object({
+      ...subjectInput,
+      confirm: z.boolean().optional(),
+      conflictDecisionId: z.string().optional(),
+      conflictResolution: conflictResolutionSchema.optional(),
+    }),
   }, (input, { signal }) => gate.wrapAsync(() => runOperation('lock', input, deps, repositoryDeps, signal)));
 
   server.registerTool('onecdev_repository_unlock', {
     title: 'Освободить захват',
-    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки в базе. rollbackFiles: true разрешает откат файлов проекта. Оба флага по умолчанию false.',
-    inputSchema: z.object({ ...subjectInput, force: z.boolean().optional(), rollbackFiles: z.boolean().optional() }),
+    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки в базе. При расхождении файлов возвращает decision-required с конфликтами и безопасными действиями; rollbackFiles: true откатывает файлы проекта к версии хранилища. По умолчанию оба флага false.',
+    inputSchema: z.object({
+      ...subjectInput,
+      force: z.boolean().optional(),
+      rollbackFiles: z.boolean().optional(),
+      conflictDecisionId: z.string().optional(),
+    }),
   }, (input, { signal }) => gate.wrapAsync(() => runOperation('unlock', input, deps, repositoryDeps, signal)));
 
   server.registerTool('onecdev_repository_status', {
@@ -81,6 +130,9 @@ export function registerRepositoryOperations(
           case 'error': errors.push(message); break;
           case 'warning': warnings.push(message); break;
         }
+      }, {
+        notify: (message) => { warnings.push(message); },
+        continuation: createNonInteractiveLockStatusContinuation((message) => { warnings.push(message); }),
       });
     }
     if (errors.length > 0) {
@@ -98,8 +150,13 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_update', {
     title: 'Получить из хранилища',
-    description: 'Получает актуальную или указанную версию единицы хранилища. Требует подтверждения пользователя в редакторе до запуска.',
-    inputSchema: z.object({ ...subjectInput, version: z.number().int().positive().optional() }),
+    description: 'Получает актуальную или указанную версию единицы хранилища без подтверждения в редакторе. При конфликтах синхронизирует чистые файлы, сохраняет конфликтные и возвращает decision-required с conflictDetails и decision (compare, replace, keep-local).',
+    inputSchema: z.object({
+      ...subjectInput,
+      version: z.number().int().positive().optional(),
+      conflictDecisionId: z.string().optional(),
+      conflictResolution: conflictResolutionSchema.optional(),
+    }),
   }, (input, { signal }) => gate.wrapAsync(() => runOperation('update', input, deps, repositoryDeps, signal)));
 }
 
@@ -128,91 +185,200 @@ function resolveSubject(path: string, configuration: string | undefined, { paths
   return { path, node, target, fullName };
 }
 
+function persistPendingDecision(
+  operation: RepositoryOperation,
+  input: RepositoryOperationInput,
+  path: string,
+  target: RepositoryTarget,
+  recursive: boolean,
+  decision: McpDecision,
+  capture: RepositoryFeedbackCollector,
+  workspaceRoot: string,
+  now: Date
+): McpDecision {
+  const id = randomUUID();
+  const conflicts = [...capture.conflicts];
+  const data: Readonly<Record<string, unknown>> = { ...decision.data };
+  const payload: PendingDecisionPayload = operation === 'unlock'
+    ? {
+      kind: 'rollback',
+      snapshotSubjects: [...capture.units],
+      changedFiles: [...capture.changedFiles],
+    }
+    : {
+      kind: 'merge',
+      backupDir: data.backupDir as string,
+      changedFiles: [...capture.changedFiles],
+      snapshotsSubject: capture.units[0],
+    };
+  const retryArguments: Record<string, unknown> = {
+    path: input.path,
+    ...(input.configuration === undefined ? {} : { configuration: input.configuration }),
+    ...(operation === 'lock' ? { confirm: true } : {}),
+    ...(operation === 'unlock' && input.force === true ? { force: true } : {}),
+    ...(input.version === undefined ? {} : { version: input.version }),
+  };
+  const pending: PendingRepositoryDecision = {
+    id,
+    operation,
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + PENDING_DECISION_TTL_MS).toISOString(),
+    targetScopeKey: buildRepositoryScopeKey(target),
+    path,
+    objectLabel: String(data.objectLabel),
+    recursive,
+    conflicts,
+    payload,
+    configRoot: target.configRoot,
+    retryArguments,
+  };
+  writePendingRepositoryDecision(workspaceRoot, pending);
+  const args: Record<string, unknown> = {
+    path: input.path,
+    conflictDecisionId: id,
+    ...(input.configuration === undefined ? {} : { configuration: input.configuration }),
+    ...(operation === 'unlock'
+      ? { rollbackFiles: false }
+      : { conflictResolution: 'keep-local' }),
+  };
+  return {
+    ...decision,
+    data: { ...decision.data, conflictDecisionId: id },
+    continueWith: { tool: `onecdev_repository_${operation}`, arguments: args },
+  };
+}
+
+function pendingUnits(pending: PendingRepositoryDecision): string[] {
+  if (pending.payload.kind === 'rollback') {
+    return [...pending.payload.snapshotSubjects];
+  }
+  return pending.payload.snapshotsSubject === undefined ? [] : [pending.payload.snapshotsSubject];
+}
+
 async function runOperation(
   operation: RepositoryOperation,
   input: RepositoryOperationInput,
   deps: McpRegistrationDeps,
   repositoryDeps: McpRepositoryOperationDeps,
   signal: AbortSignal,
-) {
+): Promise<RepositoryOperationOutput> {
   const { services } = deps;
   const { path, node, target, fullName } = resolveSubject(input.path, input.configuration, deps);
-  const warnings: string[] = [];
-  const messages: string[] = [];
-  const conflicts = new Set<string>();
-  const changedFiles = new Set<string>();
-  const units = new Set<string>();
-  const flow: RepositoryFileSyncDeps = {
-    ...repositoryDeps.flow,
-    notifyBusy: (message) => { messages.push(message); },
-    notifyInfo: (message, actions) => {
-      messages.push(message);
-      if (operation === 'lock' && actions?.length) {
-        warnings.push('Откройте «Сравнить» в уведомлении редактора, чтобы увидеть полученную версию.');
-        repositoryDeps.flow.notifyInfo(message, actions);
-      }
-    },
-    notifyWarning: (message) => { warnings.push(message); },
-    notifyError: (message) => { warnings.push(message); },
-    chooseConflictResolution: ({ files }) => {
-      files.forEach((file) => conflicts.add(file));
-      warnings.push(operation === 'update'
-        ? 'Появились конфликты с файлами проекта. Версия получена в базу, синхронизация файлов проекта остановлена.'
-        : 'Захваченные единицы получены в базу. Конфликтующие файлы проекта сохранены.');
-      return Promise.resolve(operation === 'update' ? 'skip' : 'keep-local');
-    },
-    confirmRollback: () => Promise.resolve(input.rollbackFiles === true),
-    onChangedFiles: (files) => { files.forEach((file) => changedFiles.add(file)); },
-    onAffectedUnits: (affected) => { affected.forEach((unit) => units.add(isRootLockName(unit) ? path : unit)); },
-  };
-  const recursive = input.recursive === true && services.repositoryService.canApplyRecursively(node);
+  const capture = createRepositoryFeedbackCollector();
+  let decision: McpDecision | undefined;
+  let replay: boolean | undefined;
+  const flow = createNonInteractiveRepositoryDeps(repositoryDeps.flow, capture, {
+    ...(input.conflictResolution === undefined ? {} : { conflictResolution: input.conflictResolution }),
+    ...(input.rollbackFiles === undefined ? {} : { rollbackFiles: input.rollbackFiles }),
+    onDecision: (value) => { decision = value; },
+  });
+  let recursive = input.recursive === true && services.repositoryService.canApplyRecursively(node);
   const version = input.version?.toString();
-  const outcome = signal.aborted ? 'cancelled' : await execute();
+  const pendingWorkspaceRoot = repositoryDeps.pendingRoot ?? services.workspaceFolder.uri.fsPath;
+  let outcome: RepositoryOperationOutput['outcome'] = 'cancelled';
+  if (!signal.aborted) {
+    if (input.conflictDecisionId !== undefined) {
+      if (!isValidPendingDecisionId(input.conflictDecisionId)) {
+        throw new Error(`Недопустимый идентификатор отложенного решения конфликтов «${input.conflictDecisionId}».`);
+      }
+      const pending = readPendingRepositoryDecision(pendingWorkspaceRoot, input.conflictDecisionId, flow.now());
+      if (!pending) {
+        throw new Error(`Отложенное решение конфликтов «${input.conflictDecisionId}» не найдено.`);
+      }
+      if (pending.operation !== operation) {
+        throw new Error(`Отложенное решение конфликтов «${input.conflictDecisionId}» относится к другой операции.`);
+      }
+      recursive = pending.recursive;
+      capture.units.splice(0, capture.units.length, ...pendingUnits(pending));
+      const conflictResolution = operation === 'unlock'
+        ? (input.rollbackFiles === true ? 'rollback' : 'keep-local')
+        : (input.conflictResolution ?? 'keep-local');
+      const result = await resolveRepositoryPendingDecision(
+        {
+          path: input.path,
+          ...(input.configuration === undefined ? {} : { configuration: input.configuration }),
+          conflictDecisionId: input.conflictDecisionId,
+          conflictResolution,
+        },
+        services,
+        { ...flow, pendingRoot: repositoryDeps.pendingRoot }
+      );
+      outcome = result.outcome === 'state-changed' ? 'decision-required' : result.outcome;
+      decision = result.decision;
+      replay = result.replay === true ? true : undefined;
+      capture.conflicts.splice(0, capture.conflicts.length, ...result.conflicts);
+      capture.changedFiles.push(...result.changedFiles);
+      capture.warnings.push(...result.warnings);
+      capture.messages.push(...result.messages);
+    } else {
+      const executed = await execute();
+      outcome = executed.outcome;
+      decision ??= executed.decision;
+      decision ??= capture.decisions.at(-1);
+      if (outcome === 'decision-required' && decision?.kind === 'conflict-resolution') {
+        decision = persistPendingDecision(
+          operation,
+          input,
+          path,
+          target,
+          recursive,
+          decision,
+          capture,
+          pendingWorkspaceRoot,
+          flow.now()
+        );
+      }
+    }
+  }
   if (outcome === 'cancelled') {
-    messages.push('Операция отменена.');
-  } else if (outcome === 'done') {
+    capture.messages.push('Операция отменена.');
+  } else if (outcome === 'done' || outcome === 'decision-required') {
     refreshRepositoryUi(services);
   }
+  const units = [...new Set(capture.units.map((unit) => isRootLockName(unit) ? path : unit))];
   return {
-    path, target: target.displayName, outcome, recursive, units: [...units], changedFiles: [...changedFiles],
-    conflicts: [...conflicts], warnings, messages,
+    path,
+    target: target.displayName,
+    outcome,
+    recursive,
+    units,
+    changedFiles: [...capture.changedFiles],
+    conflicts: capture.conflicts.map((item) => item.path),
+    conflictDetails: [...capture.conflicts],
+    warnings: [...capture.warnings],
+    messages: [...capture.messages],
+    ...(decision === undefined ? {} : { decision }),
+    ...(replay === undefined ? {} : { replay }),
   };
 
-  async function execute(): Promise<RepositoryFlowOutcome | 'cancelled'> {
+  async function execute(): Promise<{ outcome: RepositoryOperationOutput['outcome']; decision?: McpDecision }> {
     switch (operation) {
       case 'lock': {
         const current = services.repositoryService.getLockInfo(target, fullName);
         if (!recursive && current.state === 'own' && current.confirmed !== false) {
-          messages.push(`«${path}» уже захвачен в этом проекте.`);
-          units.add(isRootLockName(fullName) ? path : fullName);
-          return 'done';
+          capture.messages.push(`«${path}» уже захвачен в этом проекте.`);
+          capture.units.push(isRootLockName(fullName) ? path : fullName);
+          return { outcome: 'done' };
         }
-        // Кэш не гарантирует, что единица свободна. Повторный -Revised может заменить правки в базе.
-        return runAfterConfirmation(`Захват «${path}»`, 'Захватить', operationPrompt('Захватить'),
-          () => runRepositoryLockFlow(node, recursive, services, flow));
+        if (!ensureRepositoryGuardFree(services, flow, `Захват «${path}»`)) {
+          return { outcome: 'busy' };
+        }
+        if (input.confirm !== true) {
+          const message = operationPrompt('Захватить');
+          capture.messages.push(message);
+          return { outcome: 'decision-required', decision: lockConfirmationDecision(input, path, target, recursive, message) };
+        }
+        return { outcome: await runRepositoryLockFlow(node, recursive, services, flow) };
       }
       case 'unlock':
-        return runRepositoryUnlockFlow(node, { recursive, force: input.force ?? false }, services, flow);
+        return { outcome: await runRepositoryUnlockFlow(node, { recursive, force: input.force ?? false }, services, flow) };
       case 'update': {
-        const versionLabel = version ? ` (версия ${version})` : ' (актуальная версия)';
-        return runAfterConfirmation(`Получение «${path}»`, 'Получить', operationPrompt('Получить', versionLabel),
-          () => runRepositoryUpdateFlow(node, { recursive, force: true, version }, services, flow));
+        if (!ensureRepositoryGuardFree(services, flow, `Получение «${path}»`)) {
+          return { outcome: 'busy' };
+        }
+        return { outcome: await runRepositoryUpdateFlow(node, { recursive, force: true, version }, services, flow) };
       }
     }
-  }
-
-  async function runAfterConfirmation(
-    label: string,
-    button: string,
-    message: string,
-    run: () => Promise<RepositoryFlowOutcome>,
-  ): Promise<RepositoryFlowOutcome | 'cancelled'> {
-    if (!ensureRepositoryGuardFree(services, flow, label)) {
-      return 'busy';
-    }
-    const confirmed = await repositoryDeps.confirmOperation(message, button);
-    // Клиент мог отменить MCP-запрос, пока пользователь видел диалог редактора.
-    return confirmed && !signal.aborted ? run() : 'cancelled';
   }
 
   function operationPrompt(verb: string, versionLabel = ''): string {
@@ -220,4 +386,29 @@ async function runOperation(
     return `${verb} «${path}»${scope} для «${target.displayName}» из хранилища${versionLabel}? `
       + 'Операция может заменить непомещённые изменения в базе.';
   }
+}
+
+function lockConfirmationDecision(
+  input: RepositoryOperationInput,
+  path: string,
+  target: RepositoryTarget,
+  recursive: boolean,
+  message: string
+): McpDecision {
+  const args: Record<string, unknown> = { path: input.path, confirm: true };
+  if (input.configuration !== undefined) {
+    args.configuration = input.configuration;
+  }
+  if (recursive) {
+    args.recursive = true;
+  }
+  return {
+    kind: 'confirmation',
+    reason: 'confirmation-required',
+    message,
+    options: ['confirm', 'cancel'],
+    required: true,
+    data: { path, target: target.displayName, recursive },
+    continueWith: { tool: 'onecdev_repository_lock', arguments: args },
+  };
 }

@@ -7,12 +7,39 @@ import { startOperationProgress } from '../operationProgress';
 import { notifyConfigurationOperationBusy } from './configurationOperationBusy';
 import { type ConfigurationCommandOutcome, configurationErrorMessage, failedOutcome } from './configurationCommandOutcome';
 
+export interface StandaloneServerGuardOutcome {
+  readonly ok: boolean;
+  readonly warnings: readonly string[];
+  readonly errors: readonly string[];
+}
+
+export type StandaloneServerOperationResult =
+  | boolean
+  | { readonly ok: boolean; readonly restartServer: boolean };
+
 export async function runWithStandaloneServerStopped(
   services: CommandServices,
   operationTitle: string,
-  operation: () => Promise<boolean>,
-  report: ReportProgress
-): Promise<boolean> {
+  operation: () => Promise<StandaloneServerOperationResult>,
+  report: ReportProgress,
+  onNotice?: (level: 'warning' | 'error', message: string) => void
+): Promise<StandaloneServerGuardOutcome> {
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const notice = (level: 'warning' | 'error', message: string): void => {
+    if (level === 'warning') {
+      warnings.push(message);
+    } else {
+      errors.push(message);
+    }
+    if (onNotice) {
+      onNotice(level, message);
+    } else if (level === 'warning') {
+      void vscode.window.showWarningMessage(message);
+    } else {
+      void vscode.window.showErrorMessage(message);
+    }
+  };
   const status = await services.standaloneServerService.refreshHealth();
   const shouldRestart = status.configured && (
     status.state === 'running' || status.state === 'unresponsive'
@@ -23,7 +50,8 @@ export async function runWithStandaloneServerStopped(
   );
 
   if (!shouldRestart) {
-    return operation();
+    const result = await operation();
+    return { ok: typeof result === 'boolean' ? result : result.ok, warnings, errors };
   }
 
   services.outputChannel.appendLine(`[standalone] Перед операцией "${operationTitle}" автономный сервер будет остановлен.`);
@@ -32,14 +60,20 @@ export async function runWithStandaloneServerStopped(
   services.refreshActionsView();
 
   let ok = false;
+  let restartServer = false;
   try {
     const result = await operation();
-    ok = result;
-    services.outputChannel.appendLine(`[standalone] Операция "${operationTitle}" вернула: ${String(result)}`);
-    return ok;
+    ok = typeof result === 'boolean' ? result : result.ok;
+    restartServer = typeof result === 'boolean' ? result : result.restartServer;
+    services.outputChannel.appendLine(
+      `[standalone] Операция "${operationTitle}" вернула: ${String(ok)}${restartServer && !ok ? ' (требуется решение)' : ''}`
+    );
   } finally {
-    if (ok) {
-      services.outputChannel.appendLine(`[standalone] Операция "${operationTitle}" завершена успешно, запускаю автономный сервер.`);
+    if (restartServer) {
+      const operationLabel = ok ? 'выполнена' : 'ожидает решения';
+      services.outputChannel.appendLine(
+        `[standalone] Операция "${operationTitle}" ${operationLabel}, запускаю автономный сервер.`
+      );
       report({ operation: operationTitle, step: 1, steps: 1, phase: 'запуск автономного сервера' });
       try {
         const restartedStatus = await services.standaloneServerService.start();
@@ -47,16 +81,15 @@ export async function runWithStandaloneServerStopped(
           `[standalone] После операции "${operationTitle}": state=${restartedStatus.state}, pid=${String(restartedStatus.pid ?? '-')}, url=${restartedStatus.url ?? '-'}`
         );
         if (restartedStatus.state !== 'running') {
-          void vscode.window.showWarningMessage(
-            `Операция "${operationTitle}" выполнена, но автономный сервер не перешёл в состояние "запущен": ${restartedStatus.message}`
+          notice(
+            'warning',
+            `Операция "${operationTitle}" ${operationLabel}, но автономный сервер не перешёл в состояние "запущен": ${restartedStatus.message}`
           );
         }
       } catch (error) {
         const message = configurationErrorMessage(error);
         services.outputChannel.appendLine(`[standalone][error] Не удалось запустить сервер после операции "${operationTitle}": ${message}`);
-        void vscode.window.showErrorMessage(
-          `Операция "${operationTitle}" выполнена, но автономный сервер не запустился.\n${message}`
-        );
+        notice('error', `Операция "${operationTitle}" ${operationLabel}, но автономный сервер не запустился.\n${message}`);
       } finally {
         services.refreshActionsView();
       }
@@ -65,6 +98,7 @@ export async function runWithStandaloneServerStopped(
       services.refreshActionsView();
     }
   }
+  return { ok, warnings, errors };
 }
 
 export function yieldToUi(): Promise<void> {
@@ -74,10 +108,15 @@ export function yieldToUi(): Promise<void> {
 export function showConfigurationCommandError(
   title: string,
   error: unknown,
-  services: CommandServices
+  services: CommandServices,
+  onMessage?: (message: string) => void
 ): void {
   const message = configurationErrorMessage(error);
   services.outputChannel.appendLine(`[actions][error] ${title} ${message}`);
+  if (onMessage) {
+    onMessage(`${title}\n${message}`);
+    return;
+  }
   void vscode.window.showErrorMessage(`${title}\n${message}`, 'Открыть журнал').then((action) => {
     if (action === 'Открыть журнал') {
       services.outputChannel.show(true);
@@ -90,9 +129,14 @@ export function configurationHooks(
   report: ReportProgress,
   operation: string,
   target?: string,
-  targets?: ProgressCount
+  targets?: ProgressCount,
+  interaction: Partial<Pick<
+    ConfigurationImportHooks,
+    'silent' | 'onWarning' | 'onFailureReason' | 'onDecisionRequired' | 'confirmFullSyncFallback' | 'confirmAgentQuestions'
+  >> = {}
 ): ConfigurationImportHooks {
   return {
+    ...interaction,
     onProgress: event => report({ ...event, operation, target, targets }),
     beforeProjectFilesChanged: files => services.suppressConfigurationReloadForFiles(files),
     assertProjectWriteTarget: services.assertProjectWriteTarget,
@@ -142,7 +186,7 @@ export async function runExclusiveConfigurationOperation(
     await options.afterFailure?.();
   };
   try {
-    const ok = await runWithStandaloneServerStopped(options.services, options.title, () => operation(hooks), progress.report);
+    const ok = (await runWithStandaloneServerStopped(options.services, options.title, () => operation(hooks), progress.report)).ok;
     if ((ok || incomplete) && options.reloadEntriesAfterSuccess) {
       hooks.onProgress?.(importPhase(5, 'обновление навигатора'));
       await yieldToUi();

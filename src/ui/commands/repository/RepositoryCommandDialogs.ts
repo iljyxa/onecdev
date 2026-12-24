@@ -69,7 +69,7 @@ export function validateRepositoryVersion(input: string): string | undefined {
   return /^[1-9]\d*$/.test(input.trim()) ? undefined : REPOSITORY_VERSION_ERROR;
 }
 
-/* c8 ignore start -- модальный диалог VS Code, решение подставляется в тестах потока MCP */
+/* c8 ignore start -- модальный диалог VS Code для пользовательских команд; MCP-операции возвращают decision-required */
 export async function confirmRepositoryOperation(message: string, button: string): Promise<boolean> {
   return await vscode.window.showWarningMessage(message, { modal: true }, button) === button;
 }

@@ -17,15 +17,16 @@ export interface ConfigurationTarget {
 }
 
 export type ConfigurationTargetRequest =
-  | { readonly mode: 'auto' }
-  | { readonly mode: 'all' }
-  | { readonly mode: 'names'; readonly names: readonly string[] };
+  | { readonly mode: 'auto'; readonly confirm?: boolean }
+  | { readonly mode: 'all'; readonly confirm?: boolean }
+  | { readonly mode: 'names'; readonly names: readonly string[]; readonly confirm?: boolean };
 
 export type ConfigurationSelectionScope = 'import' | 'update';
 
 export interface ConfigurationSelectionArgs {
   readonly configurations?: readonly string[];
   readonly all?: boolean;
+  readonly confirm?: boolean;
 }
 
 export type ConfigurationSelectionArgsResult =
@@ -66,8 +67,9 @@ export function isConfigurationTargetRequest(value: unknown): value is Configura
  */
 export function parseConfigurationSelectionArgs(args: ConfigurationSelectionArgs): ConfigurationSelectionArgsResult {
   const { configurations, all } = args;
+  const confirmed = args.confirm === true;
   if (configurations === undefined) {
-    return { ok: true, request: { mode: all === true ? 'all' : 'auto' } };
+    return { ok: true, request: { mode: all === true ? 'all' : 'auto', ...(confirmed ? { confirm: true } : {}) } };
   }
   if (all === true) {
     return { ok: false, error: 'Аргументы configurations и all взаимоисключающие: укажите что-то одно.' };
@@ -88,7 +90,7 @@ export function parseConfigurationSelectionArgs(args: ConfigurationSelectionArgs
       names.push(name);
     }
   }
-  return { ok: true, request: { mode: 'names', names } };
+  return { ok: true, request: { mode: 'names', names, ...(confirmed ? { confirm: true } : {}) } };
 }
 
 export function resolveConfigurationTargets<T extends ConfigurationTarget>(

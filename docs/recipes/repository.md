@@ -48,6 +48,19 @@
   `ui/readonly/sessionReadonly.ts` (`runWithResourceActive`) и `ui/readonly/readonlyTabSelection.ts`
   (`selectReadonlyApplyRoute`), а не напрямую командой `resetActiveEditorReadonlyInSession` — см.
   [repository-file-sync.md](../repository-file-sync.md#readonly).
+- **Неинтерактивное решение конфликтов хранилища и отложенное продолжение (MCP, контракт #314)**:
+  общие типы — `domain/McpDecisions.ts` (`McpDecision`, `continueWith`), `infra/repository/RepositoryConflictContract.ts`
+  (`RepositoryConflictInfo`), `infra/repository/RepositoryPendingDecisions.ts` (манифест/результат/применение,
+  TTL и очистка — `RepositoryTempCleanup.ts`); неинтерактивный профиль потоков —
+  `createNonInteractiveRepositoryDeps`/`createRepositoryFeedbackCollector` в `RepositoryFileSyncShared.ts`
+  (дефолтные deps обязаны сохранять UI-диалоги); применение отложенного выбора —
+  `ui/commands/repository/RepositoryResolution.ts` (`resolveRepositoryPendingDecision`, проверка хешей,
+  replay, общий post-mutation); MCP-вход — `ui/mcp/registration/McpRepositoryOperations.ts` (без UI и без
+  `openDiffs`, `conflictDecisionId`/`conflictResolution`/`confirm`/`rollbackFiles`). Полное обновление из
+  хранилища (#314) не входит в #315, но использует тот же контракт. Тесты `mcpRepositoryOperations.test.ts`,
+  `repositoryPendingDecisions.test.ts`, `repositoryResolution.test.ts`, `repositoryFileSyncDialogs.test.ts`,
+  `mcpNoUiAudit.test.ts`; документация — [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp)
+  и [mcp-paths.md](../mcp-paths.md#65-инструменты-хранилища).
 - **Новый источник статусов захвата хранилища** (аналог файлового `1cv8ddb.1CD`/сетевого crserver, см.
   [repository-file-sync.md](../repository-file-sync.md#статусы-захватов-с-сервера)): реализация в
   `infra/repository/<Имя>RepositoryLockStatusSource.ts` — класс без `vscode`, реализующий

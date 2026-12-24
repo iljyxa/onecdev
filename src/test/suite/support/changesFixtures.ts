@@ -1,8 +1,8 @@
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { findConfigurations, type ConfigEntry } from '../../../infra/fs/ConfigLocator';
+import { createTempDir, removeTempDir } from './tempDirectory';
 
 /**
  * Общий фундамент фикстур для тестов ВЕХИ 2 (UI-слой представления «Изменения
@@ -59,9 +59,9 @@ export interface ChangesFixture {
 
 /** Собирает временный репозиторий с baseline-коммитом; рабочее дерево ещё чистое. */
 export function buildChangesBaselineRepo(): ChangesFixture {
-  // realpathSync: macOS резолвит /tmp в /private/tmp — без этого абсолютные пути
-  // из наших вычислений разойдутся с тем, что вернёт git (см. gitPorcelainReader.test.ts).
-  const workspaceRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-changes-ui-')));
+  // Канонический путь: macOS резолвит /tmp в /private/tmp, Windows отдаёт короткую
+  // 8.3-форму — без этого абсолютные пути разойдутся с тем, что вернёт git.
+  const workspaceRoot = createTempDir('onecdev-changes-ui-');
   const cfRoot = path.join(workspaceRoot, 'src', 'cf');
   const catalogsDir = path.join(cfRoot, 'Catalogs');
   fs.mkdirSync(catalogsDir, { recursive: true });
@@ -117,7 +117,7 @@ export function buildChangesBaselineRepo(): ChangesFixture {
 }
 
 export function removeFixtureRepo(fixture: ChangesFixture): void {
-  fs.rmSync(fixture.workspaceRoot, { recursive: true, force: true });
+  removeTempDir(fixture.workspaceRoot);
 }
 
 /**
@@ -127,7 +127,7 @@ export function removeFixtureRepo(fixture: ChangesFixture): void {
  * без сети). Возвращает путь поднятого remote — вызывающий обязан удалить его.
  */
 export function attachBareRemote(gitRoot: string): string {
-  const remoteRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-changes-remote-')));
+  const remoteRoot = createTempDir('onecdev-changes-remote-');
   git(remoteRoot, ['init', '-q', '--bare']);
   git(gitRoot, ['remote', 'add', 'origin', remoteRoot]);
   git(gitRoot, ['push', '-q', '-u', 'origin', 'HEAD']);
@@ -162,8 +162,7 @@ export interface HistoryFixture {
 }
 
 export function buildHistoryRepo(): HistoryFixture {
-  // realpathSync: см. обоснование в gitPorcelainReader.test.ts (macOS /tmp → /private/tmp).
-  const repoRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-history-')));
+  const repoRoot = createTempDir('onecdev-history-');
   const baseFile = path.join(repoRoot, 'base.txt');
 
   // '-b main' — фиксируем имя ветки явно: тесты графа опираются на конкретные
@@ -219,5 +218,5 @@ export function buildHistoryRepo(): HistoryFixture {
 }
 
 export function removeHistoryRepo(fixture: HistoryFixture): void {
-  fs.rmSync(fixture.repoRoot, { recursive: true, force: true });
+  removeTempDir(fixture.repoRoot);
 }

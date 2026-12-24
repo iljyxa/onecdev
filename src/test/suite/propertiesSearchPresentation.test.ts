@@ -1,6 +1,5 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { BasedOnXmlService } from '../../infra/xml/BasedOnXmlService';
@@ -11,6 +10,7 @@ import { MetadataNode } from '../../ui/tree/TreeNode';
 import { PropertiesViewController } from '../../ui/views/properties/PropertiesViewController';
 import { TypeRegistryService } from '../../ui/views/properties/TypeRegistryService';
 import { EXAMPLE_GENERATIONS, skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 suite('Поиск и пояснения в панели свойств (#207)', () => {
   const cf = EXAMPLE_GENERATIONS.cf21;
@@ -19,13 +19,13 @@ suite('Поиск и пояснения в панели свойств (#207)', 
   const cfCatalog = path.join(cf, 'Catalogs', name + '.xml');
   const cfeCatalog = path.join(cfe, 'Catalogs', name + '.xml');
 
-  function getState(node: MetadataNode) {
+  function getState(node: MetadataNode, basedOnService: BasedOnXmlService = new BasedOnXmlService()) {
     const controller = new PropertiesViewController(
       new SubsystemXmlService(),
       new ExchangePlanContentService(),
       new TypeRegistryService(),
       new ConfigurationXmlEditor(),
-      new BasedOnXmlService(),
+      basedOnService,
       { refreshActiveView: () => undefined, replaceActiveNode: () => undefined },
     );
     controller.setActiveNode(node);
@@ -65,13 +65,14 @@ suite('Поиск и пояснения в панели свойств (#207)', 
     assert.match(ownControls.find(({ id }) => id === 'BasedFor')?.hint ?? '', /Список объектов/);
   });
 
-  test('различает собственное, унаследованное и достроенное значения без внешнего корпуса', () => {
+  test('различает собственное, унаследованное и достроенное значения без внешнего корпуса', async () => {
     const label = 'АвансовыйОтчетПрисоединенныеФайлы';
     const fixture = path.resolve(__dirname, '../../..', 'src/test/fixtures/borrowed-object/2.21/Catalogs', label + '.xml');
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-property-hints-'));
+    const temp = createTempDir('onecdev-property-hints-');
+    const extension = path.join(temp, 'cfe', 'EVOLC');
+    const basedOnService = new BasedOnXmlService();
     try {
       const base = path.join(temp, 'cf');
-      const extension = path.join(temp, 'cfe', 'EVOLC');
       const xmlPath = path.join(extension, 'Catalogs', label + '.xml');
       fs.mkdirSync(path.join(base, 'Catalogs'), { recursive: true });
       fs.mkdirSync(path.dirname(xmlPath), { recursive: true });
@@ -90,7 +91,7 @@ suite('Поиск и пояснения в панели свойств (#207)', 
 
       const node = new MetadataNode({ label, nodeKind: 'Catalog', xmlPath, ownershipTag: 'BORROWED' },
         vscode.TreeItemCollapsibleState.None);
-      const { alphabeticalControls } = getState(node);
+      const { alphabeticalControls } = getState(node, basedOnService);
       const inherited = alphabeticalControls.find(({ id }) => id === 'Hierarchical');
       assert.ok(inherited);
       assert.equal(inherited.readonly, true);
@@ -113,13 +114,14 @@ suite('Поиск и пояснения в панели свойств (#207)', 
         ['<BasedOn/>', [], /Собственное значение расширения/],
       ] as const) {
         fs.writeFileSync(xmlPath, original.replace('</Properties>', localTag + '</Properties>'));
-        const basedOn = getState(node).alphabeticalControls.find(({ id }) => id === 'BasedOn');
+        const basedOn = getState(node, basedOnService).alphabeticalControls.find(({ id }) => id === 'BasedOn');
         assert.ok(basedOn);
         assert.deepEqual(basedOn.referenceItems?.map(({ canonical }) => canonical), result);
         assert.match(basedOn.hint ?? '', hint);
       }
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      await basedOnService.preloadReverseIndex(extension);
+      removeTempDir(temp);
     }
   });
 
@@ -140,8 +142,9 @@ suite('Поиск и пояснения в панели свойств (#207)', 
     }
   });
 
-  test('учитывает вложенные теги картинки и отсутствие флагов в пустом файле прав', () => {
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-special-property-hints-'));
+  test('учитывает вложенные теги картинки и отсутствие флагов в пустом файле прав', async () => {
+    const temp = createTempDir('onecdev-special-property-hints-');
+    const basedOnService = new BasedOnXmlService();
     try {
       const subsystemPath = path.join(temp, 'Продажи.xml');
       fs.writeFileSync(subsystemPath, [
@@ -151,7 +154,7 @@ suite('Поиск и пояснения в панели свойств (#207)', 
         '</Properties></Subsystem></MetaDataObject>',
       ].join(''));
       const subsystem = getState(new MetadataNode({ label: 'Продажи', nodeKind: 'Subsystem', xmlPath: subsystemPath },
-        vscode.TreeItemCollapsibleState.None));
+        vscode.TreeItemCollapsibleState.None), basedOnService);
       for (const key of ['PictureRef', 'PictureLoadTransparent']) {
         assert.match(subsystem.alphabeticalControls.find(({ id }) => id === key)?.hint ?? '', /Значение записано в XML/);
       }
@@ -162,10 +165,11 @@ suite('Поиск и пояснения в панели свойств (#207)', 
       fs.mkdirSync(rightsDirectory, { recursive: true });
       fs.writeFileSync(path.join(rightsDirectory, 'Rights.xml'), '<Rights/>');
       const role = getState(new MetadataNode({ label: 'Продавец', nodeKind: 'Role', xmlPath: rolePath },
-        vscode.TreeItemCollapsibleState.None));
+        vscode.TreeItemCollapsibleState.None), basedOnService);
       assert.match(role.alphabeticalControls.find(({ id }) => id === 'setForNewObjects')?.hint ?? '', /значение по умолчанию/);
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      await basedOnService.preloadReverseIndex(temp);
+      removeTempDir(temp);
     }
   });
 

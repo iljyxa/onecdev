@@ -57,7 +57,7 @@ const PENDING_TIMEOUT = 120000;
 
 export class DebugSessionController implements vscode.DebugAdapterDescriptorFactory, vscode.DebugAdapterTrackerFactory {
   private readonly pending = new Map<string, PendingLaunch>();
-  private readonly running = new Map<string, { sources: DebugSources; transport: DebugAdapterProcess; stopped: boolean; sourceChanged: boolean }>();
+  private readonly running = new Map<string, { sources: DebugSources; transport: DebugAdapterProcess; stopped: boolean; sourceChanged: boolean; interactive: boolean }>();
   private readonly observations = new vscode.EventEmitter<DebugProtocolObservation>();
   readonly onDidProtocolMessage = this.observations.event;
   private readonly provider = new DebugConfigurationProvider((folder, config, token) => this.resolve(folder, config, token));
@@ -244,7 +244,7 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
         if (signal.aborted) { throw new Error('Запуск отменён'); }
         const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.running.delete(session.id), pending.options.breakpoints, pending.options.onRequest);
         lease.registerStop(() => this.stop(session));
-        this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false });
+        this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false, interactive: pending.options.interactive !== false });
         return new vscode.DebugAdapterInlineImplementation(transport);
       } catch (error) { await lease.close(); throw error; }
     }, pending.options.signal);
@@ -268,7 +268,9 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     for (const active of this.running.values()) {
       if (active.stopped && !active.sourceChanged && isDebugSourceFile(active.sources, file)) {
         active.sourceChanged = true;
-        void vscode.window.showWarningMessage('Исходник изменён во время отладки. Перезапустите отладку после обновления базы.');
+        if (active.interactive) {
+          void vscode.window.showWarningMessage('Исходник изменён во время отладки. Перезапустите отладку после обновления базы.');
+        }
       }
     }
   }

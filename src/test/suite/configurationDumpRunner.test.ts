@@ -3,8 +3,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import type { AgentOperationService, ConfigurationDumpHandle } from '../../infra/agent';
+import { dumpConfigurationToTemp, type ConfigurationDumpTarget } from '../../ui/commands/ext/ConfigurationDumpRunner';
 import {
   buildExportToTempCliArgs,
+  configurationProcessPort,
   runDecompileExtension,
   runDecompileMainConfiguration,
 } from '../../ui/commands/ext/ExtensionCommandRunner';
@@ -17,9 +20,7 @@ import { createTestProjectSecretStorage } from './support/projectSecrets';
  * тот же `-ProjectRoot/-Target/-ConfigDir/-Mode/-Objects/-Extension` конвейер, что
  * раньше использовал удалённый `ExtensionCommandRunner.runBatchPartialDump`, только
  * с новыми значениями `-Mode` `UpdateInfo`/`Full` вместо единственного прежнего
- * `Partial`. Реальный запуск процесса (`dumpConfigurationToTemp`) не тестируется
- * здесь — согласно плану архитектора это единственная сознательно помеченная
- * c8-ignore ветка нового файла (внешний процесс, недоступный в CI).
+ * `Partial`.
  */
 suite('ConfigurationDumpRunner — buildExportToTempCliArgs', () => {
   const cfTarget = { kind: 'cf' as const, name: 'ТорговыйУчет', rootPath: '/proj/src/cf' };
@@ -186,4 +187,264 @@ suite('Полная выгрузка из базы — общий CLI импор
       assert.ok(!start.includes('-Objects'), start);
     });
   }
+});
+
+suite('ConfigurationDumpRunner — dumpConfigurationToTemp (порт процессов подменён)', () => {
+  let root: string;
+  let workspace: vscode.WorkspaceFolder;
+  let output: vscode.OutputChannel;
+  let secrets: ReturnType<typeof createTestProjectSecretStorage>;
+  let mode: 'agent' | 'batch';
+  let originalGetConfiguration: typeof vscode.workspace.getConfiguration;
+  let savedPort: typeof configurationProcessPort;
+  let createdTemps: string[];
+  let removedTemps: { dir: string; channel: vscode.OutputChannel }[];
+
+  setup(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-config-dump-'));
+    workspace = { uri: vscode.Uri.file(root), name: 'Проект', index: 0 };
+    output = {
+      appendLine: () => undefined,
+      show: () => undefined,
+    } as unknown as vscode.OutputChannel;
+    secrets = createTestProjectSecretStorage(root);
+    mode = 'batch';
+    createdTemps = [];
+    removedTemps = [];
+    savedPort = { ...configurationProcessPort };
+    originalGetConfiguration = vscode.workspace.getConfiguration;
+    vscode.workspace.getConfiguration = ((section: string, scope?: vscode.ConfigurationScope | null) => {
+      const config = originalGetConfiguration(section, scope);
+      if (section === 'onecdev.configuration') {
+        return { ...config, get: () => mode } as vscode.WorkspaceConfiguration;
+      }
+      return config;
+    }) as typeof vscode.workspace.getConfiguration;
+  });
+
+  teardown(() => {
+    Object.assign(configurationProcessPort, savedPort);
+    vscode.workspace.getConfiguration = originalGetConfiguration;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  function makeTarget(kind: 'cf' | 'cfe' = 'cf'): ConfigurationDumpTarget {
+    return kind === 'cf'
+      ? { kind, name: 'ТорговыйУчет', rootPath: path.join(root, 'src', 'cf') }
+      : { kind, name: 'EVOLC', rootPath: path.join(root, 'src', 'cfe', 'EVOLC'), extensionName: 'EVOLC' };
+  }
+
+  const fullRequest = { mode: 'full' } as const;
+  const progress = (): void => undefined;
+
+  function useCliPort(overrides: Partial<typeof configurationProcessPort> = {}): void {
+    Object.assign(configurationProcessPort, {
+      resolveSettingsPath: () => path.join(root, 'env.json'),
+      resolveConnectionFromSettings: () => Promise.resolve({ infoBasePath: '/Ffake', userName: 'Admin' }),
+      buildConnectionCliArgs: () => ['-S', 'server/ref'],
+      createWorkspaceTempDir: (_workspaceRoot: string, prefix: string) => {
+        const dir = fs.mkdtempSync(path.join(root, prefix));
+        createdTemps.push(dir);
+        return dir;
+      },
+      removeTempDir: (dir: string, channel: vscode.OutputChannel) => {
+        removedTemps.push({ dir, channel });
+        fs.rmSync(dir, { recursive: true, force: true });
+      },
+    }, overrides);
+  }
+
+  test('агент-режим: успешная выгрузка возвращает handle и пробрасывает target/request/hooks', async () => {
+    mode = 'agent';
+    const expected: ConfigurationDumpHandle = {
+      dir: path.join(root, 'agent-dump'),
+      relativeFiles: ['Configuration.xml'],
+      dispose: () => undefined,
+    };
+    let seenTarget: unknown;
+    let seenRequest: unknown;
+    let seenProgress: unknown;
+    let seenSilent: boolean | undefined;
+    let seenShowSuccess: boolean | undefined;
+    configurationProcessPort.runAgentConfigurationOperation = async (options, operation) => {
+      seenProgress = options.hooks?.onProgress;
+      seenSilent = options.hooks?.silent;
+      seenShowSuccess = options.showSuccessMessage;
+      const service = {
+        dumpToDirectory: (dumpTarget: unknown, dumpRequest: unknown, hooks: unknown) => {
+          seenTarget = dumpTarget;
+          seenRequest = dumpRequest;
+          assert.ok(hooks);
+          return Promise.resolve(expected);
+        },
+      } as unknown as AgentOperationService;
+      await operation(service, {
+        onMessage: () => undefined,
+        onQuestion: () => Promise.resolve(undefined),
+      });
+      return true;
+    };
+
+    const request = { mode: 'partial', fullNames: ['Справочник.Товары'] } as const;
+    const result = await dumpConfigurationToTemp(makeTarget('cfe'), request, workspace, output, secrets, progress);
+
+    assert.deepStrictEqual(result, { ok: true, handle: expected });
+    assert.deepStrictEqual(seenTarget, {
+      kind: 'cfe',
+      name: 'EVOLC',
+      rootPath: path.join(root, 'src', 'cfe', 'EVOLC'),
+      extensionName: 'EVOLC',
+    });
+    assert.deepStrictEqual(seenRequest, request);
+    assert.strictEqual(seenProgress, progress);
+    assert.strictEqual(seenSilent, true);
+    assert.strictEqual(seenShowSuccess, false);
+  });
+
+  test('агент-режим: отказ с onFailureReason возвращает причину агента', async () => {
+    mode = 'agent';
+    configurationProcessPort.runAgentConfigurationOperation = (options) => {
+      options.hooks?.onFailureReason?.('Агент не запустился');
+      return Promise.resolve(false);
+    };
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, { ok: false, reason: 'Агент не запустился' });
+  });
+
+  test('агент-режим: отказ без onFailureReason возвращает нейтральную причину', async () => {
+    mode = 'agent';
+    configurationProcessPort.runAgentConfigurationOperation = () => Promise.resolve(false);
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, {
+      ok: false,
+      reason: 'выгрузка через агент конфигуратора не выполнена, подробности — в журнале',
+    });
+  });
+
+  test('агент-режим: успех без handle трактуется как отказ с нейтральной причиной', async () => {
+    mode = 'agent';
+    configurationProcessPort.runAgentConfigurationOperation = () => Promise.resolve(true);
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, {
+      ok: false,
+      reason: 'выгрузка через агент конфигуратора не выполнена, подробности — в журнале',
+    });
+  });
+
+  test('CLI-режим: успешная выгрузка отдаёт реальные файлы, dispose удаляет tempRoot', async () => {
+    useCliPort({
+      runInternalCliCommand: (options) => {
+        const index = options.cliArgs.indexOf('-ConfigDir');
+        const configDir = index >= 0 ? options.cliArgs[index + 1] : undefined;
+        assert.ok(configDir, options.cliArgs.join(' '));
+        fs.mkdirSync(path.join(configDir, 'Nested'), { recursive: true });
+        fs.writeFileSync(path.join(configDir, 'Configuration.xml'), '<Configuration/>', 'utf-8');
+        fs.writeFileSync(path.join(configDir, 'Nested', 'Module.bsl'), '// module', 'utf-8');
+        assert.strictEqual(options.onProgress, progress);
+        assert.strictEqual(options.silent, true);
+        assert.strictEqual(options.showSuccessMessage, false);
+        assert.strictEqual(options.showErrorMessage, false);
+        return Promise.resolve(true);
+      },
+    });
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets, progress);
+
+    if (!result.ok) {
+      assert.fail(result.reason);
+    }
+    assert.strictEqual(createdTemps.length, 1);
+    const tempRoot = createdTemps[0];
+    assert.ok(tempRoot);
+    assert.strictEqual(result.handle.dir, path.join(tempRoot, 'cf'));
+    assert.deepStrictEqual(
+      [...result.handle.relativeFiles].sort(),
+      ['Configuration.xml', path.join('Nested', 'Module.bsl')].sort()
+    );
+    assert.strictEqual(fs.existsSync(tempRoot), true);
+    assert.strictEqual(removedTemps.length, 0);
+    result.handle.dispose();
+    assert.strictEqual(removedTemps.length, 1);
+    assert.strictEqual(removedTemps[0]?.dir, tempRoot);
+    assert.strictEqual(removedTemps[0]?.channel, output);
+    assert.strictEqual(fs.existsSync(tempRoot), false);
+  });
+
+  test('CLI-режим: отказ с onFailureReason возвращает причину и убирает tempRoot', async () => {
+    useCliPort({
+      runInternalCliCommand: (options) => {
+        options.onFailureReason?.('Конфигуратор вернул ошибку');
+        return Promise.resolve(false);
+      },
+    });
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, { ok: false, reason: 'Конфигуратор вернул ошибку' });
+    assert.strictEqual(createdTemps.length, 1);
+    assert.strictEqual(removedTemps.length, 1);
+    assert.strictEqual(removedTemps[0]?.dir, createdTemps[0]);
+    assert.strictEqual(fs.existsSync(createdTemps[0] ?? ''), false);
+  });
+
+  test('CLI-режим: прерывание через onInterruption возвращает причину и убирает tempRoot', async () => {
+    useCliPort({
+      runInternalCliCommand: (options) => {
+        options.onInterruption?.('Конфигуратор остановлен');
+        return Promise.resolve(false);
+      },
+    });
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, { ok: false, reason: 'Конфигуратор остановлен' });
+    assert.strictEqual(createdTemps.length, 1);
+    assert.strictEqual(removedTemps.length, 1);
+    assert.strictEqual(removedTemps[0]?.dir, createdTemps[0]);
+  });
+
+  test('CLI-режим: отказ без причины возвращает нейтральное сообщение', async () => {
+    useCliPort({
+      runInternalCliCommand: () => Promise.resolve(false),
+    });
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, { ok: false, reason: 'выгрузка прервана' });
+    assert.strictEqual(createdTemps.length, 1);
+    assert.strictEqual(removedTemps.length, 1);
+  });
+
+  test('CLI-режим: исключение после создания tempRoot очищает его и возвращает текст ошибки', async () => {
+    useCliPort({
+      runInternalCliCommand: () => Promise.reject(new Error('Сбой CLI')),
+    });
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, { ok: false, reason: 'Сбой CLI' });
+    assert.strictEqual(createdTemps.length, 1);
+    assert.strictEqual(removedTemps.length, 1);
+    assert.strictEqual(removedTemps[0]?.dir, createdTemps[0]);
+    assert.strictEqual(fs.existsSync(createdTemps[0] ?? ''), false);
+  });
+
+  test('CLI-режим: исключение до создания tempRoot не вызывает очистку и приводит не-Error к строке', async () => {
+    useCliPort({
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- проверяем ветку String(error) для не-Error.
+      resolveConnectionFromSettings: () => Promise.reject('нет соединения'),
+    });
+
+    const result = await dumpConfigurationToTemp(makeTarget(), fullRequest, workspace, output, secrets);
+
+    assert.deepStrictEqual(result, { ok: false, reason: 'нет соединения' });
+    assert.deepStrictEqual(createdTemps, []);
+    assert.deepStrictEqual(removedTemps, []);
+  });
 });

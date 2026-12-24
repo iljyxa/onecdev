@@ -27,8 +27,6 @@ export type ConfigurationDumpResult =
  * Режим (агент/пакетный) — как у полного импорта. Модальных сообщений об ошибке
  * здесь нет: вызов идёт внутри аренды guard'а, исход сообщает вызывающая сторона.
  */
-/* c8 ignore start -- запуск Конфигуратора/агента: внешний процесс 1С недоступен в тестовом окружении;
-   аргументы процесса покрыты тестом buildExportToTempCliArgs, слияние результата — тестами infra/repository. */
 export async function dumpConfigurationToTemp(
   target: ConfigurationDumpTarget,
   request: ConfigurationDumpRequest,
@@ -41,6 +39,7 @@ export async function dumpConfigurationToTemp(
   const isAgentConfigurationOperationMode = (): boolean => isFolderAgentOperationMode(workspaceFolder);
   if (isAgentConfigurationOperationMode()) {
     let handle: ConfigurationDumpHandle | undefined;
+    let failureReason = '';
     const ok = await configurationProcessPort.runAgentConfigurationOperation(
       {
         progressTitle: title,
@@ -52,7 +51,11 @@ export async function dumpConfigurationToTemp(
         outputChannel,
         secrets,
         rootPath: target.rootPath,
-        hooks: { onProgress },
+        hooks: {
+          onProgress,
+          silent: true,
+          onFailureReason: reason => { failureReason = reason; },
+        },
       },
       async (service, hooks) => {
         handle = await service.dumpToDirectory(
@@ -64,7 +67,7 @@ export async function dumpConfigurationToTemp(
     );
     return ok && handle
       ? { ok: true, handle }
-      : { ok: false, reason: 'выгрузка через агент конфигуратора не выполнена, подробности — в журнале' };
+      : { ok: false, reason: failureReason || 'выгрузка через агент конфигуратора не выполнена, подробности — в журнале' };
   }
 
   const workspaceRoot = workspaceFolder.uri.fsPath;
@@ -94,7 +97,9 @@ export async function dumpConfigurationToTemp(
         logPrefix: 'export-configuration',
         showSuccessMessage: false,
         showErrorMessage: false,
+        silent: true,
         onFailureReason: (reason) => { failureReason = reason; },
+        onInterruption: (reason) => { failureReason = reason; },
       },
       workspaceFolder,
       outputChannel
@@ -119,4 +124,3 @@ export async function dumpConfigurationToTemp(
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
 }
-/* c8 ignore stop */

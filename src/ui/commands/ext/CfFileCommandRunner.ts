@@ -29,6 +29,8 @@ interface CfFileRunnerContext {
   readonly extensionName?: string;
   /** MCP-вызовы подавляют popup-уведомления: результат возвращается вызывающему агенту. */
   readonly silent?: boolean;
+  /** Причина неуспеха/прерывания для неинтерактивного ответа. */
+  readonly onFailureReason?: (reason: string) => void;
 }
 
 export interface DumpCfFileOptions extends CfFileRunnerContext {
@@ -68,6 +70,9 @@ export async function runDumpConfigurationToCf(options: DumpCfFileOptions): Prom
       logPrefix: 'dump-cf',
       showSuccessMessage: options.silent !== true,
       showErrorMessage: options.silent !== true,
+      silent: options.silent === true,
+      onFailureReason: options.onFailureReason,
+      onInterruption: options.onFailureReason,
     },
     options.workspaceFolder,
     options.outputChannel
@@ -104,6 +109,9 @@ export async function runLoadConfigurationFromCf(options: LoadCfFileOptions): Pr
       logPrefix: 'load-cf',
       showSuccessMessage: options.silent !== true,
       showErrorMessage: options.silent !== true,
+      silent: options.silent === true,
+      onFailureReason: options.onFailureReason,
+      onInterruption: options.onFailureReason,
     },
     options.workspaceFolder,
     options.outputChannel

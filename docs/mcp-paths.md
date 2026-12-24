@@ -580,6 +580,30 @@ MCP-инструменты принимают только канон. Люба�
 большинства инструментов общий аргумент — `path` в каноне. Инструменты без
 `path` указаны явно.
 
+**Неинтерактивность.** MCP-инструменты не показывают диалогов, QuickPick/InputBox
+и уведомлений VS Code (включая команды `vscode.diff`, `workbench.action.openSettings`,
+`onecdev.configureEnvironment`); пассивный `withProgress` допустим. Если для
+продолжения нужно решение пользователя (подтверждение захвата, конфликт файлов,
+полная загрузка после отказа быстрой, вопрос `Да/Нет/Отмена`), инструмент
+возвращает обычный успешный JSON-результат с `outcome: 'decision-required'` и
+полем `decision`:
+
+```json
+{
+  "kind": "confirmation | conflict-resolution | full-sync-fallback | agent-question | state-changed",
+  "reason": "строка-код причины",
+  "message": "текст для агента",
+  "options": ["варианты выбора"],
+  "required": true,
+  "data": { "машиночитаемые подробности": "опционально" },
+  "continueWith": { "tool": "имя инструмента", "arguments": { "готовый следующий вызов": "опционально" } }
+}
+```
+
+Продолжение выполняет агент: передаёт значение из `options` явным аргументом
+следующего вызова (например, `confirm: true`, `conflictResolution`, `rollbackFiles`)
+или использует `continueWith`. Неявного согласия и блокирующего ожидания UI нет.
+
 | Инструмент | Что делает | Формат `path` |
 |---|---|---|
 | `onecdev_workspace_overview` | Основная конфигурация, расширения, корни, счётчики объектов. | — |
@@ -645,11 +669,11 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_cfe_patch_method` | BSL-перехватчик &Перед/&После/&ИзменениеИКонтроль в CFE. `extensionPath` — каталог расширения, загруженного в проект; объект/форма модуля должны быть в его дереве (заимствованы) и проходят проверку поддержки и захвата в хранилище: модуль формы — по форме, иначе по объекту. | `Справочники.X.МодульОбъекта`, … |
 | `onecdev_cfe_diff` | Состав расширения, перехватчики BSL и событий формы, проверка переноса #Вставка. Для события формы возвращаются его имя из `Form.xml` и строка объявления обработчика в модуле. | — (`extensionPath` FS) |
 | `onecdev_repository_history` | Версии хранилища конфигурации (только чтение): конфигурация целиком или история объекта. См. §6.5. | `Конфигурация` / `Расширение` / объект, его форма или макет, `ОбщиеФормы.X`, `Подсистема.X.Y` |
-| `onecdev_repository_lock` | Захват перед редактированием. См. §6.5. | Канон единицы хранилища |
-| `onecdev_repository_unlock` | Освобождение захвата. См. §6.5. | Канон единицы хранилища |
-| `onecdev_repository_status` | Статусы захватов, опционально с обновлением из хранилища. См. §6.5. | Канон единицы хранилища или массив путей |
-| `onecdev_repository_update` | Получение версии из хранилища с подтверждением в редакторе. См. §6.5. | Канон единицы хранилища |
-| `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`busy`/`failed`/`invalid-selection`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
+| `onecdev_repository_lock` | Захват перед редактированием. Запуск Конфигуратора требует явного `confirm: true`; без него `decision-required` с `continueWith`. Повторный захват собственной единицы идемпотентен. См. §6.5. | Канон единицы хранилища |
+| `onecdev_repository_unlock` | Освобождение захвата; при расхождении файлов возвращает `decision-required`, `rollbackFiles: true` откатывает файлы. См. §6.5. | Канон единицы хранилища |
+| `onecdev_repository_status` | Статусы захватов, опционально с обновлением из хранилища (`refresh: true` без UI-уведомлений — предложения и переходы идут в `warnings`). См. §6.5. | Канон единицы хранилища или массив путей |
+| `onecdev_repository_update` | Получение версии из хранилища без подтверждения в редакторе; при конфликтах — `decision-required` с `conflictDetails` и `decision`, продолжение по `conflictDecisionId` + `conflictResolution`. См. §6.5. | Канон единицы хранилища |
+| `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, `confirm: boolean` подтверждает полную загрузку/ответ агента `Да`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
 `epf_bsp_*`/`cfe_borrow`/`cfe_diff`) работают с EPF/ERF/CFE по обычному
@@ -673,8 +697,8 @@ MCP-инструменты принимают только канон. Люба�
 
 | Инструмент | Аргументы | `destructiveHint` | Особенности |
 |---|---|---|---|
-| `onecdev_dump_cf` | `outputFile` (FS), `extensionName?`, `overwrite?` | `false` | Пустой/отсутствующий `extensionName` — основная конфигурация; непустой — расширение (суффикс файла обязан совпасть: `.cf`/`.cfe`). Файл на целевом пути появляется только при успехе (staging-схема). |
-| `onecdev_load_cf` | `inputFile` (FS), `extensionName?`, `confirm` (обязательный), `applyToDatabase?` | `true` | `confirm: true` обязателен — операция необратима. `extensionName`, которого ещё нет в базе, создаёт новое расширение. Без `applyToDatabase: true` конфигурация базы НЕ обновляется; ответ инструмента содержит `projectSourcesOutdated: true` — сигнал агенту, что XML-выгрузка проекта рассинхронизирована с базой и нужен импорт. |
+| `onecdev_dump_cf` | `outputFile` (FS), `extensionName?`, `overwrite?` | `false` | Пустой/отсутствующий `extensionName` — основная конфигурация; непустой — расширение (суффикс файла обязан совпасть: `.cf`/`.cfe`). Файл на целевом пути появляется только при успехе (staging-схема). Уведомлений VS Code нет; при неуспехе ошибка инструмента содержит причину прерывания/сбоя, подробности — в журнале «1С Редактор». |
+| `onecdev_load_cf` | `inputFile` (FS), `extensionName?`, `confirm` (обязательный), `applyToDatabase?` | `true` | `confirm: true` обязателен — операция необратима. `extensionName`, которого ещё нет в базе, создаёт новое расширение. Без `applyToDatabase: true` конфигурация базы НЕ обновляется; ответ инструмента содержит `projectSourcesOutdated: true` — сигнал агенту, что XML-выгрузка проекта рассинхронизирована с базой и нужен импорт. При сбое загрузки ошибка сообщает `loaded: false; applied: false; stateUncertain: true`; при сбое применения — `loaded: true; applied: false; stateUncertain: true` и причину; предупреждения применения (например, автономного сервера) возвращаются в `warnings`. |
 
 Оба инструмента запрещают `-AllExtensions` на уровне схемы входа (поля просто
 нет) и берут тот же общий замок операций над конфигурацией, что импорт/
@@ -686,8 +710,8 @@ MCP-инструменты принимают только канон. Люба�
 
 | Инструмент | Аргументы | `destructiveHint` | Особенности |
 |---|---|---|---|
-| `onecdev_dump_all_cfe` | `outputDir` (FS), `overwrite?` | `false` | Список расширений берётся у базы (цикл по `/DumpDBCfgList -AllExtensions`, а не ключ `/DumpCfg`). Ответ: `dumped[]`, `failed[]`, `manifestFile`. Частичный отказ — УСПЕХ со списком `failed` (базу выгрузка не меняет, остальные бэкапы ценны). Без `overwrite` существующие файлы плана — отказ до старта. |
-| `onecdev_load_all_cfe` | `inputDir` (FS), `confirm` (обязательный), `createMissing?`, `applyToDatabase?` | `true` | `confirm: true` обязателен. При сбое на любом расширении загрузка ОСТАНАВЛИВАЕТСЯ и инструмент бросает исключение: сбойное расширение в состоянии `stateUncertain`, следующие не трогались. Ответ при успехе: `loaded[]`, `applied[]`, `notInDirectory`, `ignoredFiles`, `restoredByFileName` (расширения, имя которых взято из имени файла, а не из манифеста — признак возможного чужого поколения бэкапа), `projectSourcesOutdated: true`. `applyToDatabase` — `/UpdateDBCfg -Extension` по одному на каждое загруженное расширение. |
+| `onecdev_dump_all_cfe` | `outputDir` (FS), `overwrite?` | `false` | Список расширений берётся у базы (цикл по `/DumpDBCfgList -AllExtensions`, а не ключ `/DumpCfg`). Ответ: `dumped[]`, `failed[]`, `manifestFile`, а также `warnings[]` при частичном отказе/прерывании. Частичный отказ — УСПЕХ со списком `failed` (базу выгрузка не меняет, остальные бэкапы ценны); отказ до старта/прерывание — ошибка инструмента с причиной. Без `overwrite` существующие файлы плана — отказ до старта. Уведомлений VS Code нет. |
+| `onecdev_load_all_cfe` | `inputDir` (FS), `confirm` (обязательный), `createMissing?`, `applyToDatabase?` | `true` | `confirm: true` обязателен. При сбое на любом расширении загрузка ОСТАНАВЛИВАЕТСЯ и инструмент бросает исключение: сбойное расширение в состоянии `stateUncertain`, следующие не трогались; ошибка содержит `stateUncertain: true`, `loaded: [...]`, `applied: [...]` и причину. При сбое применения ошибка содержит `stateUncertain: true`, `loaded`, уже применённые `applied` и причину. Ответ при успехе: `loaded[]`, `applied[]`, `notInDirectory`, `ignoredFiles`, `restoredByFileName` (расширения, имя которых взято из имени файла, а не из манифеста — признак возможного чужого поколения бэкапа), `databaseConfigurationUpdated`, `projectSourcesOutdated: true`, при наличии — `warnings`. `applyToDatabase` — `/UpdateDBCfg -Extension` по одному на каждое загруженное расширение. Окна подтверждения/уведомления не показываются. |
 
 ### 6.3. Tools добавления корневых объектов
 
@@ -779,22 +803,86 @@ MCP-инструменты принимают только канон. Люба�
 
 | Операция | Дополнительные аргументы |
 |---|---|
-| `lock` | `recursive` включает подчинённые единицы, если применимо. Если для захвата нужен запуск Конфигуратора, пользователь подтверждает операцию в редакторе |
-| `unlock` | `recursive`, `force` отменяет непомещённые изменения в базе, `rollbackFiles` разрешает откат файлов проекта |
-| `status` | `path` принимает и массив путей. `refresh` обновляет статусы выбранной конфигурации перед чтением |
-| `update` | `recursive`, `version` — положительный целый номер. Без номера получается актуальная версия |
+| `lock` | `recursive` включает подчинённые единицы, если применимо; `confirm: true` подтверждает фактический запуск Конфигуратора; `conflictDecisionId` + `conflictResolution` (`compare`/`replace`/`keep-local`) продолжают отложенное решение конфликтов |
+| `unlock` | `recursive`; `force: true` отменяет непомещённые изменения в базе; `rollbackFiles: true` разрешает откат файлов проекта к версии хранилища; `conflictDecisionId` продолжает отложенное решение захвата |
+| `status` | `path` принимает и массив путей; `configuration?`; `refresh: true` обновляет статусы выбранной конфигурации перед чтением без UI-уведомлений (предложения и переходы добавляются в `warnings`) |
+| `update` | `recursive`; `version` — положительный целый номер (без номера — актуальная версия); `conflictDecisionId` + `conflictResolution` (`compare`/`replace`/`keep-local`) продолжают отложенное решение конфликтов |
 
 Все флаги по умолчанию выключены. Перед изменением объекта в подключённом хранилище проверьте `status` и
 при необходимости захватите его через `lock`. `status` возвращает `items` с состоянием `free`, `own`,
-`own-elsewhere` или `foreign`, а также владельцем и временем захвата, когда они известны.
+`own-elsewhere` или `foreign`, а также владельцем и временем захвата, когда они известны, и `warnings`
+(при `refresh`). При отказе опроса — ошибка инструмента с причинами.
 
-`lock`, `unlock` и `update` возвращают `outcome` (`done`, `failed`, `interrupted`, `busy` или `cancelled`),
-цель и режим рекурсии, единицы операции (`units`), абсолютные пути записанных и удалённых файлов
-(`changedFiles`), относительные пути конфликтов (`conflicts`), `warnings` и `messages`.
-После захвата конфликтующие файлы проекта сохраняются. Если можно открыть текстовое сравнение,
-в `warnings` будет подсказка о кнопке «Сравнить» в уведомлении редактора.
-При `busy` название занятой операции указано в `messages`. Подробности синхронизации и подтверждения
-получения описаны в [«Синхронизация файлов с хранилищем»](./repository-file-sync.md#операции-хранилища-через-mcp).
+**Неинтерактивные исходы.** Диалогов, уведомлений и окон сравнения нет: все сообщения, предупреждения и
+подробности конфликтов приходят в результате; кнопка «Сравнить» в MCP не открывается.
+
+`lock`, `unlock` и `update` возвращают `path`, `target`, `outcome` (`done`, `failed`, `interrupted`, `busy`,
+`cancelled` или `decision-required`), `recursive`, единицы операции (`units`), абсолютные пути записанных и
+удалённых файлов (`changedFiles`), относительные пути конфликтов (`conflicts`), машиночитаемые конфликты
+(`conflictDetails`), `warnings`, `messages`, а при отложенном решении — `decision`; для повтора уже
+применённого решения — `replay: true`. При `busy` название занятой операции указано в `messages`.
+
+- **`lock`.** Повторный нерекурсивный захват собственной единицы (`state: 'own'` и захват не опровергнут
+  сервером) идемпотентен: возвращает `done` без `confirm` и без запуска Конфигуратора. Если нужен
+  фактический захват с запуском Конфигуратора и `confirm !== true`, возвращается `decision-required` без
+  побочных эффектов: `decision.kind = 'confirmation'`, `reason = 'confirmation-required'`,
+  `options = ['confirm', 'cancel']`, `continueWith.tool = 'onecdev_repository_lock'`,
+  `continueWith.arguments = { path, confirm: true, ... }`. Для фактического захвата при занятом guard'е
+  возвращается `busy` до проверки подтверждения. Конфликтующие файлы проекта после захвата не
+  перезаписываются; вместо решения в редакторе
+  возвращается `decision-required` с `conflict-resolution` (см. ниже).
+- **`update`.** Выполняется без предварительного подтверждения (в том числе для корневой единицы) и всегда с
+  `-Force`; при конфликтах по умолчанию выбирается `keep-local`: чистые файлы синхронизируются, конфликтные
+  локальные файлы не изменяются, копии версии хранилища остаются в `backupDir`, а результат —
+  `decision-required` с `conflictDetails` и `decision` (`kind: 'conflict-resolution'`,
+  `reason: 'conflicts-detected'`, `options: ['compare', 'replace', 'keep-local']`). Если клиент отменил
+  запрос (`AbortSignal`) до старта, Конфигуратор не запускается, исход `cancelled`.
+- **`unlock`.** При расхождении файлов и `rollbackFiles !== true` захват в базе снимается, файлы проекта
+  остаются, снимки сохраняются до решения, а инструмент возвращает `decision-required` с конфликтами и
+  `decision` (`kind: 'conflict-resolution'`, `reason: 'rollback-conflicts'`,
+  `options: ['rollbackFiles', 'keep-local']`). С `rollbackFiles: true` откат выполняется сразу, без
+  повторной отмены захвата в базе.
+- **Отложенные решения и идемпотентность.** `decision.data.conflictDecisionId` сохраняется в
+  `.onecdev/repository/pending/<id>/` (манифест, сохранённые версии хранилища/снимки; TTL 24 часа, чистится
+  штатным `sweepRepositoryTempArtifacts`). Манифест хранит `configRoot` и аргументы повторной операции
+  (`retryArguments`); оба поля опциональны для обратной совместимости с манифестами #314. Продолжение —
+  следующий вызов того же инструмента с `conflictDecisionId` и выбором: для `lock`/`update` —
+  `conflictResolution`, для `unlock` — `rollbackFiles: true` (откат) либо `rollbackFiles` не `true` /
+  не задан (выбор `keep-local`: закрыть решение и удалить снимки). Для `lock`/`update`
+  выборы `compare` и `replace` применяют версию хранилища к конфликтным файлам (локальная версия уходит в
+  бэкап, окна сравнения не открываются), `keep-local` оставляет локальные файлы. Перед применением
+  проверяются хеши локальных файлов (в том числе появление файла при `localPath: null` и
+  `localHash: null`, если корень конфигурации известен из манифеста или цели): при изменении возвращается
+  `decision-required` с `decision.kind = 'state-changed'`, `reason = 'local-files-changed'`, обновлёнными
+  `conflictDetails` и без перезаписи файлов. Устаревший `conflictDecisionId` в `state-changed` не
+  возвращается: `decision.continueWith` содержит вызов того же инструмента с актуальными параметрами
+  исходного вызова и без `conflictDecisionId`, чтобы получить свежие конфликты (`force: true` для `unlock`,
+  `version` для `update`, `confirm: true` для `lock` сохраняются). Повтор того же `conflictDecisionId` с тем же
+  выбором возвращает сохранённый результат (`replay: true`) и не меняет файлы/БД; другой выбор с тем же
+  `id` — ошибка инструмента. Неизвестный, истёкший или чужой `conflictDecisionId` (другая операция/цель) —
+  ошибка инструмента. `conflictDecisionId` допускается только как безопасный сегмент имени каталога:
+  начинается с буквы или цифры, далее буквы/цифры/`_`/`-`, длина до 128 символов; путь с `..`,
+  разделителями или абсолютный путь отклоняется ошибкой инструмента до обращения к каталогу решений.
+  При частичном отказе применения решения (например, для очередного файла не сохранилась версия хранилища)
+  исход — `failed`, но в результате возвращаются уже накопленные `changedFiles`, `backups`, `conflicts` и
+  `warnings`, а оставшиеся файлы не меняются. Продолжение не повторяет
+  `repository-lock`/`repository-update`/`repository-unlock` и обновляет навигатор/хеш-кэш общим post-mutation
+  путём. Занятый guard при продолжении — `busy`.
+
+`conflictDetails` — массив `RepositoryConflictInfo` (`infra/repository/RepositoryConflictContract.ts`):
+`path` (относительный POSIX-путь), `kind: 'conflict-write' | 'conflict-delete'`, `localPath`,
+`repositoryPath` (путь сохранённой копии версии хранилища или `null`), `localHash`, `repositoryHash`,
+`baseHash`, `writable` и `options` (доступные выборы для этого конфликта).
+
+Подробности синхронизации и решений описаны в
+[«Синхронизация файлов с хранилищем»](./repository-file-sync.md#операции-хранилища-через-mcp).
+
+**Совместимость с #314.** Полное обновление из хранилища (UI-команда **Обновить конфигурацию из
+хранилища**, `RepositoryFullUpdate.ts`) в #315 не реализовано и остаётся интерактивной командой. Общий
+контракт решений (`McpDecision`, `RepositoryConflictInfo` из `RepositoryConflictContract.ts`,
+`RepositoryPendingDecisions`) и `resolveRepositoryPendingDecision` (`ui/commands/repository/RepositoryResolution.ts`)
+предназначены и для будущего MCP-контракта полного обновления: #314 использует тот же формат решений,
+но реализуется отдельной задачей без переделки MCP-слоя.
 
 #### История хранилища
 
@@ -820,7 +908,7 @@ MCP-инструменты принимают только канон. Люба�
 - Не подключено / файловое хранилище (`.1CD`, отсылка к «Построить отчет по хранилищу») / отказ сервера — ошибка
   инструмента без секретов. Английские и legacy-формы пути отбиваются каноном.
 
-### 6.6. Неинтерактивный выбор целей в `onecdev_execute_command`
+### 6.6. Неинтерактивный выбор целей и решения в `onecdev_execute_command`
 
 Для `importConfigurations` и `updateChangedConfigurations` (`ui/mcp/registration/McpConfigLifecycleTools.ts`):
 
@@ -828,8 +916,10 @@ MCP-инструменты принимают только канон. Люба�
 |---|---|---|
 | `configurations` | `string[]` | имена из `onecdev_workspace_overview` или из `available` прошлого ответа; без учёта регистра, `ё` ≠ `е` |
 | `all` | boolean | все кандидаты; для `updateChangedConfigurations` — только изменённые |
+| `confirm` | boolean | подтверждает продолжение неинтерактивной операции: полную загрузку после отказа быстрой загрузки и ответ `Да` на вопрос агенту Конфигуратора. Не задан или `false` — возвращается `decision-required`; для `refresh` недопустим |
 
-- `configurations` и `all` взаимоисключающие; для `refresh` недопустимы. Нарушение — `isError` инструмента.
+- `configurations` и `all` взаимоисключающие; для `refresh` недопустимы также `confirm`. Нарушение —
+  `isError` инструмента.
 - Без обоих аргументов: единственный кандидат выполняется сразу, иначе исход `invalid-selection` с
   `reason: 'selection-required'`, `available` (имена кандидатов) и `message`.
 - Неизвестное имя — `invalid-selection` с `reason: 'unknown-names'`, `unknown` и `available`; частичного
@@ -837,8 +927,33 @@ MCP-инструменты принимают только канон. Люба�
 - Разделение ошибок: ошибка формы входа (несовместимые аргументы, недопустимые для команды) — `isError`;
   ошибка по данным (не тот выбор при текущем составе конфигураций) — обычный исход команды
   `invalid-selection`, чтобы агент поправил вызов по `available` без повторного обзора.
-- Окно выбора из MCP не открывается, поэтому исход `cancelled` недостижим; всего исходов 7
-  (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`).
+- Окно выбора из MCP не открывается, поэтому исход `cancelled` недостижим; всего исходов 8
+  (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`).
+- **Неинтерактивные решения.** Команды не показывают уведомлений о занятости, отсутствии изменений/целей,
+  успехе, ошибке и предупреждениях автономного сервера — все причины и предупреждения входят в поля
+  результата `warnings` и `error` (включая актуализацию хеш-кэша после импорта: она идёт с
+  `silent`/`onInterruption`, причина прерывания или сбоя попадает в `error` исхода `failed`). Если операция
+  требует решения, возвращается `outcome: 'decision-required'`
+  (обычный JSON, не `isError`) с `decision`:
+  - `kind: 'full-sync-fallback'`, `reason: 'partial-load-refused'`, `options: ['confirm', 'cancel']` —
+    быстрая загрузка отклонена платформой, полная загрузка перезапишет конфигурацию базы;
+    `decision.data` содержит `targetLabel` и `failureReason`;
+  - `kind: 'agent-question'`, `reason: 'agent-question'`, `options: ['yes', 'no', 'cancel']` — вопрос
+    Конфигуратора `Да/Нет/Отмена`; текст вопроса в `message` и `decision.data.question`.
+  В обоих случаях `decision.continueWith` — готовый вызов `onecdev_execute_command` с тем же
+  `command` и выбором целей (`configurations`/`all`) плюс `confirm: true`; с `confirm: true` операция
+  продолжается без диалога. Отказ загрузки со стороны подключённого хранилища (например, частичная загрузка
+  запрещена из-за хранилища) предложением полной загрузки не является: его текст попадает в `warnings` и
+  `error` исхода `failed`, без `decision`.
+- **Секреты.** В неинтерактивном режиме пароль берётся из `SecretStorage` (`ProjectSecretStorage`), логин —
+  из секции `default` файла `env.json` (`--db-user`); значения никогда не попадают в ответ и текст ошибок.
+  При отсутствии пароля или логина возвращается `failed` с `error` без ожидания UI.
+- **Прочие поля ответа.** Помимо `command`, `outcome`, `result` (`true` для `done`/`no-changes`) и
+  `completed`: `stoppedAt`/`error` при `failed`, `warnings` при наличии, `lockSync` — сводка синхронизации
+  собственных захватов после импорта (`RepositoryResumeSummary[]`: `adopted`, `failed[{unit, reason}]`,
+  `keptLocal`, `warnings`, `messages`; возвращается и при `decision-required`, если до решения уже
+  завершились цели импорта), `decision` при `decision-required`. Если перед операцией останавливался
+  автономный сервер, после `decision-required` он также запускается обратно, а не остаётся остановленным.
 
 ---
 
@@ -862,7 +977,7 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_debug_threads` | `debugId` | Потоки сеанса с `threadId` и актуальным `stopId`, если поток остановлен. |
 | `onecdev_debug_stack` | `debugId`, `threadId`, `stopId`, опц. `offset`, `limit` | `frames` с `frameRef`, `name`, каноническими `configuration`/`path`, `line`, `column`; для неизвестного исходника — `unmapped`. |
 | `onecdev_debug_scopes` | `debugId`, `stopId`, `frameRef` | `scopes` с именем, признаком `expensive` и `variablesRef`. |
-| `onecdev_debug_variables` | `debugId`, `stopId`, `variablesRef`, опц. `offset`, `limit` | `variables` одного уровня, `name`, `type`, признак `masked`, разрешённое `value`, `truncated` и возможный дочерний `variablesRef`. |
+| `onecdev_debug_variables` | `debugId`, `stopId`, `variablesRef`, опц. `offset`, `limit` | `variables` одного уровня, `name`, `type`, признак `masked`, разрешённое `value`, `truncated` и возможный дочерний `variablesRef`. При `access !== 'granted'` — `isError` с кодом `ACCESS_DENIED` и текстом про machine-настройку `onecdev.mcp.debugVariablesAccess`. |
 | `onecdev_debug_step` | `debugId`, `requestId`, `threadId`, `stopId`, `kind` (`into`/`over`/`out`) | Ровно одна команда шага. |
 | `onecdev_debug_continue` | `debugId`, `requestId`, `threadId`, `stopId`, `scope: "all"` | Продолжение всех потоков. `scope: "thread"` пока отвергается. |
 | `onecdev_debug_stop` | `debugId`, `requestId` | Отмена подготовки или завершение собственного сеанса. |
@@ -871,13 +986,26 @@ MCP-инструменты принимают только канон. Люба�
 
 Снимок сеанса содержит `debugId`, `state`, `revision`, `threads`, `access`, `breakpoints` и `nextActions`.
 Возможные состояния — `starting`, `running`, `stopped`, `stopping`, `terminated`, `failed`. Доступ к
-значениям — `pending`, `granted` или `denied`. В точке останова `requestedLine` сохраняет запрошенную строку,
+значениям — только `granted` или `denied`; начальное значение задаётся при создании сеанса и не меняется
+во время сеанса. `granted` выставляется, только если включена machine-настройка
+`onecdev.mcp.debugVariablesAccess` (`boolean`, по умолчанию `false`, `scope: machine`) и рабочая папка
+доверена (`UNTRUSTED_WORKSPACE` иначе); изменение настройки не расширяет права уже созданного сеанса и
+действует только на новые сеансы. MCP-инструменты не умеют менять настройку. При `denied` инструмент
+`onecdev_debug_variables` возвращает `isError` с кодом `ACCESS_DENIED` и не раскрывает значения (имена,
+типы, `masked` в ответе не появляются). При `granted` маскируются значения по чувствительным именам
+(`password`, `passwd`, `secret`, `token`, `credential`, `api key` и русские аналоги) и известному паролю
+базы из `SecretStorage`.
+В точке останова `requestedLine` сохраняет запрошенную строку,
 `actualLine` приходит от адаптера; `state` точки может быть `pending`, `verified` или `rejected`.
 Подтверждённая точка ещё не означает фактическую остановку. Для стека и переменных `offset` начинается с 0,
 `limit` — от 1 до 50 (по умолчанию 50); при наличии следующей страницы вернётся `nextOffset`.
-Строковое значение переменной ограничено 512 символами. Первый запрос переменных открывает запрос согласия
-в VS Code. Без разрешения `masked: true`, значение отсутствует. После разрешения дополнительно
-маскируются значения по чувствительным именам и известному паролю базы из SecretStorage.
+Строковое значение переменной ограничено 512 символами.
+
+MCP-отладка не показывает диалогов и уведомлений VS Code: изменение исходника во время неинтерактивного
+сеанса не выводит предупреждение, а следующий вызов возвращает `SOURCE_CHANGED`; при отказе доступа к
+переменным UI не открывается; при закрытии MCP-подключения права сбрасываются (`access: denied`),
+запущенная отладка остаётся под управлением VS Code, а диагностика закрытия и возможного сбоя
+восстановления точек пользователя пишется в журнал расширения (`outputChannel`) без уведомлений.
 
 Изменяющим вызовам нужен отдельный `requestId`. Повтор одного запроса с прежним идентификатором и аргументами
 возвращает записанный результат без повторного запуска или шага. Другие аргументы к тому же идентификатору
@@ -887,7 +1015,10 @@ MCP-инструменты принимают только канон. Люба�
 `message`, `retryable` в `CallToolResult` с `isError: true`; чужой или неизвестный сеанс даёт `NOT_FOUND`.
 При `STALE_STOP` заново получите остановленный поток, при `SOURCE_CHANGED` согласуйте исходники с базой
 и перезапустите отладку. `ADAPTER_ERROR` означает отказ или неверный ответ адаптера; проверьте состояние
-через `status` перед повтором. При `UNSUPPORTED` нельзя заменять запрос произвольной командой DAP.
+через `status` перед повтором. `ACCESS_DENIED` означает, что чтение переменных запрещено
+машино-настройкой `onecdev.mcp.debugVariablesAccess` (или рабочая папка не доверена) — включите настройку
+и создайте новый сеанс; повтор того же сеанса доступ не расширит. При `UNSUPPORTED` нельзя заменять запрос
+произвольной командой DAP.
 
 #### Пример сценария агента
 
@@ -916,8 +1047,10 @@ MCP-инструменты принимают только канон. Люба�
 
 Используйте фактический `threadId` вместо условной единицы, `frameRef` нужного кадра и `stopId` в
 `onecdev_debug_scopes`. Затем `variablesRef` области передайте в `onecdev_debug_variables` вместе с `stopId`.
-При `access: "pending"` дождитесь ответа пользователя через `wait`. После `granted` повторите чтение, при
-необходимости передайте ссылку на вложенную переменную. При `denied` значения остаются скрытыми.
+При `access: "denied"` инструмент вернёт `ACCESS_DENIED`: включите machine-настройку
+`onecdev.mcp.debugVariablesAccess` и запустите новый сеанс отладки (уже созданный сеанс права не
+расширяет). При `granted` при необходимости передайте ссылку на вложенную переменную; чувствительные
+значения остаются замаскированными.
 
 Для `onecdev_debug_step` передайте актуальные идентификаторы:
 

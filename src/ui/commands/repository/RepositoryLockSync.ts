@@ -106,7 +106,8 @@ type RepositoryFetchOperation = 'lock' | 'update';
 
 /**
  * Захват: в одной аренде Конфигуратор (`-revised`), состояние захвата и выгрузка
- * во временный каталог; слияние с проектом, диалог конфликтов и снимок — после неё.
+ * во временный каталог; слияние с проектом, выбор/решение конфликтов (в MCP — из параметров, без диалога)
+ * и снимок — после неё.
  */
 export async function runRepositoryLockFlow(
   node: RepositoryNodeRef,
@@ -239,10 +240,11 @@ async function runFetchFlow(
   if (refusedList) {
     services.outputChannel.appendLine(`[repository][locks] частичный захват «${objectLabel}», объекты захвачены другими пользователями: ${refusedList}`);
   }
+  let syncOutcome: RepositoryFlowOutcome = 'done';
   if (subject && acquisition) {
     try {
       const refused = new Set((partial?.refused ?? []).map((item) => item.fullName));
-      await completeFetchSync(operation, subject, acquisition, objectLabel, services, deps, refused);
+      syncOutcome = await completeFetchSync(operation, subject, acquisition, objectLabel, services, deps, refused);
     } catch (error) {
       // Сбой синхронизации файлов не отменяет уже выполненную операцию хранилища.
       reportFlowError(services, deps, `${label}: синхронизация файлов`, error);
@@ -255,7 +257,7 @@ async function runFetchFlow(
       ? `Объекты «${objectLabel}» захвачены.`
       : `Объекты «${objectLabel}» получены из хранилища.`);
   }
-  return 'done';
+  return syncOutcome;
 }
 
 /**
@@ -582,27 +584,38 @@ async function completeFetchSync(
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps,
   refused: ReadonlySet<string>
-): Promise<void> {
+): Promise<RepositoryFlowOutcome> {
   const { target } = subject;
   if (acquisition.status === 'failed') {
     services.outputChannel.appendLine(`[repository][file-sync][error] «${objectLabel}»: ${acquisition.reason}`);
     deps.notifyWarning(`Не удалось синхронизировать файлы «${objectLabel}» с хранилищем: ${acquisition.reason}`);
-    return;
+    return 'done';
   }
   if (acquisition.status === 'unchanged') {
     const failures = shouldCaptureRootManifest(operation, services, target)
       ? captureRootManifestStep(services, target, () => { services.repositoryService.snapshots.captureRootManifest(target); })
       : [];
     reportSnapshotFailures(deps, objectLabel, failures);
-    return;
+    return 'done';
   }
   const dump = withoutRefusedUnits(acquisition.dump, refused);
+  let decisionRequired!: boolean;
   try {
     const planned = planMergeSources(services, deps, target, dump.sources);
-    const choice = await resolveConflictChoice(deps, planned, operation === 'lock' ? 'Захват' : 'Получение', objectLabel);
+    const choice = await resolveConflictChoice(
+      services,
+      deps,
+      target,
+      planned,
+      operation,
+      operation === 'lock' ? 'Захват' : 'Получение',
+      objectLabel
+    );
     if (choice === 'skip') {
-      return;
+      return 'done';
     }
+    const hasConflicts = planned.some((source) => source.plan.conflicts.length > 0);
+    decisionRequired = deps.onConflictReport !== undefined && choice === 'keep-local' && hasConflicts;
     const backupDir = buildOperationBackupDir(services, deps, target, operation);
     let snapshotFailures: SnapshotStepFailure[] = [];
     // Файлы проекта уже могут быть перезаписаны: при сбое пользователь должен узнать, где прежние версии.
@@ -616,9 +629,13 @@ async function completeFetchSync(
         configDumpInfoSource: dump.configDumpInfoSource,
         onChangedFiles: deps.onChangedFiles,
       });
-      // Снимок — после слияния, но его сбой не должен скрыть окна сравнения и резервные копии.
+      // Снимок — после слияния, но его сбой не должен скрыть итог слияния/окна сравнения (в UI) и резервные копии.
       snapshotFailures = captureFetchSnapshots(operation, subject, dump, planned, applied, services);
-      await reportMergeOutcome(services, deps, planned, applied, choice, objectLabel);
+      await reportMergeOutcome(services, deps, planned, applied, choice, objectLabel, {
+        target,
+        operation,
+        backupDir,
+      });
     } catch (error) {
       reportBackupsAfterFailure(services, deps, objectLabel, backupDir);
       // Снимок мог не сохраниться до сбоя показа итога — о нём пользователь тоже должен узнать.
@@ -633,6 +650,7 @@ async function completeFetchSync(
   } finally {
     dump.dispose();
   }
+  return decisionRequired ? 'decision-required' : 'done';
 }
 
 function shouldCaptureRootManifest(

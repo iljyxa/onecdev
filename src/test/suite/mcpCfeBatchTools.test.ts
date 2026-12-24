@@ -31,8 +31,8 @@ import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
 import type { McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 import {
-  IS_WINDOWS,
   absentV8Path,
   expectedConnectionPrefix,
   createBatchWorkspace,
@@ -316,12 +316,6 @@ suite('McpCfeBatchTools — dump_all_cfe на заглушке Конфигур�
   let server: MockMcpServer;
   let guard: ConfigurationOperationGuard;
 
-  suiteSetup(function () {
-    if (IS_WINDOWS) {
-      this.skip();
-    }
-  });
-
   setup(() => {
     ws = createBatchWorkspace();
     server = createMockServer();
@@ -446,12 +440,6 @@ suite('McpCfeBatchTools — load_all_cfe на заглушке Конфигур�
   let server: MockMcpServer;
   let guard: ConfigurationOperationGuard;
 
-  suiteSetup(function () {
-    if (IS_WINDOWS) {
-      this.skip();
-    }
-  });
-
   setup(() => {
     ws = createBatchWorkspace();
     server = createMockServer();
@@ -512,6 +500,9 @@ suite('McpCfeBatchTools — load_all_cfe на заглушке Конфигур�
     const text = extractText(result);
     assert.ok(text.includes(names[1]), `в тексте ошибки нет сбойного расширения: ${text}`);
     assert.ok(/неопредел/i.test(text), `в тексте ошибки нет пометки о неопределённом состоянии базы: ${text}`);
+    assert.ok(text.includes('stateUncertain: true'), `в ошибке нет stateUncertain: ${text}`);
+    assert.ok(text.includes(`loaded: ["${names[0]}"]`), `в ошибке нет списка загруженных: ${text}`);
+    assert.ok(text.includes('applied: []'), `в ошибке нет списка применённых: ${text}`);
     assert.deepStrictEqual(extensionsOf(ws, '/LoadCfg'), [names[0], names[1]]);
     assert.strictEqual(invocationsOf(ws, '/UpdateDBCfg').length, 0);
     assert.strictEqual(guard.isBusy, false, 'guard освобождается и при отказе');
@@ -569,6 +560,8 @@ suite('McpCfeBatchTools — load_all_cfe на заглушке Конфигур�
 
     assert.ok(isErrorResult(result), 'отказ применения обязан быть ошибкой инструмента');
     assert.ok(extractText(result).includes(names[1]), `в тексте ошибки нет сбойного расширения: ${extractText(result)}`);
+    assert.ok(extractText(result).includes('applied: ["' + names[0] + '"]'), `в ошибке нет применённых: ${extractText(result)}`);
+    assert.ok(extractText(result).includes('stateUncertain: true'), `в ошибке нет stateUncertain: ${extractText(result)}`);
     assert.deepStrictEqual(extensionsOf(ws, '/LoadCfg'), names, 'загрузка прошла полностью — отказало именно применение');
     assert.deepStrictEqual(extensionsOf(ws, '/UpdateDBCfg'), [names[0], names[1]], 'после отказа применение следующих не продолжается');
     assert.strictEqual(guard.isBusy, false);
@@ -583,5 +576,38 @@ suite('McpCfeBatchTools — load_all_cfe на заглушке Конфигур�
     assert.ok(isErrorResult(result));
     assert.strictEqual(invocationsOf(ws, '/LoadCfg').length, 0);
     assert.strictEqual(guard.isBusy, false);
+  });
+});
+
+suite('McpCfeBatchTools — неинтерактивные ошибки без UI', function () {
+  this.timeout(30_000);
+  let ws: BatchWorkspace;
+  let server: MockMcpServer;
+
+  setup(() => {
+    ws = createBatchWorkspace();
+    server = createMockServer();
+    registerConfigLifecycleTools(server as never, createDepsWithWorkspace(ws));
+  });
+
+  teardown(() => {
+    ws.dispose();
+  });
+
+  test('dump_all_cfe/load_all_cfe: недоступная платформа — isError с причиной, UI не вызывается', async () => {
+    pointEnvToAbsentPlatform(ws);
+    setDbExtensions(ws, ['Ext01']);
+    const ui = new UiInteractionGuard();
+    try {
+      const dump = await tool(server, DUMP_TOOL).handler({ outputDir: ws.dataDir });
+      const load = await tool(server, LOAD_TOOL).handler({ inputDir: ws.dataDir, confirm: true });
+      ui.assertNoUi();
+      assert.ok(isErrorResult(dump));
+      assert.match(extractText(dump), /Причина: /);
+      assert.ok(isErrorResult(load));
+      assert.match(extractText(load), /Причина: /);
+    } finally {
+      ui.dispose();
+    }
   });
 });

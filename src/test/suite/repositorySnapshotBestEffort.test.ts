@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { fileNameKey, pathKey } from '../../infra/fs/PathKey';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
@@ -50,6 +51,14 @@ function createFakeSecretStore(): SecretStore {
 
 function notCalled(name: string): (...args: unknown[]) => never {
   return () => { throw new Error(`"${name}" не должен вызываться в этом сценарии`); };
+}
+
+/**
+ * Вхождение пути в текст сообщения: production строит путь от `workspaceFolder.uri.fsPath`,
+ * где на Windows буква диска в нижнем регистре, а тест — от `workspaceRoot`.
+ */
+function containsPath(text: string, expectedPath: string): boolean {
+  return fileNameKey(text).includes(pathKey(expectedPath));
 }
 
 function epermError(): Error {
@@ -272,8 +281,8 @@ suite('Снимок best-effort: отмена захвата и повторны
     assert.strictEqual(harness.notices.errors.length, 1);
     assert.ok(harness.notices.errors[0].includes('синхронизация файлов'), harness.notices.errors[0]);
     assert.ok(fs.existsSync(backupDir), 'резервная копия лишнего файла снята до сбоя удаления.');
-    assert.ok(harness.notices.warnings.some((message) => message.includes(backupDir)), harness.notices.warnings.join('\n'));
-    assert.ok(warnLines(harness).some((line) => line.includes(backupDir)), harness.outputLines.join('\n'));
+    assert.ok(harness.notices.warnings.some((message) => containsPath(message, backupDir)), harness.notices.warnings.join('\n'));
+    assert.ok(warnLines(harness).some((line) => containsPath(line, backupDir)), harness.outputLines.join('\n'));
     assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, FORM), undefined);
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, FORM), false);
   });
@@ -296,7 +305,7 @@ suite('Снимок best-effort: захват с конфликтом и сбо�
     assert.strictEqual(diffCalls.length, 1);
     assert.strictEqual(diffCalls[0].length, 1);
     const [pair] = diffCalls[0];
-    assert.ok(pair.local.startsWith(getRepositoryMergeRoot(harness.workspaceRoot)), pair.local);
+    assert.ok(pathKey(pair.local).startsWith(pathKey(getRepositoryMergeRoot(harness.workspaceRoot))), pair.local);
     assert.strictEqual(pair.repository, formPath);
     assert.strictEqual(pair.projectSide, 'repository');
     assert.strictEqual(fs.readFileSync(formPath, 'utf-8'), repositoryContent);
@@ -318,7 +327,7 @@ suite('Снимок best-effort: захват с конфликтом и сбо�
 
     assert.strictEqual(outcome, 'done');
     assert.strictEqual(harness.notices.errors.length, 1, harness.notices.errors.join('\n'));
-    assert.ok(harness.notices.warnings.some((text) => text.includes(getRepositoryMergeRoot(harness.workspaceRoot))), harness.notices.warnings.join('\n'));
+    assert.ok(harness.notices.warnings.some((text) => containsPath(text, getRepositoryMergeRoot(harness.workspaceRoot))), harness.notices.warnings.join('\n'));
     assert.ok(harness.notices.warnings.some((text) => text.includes('не сохранено снимков захвата: 1')), harness.notices.warnings.join('\n'));
   });
 
@@ -339,8 +348,8 @@ suite('Снимок best-effort: захват с конфликтом и сбо�
     assert.strictEqual(harness.notices.errors.length, 1);
     assert.ok(harness.notices.errors[0].includes('Захват «ФормаСписка»: синхронизация файлов'), harness.notices.errors[0]);
     assert.strictEqual(harness.notices.warnings.length, 1);
-    assert.ok(harness.notices.warnings[0].includes(backupDir), harness.notices.warnings[0]);
-    assert.ok(warnLines(harness).some((line) => line.includes(backupDir)), harness.outputLines.join('\n'));
+    assert.ok(containsPath(harness.notices.warnings[0], backupDir), harness.notices.warnings[0]);
+    assert.ok(warnLines(harness).some((line) => containsPath(line, backupDir)), harness.outputLines.join('\n'));
     assert.strictEqual(fs.readFileSync(path.join(backupDir, FORM_REL), 'utf-8'), localContent);
     assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, FORM), undefined);
   });

@@ -27,6 +27,7 @@ import {
   requestVersion,
   startTcpReplayServer,
   tcpRequestBody,
+  writeFileShiftingMtime,
   type LockWorkspace,
   type LoopbackServer,
 } from './support/repositoryLockFixtures';
@@ -643,7 +644,7 @@ suite('RepositoryLockStatusCommands — обновление и автообно
 
   test('автообновление не отклоняется при повреждённом env.json', async () => {
     const harness = await fileHarness();
-    fs.writeFileSync(harness.ws.service.getEnvJsonPath(), '{ битый', 'utf-8');
+    writeFileShiftingMtime(harness.ws.service.getEnvJsonPath(), '{ битый');
     const polling = new RepositoryLockStatusPolling(harness.services, () => true, () => undefined);
     disposables.push(polling);
     await polling.poll();
