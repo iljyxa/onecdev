@@ -133,6 +133,11 @@
         "enablement": "editorLangId == bsl && !editorReadonly"
       },
       {
+        "command": "onecdev.formatString",
+        "title": "1С: Конструктор форматной строки",
+        "enablement": "editorLangId == bsl && !editorReadonly"
+      },
+      {
         "command": "onecdev.queryBuilder.create",
         "title": "1С: Создать запрос в конструкторе",
         "enablement": "editorLangId == bsl && !editorReadonly"
@@ -994,6 +999,11 @@
         }
       ],
       "editor/context": [
+        {
+          "command": "onecdev.formatString",
+          "when": "editorLangId == bsl && !editorReadonly",
+          "group": "1_modification@0"
+        },
         {
           "submenu": "onecdev.bslSurroundMenu",
           "when": "editorLangId == bsl && editorHasSelection",
