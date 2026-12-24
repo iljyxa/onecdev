@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ConfigEntry } from '../../domain/Configuration';
+import { isPathInsideRoot, physicalPath } from './PathKey';
 
 /**
  * Запись реестра совпадает с {@link ConfigEntry} домена; алиас оставлен,
@@ -9,6 +10,16 @@ import type { ConfigEntry } from '../../domain/Configuration';
 export type FoundConfig = ConfigEntry;
 
 export type { ConfigEntry } from '../../domain/Configuration';
+
+export interface ConfigLocatorOptions {
+  /**
+   * Корни других открытых папок проекта. Пересекающийся с ними CF/CFE
+   * этому проекту не принадлежит: вложенный проект не входит в выгрузку
+   * родителя, а папка внутри выгрузки делает её недоступной для операций
+   * замены и блокировок хранилища.
+   */
+  readonly excludedRoots?: readonly string[];
+}
 
 /**
  * Поиск штатных каталогов с `Configuration.xml`.
@@ -24,19 +35,24 @@ export class ConfigLocator {
    * Произвольный рекурсивный обход `src/**` здесь намеренно запрещён,
    * иначе служебные копии и вложенные выгрузки снова появляются дублями.
    */
-  find(rootDir: string): FoundConfig[] {
+  find(rootDir: string, options: ConfigLocatorOptions = {}): FoundConfig[] {
     const results: FoundConfig[] = [];
     const srcDir = path.join(rootDir, 'src');
     if (!isDirectory(srcDir)) {
       return results;
     }
 
-    this.addIfConfigurationRoot(path.join(srcDir, 'cf'), results);
-    this.scanDirectCfeChildren(path.join(srcDir, 'cfe'), results);
+    this.addIfConfigurationRoot(rootDir, path.join(srcDir, 'cf'), options, results);
+    this.scanDirectCfeChildren(rootDir, path.join(srcDir, 'cfe'), options, results);
     return results;
   }
 
-  private scanDirectCfeChildren(cfeDir: string, results: FoundConfig[]): void {
+  private scanDirectCfeChildren(
+    projectRoot: string,
+    cfeDir: string,
+    options: ConfigLocatorOptions,
+    results: FoundConfig[]
+  ): void {
     if (!isDirectory(cfeDir)) {
       return;
     }
@@ -52,13 +68,24 @@ export class ConfigLocator {
       if (!entry.isDirectory() || isIgnoredDirectoryName(entry.name)) {
         continue;
       }
-      this.addIfConfigurationRoot(path.join(cfeDir, entry.name), results);
+      this.addIfConfigurationRoot(projectRoot, path.join(cfeDir, entry.name), options, results);
     }
   }
 
-  private addIfConfigurationRoot(dir: string, results: FoundConfig[]): void {
+  private addIfConfigurationRoot(
+    projectRoot: string,
+    dir: string,
+    options: ConfigLocatorOptions,
+    results: FoundConfig[]
+  ): void {
     const configXmlPath = path.join(dir, 'Configuration.xml');
     if (!isFile(configXmlPath)) {
+      return;
+    }
+    if (!isPathInsideRoot(physicalPath(projectRoot), physicalPath(dir))) {
+      return;
+    }
+    if (conflictsWithExcludedRoot(dir, options.excludedRoots ?? [])) {
       return;
     }
     results.push({
@@ -82,6 +109,14 @@ export class ConfigLocator {
     }
     return 'cf';
   }
+}
+
+function conflictsWithExcludedRoot(configRoot: string, excludedRoots: readonly string[]): boolean {
+  const configPhysical = physicalPath(configRoot);
+  // Чужой корень отсекает конфигурацию только когда лежит внутри её корня
+  // (или совпадает): открытая родительская папка не должна скрывать
+  // собственный src/cf вложенного проекта.
+  return excludedRoots.some((excluded) => isPathInsideRoot(configPhysical, physicalPath(excluded)));
 }
 
 function isDirectory(directoryPath: string): boolean {
@@ -108,6 +143,6 @@ function isIgnoredDirectoryName(name: string): boolean {
  * Функция-фасад над {@link ConfigLocator} — совместимый API для потребителей,
  * которые исторически вызывали `findConfigurations(root)`.
  */
-export function findConfigurations(rootDir: string): ConfigEntry[] {
-  return new ConfigLocator().find(rootDir);
+export function findConfigurations(rootDir: string, options?: ConfigLocatorOptions): ConfigEntry[] {
+  return new ConfigLocator().find(rootDir, options);
 }

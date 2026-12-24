@@ -64,8 +64,8 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
 
   constructor(private readonly deps: DebugControllerDeps) {}
 
-  register(context: vscode.ExtensionContext): void {
-    context.subscriptions.push(
+  register(scope: { readonly subscriptions: vscode.Disposable[] }): void {
+    scope.subscriptions.push(
       vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, this.provider),
       vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, this.provider, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
       vscode.debug.registerDebugAdapterDescriptorFactory(DEBUG_TYPE, this),

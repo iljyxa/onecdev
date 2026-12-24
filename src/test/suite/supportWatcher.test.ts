@@ -12,6 +12,7 @@ import * as path from 'path';
 import { mock } from 'node:test';
 import * as vscode from 'vscode';
 import { syncDirectorySnapshot } from '../../infra/agent/DirectorySnapshot';
+import { isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
 import { buildSnapshotBackupDirName } from '../../infra/fs/WorkspaceTempDir';
 import { SupportInfoService } from '../../infra/support/SupportInfoService';
 import type { Logger } from '../../infra/support/Logger';
@@ -273,29 +274,169 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     assert.strictEqual(refreshes, 0);
   });
 
-  test('registerSupportWatcher отдаёт watcher и подписки на его события в context.subscriptions', () => {
+  test('registerSupportWatcher отсекает событие вложенной папки по предикату владельца', () => {
     const fixture = buildSupportFixtureRoot('normal');
-    const subscriptions: vscode.Disposable[] = [];
+    const nestedConfigRoot = path.join(fixture.tempDir, 'nested', 'src', 'cf');
+    fs.cpSync(fixture.configRoot, nestedConfigRoot, { recursive: true });
+    const supportService = new SupportInfoService(new TestLogger());
+    const loaded: string[] = [];
+    const originalLoad = supportService.loadConfig.bind(supportService);
+    supportService.loadConfig = (configRoot, options) => {
+      loaded.push(configRoot);
+      return originalLoad(configRoot, options);
+    };
+    type UriHandler = (uri: vscode.Uri) => void;
+    const callbacks: Record<'create' | 'change' | 'delete', UriHandler[]> = {
+      create: [],
+      change: [],
+      delete: [],
+    };
+    let watcherDisposed = 0;
+    let createdPattern: unknown;
+    const stub = {
+      onDidCreate: (handler: UriHandler) => {
+        callbacks.create.push(handler);
+        return { dispose: () => undefined };
+      },
+      onDidChange: (handler: UriHandler) => {
+        callbacks.change.push(handler);
+        return { dispose: () => undefined };
+      },
+      onDidDelete: (handler: UriHandler) => {
+        callbacks.delete.push(handler);
+        return { dispose: () => undefined };
+      },
+      dispose: () => { watcherDisposed += 1; },
+    } as unknown as vscode.FileSystemWatcher;
+    const workspace = vscode.workspace as unknown as {
+      createFileSystemWatcher: (pattern: unknown) => vscode.FileSystemWatcher;
+    };
+    const originalCreate = workspace.createFileSystemWatcher;
+    workspace.createFileSystemWatcher = (pattern: unknown) => {
+      createdPattern = pattern;
+      return stub;
+    };
+    const folder: vscode.WorkspaceFolder = {
+      uri: vscode.Uri.file(fixture.tempDir),
+      name: 'parent',
+      index: 0,
+    };
+    let refreshes = 0;
+    const disposable = registerSupportWatcher(
+      folder,
+      supportService,
+      () => { refreshes += 1; },
+      (filePath) => isPathInsideRoot(nestedConfigRoot, filePath)
+    );
+    const fire = (kind: 'create' | 'change' | 'delete', filePath: string): void => {
+      const uri = { fsPath: filePath } as vscode.Uri;
+      for (const handler of callbacks[kind]) {
+        handler(uri);
+      }
+    };
+    try {
+      assert.ok(createdPattern instanceof vscode.RelativePattern);
+      assert.strictEqual(createdPattern.pattern, '**/Ext/ParentConfigurations.bin');
+      const nestedBin = binPathOf(nestedConfigRoot);
+      fire('create', nestedBin);
+      fire('change', nestedBin);
+      fire('delete', nestedBin);
+      tick(250);
+      assert.deepStrictEqual(loaded, []);
+      assert.strictEqual(refreshes, 0);
+
+      fire('change', binPathOf(fixture.configRoot));
+      tick(250);
+      assert.strictEqual(loaded.length, 1);
+      assert.strictEqual(pathKey(loaded[0]), pathKey(fixture.configRoot));
+      assert.strictEqual(refreshes, 1);
+      disposable.dispose();
+      assert.strictEqual(watcherDisposed, 1);
+    } finally {
+      disposable.dispose();
+      workspace.createFileSystemWatcher = originalCreate;
+      fixture.dispose();
+    }
+  });
+
+  test('отложенная загрузка перепроверяет предикат владельца перед чтением конфигурации', () => {
+    const fixture = buildSupportFixtureRoot('normal');
+    const supportService = new SupportInfoService(new TestLogger());
+    const loaded: string[] = [];
+    const originalLoad = supportService.loadConfig.bind(supportService);
+    supportService.loadConfig = (configRoot, options) => {
+      loaded.push(configRoot);
+      return originalLoad(configRoot, options);
+    };
+    type UriHandler = (uri: vscode.Uri) => void;
+    const changeHandlers: UriHandler[] = [];
+    let watcherDisposed = 0;
+    const stub = {
+      onDidCreate: () => ({ dispose: () => undefined }),
+      onDidChange: (handler: UriHandler) => {
+        changeHandlers.push(handler);
+        return { dispose: () => undefined };
+      },
+      onDidDelete: () => ({ dispose: () => undefined }),
+      dispose: () => { watcherDisposed += 1; },
+    } as unknown as vscode.FileSystemWatcher;
+    const workspace = vscode.workspace as unknown as {
+      createFileSystemWatcher: (pattern: unknown) => vscode.FileSystemWatcher;
+    };
+    const originalCreate = workspace.createFileSystemWatcher;
+    workspace.createFileSystemWatcher = () => stub;
+    let foreign = false;
+    let refreshes = 0;
+    const folder: vscode.WorkspaceFolder = {
+      uri: vscode.Uri.file(fixture.tempDir),
+      name: 'parent',
+      index: 0,
+    };
+    const disposable = registerSupportWatcher(
+      folder,
+      supportService,
+      () => { refreshes += 1; },
+      () => foreign
+    );
+    try {
+      const uri = { fsPath: binPathOf(fixture.configRoot) } as vscode.Uri;
+      for (const handler of changeHandlers) {
+        handler(uri);
+      }
+      foreign = true;
+      tick(250);
+      assert.deepStrictEqual(loaded, []);
+      assert.strictEqual(refreshes, 0);
+
+      disposable.dispose();
+      assert.strictEqual(watcherDisposed, 1);
+      tick(250);
+      assert.deepStrictEqual(loaded, []);
+      assert.strictEqual(refreshes, 0);
+    } finally {
+      disposable.dispose();
+      workspace.createFileSystemWatcher = originalCreate;
+      fixture.dispose();
+    }
+  });
+
+  test('registerSupportWatcher возвращает собственный ресурс папки и отменяет таймеры при dispose', () => {
+    const fixture = buildSupportFixtureRoot('normal');
     try {
       const workspaceFolder: vscode.WorkspaceFolder = {
         uri: vscode.Uri.file(fixture.tempDir),
         name: path.basename(fixture.tempDir),
         index: 0,
       };
-      // Из контекста расширения регистрации нужен только список подписок.
-      const context = { subscriptions } as unknown as vscode.ExtensionContext;
 
-      registerSupportWatcher(workspaceFolder, context, new SupportInfoService(new TestLogger()), () => undefined);
-
-      // При деактивации также отменяются таймеры обработчиков.
-      assert.strictEqual(subscriptions.length, 5);
-      for (const subscription of subscriptions) {
-        assert.strictEqual(typeof subscription.dispose, 'function');
-      }
+      const disposable = registerSupportWatcher(
+        workspaceFolder,
+        new SupportInfoService(new TestLogger()),
+        () => undefined
+      );
+      assert.strictEqual(typeof disposable.dispose, 'function');
+      disposable.dispose();
     } finally {
-      for (const subscription of subscriptions) {
-        subscription.dispose();
-      }
       fixture.dispose();
     }
   });

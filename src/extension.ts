@@ -26,7 +26,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     context.subscriptions.push(registerBslDocumentSymbols());
     return undefined;
   }
-  container = await Container.bootstrap(context, folders[0]);
+  container = await Container.bootstrap(context, [folders[0]]);
   return { container };
 }
 

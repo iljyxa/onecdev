@@ -121,24 +121,21 @@ export class RepositoryLockStatusPolling {
   }
 }
 
-/* c8 ignore start -- привязка тестируемого опроса к жизненному циклу окна VS Code */
-export function registerRepositoryLockStatusPolling(
-  context: vscode.ExtensionContext,
-  services: CommandServices
-): void {
+/* c8 ignore start -- привязка тестируемого опроса к жизненному циклу папки-проекта */
+export function startRepositoryLockStatusPolling(services: CommandServices): vscode.Disposable {
   const polling = new RepositoryLockStatusPolling(
     services, () => vscode.workspace.isTrusted, WINDOW_NOTIFIER.warning, Date.now, createLockStatusContinuation(services)
   );
   const timer = setInterval(() => { void polling.poll(); }, MIN_FOCUS_INTERVAL_MS);
-  context.subscriptions.push(
+  const disposable = vscode.Disposable.from(
     vscode.workspace.onDidGrantWorkspaceTrust(() => { void polling.poll(); }),
     vscode.window.onDidChangeWindowState(({ focused }) => { if (focused) { void polling.poll(true); } }),
     { dispose: () => {
       clearInterval(timer);
       polling.dispose();
-      services.repositoryService.lockStatus.dispose();
     } },
   );
   void polling.poll();
+  return disposable;
 }
 /* c8 ignore stop */

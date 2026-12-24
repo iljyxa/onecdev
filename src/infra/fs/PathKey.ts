@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 
 /**
@@ -15,6 +16,36 @@ export function fileNameKey(name: string, platform: NodeJS.Platform = process.pl
 /** Ключ сравнения путей: абсолютный путь, в нижнем регистре — только на регистронезависимой ФС. */
 export function pathKey(filePath: string, platform: NodeJS.Platform = process.platform): string {
   return fileNameKey(path.resolve(filePath), platform);
+}
+
+/**
+ * Физический путь с разрешением симлинков и junction. Если путь уже удалён или
+ * недоступен (EPERM/ENOENT между проверкой и разрешением), используется
+ * лексическая нормализация: сравнение путей не должно ронять сканирование.
+ */
+export function physicalPath(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    // Путь уже удалён или недоступен: разрешаем ближайший существующий
+    // предок, чтобы короткие и длинные формы одного каталога совпадали.
+  }
+  const tail: string[] = [];
+  let current = resolved;
+  for (;;) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return resolved;
+    }
+    tail.unshift(path.basename(current));
+    current = parent;
+    try {
+      return path.join(fs.realpathSync.native(current), ...tail);
+    } catch {
+      // Поднимаемся выше, пока не найдём существующий каталог.
+    }
+  }
 }
 
 /**
