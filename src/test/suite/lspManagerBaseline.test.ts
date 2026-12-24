@@ -43,6 +43,71 @@ suite('LspManager — обновление диагностик после из�
     }
   });
 
+  test('notifyConfigChanged без клиента ничего не делает, с клиентом шлёт didSave конфига и пробуждает documentSymbol', async () => {
+    const manager = new LspManager(context, output);
+    const requests: { type: unknown; params: unknown }[] = [];
+    const notifications: { method: string; params: unknown }[] = [];
+    const configPath = path.join(storage, 'bsl-analyzer.toml');
+    try {
+      await manager.notifyConfigChanged(documentUri, configPath);
+      assert.strictEqual(requests.length, 0);
+      const client = {
+        state: State.Running,
+        isRunning: () => true,
+        needsStop: () => false,
+        sendNotification: (type: unknown, params: unknown) => {
+          notifications.push({ method: (type as { method: string }).method, params });
+          return Promise.resolve();
+        },
+        sendRequest: (type: unknown, params: unknown) => {
+          requests.push({ type, params });
+          return Promise.resolve([]);
+        },
+      };
+      (manager as unknown as { client: unknown }).client = client;
+      await manager.notifyConfigChanged(documentUri, configPath);
+      assert.deepStrictEqual(notifications, [{
+        method: 'textDocument/didSave',
+        params: { textDocument: { uri: vscode.Uri.file(configPath).toString() } },
+      }]);
+      assert.strictEqual(requests.length, BSL_BASELINE_REFRESH_ATTEMPTS);
+      assert.deepStrictEqual(requests[0].params, { textDocument: { uri: documentUri } });
+      assert.deepStrictEqual(logs, []);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  test('notifyConfigChanged логирует отказ didSave и всё равно пробуждает диагностики', async () => {
+    for (const failure of [new Error('канал закрыт'), 'строка-ошибка']) {
+      logs.length = 0;
+      const manager = new LspManager(context, output);
+      let requests = 0;
+      const client = {
+        state: State.Running,
+        isRunning: () => true,
+        needsStop: () => false,
+        sendNotification: () => new Promise((_resolve, reject) => {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- проверяется ветка не-Error причины
+          reject(failure);
+        }),
+        sendRequest: () => {
+          requests++;
+          return Promise.resolve([]);
+        },
+      };
+      (manager as unknown as { client: unknown }).client = client;
+      try {
+        await manager.notifyConfigChanged(documentUri, path.join(storage, 'bsl-analyzer.toml'));
+        assert.ok(logs.some((line) => line.includes('Не удалось уведомить bsl-analyzer о сохранении bsl-analyzer.toml')));
+        assert.ok(logs.some((line) => line.includes(failure instanceof Error ? failure.message : failure)));
+        assert.strictEqual(requests, BSL_BASELINE_REFRESH_ATTEMPTS);
+      } finally {
+        manager.dispose();
+      }
+    }
+  });
+
   test('notifyBaselineChanged повторяет documentSymbol с интервалом и не зависит от одного пробуждения', async () => {
     const manager = new LspManager(context, output);
     const requests: { type: unknown; params: unknown }[] = [];

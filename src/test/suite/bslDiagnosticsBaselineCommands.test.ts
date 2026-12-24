@@ -3,14 +3,16 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import type {
-  BaselineDiagnosticSelection,
-  BaselineRestoreSelection,
-  BslDiagnosticsBaselineService,
-  PreparedBaselineChange,
+import {
+  BaselineConfigurationRequiredError,
+  type BaselineDiagnosticSelection,
+  type BaselineRestoreSelection,
+  type BslDiagnosticsBaselineService,
+  type PreparedBaselineChange,
 } from '../../infra/bsl/BslDiagnosticsBaselineService';
 import type { BaselineEntry, BaselineRange } from '../../infra/bsl/BslDiagnosticsBaselineFormat';
 import { diagnosticFingerprint } from '../../infra/bsl/BslDiagnosticsBaselineFormat';
+import { BslAnalyzerConfigService } from '../../infra/environment/BslAnalyzerConfigService';
 import {
   BSL_BASELINE_COMMAND_IDS,
   BslBaselineCodeActionProvider,
@@ -78,19 +80,28 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
   const fileUri = vscode.Uri.file(filePath);
   const logs: string[] = [];
   const errors: string[] = [];
+  const errorArguments: unknown[][] = [];
   const infos: string[] = [];
   const warnings: { message: string; options: unknown }[] = [];
+  const configNotifications: string[] = [];
+  const configNotifiedPaths: string[] = [];
   let quickPickItems: readonly vscode.QuickPickItem[] = [];
   let quickPickResult: vscode.QuickPickItem | undefined;
+  let quickPickResultQueue: (vscode.QuickPickItem | undefined)[] = [];
   let warningResult: string | undefined;
+  let errorActionResult: string | undefined;
+  let onWarning: (() => void) | undefined;
   let fakeDocument: vscode.TextDocument | undefined;
   let openDocumentError: Error | undefined;
   let lspMode: 'bsl-analyzer' | 'off' = 'bsl-analyzer';
   let lspRunning = true;
   let impl: FakeImplementation = {};
+  let treeEntries: { kind: string; rootPath: string }[] = [];
   const calls: string[] = [];
   const notifications: string[][] = [];
   let subscriptions: vscode.Disposable[] = [];
+  let configService: BslAnalyzerConfigService;
+  const configPath = path.join(root, 'bsl-analyzer.toml');
 
   const originalShowErrorMessage = vscode.window.showErrorMessage;
   const originalShowInformationMessage = vscode.window.showInformationMessage;
@@ -127,6 +138,17 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
         notifications.push([documentUri]);
         return Promise.resolve();
       },
+      notifyConfigChanged: (documentUri: string, configPath: string) => {
+        configNotifications.push(documentUri);
+        configNotifiedPaths.push(configPath);
+        return Promise.resolve();
+      },
+    },
+    get bslAnalyzerConfigService() {
+      return configService;
+    },
+    treeProvider: {
+      getEntries: () => treeEntries as unknown as ReturnType<BslBaselineCommandServices['treeProvider']['getEntries']>,
     },
     outputChannel: {
       appendLine: (line: string) => { logs.push(line); },
@@ -149,18 +171,41 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
   function reset(): void {
     logs.length = 0;
     errors.length = 0;
+    errorArguments.length = 0;
     infos.length = 0;
     warnings.length = 0;
+    configNotifications.length = 0;
+    configNotifiedPaths.length = 0;
     calls.length = 0;
     notifications.length = 0;
     quickPickItems = [];
     quickPickResult = undefined;
+    quickPickResultQueue = [];
     warningResult = undefined;
+    errorActionResult = undefined;
+    onWarning = undefined;
     fakeDocument = undefined;
     openDocumentError = undefined;
     lspMode = 'bsl-analyzer';
     lspRunning = true;
     impl = {};
+    treeEntries = [];
+    fs.rmSync(configPath, { force: true });
+    configService.setSourceExcludeSupport('unknown');
+  }
+
+  function writeConfig(content: string): void {
+    fs.writeFileSync(configPath, content, 'utf8');
+  }
+
+  function readConfig(): string {
+    return fs.readFileSync(configPath, 'utf8');
+  }
+
+  function backdateConfig(): number {
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(configPath, past, past);
+    return fs.statSync(configPath).mtimeMs;
   }
 
   function range(): BaselineRange {
@@ -170,6 +215,7 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
   suiteSetup(() => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, 'Процедура Тест()\n    А = А;\nКонецПроцедуры\n', 'utf8');
+    configService = new BslAnalyzerConfigService(root, { appendLine: (line) => { logs.push(line); } });
     const context = { subscriptions: [] } as unknown as vscode.ExtensionContext;
     registerBslBaselineCommands(context, services);
     subscriptions = context.subscriptions;
@@ -182,7 +228,8 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     };
     windowRef.showErrorMessage = (...args: unknown[]) => {
       errors.push(String(args[0]));
-      return Promise.resolve(undefined);
+      errorArguments.push(args);
+      return Promise.resolve(errorActionResult);
     };
     windowRef.showInformationMessage = (...args: unknown[]) => {
       infos.push(String(args[0]));
@@ -190,11 +237,12 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     };
     windowRef.showWarningMessage = (...args: unknown[]) => {
       warnings.push({ message: String(args[0]), options: args[1] });
+      onWarning?.();
       return Promise.resolve(warningResult);
     };
     windowRef.showQuickPick = (items: readonly vscode.QuickPickItem[]) => {
       quickPickItems = items;
-      return Promise.resolve(quickPickResult);
+      return Promise.resolve(quickPickResultQueue.length > 0 ? quickPickResultQueue.shift() : quickPickResult);
     };
 
     const workspaceRef = vscode.workspace as unknown as {
@@ -665,5 +713,253 @@ suite('BslBaselineCommands — Code Action, команды и подтвержд
     quickPickResult = { label: 'all', action: 'all' } as vscode.QuickPickItem;
     await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.restore, fileUri.toString());
     assert.deepStrictEqual(errors, ['ошибка записи']);
+  });
+
+  test('настройка baseline: уже настроенная секция и неподдерживаемая форма не меняют файл', async () => {
+    const configured = '[source]\nroot = "src"\n[diagnostics.baseline]\npath = "real.json"\n';
+    writeConfig(configured);
+    const mtime = backdateConfig();
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.deepStrictEqual(errors, []);
+    assert.match(infos[0], /уже настроена .*path = "real\.json"/);
+    assert.strictEqual(quickPickItems.length, 0);
+    assert.strictEqual(warnings.length, 0);
+    assert.strictEqual(fs.statSync(configPath).mtimeMs, mtime);
+
+    reset();
+    const unsupported = '[diagnostics.baseline]\ninclude = ["main"]\n';
+    writeConfig(unsupported);
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.strictEqual(errors.length, 1);
+    assert.match(errors[0], /не поддерживается.*include.*не изменён/);
+    assert.strictEqual(quickPickItems.length, 0);
+    assert.strictEqual(readConfig(), unsupported);
+
+    reset();
+    writeConfig('[diagnostics.baseline]\npath = "../base.json"\n');
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.match(errors[0], /не поддерживается.*Недопустимый путь baseline/);
+    assert.strictEqual(quickPickItems.length, 0);
+  });
+
+  test('настройка baseline: выбор варианта, отмена и подтверждение добавления секции', async () => {
+    const source = '[source]\nroot = "src"\n';
+    writeConfig(source);
+    quickPickResult = undefined;
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.strictEqual(quickPickItems.length, 2);
+    assert.strictEqual(quickPickItems[0].description, 'path = "baseline.json"');
+    assert.strictEqual(quickPickItems[1].description, 'directory = "baselines"');
+    assert.strictEqual(warnings.length, 0);
+    assert.strictEqual(readConfig(), source);
+
+    reset();
+    writeConfig(source);
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = undefined;
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure, fileUri);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0].message, /\[diagnostics\.baseline\]\npath = "baseline\.json"/);
+    assert.deepStrictEqual(warnings[0].options, { modal: true });
+    assert.strictEqual(readConfig(), source);
+    assert.deepStrictEqual(configNotifications, []);
+
+    reset();
+    writeConfig(source);
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure, fileUri);
+    assert.strictEqual(
+      readConfig(),
+      '[source]\nroot = "src"\n\n[diagnostics.baseline]\npath = "baseline.json"\n'
+    );
+    assert.match(infos[0], /Секция \[diagnostics\.baseline\] добавлена в bsl-analyzer\.toml \(path = "baseline\.json"\)/);
+    assert.deepStrictEqual(configNotifications, [fileUri.toString()]);
+    assert.deepStrictEqual(configNotifiedPaths, [configPath]);
+    assert.strictEqual(errors.length, 0);
+  });
+
+  test('настройка baseline: каталог, создание отсутствующего конфига и уведомление анализатора по строке URI', async () => {
+    reset();
+    writeConfig('[source]\nroot = "src"\n');
+    quickPickResult = { label: 'dir', choice: { kind: 'directory', path: 'baselines' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure, fileUri.toString());
+    assert.strictEqual(
+      readConfig(),
+      '[source]\nroot = "src"\n\n[diagnostics.baseline]\ndirectory = "baselines"\n'
+    );
+    assert.deepStrictEqual(configNotifications, [fileUri.toString()]);
+
+    reset();
+    treeEntries = [
+      { kind: 'cf', rootPath: path.join(root, 'src', 'cf') },
+      { kind: 'cfe', rootPath: path.join(root, 'src', 'cfe', 'EVOLC') },
+    ];
+    configService.setSourceExcludeSupport('supported');
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Создать';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure, fileUri);
+    const expected = [
+      '[source]',
+      'root = "src/cf"',
+      'exclude = [".onecdev"]',
+      '',
+      'extensions = [',
+      '  "src/cfe/EVOLC",',
+      ']',
+      '',
+      '[diagnostics.baseline]',
+      'path = "baseline.json"',
+      '',
+    ].join('\n');
+    assert.strictEqual(readConfig(), expected);
+    assert.strictEqual(warnings.length, 1);
+    assert.ok(warnings[0].message.includes(expected.trimEnd()));
+    assert.match(infos[0], /Файл bsl-analyzer\.toml создан/);
+    assert.deepStrictEqual(configNotifications, [fileUri.toString()]);
+  });
+
+  test('настройка baseline: гонка файла после подтверждения и ошибки подготовки', async () => {
+    writeConfig('[source]\nroot = "src"\n');
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    onWarning = () => { writeConfig('[source]\nroot = "changed"\n'); };
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure, fileUri);
+    assert.match(errors[0], /изменился с момента подтверждения/);
+    assert.strictEqual(readConfig(), '[source]\nroot = "changed"\n');
+    assert.deepStrictEqual(configNotifications, []);
+    assert.deepStrictEqual(infos, []);
+
+    reset();
+    const originalInspect = configService.inspectDiagnosticsBaselineConfig.bind(configService);
+    const originalPrepare = configService.prepareDiagnosticsBaselineConfig.bind(configService);
+    try {
+      configService.inspectDiagnosticsBaselineConfig = () => {
+        throw new Error('сбой чтения конфига');
+      };
+      await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+      assert.deepStrictEqual(errors, ['сбой чтения конфига']);
+
+      reset();
+      configService.inspectDiagnosticsBaselineConfig = () => ({ status: 'absent' });
+      configService.prepareDiagnosticsBaselineConfig = () => {
+        throw new Error('сбой подготовки');
+      };
+      quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+      await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+      assert.deepStrictEqual(errors, ['сбой подготовки']);
+
+      reset();
+      configService.inspectDiagnosticsBaselineConfig = () => ({ status: 'absent' });
+      configService.prepareDiagnosticsBaselineConfig = () => ({ status: 'configured', kind: 'path', path: 'real.json' });
+      quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+      await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+      assert.match(infos[0], /уже настроена .*path = "real\.json"/);
+      assert.strictEqual(warnings.length, 0);
+
+      reset();
+      configService.inspectDiagnosticsBaselineConfig = () => ({ status: 'absent' });
+      configService.prepareDiagnosticsBaselineConfig = () => ({ status: 'unsupported', detail: 'чужая форма' });
+      quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+      await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+      assert.match(errors[0], /не поддерживается.*чужая форма/);
+      assert.strictEqual(warnings.length, 0);
+    } finally {
+      configService.inspectDiagnosticsBaselineConfig = originalInspect;
+      configService.prepareDiagnosticsBaselineConfig = originalPrepare;
+    }
+  });
+
+  test('настройка baseline: цель обновления берётся из активного BSL-документа, иначе не отправляется', async () => {
+    writeConfig('[source]\nroot = "src"\n');
+    await vscode.workspace.openTextDocument(filePath);
+    await vscode.window.showTextDocument(vscode.Uri.file(filePath));
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.deepStrictEqual(configNotifications, [fileUri.toString()]);
+
+    reset();
+    const otherPath = path.join(root, 'readme.txt');
+    fs.writeFileSync(otherPath, 'text', 'utf8');
+    await vscode.window.showTextDocument(vscode.Uri.file(otherPath));
+    writeConfig('[source]\nroot = "src"\n');
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.deepStrictEqual(configNotifications, []);
+
+    reset();
+    const untitled = await vscode.workspace.openTextDocument({ language: 'bsl', content: 'Процедура Тест()\nКонецПроцедуры\n' });
+    await vscode.window.showTextDocument(untitled);
+    writeConfig('[source]\nroot = "src"\n');
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.deepStrictEqual(configNotifications, []);
+
+    reset();
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    writeConfig('[source]\nroot = "src"\n');
+    quickPickResult = { label: 'path', choice: { kind: 'path', path: 'baseline.json' } } as unknown as vscode.QuickPickItem;
+    warningResult = 'Добавить';
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure);
+    assert.deepStrictEqual(configNotifications, []);
+    assert.strictEqual(
+      readConfig(),
+      '[source]\nroot = "src"\n\n[diagnostics.baseline]\npath = "baseline.json"\n'
+    );
+  });
+
+  test('ошибка принятия и восстановления предлагает кнопку «Настроить baseline»', async () => {
+    fakeDocument = fakeDoc();
+    impl = {
+      prepareAccept: () => Promise.reject(
+        new BaselineConfigurationRequiredError('В bsl-analyzer.toml не настроена секция [diagnostics.baseline].', 'absent-baseline')
+      ),
+    };
+    errorActionResult = 'Настроить baseline';
+    quickPickResult = undefined;
+    // Восстановление сначала показывает список принятых замечаний; сразу выбираем «все».
+    await vscode.commands.executeCommand(
+      BSL_BASELINE_COMMAND_IDS.acceptDiagnostic,
+      fileUri.toString(),
+      'SelfAssign',
+      range()
+    );
+    assert.deepStrictEqual(errors, ['В bsl-analyzer.toml не настроена секция [diagnostics.baseline].']);
+    assert.deepStrictEqual(errorArguments[0].slice(1), ['Настроить baseline']);
+    assert.strictEqual(quickPickItems.length, 2, 'кнопка ведёт в сценарий настройки baseline');
+
+    reset();
+    fakeDocument = fakeDoc();
+    const entry = makeEntry();
+    impl = {
+      getAcceptedForFile: () => Promise.resolve([entry]),
+      prepareRestore: () => Promise.reject(
+        new BaselineConfigurationRequiredError('Файл bsl-analyzer.toml не найден.', 'missing-config')
+      ),
+    };
+    errorActionResult = 'Настроить baseline';
+    quickPickResultQueue = [
+      { label: '', action: 'all' } as unknown as vscode.QuickPickItem,
+      undefined,
+    ];
+    await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.restore, fileUri.toString());
+    assert.deepStrictEqual(errors, ['Файл bsl-analyzer.toml не найден.']);
+    assert.deepStrictEqual(errorArguments[0].slice(1), ['Настроить baseline']);
+    assert.strictEqual(quickPickItems.length, 2);
+
+    reset();
+    fakeDocument = fakeDoc();
+    impl = { prepareAccept: () => Promise.reject(new Error('обычная ошибка')) };
+    await vscode.commands.executeCommand(
+      BSL_BASELINE_COMMAND_IDS.acceptDiagnostic,
+      fileUri.toString(),
+      'SelfAssign',
+      range()
+    );
+    assert.strictEqual(errorArguments[0].length, 1);
   });
 });

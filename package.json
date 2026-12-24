@@ -634,6 +634,10 @@
         "title": "BSL Analyzer: Восстановить принятые замечания файла"
       },
       {
+        "command": "onecdev.bslBaseline.configure",
+        "title": "BSL Analyzer: Настроить baseline"
+      },
+      {
         "command": "onecdev.repository.connect",
         "title": "Подключить к хранилищу",
         "icon": "$(plug)"

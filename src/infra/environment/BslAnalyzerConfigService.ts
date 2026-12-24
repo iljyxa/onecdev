@@ -1,15 +1,20 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { writeFileAtomic } from '../fs/AtomicFileWriter';
+import { normalizeConfigRelativePath } from '../bsl/BslBaselinePaths';
 import type { Logger } from '../support/Logger';
 import { preserveBomAndEol } from '../xml/LineEndings';
 import {
+  applyDiagnosticsBaselineConfig,
   applyServiceExclude,
   buildBslAnalyzerSourceConfig,
+  buildDiagnosticsBaselineSection,
   findSourceSectionRange,
   mergeSourceLayout,
+  parseDiagnosticsBaselineConfig,
   scanSectionEntries,
   SERVICE_EXCLUDE_ENTRY,
+  type DiagnosticsBaselineConfigChoice,
 } from './BslAnalyzerToml';
 import {
   BSL_ANALYZER_SOURCE_EXCLUDE_MIN_VERSION,
@@ -20,6 +25,35 @@ import {
 
 const CONFIG_FILE_NAME = 'bsl-analyzer.toml';
 const BOM = '﻿';
+
+export type DiagnosticsBaselineConfigInspection =
+  | { readonly status: 'missing' }
+  | { readonly status: 'absent' }
+  | { readonly status: 'configured'; readonly kind: 'path' | 'directory'; readonly path: string }
+  | { readonly status: 'unsupported'; readonly detail: string };
+
+export interface PreparedDiagnosticsBaselineConfigWrite {
+  readonly status: 'write';
+  readonly action: 'create-config' | 'update-config';
+  readonly configPath: string;
+  readonly choice: DiagnosticsBaselineConfigChoice;
+  readonly nextText: string;
+  readonly previewText: string;
+  readonly sectionText: string;
+  /** Исходный текст файла до подготовки; `undefined` — файла не было. */
+  readonly originalRawText: string | undefined;
+}
+
+export type PreparedDiagnosticsBaselineConfig =
+  | PreparedDiagnosticsBaselineConfigWrite
+  | { readonly status: 'configured'; readonly kind: 'path' | 'directory'; readonly path: string }
+  | { readonly status: 'unsupported'; readonly detail: string };
+
+export interface DiagnosticsBaselineConfigCommitResult {
+  readonly action: 'created' | 'updated';
+  readonly kind: 'path' | 'directory';
+  readonly path: string;
+}
 
 export interface ServiceExcludeReconcileResult {
   readonly action: 'added' | 'removed' | 'unchanged' | 'skipped';
@@ -158,6 +192,111 @@ export class BslAnalyzerConfigService {
     return this.reconcileServiceExclude();
   }
 
+  /** Текущее состояние настройки baseline в `bsl-analyzer.toml` без изменения файла. */
+  inspectDiagnosticsBaselineConfig(): DiagnosticsBaselineConfigInspection {
+    const configPath = this.getConfigPath();
+    if (!fs.existsSync(configPath)) {
+      return { status: 'missing' };
+    }
+    const parsed = parseDiagnosticsBaselineConfig(normalizeText(fs.readFileSync(configPath, 'utf-8')));
+    if (parsed.status === 'absent') {
+      return { status: 'absent' };
+    }
+    if (parsed.status === 'unsupported') {
+      return { status: 'unsupported', detail: parsed.detail };
+    }
+    const problem = describeBaselinePathProblem(parsed.path);
+    if (problem) {
+      return { status: 'unsupported', detail: problem };
+    }
+    return { status: 'configured', kind: parsed.status === 'file' ? 'path' : 'directory', path: parsed.path };
+  }
+
+  /**
+   * Готовит явное добавление секции `[diagnostics.baseline]` (для отсутствующего файла —
+   * минимальный валидный конфиг с текущей раскладкой расширений). Файл не пишется до подтверждения.
+   */
+  prepareDiagnosticsBaselineConfig(
+    choice: DiagnosticsBaselineConfigChoice,
+    extensionRootPaths: readonly string[]
+  ): PreparedDiagnosticsBaselineConfig {
+    const normalizedChoice: DiagnosticsBaselineConfigChoice = {
+      kind: choice.kind,
+      path: normalizeConfigRelativePath(choice.path),
+    };
+    const configPath = this.getConfigPath();
+    if (!fs.existsSync(configPath)) {
+      const source = buildBslAnalyzerSourceConfig(
+        this.normalizeExtensionPaths(extensionRootPaths),
+        { serviceExclude: this.support === 'supported' }
+      );
+      const sectionText = buildDiagnosticsBaselineSection(normalizedChoice);
+      const nextText = `${source}\n${sectionText}`;
+      return {
+        status: 'write',
+        action: 'create-config',
+        configPath,
+        choice: normalizedChoice,
+        nextText,
+        previewText: nextText,
+        sectionText: sectionText.trimEnd(),
+        originalRawText: undefined,
+      };
+    }
+    const originalRawText = fs.readFileSync(configPath, 'utf-8');
+    const edit = applyDiagnosticsBaselineConfig(normalizeText(originalRawText), normalizedChoice);
+    if (edit.status === 'unsupported') {
+      return { status: 'unsupported', detail: edit.detail };
+    }
+    if (edit.status === 'unchanged') {
+      const problem = describeBaselinePathProblem(edit.path);
+      if (problem) {
+        return { status: 'unsupported', detail: problem };
+      }
+      return { status: 'configured', kind: edit.kind, path: edit.path };
+    }
+    const sectionText = edit.section.trimEnd();
+    return {
+      status: 'write',
+      action: 'update-config',
+      configPath,
+      choice: normalizedChoice,
+      nextText: preserveBomAndEol(originalRawText, edit.content),
+      previewText: sectionText,
+      sectionText,
+      originalRawText,
+    };
+  }
+
+  /**
+   * Атомарно записывает подготовленную настройку baseline. Перед записью сверяет исходный
+   * текст файла: любое изменение с момента подтверждения отменяет запись ошибкой конфликта.
+   */
+  commitDiagnosticsBaselineConfig(
+    prepared: PreparedDiagnosticsBaselineConfigWrite
+  ): DiagnosticsBaselineConfigCommitResult {
+    const { configPath } = prepared;
+    if (prepared.originalRawText === undefined) {
+      if (fs.existsSync(configPath)) {
+        throw new Error('Файл bsl-analyzer.toml уже создан другим процессом с момента подтверждения. Повторите действие.');
+      }
+    } else {
+      if (!fs.existsSync(configPath)) {
+        throw new Error('Файл bsl-analyzer.toml удалён с момента подтверждения. Повторите действие.');
+      }
+      if (fs.readFileSync(configPath, 'utf-8') !== prepared.originalRawText) {
+        throw new Error('Файл bsl-analyzer.toml изменился с момента подтверждения. Повторите действие.');
+      }
+    }
+    writeFileAtomic(configPath, prepared.nextText);
+    this.logger.appendLine(`[lsp] bsl-analyzer.toml: ${describeCommit(prepared.action)} (${prepared.choice.kind} = "${prepared.choice.path}")`);
+    return {
+      action: prepared.action === 'create-config' ? 'created' : 'updated',
+      kind: prepared.choice.kind,
+      path: prepared.choice.path,
+    };
+  }
+
   private createConfig(extensionRootPaths: readonly string[]): void {
     writeFileAtomic(this.getConfigPath(), buildBslAnalyzerSourceConfig(
       this.normalizeExtensionPaths(extensionRootPaths),
@@ -233,6 +372,21 @@ function formatSkipped(result: ServiceExcludeReconcileResult, prefix: string, wa
 
 function normalizeText(text: string): string {
   return (text.startsWith(BOM) ? text.slice(BOM.length) : text).replace(/\r\n?/g, '\n');
+}
+
+function describeBaselinePathProblem(value: string): string | undefined {
+  try {
+    normalizeConfigRelativePath(value);
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+function describeCommit(action: PreparedDiagnosticsBaselineConfigWrite['action']): string {
+  return action === 'create-config'
+    ? 'создан минимальный конфиг с секцией [diagnostics.baseline]'
+    : 'добавлена секция [diagnostics.baseline]';
 }
 
 function hasSourceExclude(content: string): boolean {
