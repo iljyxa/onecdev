@@ -90,6 +90,8 @@ import {
 } from './infra/environment';
 import { ProjectEnvironmentViewProvider } from './ui/views/environment/ProjectEnvironmentViewProvider';
 import { StandaloneServerViewProvider } from './ui/views/standalone/StandaloneServerViewProvider';
+import { QueryBuilderViewProvider } from './ui/views/queryBuilder/QueryBuilderViewProvider';
+import { QueryMetadataService } from './infra/query/QueryMetadataService';
 import { TypeRegistryService } from './ui/views/properties/TypeRegistryService';
 import {
   type UniversalPanelProcessingState,
@@ -141,6 +143,7 @@ export class Container {
   readonly projectEnvironmentViewProvider: ProjectEnvironmentViewProvider;
   readonly standaloneServerService: StandaloneServerService;
   readonly standaloneServerViewProvider: StandaloneServerViewProvider;
+  readonly queryBuilderViewProvider: QueryBuilderViewProvider;
   readonly aiSkillsInstaller: AiSkillsInstaller;
   readonly metadataXmlCreator: MetadataXmlCreator;
   readonly metadataXmlRemover: MetadataXmlRemover;
@@ -337,6 +340,10 @@ export class Container {
       () => this.refreshActionsView(),
       context.extensionUri
     );
+    this.queryBuilderViewProvider = new QueryBuilderViewProvider(
+      context.extensionUri,
+      new QueryMetadataService()
+    );
     this.aiSkillsInstaller = new AiSkillsInstaller(this.outputChannel);
     this.metadataXmlCreator = new MetadataXmlCreator();
     this.metadataXmlRemover = new MetadataXmlRemover();
@@ -354,7 +361,8 @@ export class Container {
     context.subscriptions.push(
       this.subsystemEditorViewProvider,
       this.projectEnvironmentViewProvider,
-      this.standaloneServerViewProvider
+      this.standaloneServerViewProvider,
+      this.queryBuilderViewProvider
     );
     this.treeSearchViewProvider = new TreeSearchViewProvider(context.extensionUri, {
       treeProvider: this.treeProvider,
@@ -706,6 +714,7 @@ export class Container {
       projectEnvironmentViewProvider: this.projectEnvironmentViewProvider,
       standaloneServerService: this.standaloneServerService,
       standaloneServerViewProvider: this.standaloneServerViewProvider,
+      queryBuilderViewProvider: this.queryBuilderViewProvider,
       aiSkillsInstaller: this.aiSkillsInstaller,
       refreshChangedConfigurationState: () => this.refreshChangedConfigurationState(),
       markChangedConfigurationByFiles: (filePaths) => this.markChangedConfigurationByFiles(filePaths),

@@ -39,6 +39,7 @@ import type { RepositoryHistoryViewProvider } from '../views/repositoryHistory/R
 import type { ProjectEnvironmentViewProvider } from '../views/environment/ProjectEnvironmentViewProvider';
 import type { AiMcpViewProvider } from '../views/ai/AiMcpViewProvider';
 import type { StandaloneServerViewProvider } from '../views/standalone/StandaloneServerViewProvider';
+import type { QueryBuilderViewProvider } from '../views/queryBuilder/QueryBuilderViewProvider';
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 
@@ -82,6 +83,7 @@ export interface CommandServices {
   universalPanelViewProvider?: UniversalPanelViewProvider;
   standaloneServerService: StandaloneServerService;
   standaloneServerViewProvider: StandaloneServerViewProvider;
+  queryBuilderViewProvider: QueryBuilderViewProvider;
   aiSkillsInstaller: AiSkillsInstaller;
   refreshChangedConfigurationState: () => void;
   markChangedConfigurationByFiles: (filePaths: string[]) => void;

@@ -1,17 +1,48 @@
-// Литералы BSL могут содержать удвоенные кавычки и продолжения с |.
-// Комментарий вне литерала поглощает все кавычки до конца строки.
-function queryStart(source: string, cursor: number): number | undefined {
-  const pattern = /\/\/[^\r\n]*|"(?:""|[^"\r\n]|\r?\n[ \t]*\|)*/g;
-  const prefix = source.slice(0, cursor);
-  for (let match; (match = pattern.exec(prefix));) {
-    if (match[0].startsWith('//')) {
-      continue;
+import {
+  decodeBslString,
+  hasBslQueryPlaceholders,
+  isBslLiteralBoundaryUnsafe,
+  isBslStringTemplateCall,
+  scanBslSource,
+  type BslSourceScan,
+} from './BslLiterals';
+import { tokenizeQuery } from '../../domain/query/QueryTokenizer';
+
+interface LiteralAtCursor {
+  readonly scan: BslSourceScan;
+  readonly start: number;
+  readonly inner: string;
+}
+
+function isQueryText(text: string): boolean {
+  return /^\s*ВЫБРАТЬ(?![\p{L}\d_])/iu.test(text);
+}
+
+function findLiteralAtCursor(source: string, cursor: number, includeUnclosed: boolean): LiteralAtCursor | undefined {
+  if (cursor <= 0) {
+    return undefined;
+  }
+  const scan = scanBslSource(source);
+  for (const literal of scan.literals) {
+    if (literal.start < cursor && cursor <= literal.end) {
+      const inner = decodeBslString(literal.inner);
+      if (!isQueryText(inner) || isBslStringTemplateCall(scan, literal) || hasBslQueryPlaceholders(inner)) {
+        return undefined;
+      }
+      return { scan, start: literal.start + 1, inner };
     }
-    if (pattern.lastIndex === prefix.length && /^"[ \t]*(?:\r?\n[ \t]*\|[ \t]*)*ВЫБРАТЬ(?![\p{L}\d_])/iu.test(source.slice(match.index))) {
-      return match.index + 1;
+  }
+  if (!includeUnclosed) {
+    return undefined;
+  }
+  for (const literal of scan.unclosed) {
+    if (literal.start < cursor && cursor <= literal.end) {
+      const inner = decodeBslString(source.slice(literal.start + 1, cursor));
+      if (!isQueryText(inner) || hasBslQueryPlaceholders(inner)) {
+        return undefined;
+      }
+      return { scan, start: literal.start + 1, inner };
     }
-    // Закрывающая кавычка или разрыв некорректной строки.
-    pattern.lastIndex++;
   }
   return undefined;
 }
@@ -25,91 +56,60 @@ function indent(line: string): string {
 
 export function continuation(beforeLine: string, unit: string): string | undefined {
   const prefix = beforeLine.replace(/\r?\n$/, '');
-  const start = queryStart(prefix, prefix.length);
-  if (start === undefined) {
+  const found = findLiteralAtCursor(prefix, prefix.length, true);
+  if (found === undefined) {
     return undefined;
   }
   const line = prefix.slice(prefix.lastIndexOf('\n') + 1);
-  const body = prefix.slice(Math.max(start, prefix.lastIndexOf('\n') + 1)).replace(/^[ \t]*\|/, '');
+  const body = prefix.slice(Math.max(found.start, prefix.lastIndexOf('\n') + 1)).replace(/^[ \t]*\|/, '');
   return indent(line) + '|' + (section.test(body.trim()) ? unit : indent(body));
 }
 
-function decode(raw: string): string {
-  return raw.replace(/\r?\n[ \t]*\|/g, '\n').replace(/""/g, '"');
-}
-
 export function parameters(source: string, cursor: number): string[] {
-  const start = queryStart(source, cursor);
-  if (start === undefined) {
+  const found = findLiteralAtCursor(source, cursor, true);
+  if (found === undefined) {
     return [];
   }
-  const query = decode(source.slice(start, cursor));
-  const partial = /&[\p{L}\d_]*$/u.exec(query);
-  if (!partial) {
+  const query = decodeBslString(source.slice(found.start, cursor));
+  const tokens = tokenizeQuery(query);
+  const last = tokens[tokens.length - 1] as ReturnType<typeof tokenizeQuery>[number] | undefined;
+  if (last?.end !== query.length) {
+    return [];
+  }
+  const partialParameter = last.kind === 'parameter' || (last.kind === 'symbol' && last.raw === '&');
+  if (!partialParameter) {
     return [];
   }
   const names = new Map<string, string>();
-  for (const match of query.matchAll(token)) {
-    if (match[0] === '"') {
-      return [];
+  for (const item of tokens.slice(0, -1)) {
+    if (item.kind !== 'parameter') {
+      continue;
     }
-    if (match.index === partial.index) {
-      return [...names.values()];
-    }
-    if (match[0].startsWith('&')) {
-      const name = match[0].slice(1);
-      if (!names.has(name.toUpperCase())) {
-        names.set(name.toUpperCase(), name);
-      }
+    const name = item.raw.slice(1);
+    if (!names.has(name.toUpperCase())) {
+      names.set(name.toUpperCase(), name);
     }
   }
-  return [];
-}
-
-// При поиске оператора пропускаем комментарии целиком. Внутри строк
-// последовательность // (например, в URL) не открывает комментарий.
-function hasUnsafeBoundary(before: string, after: string): boolean {
-  let last = '';
-  let wrappers = 0;
-  for (const [part] of before.matchAll(/\/\/[^\r\n]*|"(?:""|[^"])*"|\S/g)) {
-    if (part === '(') {
-      wrappers++;
-    } else if (!part.startsWith('//')) {
-      wrappers = 0;
-      last = part;
-    }
-  }
-  if (last === '+') {
-    return true;
-  }
-  for (const [part] of after.matchAll(/\/\/[^\r\n]*|\S/g)) {
-    if (part === ')') {
-      wrappers--;
-    } else if (!part.startsWith('//')) {
-      return wrappers !== 0 || part === '+';
-    }
-  }
-  return wrappers !== 0;
+  return [...names.values()];
 }
 
 export function formatQuery(source: string, cursor: number, unit: string) {
-  const start = queryStart(source, cursor);
-  if (start === undefined) {
+  const found = findLiteralAtCursor(source, cursor, false);
+  if (found === undefined) {
     return;
   }
-  const literal = /^((?:""|[^"\r\n]|\r?\n[ \t]*\|)*)"(?!")/.exec(source.slice(start));
-  if (!literal) {
+  const scan = found.scan;
+  const literal = scan.literals.find((item) => item.start + 1 === found.start);
+  if (literal === undefined || isBslLiteralBoundaryUnsafe(scan, literal)) {
     return;
   }
-  const end = start + literal[1].length;
-  const before = source.slice(0, start - 1);
-  if (hasUnsafeBoundary(before, source.slice(end + 1))) {
-    return;
-  }
-  const query = decode(literal[1]);
+  const query = found.inner;
   if (query.includes('/*')) {
     return;
   }
+  const start = literal.start + 1;
+  const end = literal.end - 1;
+  const before = source.slice(0, literal.start);
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const next = eol + indent(before.slice(before.lastIndexOf('\n') + 1)) + '|';
   let text = '';
