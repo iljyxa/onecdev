@@ -20,6 +20,8 @@ import {
 } from '../../infra/bsl/BslDiagnosticsBaselineFormat';
 import { normalizeSourceRelativePath } from '../../infra/bsl/BslBaselinePaths';
 import {
+  applyDiagnosticsBaselineConfig,
+  buildDiagnosticsBaselineSection,
   buildSnapshotBaselineConfig,
   parseDiagnosticsBaselineConfig,
   parseTomlStringValue,
@@ -482,6 +484,10 @@ suite('BslAnalyzerToml — [diagnostics.baseline] и строковые знач
     ['root dotted', 'diagnostics.baseline.path = "a"\n', /вне секции/],
     ['diagnostics inline', '[diagnostics]\nbaseline = { path = "a" }\n', /внутри \[diagnostics\]/],
     ['diagnostics inline nested', '[diagnostics]\nbaseline.path = "a"\n', /внутри \[diagnostics\]/],
+    ['root diagnostics inline', 'diagnostics = { baseline = { path = "a" } }\n', /в корне документа/],
+    ['root diagnostics dotted', 'diagnostics.x = 1\n', /в корне документа/],
+    ['duplicate path', '[diagnostics.baseline]\npath = "a"\npath = "b"\n', /несколько раз/],
+    ['duplicate directory', '[diagnostics.baseline]\ndirectory = "a"\ndirectory = "b"\n', /несколько раз/],
   ];
   for (const [name, content, pattern] of unsupportedConfigs) {
     test(`parseDiagnosticsBaselineConfig отклоняет: ${name}`, () => {
@@ -494,6 +500,68 @@ suite('BslAnalyzerToml — [diagnostics.baseline] и строковые знач
   test('parseDiagnosticsBaselineConfig игнорирует не-заголовок и [diagnostics] без baseline', () => {
     const content = ['[', '[diagnostics]', 'parameters = true', '[diagnostics.baseline]', 'path = "b.json"', ''].join('\n');
     assert.deepStrictEqual(parseDiagnosticsBaselineConfig(content), { status: 'file', path: 'b.json' });
+  });
+
+  test('applyDiagnosticsBaselineConfig добавляет секцию в существующий, пустой и комментарный текст', () => {
+    assert.strictEqual(
+      buildDiagnosticsBaselineSection({ kind: 'path', path: 'base".json' }),
+      '[diagnostics.baseline]\npath = "base\\".json"\n'
+    );
+    assert.deepStrictEqual(
+      applyDiagnosticsBaselineConfig('[source]\nroot = "src"\n', { kind: 'path', path: 'baseline.json' }),
+      {
+        status: 'added',
+        content: '[source]\nroot = "src"\n\n[diagnostics.baseline]\npath = "baseline.json"\n',
+        section: '[diagnostics.baseline]\npath = "baseline.json"\n',
+      }
+    );
+    assert.deepStrictEqual(
+      applyDiagnosticsBaselineConfig('# комментарий\n', { kind: 'directory', path: 'baselines' }),
+      {
+        status: 'added',
+        content: '# комментарий\n\n[diagnostics.baseline]\ndirectory = "baselines"\n',
+        section: '[diagnostics.baseline]\ndirectory = "baselines"\n',
+      }
+    );
+    assert.deepStrictEqual(
+      applyDiagnosticsBaselineConfig('', { kind: 'path', path: 'baseline.json' }),
+      {
+        status: 'added',
+        content: '[diagnostics.baseline]\npath = "baseline.json"\n',
+        section: '[diagnostics.baseline]\npath = "baseline.json"\n',
+      }
+    );
+  });
+
+  test('applyDiagnosticsBaselineConfig не меняет настроенную и неподдерживаемую формы', () => {
+    assert.deepStrictEqual(
+      applyDiagnosticsBaselineConfig('[diagnostics.baseline]\npath = "real.json"\n', {
+        kind: 'directory',
+        path: 'baselines',
+      }),
+      { status: 'unchanged', kind: 'path', path: 'real.json' }
+    );
+    assert.deepStrictEqual(
+      applyDiagnosticsBaselineConfig('[diagnostics.baseline]\ndirectory = "real"\n', {
+        kind: 'path',
+        path: 'baseline.json',
+      }),
+      { status: 'unchanged', kind: 'directory', path: 'real' }
+    );
+    assert.deepStrictEqual(
+      applyDiagnosticsBaselineConfig('[diagnostics.baseline]\npath = "a"\ninclude = ["main"]\n', {
+        kind: 'path',
+        path: 'baseline.json',
+      }),
+      { status: 'unsupported', detail: 'ключ «include» в [diagnostics.baseline] не поддерживается' }
+    );
+    assert.strictEqual(
+      applyDiagnosticsBaselineConfig('diagnostics.baseline = { path = "a" }\n', {
+        kind: 'path',
+        path: 'baseline.json',
+      }).status,
+      'unsupported'
+    );
   });
 
   test('buildSnapshotBaselineConfig заменяет/удаляет секцию и добавляет при отсутствии', () => {

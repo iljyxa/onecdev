@@ -50,6 +50,9 @@ suite('BslBaselineCommands — регистрация через CommandRegistry
     const palette = manifest.contributes?.menus?.commandPalette ?? [];
     const hidden = palette.find((item) => item.command === BSL_BASELINE_COMMAND_IDS.acceptDiagnostic);
     assert.strictEqual(hidden?.when, 'false');
+    assert.ok(!palette.some((item) => item.command === BSL_BASELINE_COMMAND_IDS.configure && item.when === 'false'));
+    const configured = declared.find((item) => item.command === BSL_BASELINE_COMMAND_IDS.configure);
+    assert.strictEqual(configured?.title, 'BSL Analyzer: Настроить baseline');
     const contextMenu = manifest.contributes?.menus?.['editor/context'] ?? [];
     assert.ok(contextMenu.some((item) => item.command === BSL_BASELINE_COMMAND_IDS.acceptFile));
     assert.ok(contextMenu.some((item) => item.command === BSL_BASELINE_COMMAND_IDS.restore));

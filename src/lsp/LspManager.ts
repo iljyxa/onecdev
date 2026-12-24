@@ -3,6 +3,7 @@ import {
   LanguageClient, type LanguageClientOptions, type ServerOptions,
   ErrorAction, CloseAction, RevealOutputChannelOn, Trace, State,
   DocumentFormattingRequest, DocumentRangeFormattingRequest, DocumentSymbolRequest,
+  DidSaveTextDocumentNotification,
   type TextEdit as LspTextEdit,
 } from 'vscode-languageclient/node';
 import { BslAnalyzerService, type BslAnalyzerBinary } from './analyzer/BslAnalyzerService';
@@ -171,6 +172,33 @@ export class LspManager implements vscode.Disposable {
    * любого LSP-сообщения сервер сверяет baseline с диском.
    */
   async notifyBaselineChanged(documentUri: string): Promise<void> {
+    await this.refreshDocumentDiagnostics(documentUri, 'изменения baseline');
+  }
+
+  /**
+   * Применяет правку `bsl-analyzer.toml` без перезапуска: `didSave` конфига детерминированно
+   * перечитывает проект (в том числе после атомарной замены файла), затем тот же протокольный
+   * механизм пробуждает диагностики, что и после записи baseline.
+   */
+  async notifyConfigChanged(documentUri: string, configPath: string): Promise<void> {
+    const client = this.getRunningClient();
+    if (!client) {
+      return;
+    }
+    try {
+      await client.sendNotification(DidSaveTextDocumentNotification.type, {
+        textDocument: { uri: vscode.Uri.file(configPath).toString() },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.outputChannel.appendLine(
+        `[lsp][warn] Не удалось уведомить bsl-analyzer о сохранении bsl-analyzer.toml: ${msg}`
+      );
+    }
+    await this.refreshDocumentDiagnostics(documentUri, 'изменения bsl-analyzer.toml');
+  }
+
+  private async refreshDocumentDiagnostics(documentUri: string, cause: string): Promise<void> {
     const client = this.getRunningClient();
     if (!client) {
       return;
@@ -188,7 +216,7 @@ export class LspManager implements vscode.Disposable {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.outputChannel.appendLine(
-        `[lsp][warn] Не удалось запросить обновление диагностик bsl-analyzer после изменения baseline: ${msg}`
+        `[lsp][warn] Не удалось запросить обновление диагностик bsl-analyzer после ${cause}: ${msg}`
       );
     }
   }

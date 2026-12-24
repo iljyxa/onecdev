@@ -10,7 +10,13 @@ import {
   parseBaselineManifest,
   parsePartitionObject,
 } from '../../infra/bsl/BslDiagnosticsBaselineFormat';
+import { BslAnalyzerConfigService } from '../../infra/environment/BslAnalyzerConfigService';
 import { refreshBaselineDiagnostics } from '../../lsp/BslBaselineRefresh';
+import {
+  BSL_BASELINE_COMMAND_IDS,
+  registerBslBaselineCommands,
+  type BslBaselineCommandServices,
+} from '../../ui/commands/bsl/BslBaselineCommands';
 
 const SOURCE = [
   'Процедура Тест()',
@@ -686,6 +692,99 @@ suite('Интеграция baseline bsl-analyzer', function () {
       );
     } finally {
       await lsp.close();
+    }
+  });
+
+  test('настройка baseline через команду: принятие проходит без ручной правки конфига, LSP перечитывает настройки', async () => {
+    const root = createProject('[source]\nroot = "src"\n', SOURCE);
+    const modulePath = path.join(root, 'src', 'Main.bsl');
+    const moduleUri = vscode.Uri.file(modulePath);
+    const original = fs.readFileSync(modulePath);
+    const configPath = path.join(root, 'bsl-analyzer.toml');
+    const notifications: string[] = [];
+    const errors: string[] = [];
+    const context = { subscriptions: [] } as unknown as vscode.ExtensionContext;
+    const configService = new BslAnalyzerConfigService(root, { appendLine: () => undefined });
+    const service = createService(root);
+    const windowRef = vscode.window as unknown as {
+      showQuickPick: (...args: unknown[]) => Promise<unknown>;
+      showWarningMessage: (...args: unknown[]) => Promise<unknown>;
+      showInformationMessage: (...args: unknown[]) => Promise<unknown>;
+      showErrorMessage: (...args: unknown[]) => Promise<unknown>;
+    };
+    const previous = {
+      showQuickPick: windowRef.showQuickPick,
+      showWarningMessage: windowRef.showWarningMessage,
+      showInformationMessage: windowRef.showInformationMessage,
+      showErrorMessage: windowRef.showErrorMessage,
+    };
+    const commandServices = {
+      bslBaselineService: service,
+      bslAnalyzerConfigService: configService,
+      treeProvider: { getEntries: () => [] },
+      outputChannel: { appendLine: () => undefined },
+      lspManager: {
+        mode: 'bsl-analyzer',
+        isAnalyzerRunning: () => true,
+        notifyBaselineChanged: () => Promise.resolve(),
+        notifyConfigChanged: (uri: string, configPath: string) => {
+          notifications.push(`${uri}|${configPath}`);
+          return Promise.resolve();
+        },
+      },
+    } as unknown as BslBaselineCommandServices;
+    registerBslBaselineCommands(context, commandServices);
+    windowRef.showQuickPick = (items: unknown) =>
+      Promise.resolve(Array.isArray(items) ? items[0] : undefined);
+    windowRef.showWarningMessage = (...args: unknown[]) => Promise.resolve(args[2]);
+    windowRef.showInformationMessage = () => Promise.resolve(undefined);
+    windowRef.showErrorMessage = (...args: unknown[]) => {
+      errors.push(String(args[0]));
+      return Promise.resolve(undefined);
+    };
+    const lsp = new RawLspClient(executable, root, modulePath);
+    try {
+      await lsp.open(modulePath);
+      await lsp.waitForDiagnostics((diagnostics) =>
+        diagnostics.some((item) => item.code === 'SelfAssign') &&
+        diagnostics.some((item) => item.code === 'UnknownSuppressionCode')
+      );
+      await vscode.commands.executeCommand(BSL_BASELINE_COMMAND_IDS.configure, moduleUri);
+      assert.deepStrictEqual(errors, []);
+      assert.deepStrictEqual(notifications, [`${moduleUri.toString()}|${configPath}`]);
+      const configured = fs.readFileSync(configPath, 'utf8');
+      assert.ok(configured.startsWith('[source]\nroot = "src"\n'));
+      assert.ok(configured.includes('[diagnostics.baseline]\npath = "baseline.json"\n'));
+
+      // Production-путь LspManager.notifyConfigChanged: didSave конфига, затем пробуждение диагностик.
+      lsp.send({
+        jsonrpc: '2.0',
+        method: 'textDocument/didSave',
+        params: { textDocument: { uri: vscode.Uri.file(configPath).toString() } },
+      });
+      await refreshBaselineDiagnostics(
+        { sendDocumentSymbol: (uri) => lsp.sendDocumentSymbol(uri) },
+        moduleUri.toString()
+      );
+      const accept = await service.prepareAccept(modulePath, { kind: 'all' });
+      assert.ok(accept.entriesToAdd.length > 0);
+      const beforeCommit = lsp.messageCount();
+      await service.commitPrepared(accept);
+      await refreshBaselineViaProtocol(
+        lsp,
+        modulePath,
+        beforeCommit,
+        (diagnostics) =>
+          diagnostics.length > 0 &&
+          diagnostics.every((item) => item.code === 'UnknownSuppressionCode')
+      );
+      assert.deepStrictEqual(fs.readFileSync(modulePath), original);
+    } finally {
+      await lsp.close();
+      for (const disposable of context.subscriptions) {
+        disposable.dispose();
+      }
+      Object.assign(windowRef, previous);
     }
   });
 });

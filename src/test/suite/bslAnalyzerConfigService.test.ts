@@ -277,6 +277,123 @@ suite('BslAnalyzerConfigService', () => {
     const result = await service.prepareForStart({ execPath: bin, custom: true, installedVersion: undefined, projectInitialized: true });
     assert.strictEqual(result.action, 'removed');
   });
+
+  test('inspectDiagnosticsBaselineConfig: отсутствие файла, секции, настроенная и неподдерживаемая формы', () => {
+    assert.deepStrictEqual(service.inspectDiagnosticsBaselineConfig(), { status: 'missing' });
+    write(lines('[source]', 'root = "src"', ''));
+    assert.deepStrictEqual(service.inspectDiagnosticsBaselineConfig(), { status: 'absent' });
+    write(lines('[diagnostics.baseline]', 'path = "baseline.json"', ''));
+    assert.deepStrictEqual(service.inspectDiagnosticsBaselineConfig(), {
+      status: 'configured', kind: 'path', path: 'baseline.json',
+    });
+    write(lines('[diagnostics.baseline]', 'directory = "baselines"', ''));
+    assert.deepStrictEqual(service.inspectDiagnosticsBaselineConfig(), {
+      status: 'configured', kind: 'directory', path: 'baselines',
+    });
+    write(lines('[diagnostics.baseline]', 'include = ["main"]', ''));
+    assert.strictEqual(service.inspectDiagnosticsBaselineConfig().status, 'unsupported');
+    write(lines('[diagnostics.baseline]', 'path = "../base.json"', ''));
+    const invalidPath = service.inspectDiagnosticsBaselineConfig();
+    assert.strictEqual(invalidPath.status, 'unsupported');
+    assert.match((invalidPath as { detail: string }).detail, /Недопустимый путь baseline/);
+  });
+
+  test('prepare/commit диагностического baseline сохраняют BOM, CRLF, комментарии и форматирование', () => {
+    const original = '\uFEFF# ручной\r\n[source]\r\nroot = "src"\r\nexclude = ["vendor"]\r\n\r\n[diagnostics]\r\nlint = true\r\n';
+    write(original);
+    const prepared = service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: 'baseline.json' }, []);
+    assert.ok(prepared.status === 'write');
+    assert.strictEqual(prepared.action, 'update-config');
+    assert.strictEqual(prepared.sectionText, '[diagnostics.baseline]\npath = "baseline.json"');
+    assert.strictEqual(prepared.previewText, prepared.sectionText);
+    assert.strictEqual(read(), original, 'подготовка не пишет файл до подтверждения');
+    assert.deepStrictEqual(service.commitDiagnosticsBaselineConfig(prepared), {
+      action: 'updated', kind: 'path', path: 'baseline.json',
+    });
+    assert.strictEqual(
+      read(),
+      '\uFEFF# ручной\r\n[source]\r\nroot = "src"\r\nexclude = ["vendor"]\r\n\r\n[diagnostics]\r\nlint = true\r\n\r\n'
+      + '[diagnostics.baseline]\r\npath = "baseline.json"\r\n'
+    );
+    assert.match(logLines[logLines.length - 1] ?? '', /добавлена секция \[diagnostics\.baseline\]/);
+    assert.deepStrictEqual(service.inspectDiagnosticsBaselineConfig(), {
+      status: 'configured', kind: 'path', path: 'baseline.json',
+    });
+  });
+
+  test('prepare диагностического baseline для пустого файла добавляет секцию без лишней пустой строки', () => {
+    write('');
+    const prepared = service.prepareDiagnosticsBaselineConfig({ kind: 'directory', path: 'baselines' }, []);
+    assert.ok(prepared.status === 'write');
+    assert.strictEqual(prepared.action, 'update-config');
+    assert.strictEqual(prepared.nextText, '[diagnostics.baseline]\ndirectory = "baselines"\n');
+    service.commitDiagnosticsBaselineConfig(prepared);
+    assert.strictEqual(read(), '[diagnostics.baseline]\ndirectory = "baselines"\n');
+  });
+
+  test('prepare/commit диагностического baseline для отсутствующего файла создают минимальный конфиг раскладки', () => {
+    service.setSourceExcludeSupport('supported');
+    const prepared = service.prepareDiagnosticsBaselineConfig(
+      { kind: 'path', path: 'baseline.json' },
+      [evolc(), evolc(), path.join(root, '..', 'outside')]
+    );
+    assert.ok(prepared.status === 'write');
+    assert.strictEqual(prepared.action, 'create-config');
+    assert.strictEqual(fs.existsSync(configPath), false);
+    const expected = lines(
+      '[source]', 'root = "src/cf"', 'exclude = [".onecdev"]', '',
+      'extensions = [', '  "src/cfe/EVOLC",', ']', '',
+      '[diagnostics.baseline]', 'path = "baseline.json"', ''
+    );
+    assert.strictEqual(prepared.previewText, expected);
+    assert.strictEqual(prepared.sectionText, lines('[diagnostics.baseline]', 'path = "baseline.json"'));
+    assert.deepStrictEqual(service.commitDiagnosticsBaselineConfig(prepared), {
+      action: 'created', kind: 'path', path: 'baseline.json',
+    });
+    assert.strictEqual(read(), expected);
+    assert.match(logLines[logLines.length - 1] ?? '', /создан минимальный конфиг с секцией \[diagnostics\.baseline\]/);
+  });
+
+  test('prepare возвращает уже настроенную и неподдерживаемую формы, отклоняет недопустимый путь', () => {
+    write(lines('[diagnostics.baseline]', 'path = "real.json"', ''));
+    assert.deepStrictEqual(
+      service.prepareDiagnosticsBaselineConfig({ kind: 'directory', path: 'baselines' }, []),
+      { status: 'configured', kind: 'path', path: 'real.json' }
+    );
+    write(lines('[diagnostics.baseline]', 'include = ["main"]', ''));
+    const unsupported = service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: 'baseline.json' }, []);
+    assert.strictEqual(unsupported.status, 'unsupported');
+    assert.match((unsupported as { detail: string }).detail, /include/);
+    write(lines('[diagnostics.baseline]', 'path = "../base.json"', ''));
+    const invalidConfigured = service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: 'baseline.json' }, []);
+    assert.strictEqual(invalidConfigured.status, 'unsupported');
+    assert.match((invalidConfigured as { detail: string }).detail, /Недопустимый путь baseline/);
+    assert.throws(
+      () => service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: '../escape.json' }, []),
+      /Недопустимый путь baseline/
+    );
+  });
+
+  test('commit диагностического baseline отклоняет гонку: файл изменён, удалён или создан после подготовки', () => {
+    write(lines('[source]', 'root = "src"', ''));
+    const updated = service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: 'baseline.json' }, []);
+    assert.ok(updated.status === 'write');
+    write(lines('[source]', 'root = "changed"', ''));
+    assert.throws(() => service.commitDiagnosticsBaselineConfig(updated), /изменился с момента подтверждения/);
+    assert.strictEqual(read(), lines('[source]', 'root = "changed"', ''));
+
+    write(lines('[source]', 'root = "src"', ''));
+    const deleted = service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: 'baseline.json' }, []);
+    assert.ok(deleted.status === 'write');
+    fs.rmSync(configPath);
+    assert.throws(() => service.commitDiagnosticsBaselineConfig(deleted), /удалён с момента подтверждения/);
+
+    const created = service.prepareDiagnosticsBaselineConfig({ kind: 'path', path: 'baseline.json' }, []);
+    assert.ok(created.status === 'write');
+    write(lines('[source]', 'root = "other"', ''));
+    assert.throws(() => service.commitDiagnosticsBaselineConfig(created), /уже создан другим процессом/);
+    assert.strictEqual(read(), lines('[source]', 'root = "other"', ''));
+  });
 });
 
 suite('BslAnalyzerConfigService — formatServiceExcludeLog (issue #112)', () => {

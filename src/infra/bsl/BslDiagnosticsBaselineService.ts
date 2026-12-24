@@ -60,6 +60,17 @@ export type {
   BslBaselineCliRunner,
 } from './BslBaselineCli';
 
+/** Настройка отсутствует или не задана: команда может предложить явный сценарий настройки. */
+export class BaselineConfigurationRequiredError extends Error {
+  constructor(
+    message: string,
+    readonly reason: 'missing-config' | 'absent-baseline'
+  ) {
+    super(message);
+    this.name = 'BaselineConfigurationRequiredError';
+  }
+}
+
 export interface BslDiagnosticsBaselineDeps {
   readonly describeBinary: () => BslBaselineBinaryInfo;
   readonly runCli?: BslBaselineCliRunner;
@@ -336,17 +347,19 @@ export class BslDiagnosticsBaselineService {
   private resolveConfig(): ResolvedBaselineConfig {
     const configPath = path.join(this.workspaceRoot, 'bsl-analyzer.toml');
     if (!fs.existsSync(configPath)) {
-      throw new Error(
+      throw new BaselineConfigurationRequiredError(
         'Файл bsl-analyzer.toml не найден. Настройте [diagnostics.baseline] path = "baseline.json" '
-        + 'в корне проекта: расширение не изменяет конфигурацию анализатора автоматически.'
+        + 'командой «BSL Analyzer: Настроить baseline» в корне проекта.',
+        'missing-config'
       );
     }
     const configContent = normalizeText(fs.readFileSync(configPath, 'utf8'));
     const parsed = parseDiagnosticsBaselineConfig(configContent);
     if (parsed.status === 'absent') {
-      throw new Error(
+      throw new BaselineConfigurationRequiredError(
         'В bsl-analyzer.toml не настроена секция [diagnostics.baseline]. '
-        + 'Добавьте [diagnostics.baseline] path = "baseline.json": расширение не изменяет конфигурацию автоматически.'
+        + 'Добавьте её командой «BSL Analyzer: Настроить baseline».',
+        'absent-baseline'
       );
     }
     if (parsed.status === 'unsupported') {

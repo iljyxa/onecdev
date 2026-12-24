@@ -25,6 +25,7 @@ import {
   utf16ColumnToCodePoint,
 } from '../../infra/bsl/BslBaselineRanges';
 import {
+  BaselineConfigurationRequiredError,
   BslDiagnosticsBaselineService,
   type PreparedBaselineChange,
 } from '../../infra/bsl/BslDiagnosticsBaselineService';
@@ -201,10 +202,20 @@ suite('BslDiagnosticsBaselineService — конфигурация и совме�
 
   test('resolveConfig: нет файла, нет секции, неподдерживаемая настройка', async () => {
     const svc = service(dummyBinary());
-    await assert.rejects(svc.getAcceptedForFile(path.join(root, 'src', 'Main.bsl')), /bsl-analyzer\.toml не найден/);
+    await assert.rejects(
+      svc.getAcceptedForFile(path.join(root, 'src', 'Main.bsl')),
+      (error: unknown) => error instanceof BaselineConfigurationRequiredError
+        && error.reason === 'missing-config'
+        && error.message.includes('bsl-analyzer.toml не найден')
+    );
 
     fs.writeFileSync(path.join(root, 'bsl-analyzer.toml'), '[source]\nroot = "src"\n', 'utf8');
-    await assert.rejects(svc.getAcceptedForFile(path.join(root, 'src', 'Main.bsl')), /не настроена секция/);
+    await assert.rejects(
+      svc.getAcceptedForFile(path.join(root, 'src', 'Main.bsl')),
+      (error: unknown) => error instanceof BaselineConfigurationRequiredError
+        && error.reason === 'absent-baseline'
+        && error.message.includes('не настроена секция')
+    );
 
     fs.writeFileSync(
       path.join(root, 'bsl-analyzer.toml'),

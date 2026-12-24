@@ -255,6 +255,16 @@ export type DiagnosticsBaselineConfigParse =
   | { readonly status: 'directory'; readonly path: string }
   | { readonly status: 'unsupported'; readonly detail: string };
 
+export interface DiagnosticsBaselineConfigChoice {
+  readonly kind: 'path' | 'directory';
+  readonly path: string;
+}
+
+export type DiagnosticsBaselineConfigEdit =
+  | { readonly status: 'added'; readonly content: string; readonly section: string }
+  | { readonly status: 'unchanged'; readonly kind: 'path' | 'directory'; readonly path: string }
+  | { readonly status: 'unsupported'; readonly detail: string };
+
 interface ParsedHeader {
   readonly start: number;
   readonly bodyStart: number;
@@ -319,6 +329,10 @@ export function parseDiagnosticsBaselineConfig(content: string): DiagnosticsBase
   }
   const pathEntry = entries.find((entry) => entry.key === 'path');
   const directoryEntry = entries.find((entry) => entry.key === 'directory');
+  if (entries.filter((entry) => entry.key === 'path').length > 1
+      || entries.filter((entry) => entry.key === 'directory').length > 1) {
+    return { status: 'unsupported', detail: 'path или directory задан в секции несколько раз' };
+  }
   if (pathEntry && directoryEntry) {
     return { status: 'unsupported', detail: 'path и directory взаимоисключающие' };
   }
@@ -336,6 +350,34 @@ export function parseDiagnosticsBaselineConfig(content: string): DiagnosticsBase
   return entry.key === 'path'
     ? { status: 'file', path: value }
     : { status: 'directory', path: value };
+}
+
+export function buildDiagnosticsBaselineSection(choice: DiagnosticsBaselineConfigChoice): string {
+  const key = choice.kind === 'path' ? 'path' : 'directory';
+  return `[diagnostics.baseline]\n${key} = "${escapeTomlString(choice.path)}"\n`;
+}
+
+/**
+ * Явное добавление секции `[diagnostics.baseline]` к тексту без BOM и с LF.
+ * Уже настроенную или неподдерживаемую форму не переписывает: вызывающий сообщает её состояние.
+ */
+export function applyDiagnosticsBaselineConfig(
+  content: string,
+  choice: DiagnosticsBaselineConfigChoice
+): DiagnosticsBaselineConfigEdit {
+  const parsed = parseDiagnosticsBaselineConfig(content);
+  if (parsed.status === 'unsupported') {
+    return { status: 'unsupported', detail: parsed.detail };
+  }
+  if (parsed.status === 'file' || parsed.status === 'directory') {
+    return {
+      status: 'unchanged',
+      kind: parsed.status === 'file' ? 'path' : 'directory',
+      path: parsed.path,
+    };
+  }
+  const section = buildDiagnosticsBaselineSection(choice);
+  return { status: 'added', content: appendSection(content, section), section };
 }
 
 /** Временная конфигурация для снятия полного снимка CLI без записи в пользовательский baseline. */
@@ -389,6 +431,9 @@ function findUnsupportedBaselineForm(content: string, headers: readonly ParsedHe
   for (const entry of scanEntries(content.slice(0, firstHeaderStart))) {
     if (entry.key === 'diagnostics.baseline' || entry.key.startsWith('diagnostics.baseline.')) {
       return `ключ «${entry.key}» задан вне секции [diagnostics.baseline]`;
+    }
+    if (entry.key === 'diagnostics' || entry.key.startsWith('diagnostics.')) {
+      return `секция [diagnostics] задана в корне документа ключом «${entry.key}» — такую запись расширение не правит`;
     }
   }
   const diagnosticsHeader = headers.find((header) => header.name === 'diagnostics' && !header.isArray);

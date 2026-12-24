@@ -7,6 +7,8 @@ import {
 } from './ProjectCommandRegistry';
 import { NATIVE_FORM_MENU_COMMANDS, nativeFormMenuCommandId } from '../views/universal/nativeFormMenu';
 import type { DebugSessionController } from '../debug/DebugSessionController';
+import type { BslDiagnosticsBaselineService } from '../../infra/bsl/BslDiagnosticsBaselineService';
+import type { LspManager } from '../../lsp/LspManager';
 import type { CommandServices } from './_shared';
 import { registerAiMcpCommands } from './ai/AiMcpCommands';
 import { registerConfigurationReportCommands } from './configuration/ConfigurationReportCommands';
@@ -112,9 +114,11 @@ function registerAllCommands(
   registerRepositoryHistoryCommands(context, services);
   if (services.bslBaselineService && services.lspManager) {
     registerBslBaselineCommands(context, {
-      bslBaselineService: services.bslBaselineService,
-      lspManager: services.lspManager,
-      outputChannel: services.outputChannel,
+      get bslBaselineService() { return services.bslBaselineService as unknown as BslDiagnosticsBaselineService; },
+      get lspManager() { return services.lspManager as unknown as LspManager; },
+      get bslAnalyzerConfigService() { return services.bslAnalyzerConfigService; },
+      get treeProvider() { return services.treeProvider; },
+      get outputChannel() { return services.outputChannel; },
     });
   }
 }
