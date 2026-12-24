@@ -28,7 +28,12 @@ import {
   buildCommandDesignerArgs,
   type RepositoryCliRequest,
 } from '../../ui/commands/repository/RepositoryCommandRunner';
-import { updateLocalEntriesAfterApply } from '../../ui/commands/repository/RepositoryFullUpdateApply';
+import {
+  finalizeFullUpdateInLease,
+  updateLocalEntriesAfterApply,
+} from '../../ui/commands/repository/RepositoryFullUpdateApply';
+import { createFullUpdateMetrics } from '../../infra/repository/RepositoryFullUpdateMetrics';
+import type { FullUpdatePlanResult } from '../../infra/repository/RepositoryFullUpdatePlan';
 import type { MergePlan } from '../../infra/repository/RepositoryMergePlanner';
 import type { RepositoryFileSyncDeps } from '../../ui/commands/repository/RepositoryFileSyncShared';
 import type { MergeDiffPair, ConflictSummary, NotificationAction } from '../../ui/commands/repository/RepositoryFileSyncDialogs';
@@ -1726,5 +1731,59 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
 
     assert.strictEqual(next[relNoRepository], undefined);
     assert.strictEqual(next[relMissing], undefined);
+  });
+
+  test('финализация пропускает файл выгрузки без известного хеша в кэше и эталоне', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-full-update-finalize-'));
+    try {
+      const configRoot = path.join(root, 'cf');
+      fs.mkdirSync(configRoot);
+      const target: RepositoryTarget = { configRoot, configKind: 'cf', displayName: 'Тест' };
+      const captured: string[][] = [];
+      const services = {
+        outputChannel: { appendLine: () => undefined },
+        repositoryService: {
+          lockState: { isRootRecursiveLocked: () => true },
+          listOwnLockedFullNames: () => [],
+          snapshots: {
+            resolveRootManifestPath: () => path.join(root, 'manifest.json'),
+            captureRootManifestFromHashes: (_target: RepositoryTarget, hashes: Record<string, string>) => {
+              captured.push(Object.keys(hashes));
+            },
+          },
+        },
+      } as unknown as RepositoryFullUpdateServices;
+      const plan: FullUpdatePlanResult = {
+        plan: { entries: [], conflicts: [], silent: [], skipped: [], hasConflicts: false },
+        dumpHashes: { 'Catalogs/Есть.xml': 'hash-ok' },
+        localEntries: {},
+        dumpRelByProjectRel: {
+          'Catalogs/Есть.xml': 'Catalogs/Есть.xml',
+          'Catalogs/Нет.xml': 'Catalogs/Нет.xml',
+        },
+        configDumpInfoSource: null,
+        configDumpInfoChanged: false,
+        hasReliableBaseline: true,
+        metrics: createFullUpdateMetrics(),
+      };
+      const result = await finalizeFullUpdateInLease({
+        projectRoot: root,
+        target,
+        dumpDir: path.join(root, 'dump'),
+        plan,
+        backupDir: path.join(root, 'backup'),
+        localEntries: {},
+        services,
+        metrics: createFullUpdateMetrics(),
+        now: () => Date.now(),
+        saveHashCache: () => { throw new Error('cache fail'); },
+        saveFileStatIndex: () => undefined,
+      });
+
+      assert.match(result.cacheError ?? '', /cache fail/);
+      assert.deepStrictEqual(captured, [['Catalogs/Есть.xml']]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
