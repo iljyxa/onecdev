@@ -14,5 +14,17 @@ export type UiToHostMessage =
   | RepositoryHistoryUiMessage
   | QueryBuilderUiMessage
   | FormatStringUiMessage
-  | { readonly type: 'command'; readonly command: string; readonly viewVersion?: number; readonly payload?: unknown }
-  | { readonly type: 'request'; readonly requestId: string; readonly name: string; readonly payload?: unknown };
+  | {
+      readonly type: 'command';
+      readonly command: string;
+      readonly viewVersion?: number;
+      readonly payload?: unknown;
+      readonly projectId?: string;
+    }
+  | {
+      readonly type: 'request';
+      readonly requestId: string;
+      readonly name: string;
+      readonly payload?: unknown;
+      readonly projectId?: string;
+    };

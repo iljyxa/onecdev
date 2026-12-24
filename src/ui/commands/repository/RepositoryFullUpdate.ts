@@ -174,7 +174,15 @@ async function applyFullDump(
   const onFiles = start(5, 'Перенос файлов');
   const changedFiles = await collectSnapshotProjectFilesAsync(dumpDir, target.configRoot);
   services.suppressConfigurationReloadForFiles(changedFiles);
-  await syncDirectorySnapshotAsync(dumpDir, target.configRoot, onFiles);
+  const assertWrite = services.assertProjectWriteTarget;
+  const checkWrite = assertWrite
+    ? (directory: string) => {
+        assertWrite(directory, { replaceDirectory: true });
+      }
+    : undefined;
+  checkWrite?.(target.configRoot);
+  await syncDirectorySnapshotAsync(dumpDir, target.configRoot, onFiles,
+    checkWrite ? { beforeWrite: checkWrite } : {});
   onReplaced();
   start(6, 'Обновление кэша метаданных');
   const snapshotFailures = refreshLockSnapshots(target, services);

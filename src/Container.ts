@@ -7,6 +7,7 @@ import { ConfigurationOperationGuard } from './infra/process/ConfigurationOperat
 import { pruneStaleOnecParamDirs } from './infra/process/OnecParamFile';
 import { STALE_OPERATION_TEMP_MAX_AGE_MS } from './infra/process/StaleOperationTempSweep';
 import { registerCommands, registerBslTemplateCommands } from './ui/commands/CommandRegistry';
+import { ProjectCommandRegistry } from './ui/commands/ProjectCommandRegistry';
 import { BslTemplateCatalogWatcher } from './ui/support/BslTemplateCatalogWatcher';
 import { createBslTemplateIntegrations, registerBslTemplateIntegrationCommands } from './ui/commands/snippets/BslTemplateIntegrations';
 import { INTERACTIVE_BSL_TEMPLATE_COMMAND } from './ui/commands/snippets/BslTemplateCommands';
@@ -51,6 +52,7 @@ import {
   type ProjectSharedServices,
 } from './ui/workspace/ProjectContextRuntime';
 import { WorkspaceProjects } from './ui/workspace/WorkspaceProjects';
+import { assertProjectWriteTarget } from './ui/workspace/ProjectPathGuard';
 import type { GitApiLike, GitExtensionLike } from './ui/git/gitExtensionApi';
 
 /**
@@ -63,13 +65,19 @@ export class Container {
   readonly outputChannel: vscode.OutputChannel;
   readonly configurationOperationGuard: ConfigurationOperationGuard;
   private readonly workspaceProjects: WorkspaceProjects;
+  private readonly commandRegistry: ProjectCommandRegistry;
+  private readonly routingCommandServices: CommandServices;
   private primaryContext: ProjectContextRuntime | undefined;
+  private selectedProjectId: string | undefined;
+  private readonly selectedProjectChanged = new vscode.EventEmitter<void>();
+  private readonly selectedProjectTreeChanged = new vscode.EventEmitter<void>();
+  private static readonly selectedProjectStateKey = 'onecdev.workspaceProjects.selected';
 
   private gitMetadataDecorationProvider!: GitMetadataDecorationProvider;
   private metadataChangesViewProvider!: MetadataChangesViewProvider;
-  private onecGitContentProvider!: OnecGitContentProvider;
-  private onecRepositoryContentProvider!: OnecRepositoryContentProvider;
-  private fileCompareControllerValue: FileCompareController | undefined;
+  private readonly onecGitContentProvider = new OnecGitContentProvider();
+  private readonly onecRepositoryContentProvider = new OnecRepositoryContentProvider();
+  private readonly fileCompareControllers = new WeakMap<ProjectContextRuntime, FileCompareController>();
   private repositoryConnectionViewProvider!: RepositoryConnectionViewProvider;
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
   private formatStringViewProvider!: FormatStringViewProvider;
@@ -97,6 +105,80 @@ export class Container {
     });
     this.outputChannel.appendLine('[init] Расширение активировано');
     this.workspaceProjects = new WorkspaceProjects((folder, id) => this.createProjectContext(folder, id));
+    this.commandRegistry = new ProjectCommandRegistry({
+      projects: this.workspaceProjects,
+      pickProject: async (command, items) => {
+        const picked = await vscode.window.showQuickPick(items, {
+          title: `Проект для команды «${command}»`,
+          placeHolder: 'Выберите папку-проект',
+        });
+        return picked?.context;
+      },
+      notifyError: (message) => {
+        this.outputChannel.appendLine(`[project-command][error] ${message}`);
+        void vscode.window.showErrorMessage(message);
+      },
+    });
+    this.routingCommandServices = this.createRoutingCommandServices();
+  }
+
+  /** Сервисы проекта, зафиксированного в текущем вызове команды, иначе выбранного/первого. */
+  private createRoutingCommandServices(): CommandServices {
+    const resolve = (): Readonly<CommandServices> => {
+      const active = this.commandRegistry.currentProject;
+      if (active && !active.closing) {
+        return active.services;
+      }
+      return this.selectedProject()?.services ?? this.requirePrimary().services;
+    };
+    return new Proxy({} as CommandServices, {
+      get: (_target, property) => {
+        const services = resolve() as unknown as Record<PropertyKey, unknown>;
+        const value = services[property];
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(services)
+          : value;
+      },
+      has: (_target, property) => property in resolve(),
+      ownKeys: () => Reflect.ownKeys(resolve()),
+      getOwnPropertyDescriptor: (_target, property) => {
+        const descriptor = Object.getOwnPropertyDescriptor(resolve(), property);
+        return descriptor ? { ...descriptor, configurable: true } : undefined;
+      },
+    });
+  }
+
+  /** Проект, выбранный в навигаторе; при отсутствии выбора — первый активный. */
+  selectedProject(): ProjectContextRuntime | undefined {
+    const selected = this.selectedProjectId ? this.workspaceProjects.get(this.selectedProjectId) : undefined;
+    if (selected && !selected.closing) {
+      return selected as ProjectContextRuntime;
+    }
+    const first = this.workspaceProjects.list().find((context) => !context.closing);
+    return first as ProjectContextRuntime | undefined;
+  }
+
+  commandRegistryForTests(): ProjectCommandRegistry {
+    return this.commandRegistry;
+  }
+
+  /** Переключает выбранный проект навигатора; неизвестный/закрывающийся отклоняется. */
+  selectProject(projectId: string): boolean {
+    const project = this.workspaceProjects.get(projectId);
+    if (!project || project.closing) {
+      return false;
+    }
+    if (this.selectedProjectId === projectId) {
+      return true;
+    }
+    this.selectedProjectId = projectId;
+    void this.context.workspaceState.update(
+      Container.selectedProjectStateKey,
+      pathKey(project.folder.uri.fsPath)
+    );
+    this.selectedProjectChanged.fire();
+    this.selectedProjectTreeChanged.fire();
+    return true;
   }
 
   get debugSessionController(): ProjectContextRuntime['debugSessionController'] {
@@ -164,6 +246,16 @@ export class Container {
       this.wireCommandsWithoutProject();
       return;
     }
+    const savedSelection = this.context.workspaceState.get<string>(Container.selectedProjectStateKey);
+    if (savedSelection) {
+      const restored = this.workspaceProjects.list().find(
+        (context) => !context.closing && pathKey(context.folder.uri.fsPath) === savedSelection
+      );
+      if (restored && restored.id !== this.selectedProjectId) {
+        this.selectedProjectId = restored.id;
+        this.selectedProjectChanged.fire();
+      }
+    }
     this.wireUniversalPanelView();
     this.wireMetadataChangesView();
     this.wireFileCompareContext();
@@ -188,7 +280,7 @@ export class Container {
       extensionContext: this.context,
       outputChannel: this.outputChannel,
       operationGuard: this.configurationOperationGuard,
-      hooks: this.createProjectHooks(),
+      hooks: this.createProjectHooks(id),
       loadGitApi: () => this.loadGitApi(),
       describeAnalyzerBinary: () => this.lspManagerValue?.describeAnalyzerBinary() ?? {
         execPath: '',
@@ -197,6 +289,13 @@ export class Container {
       },
       getOtherProjectRoots: () => this.workspaceProjects.list()
         .map((context) => context.folder.uri.fsPath),
+      checkWriteTarget: (targetPath, options) => {
+        const current = this.workspaceProjects.get(id);
+        if (!current) {
+          throw new Error('Проект больше не открыт: запись отменена.');
+        }
+        assertProjectWriteTarget(this.workspaceProjects.list(), current, targetPath, options);
+      },
       runInitialReload: isPrimary
         ? (reload) => refreshWithProgress({
             reloadEntries: reload,
@@ -206,19 +305,35 @@ export class Container {
     });
     if (isPrimary) {
       this.primaryContext = runtime;
+      this.selectedProjectId = runtime.id;
       this.buildWindowUi(runtime);
     } else {
-      runtime.bindSharedServices(this.sharedServicesFor());
+      runtime.bindSharedServices(this.sharedServicesFor(runtime));
     }
+    this.context.subscriptions.push(
+      runtime.treeProvider.onDidChangeTreeData(() => {
+        if (this.selectedProject() === runtime) {
+          this.selectedProjectTreeChanged.fire();
+        }
+      }),
+      runtime.repositoryService.onDidChangeConnection(() => {
+        if (this.selectedProject() !== runtime) {
+          return;
+        }
+        this.fileCompareControllerFor(runtime).refreshContext();
+      })
+    );
     return runtime;
   }
 
-  private createProjectHooks(): ProjectContextHooks {
+  private createProjectHooks(runtimeId: string): ProjectContextHooks {
     const noop = createNoopProjectHooks();
     return {
       ...noop,
       onConfigRootsChanged: () => {
-        this.metadataChangesViewProvider.updateConfigRoots();
+        if (this.selectedProject()?.id === runtimeId) {
+          this.metadataChangesViewProvider.updateConfigRoots();
+        }
       },
       refreshGitMetadata: () => {
         this.gitMetadataDecorationProvider.refresh();
@@ -239,8 +354,12 @@ export class Container {
         this.restartLspOnRootsChange(entries);
       },
       onGitRootChanged: (gitRoot) => {
+        const current = this.selectedProject();
+        if (current?.id !== runtimeId) {
+          return;
+        }
         this.metadataChangesViewProvider.setGitRoot(gitRoot);
-        this.fileCompareControllerValue?.refreshContext();
+        this.fileCompareControllerFor(current).refreshContext();
       },
       onWorkingSetStatusChanged: () => {
         this.universalPanelViewProvider.refresh();
@@ -251,7 +370,7 @@ export class Container {
     };
   }
 
-  private sharedServicesFor(): ProjectSharedServices {
+  private sharedServicesFor(runtime: ProjectContextRuntime): ProjectSharedServices {
     return {
       propertiesViewProvider: this.propertiesViewProvider,
       subsystemEditorViewProvider: this.subsystemEditorViewProvider,
@@ -265,20 +384,59 @@ export class Container {
       standaloneServerViewProvider: this.standaloneServerViewProvider,
       universalPanelViewProvider: this.universalPanelViewProvider,
       aiMcpViewProvider: this.aiMcpViewProviderValue,
-      fileCompareController: this.fileCompareControllerValue,
+      fileCompareController: this.fileCompareControllerFor(runtime),
       revealTreeNode: (predicate, rootPath) =>
         Promise.resolve(this.universalPanelViewProvider.revealNode(predicate, rootPath) === 'revealed'),
     };
   }
 
+  /** Контроллер сравнения файла для конкретного проекта окна. */
+  private fileCompareControllerFor(runtime: ProjectContextRuntime): FileCompareController {
+    const cached = this.fileCompareControllers.get(runtime);
+    if (cached) {
+      return cached;
+    }
+    const controller = new FileCompareController(
+      { ...runtime.services },
+      () => runtime.gitRoot,
+      this.onecRepositoryContentProvider
+    );
+    this.fileCompareControllers.set(runtime, controller);
+    return controller;
+  }
+
   private buildWindowUi(runtime: ProjectContextRuntime): void {
+    const activeRuntime = (): ProjectContextRuntime => this.selectedProject() ?? runtime;
+    const activeTreeProvider = new Proxy(runtime.treeProvider, {
+      get: (target, property) => {
+        if (property === 'onDidChangeTreeData') {
+          return this.selectedProjectTreeChanged.event;
+        }
+        const tree = this.selectedProject()?.treeProvider ?? target;
+        const value = Reflect.get(tree, property) as unknown;
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(tree)
+          : value;
+      },
+    });
+    const activeGitStatus = new Proxy(runtime.gitMetadataStatusService, {
+      get: (target, property) => {
+        const service = this.selectedProject()?.gitMetadataStatusService ?? target;
+        const value = Reflect.get(service, property) as unknown;
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(service)
+          : value;
+      },
+    });
+    const activeWorkingSetFilter = {
+      getStatus: () => (this.selectedProject()?.workingSetFilterController ?? runtime.workingSetFilterController).getStatus(),
+      toggle: () => (this.selectedProject()?.workingSetFilterController ?? runtime.workingSetFilterController).toggle(),
+    };
     this.gitMetadataDecorationProvider = new GitMetadataDecorationProvider(runtime.gitMetadataStatusService);
-    this.onecGitContentProvider = new OnecGitContentProvider();
-    this.onecRepositoryContentProvider = new OnecRepositoryContentProvider();
     this.metadataChangesViewProvider = new MetadataChangesViewProvider(this.context.extensionUri, {
       gitRoot: null,
-      getConfigRoots: () => runtime.changesConfigRoots,
-      treeProvider: runtime.treeProvider,
+      getConfigRoots: () => activeRuntime().changesConfigRoots,
+      treeProvider: activeTreeProvider,
     });
 
     const logPropertiesError = (error: unknown) => {
@@ -314,6 +472,16 @@ export class Container {
       logPropertiesError
     );
 
+    this.context.subscriptions.push(
+      this.selectedProjectChanged.event(() => {
+        // Выбор узла свойств прежнего проекта недействителен в новом.
+        this.propertiesViewProvider.selectNode(undefined);
+        const selected = activeRuntime();
+        this.metadataChangesViewProvider.setGitRoot(selected.gitRoot);
+        this.metadataChangesViewProvider.updateConfigRoots();
+        this.metadataChangesViewProvider.refresh();
+      })
+    );
     this.subsystemEditorViewProvider = new SubsystemEditorViewProvider(
       runtime.subsystemXmlService,
       runtime.supportService,
@@ -347,24 +515,53 @@ export class Container {
       this.context.extensionUri
     );
     this.treeSearchViewProvider = new TreeSearchViewProvider(this.context.extensionUri, {
-      treeProvider: runtime.treeProvider,
+      treeProvider: activeTreeProvider,
       setTreeMessage: () => undefined,
-      isProjectInitialized: () => runtime.isProjectInitialized(),
-      getStandaloneServerStatus: () => runtime.standaloneServerService.getStatus(),
+      isProjectInitialized: () => activeRuntime().isProjectInitialized(),
+      getStandaloneServerStatus: () => activeRuntime().standaloneServerService.getStatus(),
     });
     this.universalPanelViewProvider = new UniversalPanelViewProvider(this.context.extensionUri, {
       state: this.context.workspaceState,
-      treeProvider: runtime.treeProvider,
+      treeProvider: activeTreeProvider,
       setTreeMessage: () => undefined,
-      isProjectInitialized: () => runtime.isProjectInitialized(),
-      getStandaloneServerStatus: () => runtime.standaloneServerService.getStatus(),
-      refreshStandaloneServerStatus: () => runtime.standaloneServerService.refreshHealth(),
-      getProcessingState: () => runtime.getProcessingState(),
-      gitMetadataStatusService: runtime.gitMetadataStatusService,
+      isProjectInitialized: () => activeRuntime().isProjectInitialized(),
+      getStandaloneServerStatus: () => activeRuntime().standaloneServerService.getStatus(),
+      refreshStandaloneServerStatus: () => activeRuntime().standaloneServerService.refreshHealth(),
+      getProcessingState: () => activeRuntime().getProcessingState(),
+      gitMetadataStatusService: activeGitStatus,
       refreshActionsView: () => this.refreshActionsView(),
-      workingSetFilter: runtime.workingSetFilterController,
+      workingSetFilter: activeWorkingSetFilter,
       selectPropertiesNode: (node) => this.propertiesViewProvider.selectNode(node),
       log: (message) => this.outputChannel.appendLine(message),
+      projects: {
+        list: () => this.workspaceProjects.list()
+          .filter((context) => !context.closing)
+          .map((context) => ({
+            id: context.id,
+            name: context.folder.name,
+            path: context.folder.uri.fsPath,
+          })),
+        activeId: () => activeRuntime().id,
+        select: (projectId) => this.selectProject(projectId),
+        onDidChange: (listener) => this.selectedProjectChanged.event(listener),
+        executeCommand: async (projectId, command, node, options) => {
+          const project = this.workspaceProjects.get(projectId);
+          // Пока сообщение шло, выбор уже мог смениться — устаревшее действие не выполняем.
+          if (!project || project.closing || this.selectedProject()?.id !== project.id) {
+            return;
+          }
+          const execute = (): Thenable<unknown> => {
+            if (node && options !== undefined) {
+              return vscode.commands.executeCommand(command, node, options);
+            }
+            if (node) {
+              return vscode.commands.executeCommand(command, node);
+            }
+            return vscode.commands.executeCommand(command);
+          };
+          await Promise.resolve(this.commandRegistry.runInProject(project, execute));
+        },
+      },
     });
     this.context.subscriptions.push(
       this.universalPanelViewProvider,
@@ -386,7 +583,7 @@ export class Container {
     });
     this.lspManagerValue = lspManager;
     const extensionPackageJson = this.context.extension.packageJSON as { version?: string };
-    runtime.bindSharedServices(this.sharedServicesFor());
+    runtime.bindSharedServices(this.sharedServicesFor(runtime));
     const mcpServer = new V8McpServer(
       runtime.services,
       runtime.configurationXmlEditor,
@@ -412,12 +609,7 @@ export class Container {
       () => mcpServer.stop()
     );
     this.aiMcpViewProviderValue = aiMcpViewProvider;
-    this.fileCompareControllerValue = new FileCompareController(
-      { ...runtime.services },
-      () => runtime.gitRoot,
-      this.onecRepositoryContentProvider
-    );
-    runtime.bindSharedServices(this.sharedServicesFor());
+    runtime.bindSharedServices(this.sharedServicesFor(runtime));
     this.context.subscriptions.push(
       mcpServer,
       bslAnalyzerMcpService,
@@ -470,6 +662,8 @@ export class Container {
 
   async deactivate(): Promise<void> {
     this.closed = true;
+    this.selectedProjectChanged.dispose();
+    this.selectedProjectTreeChanged.dispose();
     // Статус-бар хранилища создаётся лениво и не попадает в subscriptions —
     // диспозим его явно, наравне с disposeCachedAgentOperationServices.
     disposeRepositoryCommandStatusBar();
@@ -496,13 +690,20 @@ export class Container {
 
   /** Доступность сравнения файла зависит от активного редактора, хранилища и Git. */
   private wireFileCompareContext(): void {
-    const runtime = this.requirePrimary();
+    const refreshForEditor = (): void => {
+      const editor = vscode.window.activeTextEditor;
+      const owner = editor ? this.workspaceProjects.ownerOf(editor.document.uri) : undefined;
+      const target = owner && !owner.closing
+        ? owner as ProjectContextRuntime
+        : this.selectedProject() ?? this.requirePrimary();
+      this.fileCompareControllerFor(target).refreshContext(editor);
+    };
     this.context.subscriptions.push(
-      vscode.window.onDidChangeActiveTextEditor(() => this.fileCompareControllerValue?.refreshContext()),
+      vscode.window.onDidChangeActiveTextEditor(() => refreshForEditor()),
       vscode.workspace.onDidCloseTextDocument(({ uri }) => this.onecRepositoryContentProvider.release(uri)),
-      runtime.repositoryService.onDidChangeConnection(() => this.fileCompareControllerValue?.refreshContext())
+      this.selectedProjectChanged.event(() => refreshForEditor())
     );
-    this.fileCompareControllerValue?.refreshContext();
+    refreshForEditor();
   }
 
   /**
@@ -527,7 +728,12 @@ export class Container {
 
   private wireCommands(): void {
     const runtime = this.requirePrimary();
-    registerCommands(this.context, runtime.services, runtime.debugSessionController);
+    registerCommands(
+      this.context,
+      this.routingCommandServices,
+      runtime.debugSessionController,
+      this.commandRegistry
+    );
   }
 
   private wireCommandsWithoutProject(): void {

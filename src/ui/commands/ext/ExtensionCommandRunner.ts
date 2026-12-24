@@ -48,7 +48,23 @@ export interface ConfigurationProgressHooks {
 export interface ConfigurationImportHooks extends ConfigurationProgressHooks {
   readonly onImportIncomplete?: (reason: string) => void;
   readonly beforeProjectFilesChanged?: (filePaths: string[]) => void;
+  readonly assertProjectWriteTarget?: (
+    targetPath: string,
+    options?: { readonly replaceDirectory?: boolean }
+  ) => void;
 }
+
+/* c8 ignore start -- внешний CLI-путь импорта: проверка владельца покрыта через DirectorySnapshot/ProjectPathGuard */
+function writeCheckOptions(
+  hooks: ConfigurationImportHooks | undefined
+): { beforeWrite: (directory: string) => void } {
+  return {
+    beforeWrite: (directory: string) => {
+      hooks?.assertProjectWriteTarget?.(directory, { replaceDirectory: true });
+    },
+  };
+}
+/* c8 ignore stop */
 
 export interface ConnectionParams {
   infoBasePath?: string;
@@ -544,7 +560,8 @@ async function runBatchDecompileExtension(
           hooks?.onProgressMessage?.(`замена файлов выгрузки: ${String(changedProjectFiles.length)}`);
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           await yieldToUi();
-          await syncDirectorySnapshotAsync(tempConfigDir, extensionRoot, reportFiles);
+          /* c8 ignore next -- внешний CLI-путь импорта: проверка владельца покрыта через DirectorySnapshot/ProjectPathGuard */
+          await syncDirectorySnapshotAsync(tempConfigDir, extensionRoot, reportFiles, writeCheckOptions(hooks));
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           hooks?.onProgressMessage?.('обновление кэша метаданных');
           await refreshConfigurationHashCache('cfe', extensionName, extensionRoot, workspaceFolder, outputChannel, hooks);
@@ -650,7 +667,8 @@ async function runBatchDecompileMainConfiguration(
           hooks?.onProgressMessage?.(`замена файлов выгрузки: ${String(changedProjectFiles.length)}`);
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           await yieldToUi();
-          await syncDirectorySnapshotAsync(tempConfigDir, configRoot, reportFiles);
+          /* c8 ignore next -- внешний CLI-путь импорта: проверка владельца покрыта через DirectorySnapshot/ProjectPathGuard */
+          await syncDirectorySnapshotAsync(tempConfigDir, configRoot, reportFiles, writeCheckOptions(hooks));
           hooks?.beforeProjectFilesChanged?.(changedProjectFiles);
           hooks?.onProgressMessage?.('обновление кэша метаданных');
           await refreshConfigurationHashCache('cf', '', configRoot, workspaceFolder, outputChannel, hooks);

@@ -19,7 +19,10 @@ import type { ConfigEntry } from '../../../infra/fs/ConfigLocator';
 import { GitMetadataStatusService } from '../../../infra/git/GitMetadataStatusService';
 import { MetadataTreeProvider } from '../../../ui/tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../../ui/tree/TreeNode';
-import { UniversalPanelViewProvider } from '../../../ui/views/universal/UniversalPanelViewProvider';
+import {
+  UniversalPanelViewProvider,
+  type UniversalPanelProjectServices,
+} from '../../../ui/views/universal/UniversalPanelViewProvider';
 import { UnloadedChangesScanner } from '../../../infra/cache/UnloadedChangesScanner';
 import { WorkingSetFilterController } from '../../../ui/tree/WorkingSetFilterController';
 
@@ -52,7 +55,11 @@ export interface TreeNodeDtoLike {
 }
 
 interface InitialStateLike {
-  readonly state: { readonly rootNodes: readonly TreeNodeDtoLike[] };
+  readonly state: {
+    readonly rootNodes: readonly TreeNodeDtoLike[];
+    readonly selectedNodeId?: string | null;
+    readonly projectId?: string;
+  };
 }
 
 interface ChildrenLoadedMessage {
@@ -63,6 +70,7 @@ interface ChildrenLoadedMessage {
 }
 
 export interface UniversalPanelFixture {
+  readonly initialState: { readonly state: { readonly selectedNodeId?: string | null; readonly projectId?: string } };
   readonly rootNodes: readonly TreeNodeDtoLike[];
   readonly provider: UniversalPanelViewProvider;
   readonly treeProvider: MetadataTreeProvider;
@@ -123,6 +131,7 @@ export function createUniversalPanelFixture(
     { kind: 'cf', rootPath: CF_ROOT },
     { kind: 'cfe', rootPath: CFE_EVOLC_ROOT },
   ],
+  projects?: UniversalPanelProjectServices,
 ): UniversalPanelFixture {
   const cacheRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-universal-panel-')));
   const treeProvider = new MetadataTreeProvider(entries, vscode.Uri.file(EXTENSION_ROOT), cacheRoot);
@@ -161,6 +170,7 @@ export function createUniversalPanelFixture(
     refreshActionsView: () => undefined,
     selectPropertiesNode,
     workingSetFilter,
+    projects,
   });
   providerRef.current = provider;
 
@@ -187,6 +197,7 @@ export function createUniversalPanelFixture(
 
   let requestCounter = 0;
   return {
+    initialState: { state: initialState.state },
     rootNodes: initialState.state.rootNodes,
     provider,
     treeProvider,

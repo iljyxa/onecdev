@@ -95,6 +95,7 @@ export function configurationHooks(
   return {
     onProgress: event => report({ ...event, operation, target, targets }),
     beforeProjectFilesChanged: files => services.suppressConfigurationReloadForFiles(files),
+    assertProjectWriteTarget: services.assertProjectWriteTarget,
   };
 }
 

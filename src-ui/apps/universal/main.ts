@@ -25,6 +25,12 @@ export interface WorkingSetFilterStatusDto {
   readonly message?: string;
 }
 
+export interface UniversalProjectDto {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+}
+
 export interface UniversalPanelState {
   readonly initialized: boolean;
   readonly processing: boolean;
@@ -37,6 +43,8 @@ export interface UniversalPanelState {
   readonly revealNodeId?: string;
   readonly rootNodes: readonly TreeNodeDto[];
   readonly standaloneStatus: StandaloneServerStatusDto;
+  readonly projectId?: string;
+  readonly projects?: readonly UniversalProjectDto[];
 }
 
 const initialState = loadInitialState<UniversalPanelState | null>('universal');

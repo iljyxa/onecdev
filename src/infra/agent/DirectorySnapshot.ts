@@ -5,15 +5,31 @@ import * as path from 'path';
 import { removePathWithRetries } from '../fs/PathRemoval';
 import { buildSnapshotBackupDirName } from '../fs/WorkspaceTempDir';
 
-export function syncDirectorySnapshot(sourceDir: string, targetDir: string, onFiles?: ReportFiles): void {
+export interface DirectorySnapshotOptions {
+  /**
+   * Проверка владельца/границ записи. Вызывается после асинхронной подготовки
+   * перед синхронной заменой и повторно перед запасным пофайловым путём.
+   */
+  readonly beforeWrite?: (targetDir: string) => void;
+}
+
+export function syncDirectorySnapshot(
+  sourceDir: string,
+  targetDir: string,
+  onFiles?: ReportFiles,
+  options: DirectorySnapshotOptions = {},
+): void {
   if (!fs.existsSync(sourceDir)) {
     throw new Error(`Каталог источника не найден: ${sourceDir}`);
   }
 
+  options.beforeWrite?.(targetDir);
   if (replaceDirectorySnapshot(sourceDir, targetDir)) {
     return;
   }
 
+  // Между попыткой замены и запасным пофайловым путём топология могла измениться.
+  options.beforeWrite?.(targetDir);
   fs.mkdirSync(targetDir, { recursive: true });
   deleteMissingEntries(sourceDir, targetDir);
   let done = 0;
@@ -272,8 +288,19 @@ function normalizeSnapshotRelativePath(relativePath: string): string {
   return parts.join(path.sep);
 }
 
-export async function syncDirectorySnapshotAsync(sourceDir: string, targetDir: string, onFiles?: ReportFiles): Promise<void> {
-  return runBackgroundTask({ kind: 'sync', sourceDir, targetDir }, onFiles);
+export async function syncDirectorySnapshotAsync(
+  sourceDir: string,
+  targetDir: string,
+  onFiles?: ReportFiles,
+  options: DirectorySnapshotOptions = {},
+): Promise<void> {
+  if (!options.beforeWrite) {
+    return runBackgroundTask({ kind: 'sync', sourceDir, targetDir }, onFiles);
+  }
+  // С проверкой владельца перенос выполняем в extension host, чтобы проверка
+  // выполнялась непосредственно перед синхронной заменой каталога.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  syncDirectorySnapshot(sourceDir, targetDir, onFiles, options);
 }
 
 export async function mirrorDirectorySnapshotAsync(sourceDir: string, targetDir: string, onFiles?: ReportFiles): Promise<void> {

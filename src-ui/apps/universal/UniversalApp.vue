@@ -3,7 +3,8 @@ import { nextTick, ref, shallowRef, watchEffect, onMounted, onUnmounted } from '
 import { MessageBus } from '@ui-shared/api/messageBus';
 import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type { TreeNodeDto, TreeNodeActionDto } from '@ui-shared/types/tree';
-import type { UniversalPanelState, StandaloneServerStatusDto, WorkingSetFilterStatusDto } from './main';
+import type { UniversalPanelState, UniversalProjectDto, StandaloneServerStatusDto, WorkingSetFilterStatusDto } from './main';
+import type { UiToHostMessage } from '@ui-shared/protocol/uiMessages';
 import UniversalTree from '@ui-shared/components/tree/UniversalTree.vue';
 import UniversalSearchBox from './UniversalSearchBox.vue';
 import UniversalProcessingOverlay from './UniversalProcessingOverlay.vue';
@@ -31,6 +32,20 @@ const rootNodes = ref<TreeNodeDto[]>([...(props.initialState?.rootNodes ?? [])])
 const standaloneStatus = ref<StandaloneServerStatusDto>(
   props.initialState?.standaloneStatus ?? { configured: false, state: 'unconfigured' },
 );
+const activeProjectId = ref<string>(props.initialState?.projectId ?? '');
+const projects = ref<readonly UniversalProjectDto[]>([...(props.initialState?.projects ?? [])]);
+
+function post(message: UiToHostMessage): void {
+  post({ ...message, projectId: activeProjectId.value } as UiToHostMessage);
+}
+
+function onSelectProject(event: Event): void {
+  const projectId = (event.target as HTMLSelectElement).value;
+  if (!projectId || projectId === activeProjectId.value) {
+    return;
+  }
+  post({ type: 'command', command: 'selectProject', payload: { projectId } });
+}
 
 const panelContent = ref<HTMLElement | null>(null);
 const selectedNodeId = ref<string | null>(props.initialState?.selectedNodeId ?? null);
@@ -70,7 +85,7 @@ function onToggle(nodeId: string, open: boolean): void {
     const node = findNodeById(nodeId);
     if (node && !node.loaded && !loadingNodeIds.value[nodeId]) {
       loadingNodeIds.value = { ...loadingNodeIds.value, [nodeId]: true };
-      props.messageBus.send({
+      post({
         type: 'request',
         requestId: `load_${nodeId}`,
         name: 'loadChildren',
@@ -81,7 +96,7 @@ function onToggle(nodeId: string, open: boolean): void {
     const { [nodeId]: _removed, ...rest } = openNodeIds.value;
     openNodeIds.value = rest;
   }
-  props.messageBus.send({
+  post({
     type: 'command',
     command: 'toggleNode',
     payload: { nodeId, open },
@@ -91,7 +106,7 @@ function onToggle(nodeId: string, open: boolean): void {
 function onSelect(nodeId: string | null): void {
   selectedNodeId.value = nodeId;
   if (nodeId) {
-    props.messageBus.send({
+    post({
       type: 'command',
       command: 'selectNode',
       payload: { nodeId },
@@ -100,7 +115,7 @@ function onSelect(nodeId: string | null): void {
 }
 
 function onNodeAction(nodeId: string, actionId: string): void {
-  props.messageBus.send({
+  post({
     type: 'command',
     command: 'executeNodeAction',
     payload: { nodeId, actionId },
@@ -109,7 +124,7 @@ function onNodeAction(nodeId: string, actionId: string): void {
 
 function onNodeDefault(nodeId: string): void {
   selectedNodeId.value = nodeId;
-  props.messageBus.send({
+  post({
     type: 'command',
     command: 'nodeDefault',
     payload: { nodeId },
@@ -117,14 +132,14 @@ function onNodeDefault(nodeId: string): void {
 }
 
 function sendCommand(command: string): void {
-  props.messageBus.send({ type: 'command', command });
+  post({ type: 'command', command });
   if (command.startsWith('onecdev.standalone.')) {
     startStandalonePollBurst();
   }
 }
 
 function requestStandaloneStatus(): void {
-  props.messageBus.send({
+  post({
     type: 'request',
     requestId: 'standaloneStatus',
     name: 'refreshStandaloneStatus',
@@ -156,7 +171,7 @@ function stopStandalonePollBurst(): void {
 
 function onSearch(query: string): void {
   searchQuery.value = query;
-  props.messageBus.send({
+  post({
     type: 'request',
     requestId: 'search',
     name: 'search',
@@ -165,7 +180,7 @@ function onSearch(query: string): void {
 }
 
 function onToggleWorkingSetFilter(): void {
-  props.messageBus.send({
+  post({
     type: 'request',
     requestId: 'toggleWorkingSetFilter',
     name: 'toggleWorkingSetFilter',
@@ -252,6 +267,8 @@ function handleHostMessage(msg: HostToUiMessage): void {
       });
     }
     if (state.standaloneStatus) standaloneStatus.value = state.standaloneStatus as StandaloneServerStatusDto;
+    if (state.projectId) activeProjectId.value = state.projectId;
+    if (state.projects) projects.value = state.projects as readonly UniversalProjectDto[];
     return;
   }
 
@@ -345,6 +362,20 @@ onUnmounted(() => {
       </section>
 
       <template v-else>
+        <div v-if="projects.length > 1" class="project-switcher">
+          <select
+            class="project-select"
+            :value="activeProjectId"
+            title="Выбрать проект"
+            aria-label="Выбрать проект"
+            @change="onSelectProject"
+          >
+            <option v-for="project in projects" :key="project.id" :value="project.id">
+              {{ project.name }} — {{ project.path }}
+            </option>
+          </select>
+        </div>
+
         <div class="actions">
           <button type="button" title="Импортировать конфигурации из базы" aria-label="Импортировать конфигурации из базы" @click="sendCommand('onecdev.importConfigurations')">
             <span class="codicon codicon-arrow-down" aria-hidden="true" />
@@ -483,6 +514,20 @@ button.active {
   color: var(--vscode-inputOption-activeForeground, var(--vscode-icon-foreground));
   background: var(--vscode-inputOption-activeBackground, var(--vscode-toolbar-activeBackground));
   border-color: var(--vscode-inputOption-activeBorder, transparent);
+}
+.project-switcher {
+  margin-bottom: 4px;
+}
+.project-select {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border, transparent);
+  border-radius: 3px;
+  font: inherit;
 }
 .tree-message {
   margin-top: 4px;
