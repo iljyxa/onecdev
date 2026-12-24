@@ -32,8 +32,12 @@ export interface QueryVirtualConditionalFieldRule {
 
 export interface QueryVirtualTableDef {
   readonly name: string;
-  /** Дополнительные имена платформы (перевод/историческое имя); канон остаётся в `name`. */
-  readonly aliases?: readonly string[];
+  /**
+   * Дополнительные имена платформы (перевод/историческое имя); канон остаётся
+   * в `name`. Поле обязательное: у всех ВТ каталога есть хотя бы один алиас
+   * или явный пустой список, поэтому поиск не разветвляется на `?? []`.
+   */
+  readonly aliases: readonly string[];
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -479,7 +483,7 @@ export function findQueryVirtualTableDef(
   return getQueryTableKindDef(kind)?.virtualTables.find(
     (table) =>
       table.name.toLowerCase() === lower ||
-      (table.aliases ?? []).some((alias) => alias.toLowerCase() === lower)
+      table.aliases.some((alias) => alias.toLowerCase() === lower)
   );
 }
 

@@ -267,6 +267,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
   test('buildVirtualTableFields применяет правила полей, суффиксы, типы и периодичность', () => {
     const def: QueryVirtualTableDef = {
       name: 'Тест',
+      aliases: [],
       parameters: [],
       fields: [
         { kind: 'objectField', source: 'dimensions' },
@@ -314,6 +315,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
     ]);
     const plainDef: QueryVirtualTableDef = {
       name: 'БезУсловий',
+      aliases: [],
       parameters: [],
       fields: [
         { kind: 'objectField', source: 'attributes' },

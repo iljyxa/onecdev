@@ -69,7 +69,7 @@ const VIRTUAL_TABLE_NAMES: ReadonlySet<string> = new Set(
   Object.values(QUERY_TABLE_KIND_DEFS).flatMap((def) =>
     def.virtualTables.flatMap((table) => [
       table.name.toUpperCase(),
-      ...(table.aliases ?? []).map((alias) => alias.toUpperCase()),
+      ...table.aliases.map((alias) => alias.toUpperCase()),
     ])
   )
 );
