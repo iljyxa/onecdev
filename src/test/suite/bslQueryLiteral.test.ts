@@ -152,6 +152,17 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
       ).kind,
       'rejected'
     );
+
+    const commentPlaceholder = 'Текст = "// пример %1\r\n\t|ВЫБРАТЬ А ИЗ Т // %2";';
+    const commentResult = expectOk(
+      locateQueryLiteralTarget(
+        commentPlaceholder,
+        commentPlaceholder.indexOf('ВЫБРАТЬ'),
+        commentPlaceholder.indexOf('ВЫБРАТЬ')
+      )
+    );
+    assert.ok(commentResult.document.statements[0].comments?.some((comment) => comment.raw === '// пример %1'));
+    assert.ok(commentResult.document.trailingComments?.some((comment) => comment.raw === '// %2'));
   });
 
   test('ведущие комментарии, пакеты и виртуальные таблицы открываются как документ', () => {

@@ -101,7 +101,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       configRoot: config.rootPath,
       documentModel: createEmptyQueryDocument(),
       tables: tableResult.tables,
-      tablesLoaded: tableResult.error === undefined,
+      tablesLoaded: tableResult.error === undefined && tableResult.incomplete !== true,
       fields: new Map(),
     };
     this.openPanel(session);
@@ -149,7 +149,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       configRoot: config.rootPath,
       documentModel: result.document,
       tables: tableResult.tables,
-      tablesLoaded: tableResult.error === undefined,
+      tablesLoaded: tableResult.error === undefined && tableResult.incomplete !== true,
       fields,
     };
     this.openPanel(session);
@@ -373,8 +373,9 @@ function isTargetStillActual(source: string, target: QueryEditTarget): boolean {
 
 function buildValidationOptions(session: QueryBuilderSession): QueryValidationOptions {
   if (!session.tablesLoaded) {
-    // При недоступном Configuration.xml каталог пуст из-за ошибки чтения, а не
-    // из-за отсутствия таблиц: оставляем структурную проверку и контрольный roundtrip.
+    // При недоступном Configuration.xml или неполном каталоге отсутствие таблицы
+    // в списке ещё не доказывает её отсутствия в конфигурации: оставляем
+    // структурную проверку и контрольный roundtrip.
     return {};
   }
   const metadataTables = new Set<string>();

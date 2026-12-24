@@ -809,6 +809,40 @@ suite('Конструктор запросов 1С: панель и правки
     }
   });
 
+  test('неполный каталог из-за битого XML объекта: подтверждение не отклоняет запрос к пропущенной таблице', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-incomplete-catalog-'));
+    try {
+      fs.mkdirSync(path.join(temp, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(temp, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Валюты</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      fs.writeFileSync(path.join(temp, 'Catalogs', 'Валюты.xml'), 'not xml', 'utf-8');
+      const content = 'Текст = "ВЫБРАТЬ 1 ИЗ Справочник.Валюты";';
+      const editor = await openEditor(content);
+      const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+      editor.selection = new vscode.Selection(cursor, cursor);
+      provider.open(editor, [{ rootPath: temp, kind: 'cf' as const }]);
+      const panel = panels.panels[0];
+      assert.deepStrictEqual(stateOf(panel).tables, []);
+      const query = parseOk('ВЫБРАТЬ 1 ИЗ Справочник.Валюты');
+      panel.receive({ type: 'update', document: query });
+      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      panel.receive({ type: 'confirm', document: query });
+      await waitFor(() => panel.isDisposed(), 'панель закрыта после подтверждения с неполным каталогом');
+      assert.ok(editor.document.getText().includes('Справочник.Валюты'));
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   test('отсутствующий Configuration.xml: предупреждение и пустой список без исключения', async () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-no-config-'));
     try {

@@ -387,6 +387,35 @@ suite('Конструктор запросов 1С: метаданные и вы
     }
   });
 
+  test('неполный каталог: битый или отсутствующий XML объекта помечает readTables как incomplete', () => {
+    const root = createAllKindsConfig();
+    const service = new QueryMetadataService();
+    try {
+      const valid = service.readTables(root);
+      assert.strictEqual(valid.incomplete, undefined);
+      assert.ok(valid.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
+
+      const catalogXml = path.join(root, 'Catalogs', 'Объект_Catalog.xml');
+      fs.writeFileSync(catalogXml, 'not xml', 'utf-8');
+      const broken = service.readTables(root);
+      assert.strictEqual(broken.incomplete, true);
+      assert.ok(!broken.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
+      assert.strictEqual(service.readTables(root).incomplete, true);
+
+      fs.rmSync(catalogXml, { force: true });
+      const missing = service.readTables(root);
+      assert.strictEqual(missing.incomplete, true);
+      assert.ok(!missing.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
+
+      fs.writeFileSync(catalogXml, xmlForKind('Catalog', 'Объект_Catalog', true), 'utf-8');
+      const restored = service.readTables(root);
+      assert.strictEqual(restored.incomplete, undefined);
+      assert.ok(restored.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('выбор конфигурации по активному файлу и умолчанию', () => {
     const entries = [
       { rootPath: CF_ROOT, kind: 'cf' as const },

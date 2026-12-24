@@ -43,6 +43,8 @@ export interface QueryTableSchema {
 export interface QueryTablesResult {
   readonly tables: readonly QueryMetadataTable[];
   readonly error?: string;
+  /** Часть объектов из Configuration.xml не прочитана: «нет в списке» не означает «нет в конфигурации». */
+  readonly incomplete?: boolean;
 }
 
 export type QueryTableFieldGroups = QueryObjectFieldGroups;
@@ -75,6 +77,7 @@ interface CachedTables {
   /** `undefined` — файл отсутствовал на момент построения кэша; появление даёт инвалидацию. */
   readonly objectFingerprints: ReadonlyMap<string, string | undefined>;
   readonly tables: readonly QueryMetadataTable[];
+  readonly incomplete: boolean;
 }
 
 interface CachedObject {
@@ -136,10 +139,11 @@ export class QueryMetadataService {
       cached?.fingerprint === config.fingerprint &&
       this.objectFingerprintsMatch(cached.objectFingerprints)
     ) {
-      return { tables: cached.tables };
+      return { tables: cached.tables, ...(cached.incomplete ? { incomplete: true } : {}) };
     }
     const objectFingerprints = new Map<string, string | undefined>();
     const tables: QueryMetadataTable[] = [];
+    let incomplete = false;
     for (const entry of TABLE_PREFIXES) {
       const names = config.info.childObjects.get(entry.kind) ?? [];
       for (const name of names) {
@@ -148,6 +152,7 @@ export class QueryMetadataService {
           // Отсутствующий XML тоже должен попасть в отпечатки: иначе после
           // восстановления файла без правки Configuration.xml кэш останется
           // «валидным» и не вернёт объект в список таблиц.
+          incomplete = true;
           for (const candidate of this.pathResolver.resolveXmlCandidates(configRoot, entry.kind, name)) {
             objectFingerprints.set(candidate, undefined);
           }
@@ -158,6 +163,7 @@ export class QueryMetadataService {
         objectFingerprints.set(files.xmlPath, files.objectFingerprint);
         const objectInfo = files.objectInfo;
         if (objectInfo === null) {
+          incomplete = true;
           continue;
         }
         const tableName = `${entry.prefix}.${name}`;
@@ -190,8 +196,9 @@ export class QueryMetadataService {
       fingerprint: config.fingerprint,
       objectFingerprints,
       tables,
+      incomplete,
     });
-    return { tables };
+    return { tables, ...(incomplete ? { incomplete: true } : {}) };
   }
 
   /** Список таблиц запросов (объекты, табличные части и виртуальные таблицы) выбранной конфигурации. */

@@ -91,7 +91,7 @@ export function locateQueryLiteralTarget(source: string, selectionStart: number,
       reason: 'Конкатенация строк запроса не поддерживается.',
     };
   }
-  if (isBslStringTemplateCall(scan, literal) || hasBslQueryPlaceholders(queryText)) {
+  if (isBslStringTemplateCall(scan, literal) || hasQueryPlaceholdersOutsideComments(queryText)) {
     return {
       kind: 'rejected',
       reason: 'Шаблоны и плейсхолдеры (%1, %2, ...) не поддерживаются: текст запроса должен быть статическим.',
@@ -150,4 +150,31 @@ function firstQueryKeyword(text: string): string | undefined {
   }
   const first = tokens[0];
   return first.kind === 'word' ? canonicalQueryKeyword(first.raw) : undefined;
+}
+
+/**
+ * Плейсхолдеры ищем только в значимой части запроса: текст `// %1` —
+ * обычный комментарий, и повторное открытие такого литерала не должно
+ * отклонять его как шаблон.
+ */
+function hasQueryPlaceholdersOutsideComments(text: string): boolean {
+  const stream = tokenizeQueryStream(text);
+  const comments = [
+    ...stream.tokens.flatMap((token) => token.leadingComments ?? []),
+    ...stream.trailingComments,
+  ].sort((left, right) => left.start - right.start);
+  if (comments.length === 0) {
+    return hasBslQueryPlaceholders(text);
+  }
+  let cleaned = '';
+  let position = 0;
+  for (const comment of comments) {
+    if (comment.start > position) {
+      cleaned += text.slice(position, comment.start);
+    }
+    cleaned += ' ';
+    position = Math.max(position, comment.end);
+  }
+  cleaned += text.slice(position);
+  return hasBslQueryPlaceholders(cleaned);
 }
