@@ -9,6 +9,15 @@
   служебные `/identity`+`/shutdown` — не MCP-инструменты) и `Container` (чтение настроек `onecdev.mcp.*`,
   показ диалога конфликта порта). См. [mcp-server-lifecycle.md](../mcp-server-lifecycle.md).
 
+- **Изменение MCP-инструментов хранилища** (`ui/mcp/registration/McpRepositoryOperations.ts`): схема,
+  валидация и структурированный ответ инструмента; полное обновление `full: true` переиспользует общий
+  поток `ui/commands/repository/RepositoryFullUpdate.ts` (`mode: 'mcp'`) и не вызывает UI-адаптеры
+  (`confirmOperation`, `chooseConflictResolution`, `openDiffs`, уведомления с кнопками) — тексты только в
+  `messages`/`warnings`, конфликты через `pending`/`resolution`. Файлы и правила — в
+  [recipes/repository.md](./repository.md) («Изменение полного обновления из хранилища»), контракт —
+  [mcp-paths.md](../mcp-paths.md#65-инструменты-хранилища), описание поведения —
+  [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp).
+
 - **Изменение MCP-отладки BSL**: `ui/mcp/registration/McpDebugTools.ts` (строгие схемы, публичные вызовы)
   → `ui/mcp/McpDebugService.ts` (владение сеансом, проверка доступа, оркестрация)
   → `ui/mcp/McpDebugSources.ts` (канон путей, `McpMetadataPathService`/`MetaPathResolver`)

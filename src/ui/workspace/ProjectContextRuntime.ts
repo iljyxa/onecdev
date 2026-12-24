@@ -578,7 +578,7 @@ export class ProjectContextRuntime implements ProjectContext {
     // Состав корней конфигураций мог измениться (новая cfe / переименование),
     // поэтому кэш `findConfigRoot` нужно сбросить до перестроения дерева.
     this.repositoryService.invalidateConfigRootCache();
-    // При полной замене выгрузки события XML могут быть подавлены самой операцией.
+    // При импорте/обновлении выгрузки события XML могут быть подавлены самой операцией.
     this.deps.hooks.refreshGitMetadata();
     const treeStart = performance.now();
     await this.treeProvider.updatePreparedEntries(entries, prepared.snapshots, () => isCurrent() && !this.isClosing());

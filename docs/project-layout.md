@@ -63,15 +63,17 @@ src/
 │   ├── cfe/                          # расширения: CfeBorrowService, CfeDiffService, CfePatchMethodService
 │   ├── support/                      # SupportInfoReader/Service (ParentConfigurations.bin), Logger,
 │   │                                  # PerfLog — формат строк замера `[perf]` (docs/architecture.md)
-│   ├── cache/                        # MetadataCache, HashCache, FileStatIndex (ускоритель детектора),
+│   ├── cache/                        # MetadataCache, HashCache, FileStatIndex (ускоритель детектора,
+│   │                                  # baselineHash/tombstone неподдерживаемых путей для полного обновления),
 │   │                                  # ConfigurationReloadQueue, PrepareCaches, BackgroundTask,
 │   │                                  # cacheWorker.ts → dist/cacheWorker.js, см. docs/architecture.md
 │   ├── repository/                   # хранилище 1С: RepositoryService (фасад), RepositoryLockState
 │   │                                  # (state.json), RepositoryLockSnapshotStore (снимки), единицы
 │   │                                  # хранилища и области (RepositoryObjectNames/Scope), раунды
 │   │                                  # выгрузки (RepositoryDumpPlan/Rounds), трёхстороннее слияние
-│   │                                  # (RepositoryMergePlanner/Applier), очистка временных артефактов
-│   │                                  # (RepositoryTempCleanup); привязка к хранилищу —
+│   │                                  # (RepositoryMergePlanner/Applier), полное обновление
+│   │                                  # (RepositoryFullUpdatePlan/Metrics/Pending), очистка временных
+│   │                                  # артефактов (RepositoryTempCleanup); привязка к хранилищу —
 │   │                                  # RepositoryBindingStore + реестр ключей VrunnerStorageKeys
 │   │                                  # (env.json/autumn-properties.json, fs/JsonTextFile); статусы захватов с сервера (issue #6,
 │   │                                  # см. docs/repository-file-sync.md#статусы-захватов-с-сервера) —

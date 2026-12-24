@@ -121,7 +121,11 @@ interface BatchResult {
 
 export type ResumeRepositoryLocksOutcome = 'done' | 'busy' | 'failed';
 
-/** Пакетный запуск после импорта или по кнопке в уведомлении. */
+/**
+ * Пакетный запуск после импорта/полного обновления или по кнопке в уведомлении.
+ * Возвращает `'done' | 'busy' | 'failed'`; `locksResumed` полного обновления истинен
+ * только при `'done'`.
+ */
 export async function resumeRepositoryLocks(
   target: RepositoryTarget,
   services: RepositoryFileSyncServices,
