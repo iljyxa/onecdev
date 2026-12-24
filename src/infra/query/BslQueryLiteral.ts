@@ -155,7 +155,8 @@ function firstQueryKeyword(text: string): string | undefined {
 /**
  * Плейсхолдеры ищем только в значимой части запроса: текст `// %1` —
  * обычный комментарий, и повторное открытие такого литерала не должно
- * отклонять его как шаблон.
+ * отклонять его как шаблон. Содержимое строковых токенов запроса при этом
+ * проверяется (`hasBslQueryPlaceholders`), чтобы не пропустить `"%1"`.
  */
 function hasQueryPlaceholdersOutsideComments(text: string): boolean {
   const stream = tokenizeQueryStream(text);

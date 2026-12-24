@@ -62,7 +62,8 @@ export class QuerySubqueryHost implements QueryExpressionParserHost {
     });
     const parsed = parser.parse();
     if (!parsed.ok) {
-      return { ok: false, reason: parsed.reason };
+      const kind = parsed.kind === 'unsupported' ? 'unsupported' : undefined;
+      return { ok: false, reason: parsed.reason, kind };
     }
     const closeToken = tokens[parsed.next];
     if (closeToken.raw !== ')') {
@@ -86,7 +87,9 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       };
     } catch (error) {
       if (error instanceof QuerySyntaxFailure) {
-        return { ok: false, reason: error.reason };
+        return error.kind === 'unsupported'
+          ? { ok: false, reason: error.reason, kind: 'unsupported' }
+          : { ok: false, reason: error.reason };
       }
       throw error;
     }

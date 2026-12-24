@@ -87,8 +87,17 @@ const BALANCE_PARAMETERS: readonly QueryVirtualTableParameter[] = [
 ];
 
 // Границы периода необязательны: платформа допускает, например,
-// `РегистрНакопления.Т.Обороты` и `Обороты(, , , , Условие)` без периода.
-const TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
+// `РегистрНакопления.Т.Обороты` без параметров.
+const ACCUMULATION_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
+  parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
+  parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
+  parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
+  parameter('Условие', true, false, 'Условие отбора записей регистра.'),
+];
+
+// У «ОстаткиИОбороты» четвёртая позиция — метод дополнения групп записей,
+// пятая — условие отбора.
+const BALANCE_AND_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
   parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
   parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
@@ -98,7 +107,7 @@ const TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
 
 // У «Обороты» регистра бухгалтерии восемь позиционных параметров платформы:
 // границы периода, периодичность, отборы по счёту/корсчёту и субконто.
-// Список накопления (5 позиций) для этого не подходит.
+// Список накопления (4 позиции) для этого не подходит.
 const ACCOUNTING_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
   parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
@@ -202,12 +211,14 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
     virtualTables: [
       {
         name: 'СрезПоследних',
+        aliases: ['SliceLast'],
         parameters: SLICE_PARAMETERS,
         fields: SLICE_FIELDS,
         conditionalFields: PERIOD_CONDITIONAL_FIELDS,
       },
       {
         name: 'СрезПервых',
+        aliases: ['SliceFirst'],
         parameters: SLICE_PARAMETERS,
         fields: SLICE_FIELDS,
         conditionalFields: PERIOD_CONDITIONAL_FIELDS,
@@ -220,6 +231,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
     virtualTables: [
       {
         name: 'Остатки',
+        aliases: ['Balance'],
         parameters: PERIOD_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -228,12 +240,14 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'Обороты',
-        parameters: TURNOVER_PARAMETERS,
+        aliases: ['Turnovers'],
+        parameters: ACCUMULATION_TURNOVER_PARAMETERS,
         fields: TURNOVER_FIELDS,
       },
       {
         name: 'ОстаткиИОбороты',
-        parameters: TURNOVER_PARAMETERS,
+        aliases: ['BalanceAndTurnovers'],
+        parameters: BALANCE_AND_TURNOVER_PARAMETERS,
         fields: BALANCE_AND_TURNOVER_FIELDS,
       },
     ],
@@ -244,6 +258,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
     virtualTables: [
       {
         name: 'Остатки',
+        aliases: ['Balance'],
         parameters: BALANCE_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -254,6 +269,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'Обороты',
+        aliases: ['Turnovers'],
         parameters: ACCOUNTING_TURNOVER_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -266,7 +282,8 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'ОстаткиИОбороты',
-        parameters: TURNOVER_PARAMETERS,
+        aliases: ['BalanceAndTurnovers'],
+        parameters: BALANCE_AND_TURNOVER_PARAMETERS,
         fields: [
           objectField('dimensions'),
           objectField('resources', 'НачальныйОстаток'),
@@ -281,6 +298,8 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'ДвиженияССубконто',
+        // Английское имя платформы требует сверки по версии платформы.
+        aliases: ['RecordsWithSubconto'],
         parameters: MOVEMENT_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -293,6 +312,8 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'ОборотыДтКт',
+        // Английское имя платформы требует сверки по версии платформы.
+        aliases: ['TurnoversDrCr'],
         parameters: MOVEMENT_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -311,6 +332,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
     virtualTables: [
       {
         name: 'ДействияПериода',
+        aliases: ['ActionPeriod'],
         parameters: CALCULATION_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -321,6 +343,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'ДанныеГрафика',
+        aliases: ['ScheduleData'],
         parameters: GRAPH_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -331,6 +354,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'БазовыеДанные',
+        aliases: ['BaseData'],
         parameters: CALCULATION_PARAMETERS,
         fields: [
           objectField('dimensions'),

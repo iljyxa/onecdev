@@ -137,7 +137,7 @@ export abstract class SelectQueryStructureParser {
   ): QueryExpression {
     const parsed = parseExpressionRange(this.tokens, start, end, this.host);
     if (!parsed.ok) {
-      throw fail(`Ошибка в выражении (${context}): ${parsed.reason}`);
+      throw fail(`Ошибка в выражении (${context}): ${parsed.reason}`, parsed.kind);
     }
     return parsed.expression;
   }
@@ -198,7 +198,7 @@ export abstract class SelectQueryStructureParser {
     this.index++;
     const parsed = this.createSubqueryParser(this.index);
     if (!parsed.ok) {
-      throw fail(parsed.reason);
+      throw fail(parsed.reason, parsed.kind);
     }
     this.index = parsed.next;
     const closeToken = this.current();

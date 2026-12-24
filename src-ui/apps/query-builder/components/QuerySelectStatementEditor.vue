@@ -40,7 +40,7 @@
       <div class="section-title">ОБЪЕДИНЕНИЯ</div>
       <div
         v-for="(union, index) in statement.query.unions"
-        :key="`union-${index}`"
+        :key="unionKeys.keys[index]"
         class="union-editor"
       >
         <div class="row">
@@ -78,7 +78,7 @@
       <div class="section-title">УПОРЯДОЧИТЬ ПО</div>
       <div
         v-for="(item, index) in statement.query.orderBy"
-        :key="`order-${index}`"
+        :key="orderKeys.keys[index]"
         class="item-row"
       >
         <QueryExpressionInput
@@ -119,9 +119,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
 import type { QueryBuilderAvailableFields } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  appendQueryBuilderRowKey,
+  createQueryBuilderRowKeys,
+  removeQueryBuilderRowKey,
+  resetQueryBuilderRowKeys,
+} from '../../../../src/domain/query/QueryBuilderRowKeys';
 import type {
   QueryExpression,
   QueryOrderItem,
@@ -153,6 +159,30 @@ const emit = defineEmits<{
 }>();
 
 const statement = computed(() => props.statement);
+const unionKeys = ref(
+  createQueryBuilderRowKeys(statement.value.query.unions.length, 'union')
+);
+const orderKeys = ref(
+  createQueryBuilderRowKeys(statement.value.query.orderBy.length, 'order')
+);
+let lastLocalQuery: QuerySelectQuery | null = null;
+
+function emitStatement(next: QuerySelectStatement): void {
+  lastLocalQuery = next.query;
+  emit('update:statement', next);
+}
+
+watch(
+  () => props.statement.query,
+  (query) => {
+    if (query === lastLocalQuery) {
+      return;
+    }
+    unionKeys.value = resetQueryBuilderRowKeys(unionKeys.value, query.unions.length);
+    orderKeys.value = resetQueryBuilderRowKeys(orderKeys.value, query.orderBy.length);
+  },
+  { flush: 'sync' }
+);
 
 function defaultBranch(): QuerySelectBranch {
   return {
@@ -164,21 +194,21 @@ function defaultBranch(): QuerySelectBranch {
 }
 
 function updateQuery(update: (current: QuerySelectQuery) => QuerySelectQuery): void {
-  emit('update:statement', { ...statement.value, query: update(statement.value.query) });
+  emitStatement({ ...statement.value, query: update(statement.value.query) });
 }
 
 function setStatementComments(value: string): void {
-  emit('update:statement', withComments(statement.value, value));
+  emitStatement(withComments(statement.value, value));
 }
 
 function setInto(value: string): void {
   if (value === '') {
     const rest = { ...statement.value };
     Reflect.deleteProperty(rest, 'into');
-    emit('update:statement', rest);
+    emitStatement(rest);
     return;
   }
-  emit('update:statement', { ...statement.value, into: value });
+  emitStatement({ ...statement.value, into: value });
 }
 
 function setAutoOrder(value: boolean): void {
@@ -214,6 +244,7 @@ function setUnionComments(index: number, value: string): void {
 }
 
 function addUnion(): void {
+  unionKeys.value = appendQueryBuilderRowKey(unionKeys.value);
   updateQuery((current) => ({
     ...current,
     unions: [...current.unions, { all: false, branch: defaultBranch() }],
@@ -221,6 +252,7 @@ function addUnion(): void {
 }
 
 function removeUnion(index: number): void {
+  unionKeys.value = removeQueryBuilderRowKey(unionKeys.value, index);
   updateQuery((current) => ({
     ...current,
     unions: current.unions.filter((_, position) => position !== index),
@@ -260,6 +292,7 @@ function setOrderComments(index: number, value: string): void {
 }
 
 function addOrder(): void {
+  orderKeys.value = appendQueryBuilderRowKey(orderKeys.value);
   updateQuery((current) => ({
     ...current,
     orderBy: [
@@ -270,6 +303,7 @@ function addOrder(): void {
 }
 
 function removeOrder(index: number): void {
+  orderKeys.value = removeQueryBuilderRowKey(orderKeys.value, index);
   updateQuery((current) => ({
     ...current,
     orderBy: current.orderBy.filter((_, position) => position !== index),

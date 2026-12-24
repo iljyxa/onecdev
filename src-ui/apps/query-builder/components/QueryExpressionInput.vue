@@ -173,6 +173,10 @@ function onFocusOut(event: FocusEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // Во время IME-композиции Enter и стрелки принадлежат вводу, а не списку подсказок.
+  if (event.isComposing) {
+    return;
+  }
   const list = suggestions.value;
   if (list.length === 0) {
     return;

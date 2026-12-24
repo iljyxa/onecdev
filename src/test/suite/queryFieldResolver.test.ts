@@ -937,4 +937,79 @@ suite('Конструктор запросов 1С: резолвер полей 
     assert.deepStrictEqual(Object.keys(resolved.statementTempTables[2]), ['Вт', 'Вт2']);
     assert.deepStrictEqual(Object.keys(resolved.statementTempTables[3]), ['Вт2']);
   });
+
+  test('временная таблица __proto__ не подменяет прототип словарей и видна следующим инструкциям', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ 1 КАК X ПОМЕСТИТЬ __proto__;',
+      'ВЫБРАТЬ Q.X ИЗ (ВЫБРАТЬ X ИЗ __proto__) КАК Q;',
+      'ВЫБРАТЬ X ИЗ __proto__ КАК П',
+    ].join('\n'));
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    const protoKey = '__proto__';
+    assert.deepStrictEqual(Object.keys(resolved.tempTables), [protoKey]);
+    assert.deepStrictEqual(resolved.tempTables[protoKey], [{ name: 'X' }]);
+    assert.deepStrictEqual(Object.keys(resolved.statementTempTables[1]), [protoKey]);
+    assert.deepStrictEqual(resolved.statementTempTables[1][protoKey], [{ name: 'X' }]);
+    assert.deepStrictEqual(resolved.statementSources[1].head[0].fields.map((field) => field.qualifiedName), [
+      'Q.X',
+    ]);
+
+    const outer = document.statements[1];
+    if (outer.kind !== 'select') {
+      assert.fail('ожидалась инструкция ВЫБРАТЬ');
+    }
+    const source = outer.query.head.from?.source;
+    if (source?.kind !== 'subquery') {
+      assert.fail('ожидался подзапрос в ИЗ');
+    }
+    const nested = resolveQuerySelectQuerySources(source.query, {
+      metadataFields,
+      tempTables: resolved.statementTempTables[1],
+    });
+    assert.deepStrictEqual(
+      nested.head.map((item) => item.fields.map((field) => field.qualifiedName)),
+      [['__proto__.X']]
+    );
+  });
+
+  test('сбор таблиц и резолвер не падают на глубокой плоской цепочке бинарных операторов', () => {
+    const deepSubquery: QueryExpression = {
+      kind: 'subquery',
+      query: minimalQuery('Справочник.Глубокая'),
+    };
+    let expression: QueryExpression = deepSubquery;
+    for (let index = 0; index < 20_000; index++) {
+      expression = {
+        kind: 'binary',
+        operator: '+',
+        left: expression,
+        right: { kind: 'literal', literalKind: 'number', raw: '1' },
+      };
+    }
+    const document: QueryDocument = {
+      statements: [
+        {
+          kind: 'select',
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression, alias: 'Итог' }],
+              from: { source: tableSource('Справочник.Товары'), joins: [] },
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+          terminated: false,
+        },
+      ],
+    };
+    assert.deepStrictEqual(collectQueryMetadataTables(document), [
+      'Справочник.Глубокая',
+      'Справочник.Товары',
+    ]);
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    assert.strictEqual(resolved.statementSources[0].head[0].alias, 'И');
+  });
 });

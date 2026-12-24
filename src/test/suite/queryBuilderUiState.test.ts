@@ -10,6 +10,7 @@ import {
   availableQueryBuilderFields,
   availableQueryBuilderFieldsForQuery,
   clearQueryBuilderExpressionError,
+  clearQueryTableSourceParameter,
   cloneQueryDocument,
   createQueryBuilderUiState,
   hasQueryBuilderExpressionErrors,
@@ -25,6 +26,7 @@ import {
   setQueryBuilderExpressionError,
   setQueryBuilderTop,
   setQueryBuilderTrailingSemicolon,
+  setQueryTableSourceParameter,
   updateQueryBuilderStatement,
 } from '../../domain/query/QueryBuilderUiState';
 import type {
@@ -37,6 +39,7 @@ import {
   createEmptySelectStatement,
   type QueryDocument,
   type QueryStatement,
+  type QueryTableSource,
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
@@ -85,6 +88,43 @@ function lastUpdate(messages: readonly QueryBuilderUiMessage[]): QueryDocument {
 function dropTableAt(document: QueryDocument, index: number): string | undefined {
   const statement = document.statements[index];
   return statement.kind === 'drop' ? statement.table : undefined;
+}
+
+function tableSourceOf(document: QueryDocument, index = 0): QueryTableSource {
+  const statement = document.statements[index];
+  if (statement.kind !== 'select' || statement.query.head.from === null) {
+    assert.fail('Ожидалась инструкция ВЫБРАТЬ с источником ИЗ');
+  }
+  const source = statement.query.head.from.source;
+  if (source.kind !== 'table') {
+    assert.fail('Ожидался табличный источник');
+  }
+  return source;
+}
+
+function withTableSource(
+  document: QueryDocument,
+  source: QueryTableSource,
+  index = 0
+): QueryDocument {
+  return {
+    ...document,
+    statements: document.statements.map((statement, position) => {
+      if (position !== index || statement.kind !== 'select' || statement.query.head.from === null) {
+        return statement;
+      }
+      return {
+        ...statement,
+        query: {
+          ...statement.query,
+          head: {
+            ...statement.query.head,
+            from: { ...statement.query.head.from, source },
+          },
+        },
+      };
+    }),
+  };
 }
 
 suite('Конструктор запросов 1С: чистая UI-логика документа (#328)', () => {
@@ -743,6 +783,112 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assert.deepStrictEqual(ui.document.statements[0].comments, firstComments);
     setQueryBuilderTrailingSemicolon(ui, sink, true);
     assert.strictEqual(ui.document.statements[1].terminated, true);
+  });
+
+  test('при ошибках выражений переключение и изменение инструкций блокируются со статусом', () => {
+    const document = parseOk('ВЫБРАТЬ 1; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 2');
+    const ui = createQueryBuilderUiState(initialState(document, 0));
+    setQueryBuilderExpressionError(ui, 'expression-1', 'Не хватает операнда.');
+    const sink = createSink();
+    const originalDocument = ui.document;
+    const originalStatements = ui.document.statements;
+    const expectedMessage = 'Исправьте ошибки в выражениях перед переключением или изменением инструкций.';
+    const assertBlocked = (action: () => void): void => {
+      ui.statusKind = 'idle';
+      ui.statusMessage = '';
+      const beforeActive = ui.activeStatementIndex;
+      const beforeMessages = sink.messages.length;
+      action();
+      assert.strictEqual(ui.document, originalDocument);
+      assert.strictEqual(ui.document.statements, originalStatements);
+      assert.strictEqual(ui.activeStatementIndex, beforeActive);
+      assert.strictEqual(ui.statusKind, 'error');
+      assert.strictEqual(ui.statusMessage, expectedMessage);
+      assert.strictEqual(sink.messages.length, beforeMessages);
+    };
+
+    assertBlocked(() => selectQueryBuilderStatement(ui, 1));
+    assertBlocked(() => addQueryBuilderSelectStatement(ui, sink, 'Вт1'));
+    assertBlocked(() => addQueryBuilderDropStatement(ui, sink, 'Вт2'));
+    assertBlocked(() => removeQueryBuilderStatement(ui, sink, 0));
+    assertBlocked(() => moveQueryBuilderStatement(ui, sink, 0, 1));
+
+    clearQueryBuilderExpressionError(ui, 'expression-1');
+    selectQueryBuilderStatement(ui, 1);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+    moveQueryBuilderStatement(ui, sink, 1, -1);
+    assert.strictEqual(ui.activeStatementIndex, 0);
+    addQueryBuilderSelectStatement(ui, sink, 'Вт3');
+    assert.strictEqual(ui.document.statements.length, 4);
+    addQueryBuilderDropStatement(ui, sink, 'Вт4');
+    assert.strictEqual(ui.document.statements.length, 5);
+    removeQueryBuilderStatement(ui, sink, 4);
+    assert.strictEqual(ui.document.statements.length, 4);
+    assert.strictEqual(sink.messages.length, 4);
+    assert.strictEqual(ui.statusKind, 'error');
+  });
+
+  test('очистка параметра табличного источника оставляет null-слот без сдвига', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ 1',
+      'ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата, Товар = &Товар) КАК О',
+    ].join('\n'));
+    const source = tableSourceOf(document);
+    const sourceParameters = source.parameters;
+    assert.ok(sourceParameters !== undefined);
+    assert.strictEqual(sourceParameters.length, 2);
+
+    const cleared = clearQueryTableSourceParameter(source, 0);
+    assert.notStrictEqual(cleared, source);
+    assert.notStrictEqual(cleared.parameters, source.parameters);
+    assert.strictEqual(cleared.parameters?.[0], null);
+    assert.strictEqual(sourceParameters[0] === null, false);
+    const clearedQuery = generateQueryDocument(withTableSource(document, cleared));
+    assert.ok(clearedQuery.includes('Остатки(, Товар = &Товар)'), clearedQuery);
+
+    const restored = setQueryTableSourceParameter(cleared, 0, { kind: 'parameter', name: 'Дата' });
+    assert.deepStrictEqual(restored.parameters?.[0], { kind: 'parameter', name: 'Дата' });
+    const restoredQuery = generateQueryDocument(withTableSource(document, restored));
+    assert.ok(restoredQuery.includes('Остатки(&Дата, Товар = &Товар)'), restoredQuery);
+
+    assert.strictEqual(
+      setQueryTableSourceParameter(source, 1.5, { kind: 'parameter', name: 'X' }),
+      source
+    );
+    assert.strictEqual(
+      setQueryTableSourceParameter(source, -1, { kind: 'parameter', name: 'X' }),
+      source
+    );
+    assert.strictEqual(
+      setQueryTableSourceParameter(source, 2, { kind: 'parameter', name: 'X' }),
+      source
+    );
+    assert.strictEqual(clearQueryTableSourceParameter(source, -1), source);
+
+    const withoutParameters: QueryTableSource = { kind: 'table', table: 'Справочник.Т' };
+    assert.strictEqual(
+      setQueryTableSourceParameter(withoutParameters, 0, { kind: 'parameter', name: 'X' }),
+      withoutParameters
+    );
+
+    const tailDocument = parseOk(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата, &Товар) КАК О'
+    );
+    const tailCleared = clearQueryTableSourceParameter(tableSourceOf(tailDocument), 1);
+    assert.deepStrictEqual(tailCleared.parameters?.map((parameter) => parameter === null), [false, true]);
+    const tailQuery = generateQueryDocument(withTableSource(tailDocument, tailCleared));
+    assert.ok(tailQuery.includes('Остатки(&Дата, )'), tailQuery);
+    const tailRoundtrip = tableSourceOf(parseOk(tailQuery));
+    const tailParameters = tailRoundtrip.parameters;
+    assert.ok(tailParameters !== undefined);
+    assert.strictEqual(tailParameters.length, 2);
+    assert.strictEqual(tailParameters[1], null);
+
+    const singleDocument = parseOk('ВЫБРАТЬ 1 ИЗ Справочник.Т.Остатки(&Дата) КАК О');
+    const singleCleared = clearQueryTableSourceParameter(tableSourceOf(singleDocument), 0);
+    assert.deepStrictEqual(singleCleared.parameters, [null]);
+    const singleQuery = generateQueryDocument(withTableSource(singleDocument, singleCleared));
+    assert.ok(singleQuery.includes('Остатки()'), singleQuery);
   });
 
   test('предпросмотр с ошибками валидации показывает их и не откатывает локальный документ', () => {

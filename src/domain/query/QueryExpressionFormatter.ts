@@ -3,11 +3,13 @@
  * Сохраняет комментарии и литералы в исходном написании.
  */
 import type {
+  QueryBinaryExpression,
   QueryBinaryOperator,
   QueryCaseExpression,
   QueryComment,
   QueryExpression,
   QueryExpressionList,
+  QueryFieldAccessExpression,
   QueryJoinKind,
   QueryOrderItem,
   QuerySelectBranch,
@@ -18,6 +20,7 @@ import type {
   QueryTotals,
   QueryTotalsGroup,
   QueryTypeReference,
+  QueryUnaryExpression,
 } from './QueryModel';
 
 export interface QueryExpressionFormatterOptions {
@@ -115,29 +118,12 @@ function wrapInParentheses(expression: QueryExpression, options: QueryExpression
   return `(${formatExpression(expression, options)})`;
 }
 
-function formatBinaryOperand(
-  expression: QueryExpression,
-  parentPrecedence: number,
-  side: 'left' | 'right',
-  nonAssociative: boolean,
-  options: QueryExpressionFormatterOptions | undefined
-): string {
-  const precedence = expressionPrecedence(expression);
-  const needsParentheses =
-    side === 'left'
-      ? precedence < parentPrecedence || (nonAssociative && precedence === parentPrecedence)
-      : precedence <= parentPrecedence;
-  return needsParentheses
-    ? wrapInParentheses(expression, options)
-    : formatExpression(expression, options);
-}
-
-function formatUnaryOperand(
+function formatBinaryRightOperand(
   expression: QueryExpression,
   parentPrecedence: number,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  return expressionPrecedence(expression) < parentPrecedence
+  return expressionPrecedence(expression) <= parentPrecedence
     ? wrapInParentheses(expression, options)
     : formatExpression(expression, options);
 }
@@ -168,15 +154,98 @@ function formatExpression(
   expression: QueryExpression,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  // Комментарии доступа к полю печатаются после точки, перед именем поля.
-  if (expression.kind === 'fieldAccess') {
-    return formatExpressionBody(expression, options);
+  switch (expression.kind) {
+    case 'fieldAccess':
+      return formatFieldAccessChain(expression, options);
+    case 'binary':
+      return formatBinaryChain(expression, options);
+    case 'unary':
+      return formatUnaryChain(expression, options);
+    default:
+      return formatComments(expression.comments, options) + formatSimpleExpression(expression, options);
   }
-  return formatComments(expression.comments, options) + formatExpressionBody(expression, options);
 }
 
-function formatExpressionBody(
-  expression: QueryExpression,
+/**
+ * Плоская левая цепочка бинарных операторов строится парсером и может
+ * прийти из DTO циклами: форматируем её явным стеком, сохраняя приоритеты,
+ * скобки и комментарии на узлах/операндах.
+ */
+function formatBinaryChain(
+  expression: QueryBinaryExpression,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const frames: QueryBinaryExpression[] = [];
+  let current: QueryExpression = expression;
+  while (current.kind === 'binary') {
+    frames.push(current);
+    current = current.left;
+  }
+  let text = formatExpression(current, options);
+  let childPrecedence = expressionPrecedence(current);
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const node = frames[index];
+    const precedence = binaryPrecedence(node.operator);
+    const nonAssociative = NON_ASSOCIATIVE_OPERATORS.has(node.operator);
+    const leftNeedsParens =
+      childPrecedence < precedence || (nonAssociative && childPrecedence === precedence);
+    const leftText = leftNeedsParens ? `(${text})` : text;
+    const rightText = formatBinaryRightOperand(node.right, precedence, options);
+    text =
+      formatComments(node.comments, options) +
+      `${leftText} ${BINARY_OPERATOR_TEXT[node.operator]} ${rightText}`;
+    childPrecedence = precedence;
+  }
+  return text;
+}
+
+function formatUnaryChain(
+  expression: QueryUnaryExpression,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const frames: QueryUnaryExpression[] = [];
+  let current: QueryExpression = expression;
+  while (current.kind === 'unary') {
+    frames.push(current);
+    current = current.operand;
+  }
+  let text = formatExpression(current, options);
+  let childPrecedence = expressionPrecedence(current);
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const node = frames[index];
+    const precedence = node.operator === 'NOT' ? PRECEDENCE_NOT : PRECEDENCE_UNARY;
+    const operator = node.operator === 'NOT' ? 'НЕ' : node.operator;
+    const operandText = childPrecedence < precedence ? `(${text})` : text;
+    text = formatComments(node.comments, options) + `${operator} ${operandText}`;
+    childPrecedence = precedence;
+  }
+  return text;
+}
+
+function formatFieldAccessChain(
+  expression: QueryFieldAccessExpression,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const frames: QueryFieldAccessExpression[] = [];
+  let current: QueryExpression = expression;
+  while (current.kind === 'fieldAccess') {
+    frames.push(current);
+    current = current.value;
+  }
+  let text = formatExpression(current, options);
+  if (expressionPrecedence(current) < PRECEDENCE_PRIMARY) {
+    text = `(${text})`;
+  }
+  // Комментарии доступа к полю печатаются после точки, перед именем поля.
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const node = frames[index];
+    text = `${text}.${formatComments(node.comments, options)}${node.field}`;
+  }
+  return text;
+}
+
+function formatSimpleExpression(
+  expression: Exclude<QueryExpression, QueryUnaryExpression | QueryBinaryExpression | QueryFieldAccessExpression>,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
   switch (expression.kind) {
@@ -186,18 +255,6 @@ function formatExpressionBody(
       return `&${expression.name}`;
     case 'name':
       return expression.parts.join('.');
-    case 'unary': {
-      const operator = expression.operator === 'NOT' ? 'НЕ' : expression.operator;
-      const precedence = expression.operator === 'NOT' ? PRECEDENCE_NOT : PRECEDENCE_UNARY;
-      return `${operator} ${formatUnaryOperand(expression.operand, precedence, options)}`;
-    }
-    case 'binary': {
-      const precedence = binaryPrecedence(expression.operator);
-      const nonAssociative = NON_ASSOCIATIVE_OPERATORS.has(expression.operator);
-      const left = formatBinaryOperand(expression.left, precedence, 'left', nonAssociative, options);
-      const right = formatBinaryOperand(expression.right, precedence, 'right', nonAssociative, options);
-      return `${left} ${BINARY_OPERATOR_TEXT[expression.operator]} ${right}`;
-    }
     case 'between':
       return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}МЕЖДУ ${formatExpression(expression.low, options)} И ${formatExpression(expression.high, options)}`;
     case 'in': {
@@ -226,10 +283,6 @@ function formatExpressionBody(
         ? '*'
         : expression.arguments.map((argument) => formatExpression(argument, options)).join(', ');
       return `${expression.name}(${prefix}${args})`;
-    }
-    case 'fieldAccess': {
-      const receiver = formatUnaryOperand(expression.value, PRECEDENCE_PRIMARY, options);
-      return `${receiver}.${formatComments(expression.comments, options)}${expression.field}`;
     }
     case 'subquery':
       return `(${formatSubqueryText(expression.query, options)})`;

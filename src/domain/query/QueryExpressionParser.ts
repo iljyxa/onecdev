@@ -29,16 +29,16 @@ import {
   parseFieldAccessChainAt,
   parseTypeReferenceAt,
 } from './QueryExpressionParserSupport';
-import { MAX_QUERY_DEPTH } from './QuerySelectParserShared';
+import { MAX_QUERY_DEPTH, MAX_QUERY_FLAT_CHAIN } from './QuerySelectParserShared';
 import type { QueryToken } from './QueryTokenizer';
 
 export type QueryExpressionParseResult =
   | { readonly ok: true; readonly expression: QueryExpression }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly kind?: 'unsupported' };
 
 export type ParsedRange<T> =
   | { readonly ok: true; readonly value: T; readonly next: number }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly kind?: 'unsupported' };
 
 export interface QueryExpressionParserHost {
   parseSubquery(tokens: readonly QueryToken[], openParenIndex: number): ParsedRange<QuerySelectQuery>;
@@ -49,6 +49,7 @@ export { formatQueryExpression, type QueryExpressionFormatterOptions } from './Q
 interface ParseFailure {
   readonly ok: false;
   readonly reason: string;
+  readonly kind?: 'unsupported';
 }
 type Parsed<T> = { readonly ok: true; readonly value: T } | ParseFailure;
 
@@ -58,8 +59,8 @@ const COMPARISON_OPERATORS: ReadonlyMap<string, QueryBinaryOperator> = new Map([
   ['=', '='], ['<>', '<>'], ['!=', '<>'], ['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>='],
 ]);
 
-function failure(reason: string): ParseFailure {
-  return { ok: false, reason };
+function failure(reason: string, kind?: 'unsupported'): ParseFailure {
+  return kind === undefined ? { ok: false, reason } : { ok: false, reason, kind };
 }
 
 function ok<T>(value: T): Parsed<T> {
@@ -83,6 +84,7 @@ export function parseExpressionRange(
 
 class ExpressionParser {
   private index: number;
+  private nesting = 0;
 
   constructor(
     private readonly tokens: readonly QueryToken[],
@@ -91,6 +93,19 @@ class ExpressionParser {
     private readonly host: QueryExpressionParserHost | undefined
   ) {
     this.index = start;
+  }
+
+  private parseNestedOr(): Parsed<QueryExpression> {
+    if (this.nesting >= MAX_QUERY_DEPTH) {
+      return failure(
+        `Превышен лимит вложенности выражения (${String(MAX_QUERY_DEPTH)}).`,
+        'unsupported'
+      );
+    }
+    this.nesting++;
+    const parsed = this.parseOr();
+    this.nesting--;
+    return parsed;
   }
 
   parse(): QueryExpressionParseResult {
@@ -146,7 +161,12 @@ class ExpressionParser {
       return leftResult;
     }
     let expression = leftResult.value;
+    let chainLength = 0;
     while (this.keywordAt(this.index) === 'ИЛИ') {
+      if (chainLength >= MAX_QUERY_FLAT_CHAIN) {
+        return this.flatChainFailure();
+      }
+      chainLength++;
       const comments = this.consumeKeyword('ИЛИ');
       const right = this.parseAnd();
       if (!right.ok) {
@@ -163,7 +183,12 @@ class ExpressionParser {
       return leftResult;
     }
     let expression = leftResult.value;
+    let chainLength = 0;
     while (this.keywordAt(this.index) === 'И') {
+      if (chainLength >= MAX_QUERY_FLAT_CHAIN) {
+        return this.flatChainFailure();
+      }
+      chainLength++;
       const comments = this.consumeKeyword('И');
       const right = this.parseNot();
       if (!right.ok) {
@@ -172,6 +197,13 @@ class ExpressionParser {
       expression = { kind: 'binary', operator: 'AND', left: expression, right: prependComments(right.value, comments) };
     }
     return ok(expression);
+  }
+
+  private flatChainFailure(): ParseFailure {
+    return failure(
+      `Превышен лимит длины цепочки бинарных операторов (${String(MAX_QUERY_FLAT_CHAIN)}).`,
+      'unsupported'
+    );
   }
 
   private parseNot(): Parsed<QueryExpression> {
@@ -276,7 +308,7 @@ class ExpressionParser {
       }
       const subquery = this.host.parseSubquery(this.tokens, openIndex);
       if (!subquery.ok) {
-        return failure(subquery.reason);
+        return failure(subquery.reason, subquery.kind);
       }
       if (subquery.next <= openIndex + 1 || subquery.next > this.end) {
         return failure('Некорректный диапазон подзапроса.');
@@ -289,7 +321,7 @@ class ExpressionParser {
       return failure('пустой список после В');
     }
     const items: QueryExpression[] = [];
-    const first = this.parseOr();
+    const first = this.parseNestedOr();
     if (!first.ok) {
       return first;
     }
@@ -301,7 +333,7 @@ class ExpressionParser {
       }
       const commaComments = mapComments(commaToken.leadingComments);
       this.index++;
-      const next = this.parseOr();
+      const next = this.parseNestedOr();
       if (!next.ok) {
         return next;
       }
@@ -392,6 +424,7 @@ class ExpressionParser {
       return leftResult;
     }
     let expression = leftResult.value;
+    let chainLength = 0;
     for (;;) {
       const token = this.peek();
       if (token?.kind !== 'symbol') {
@@ -401,6 +434,10 @@ class ExpressionParser {
       if (operator === undefined) {
         break;
       }
+      if (chainLength >= MAX_QUERY_FLAT_CHAIN) {
+        return this.flatChainFailure();
+      }
+      chainLength++;
       const comments = mapComments(token.leadingComments);
       this.index++;
       const right = this.parseMultiplicative();
@@ -418,6 +455,7 @@ class ExpressionParser {
       return leftResult;
     }
     let expression = leftResult.value;
+    let chainLength = 0;
     for (;;) {
       const token = this.peek();
       if (token?.kind !== 'symbol') {
@@ -427,6 +465,10 @@ class ExpressionParser {
       if (operator === undefined) {
         break;
       }
+      if (chainLength >= MAX_QUERY_FLAT_CHAIN) {
+        return this.flatChainFailure();
+      }
+      chainLength++;
       const comments = mapComments(token.leadingComments);
       this.index++;
       const right = this.parseUnary();
@@ -439,18 +481,38 @@ class ExpressionParser {
   }
 
   private parseUnary(): Parsed<QueryExpression> {
-    const token = this.peek();
-    if (token?.kind === 'symbol' && (token.raw === '+' || token.raw === '-')) {
+    // Итеративный разбор цепочки унарных +/-: длинная цепочка не должна
+    // переполнять стек, а лимит даёт понятный отказ.
+    const operators: { readonly operator: '+' | '-'; readonly comments: readonly QueryComment[] }[] = [];
+    for (;;) {
+      const token = this.peek();
+      if (token?.kind !== 'symbol' || (token.raw !== '+' && token.raw !== '-')) {
+        break;
+      }
+      if (operators.length >= MAX_QUERY_DEPTH) {
+        return failure(
+          `Превышен лимит вложенности унарных операторов (${String(MAX_QUERY_DEPTH)}).`,
+          'unsupported'
+        );
+      }
       const comments = mapComments(token.leadingComments);
       const operator: '+' | '-' = token.raw === '+' ? '+' : '-';
       this.index++;
-      const operand = this.parseUnary();
-      if (!operand.ok) {
-        return operand;
-      }
-      return ok(addComments<QueryExpression>({ kind: 'unary', operator, operand: operand.value }, comments));
+      operators.push({ operator, comments });
     }
-    return this.parsePrimary();
+    const operand = this.parsePrimary();
+    if (!operand.ok) {
+      return operand;
+    }
+    let expression = operand.value;
+    for (let index = operators.length - 1; index >= 0; index--) {
+      const item = operators[index];
+      expression = addComments<QueryExpression>(
+        { kind: 'unary', operator: item.operator, operand: expression },
+        item.comments
+      );
+    }
+    return ok(expression);
   }
 
   private parsePrimary(): Parsed<QueryExpression> {
@@ -509,7 +571,7 @@ class ExpressionParser {
       }
       const subquery = this.host.parseSubquery(this.tokens, openIndex);
       if (!subquery.ok) {
-        return failure(subquery.reason);
+        return failure(subquery.reason, subquery.kind);
       }
       if (subquery.next <= openIndex + 1 || subquery.next > this.end) {
         return failure('Некорректный диапазон подзапроса.');
@@ -519,7 +581,7 @@ class ExpressionParser {
     }
     const comments = mapComments(openToken.leadingComments);
     this.index++;
-    const inner = this.parseOr();
+    const inner = this.parseNestedOr();
     if (!inner.ok) {
       return inner;
     }
@@ -633,7 +695,7 @@ class ExpressionParser {
         ));
       }
     }
-    const firstArg = this.parseOr();
+    const firstArg = this.parseNestedOr();
     if (!firstArg.ok) {
       return firstArg;
     }
@@ -648,7 +710,7 @@ class ExpressionParser {
       }
       const commaComments = mapComments(commaToken.leadingComments);
       this.index++;
-      const nextArg = this.parseOr();
+      const nextArg = this.parseNestedOr();
       if (!nextArg.ok) {
         return nextArg;
       }
@@ -673,7 +735,7 @@ class ExpressionParser {
     const openToken = this.tokens[this.index];
     const openComments = mapComments(openToken.leadingComments);
     this.index++;
-    const valueResult = this.parseOr();
+    const valueResult = this.parseNestedOr();
     if (!valueResult.ok) {
       return valueResult;
     }
@@ -712,7 +774,7 @@ class ExpressionParser {
     this.index++;
     let operand: QueryExpression | undefined;
     if (this.keywordAt(this.index) !== 'КОГДА') {
-      const operandResult = this.parseOr();
+      const operandResult = this.parseNestedOr();
       if (!operandResult.ok) {
         return operandResult;
       }
@@ -724,7 +786,7 @@ class ExpressionParser {
         break;
       }
       const whenComments = this.consumeKeyword('КОГДА');
-      const whenResult = this.parseOr();
+      const whenResult = this.parseNestedOr();
       if (!whenResult.ok) {
         return whenResult;
       }
@@ -733,7 +795,7 @@ class ExpressionParser {
       }
       const thenKeywordComments = mapComments(this.tokens[this.index].leadingComments);
       this.index++;
-      const thenResult = this.parseOr();
+      const thenResult = this.parseNestedOr();
       if (!thenResult.ok) {
         return thenResult;
       }
@@ -750,7 +812,7 @@ class ExpressionParser {
     let otherwise: QueryExpression | undefined;
     if (this.keywordAt(this.index) === 'ИНАЧЕ') {
       const elseComments = this.consumeKeyword('ИНАЧЕ');
-      const elseResult = this.parseOr();
+      const elseResult = this.parseNestedOr();
       if (!elseResult.ok) {
         return elseResult;
       }

@@ -3,6 +3,7 @@ import type {
   QueryBinaryExpression,
   QueryBinaryOperator,
   QueryComment,
+  QueryDocument,
   QueryExpression,
   QueryExpressionList,
   QueryInExpression,
@@ -19,9 +20,12 @@ import {
   parseExpressionRange,
   type QueryExpressionParserHost,
 } from '../../domain/query/QueryExpressionParser';
+import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import { parseQueryDocument, parseQueryExpression } from '../../domain/query/QueryParser';
+import { MAX_QUERY_DEPTH, MAX_QUERY_FLAT_CHAIN } from '../../domain/query/QuerySelectParserShared';
 import { QuerySubqueryHost } from '../../domain/query/QuerySelectQueryParser';
 import { tokenizeQueryStream } from '../../domain/query/QueryTokenizer';
+import { validateQueryDocument } from '../../domain/query/QueryValidation';
 
 function comment(kind: QueryComment['kind'], raw: string): QueryComment {
   return { kind, raw };
@@ -708,6 +712,138 @@ suite('Конструктор запросов 1С: AST и разбор выра
     const chained = parseOk('НЕ НЕ НЕ А');
     assert.deepStrictEqual(chained, unaryExpr('NOT', unaryExpr('NOT', unaryExpr('NOT', nameExpr('А')))));
     assertRoundtrip(chained);
+  });
+
+  test('унарные +/− и вложенность ВЫБОР ограничены без переполнения стека', () => {
+    const allowedSigns = parseOk(`${'+ '.repeat(MAX_QUERY_DEPTH)}1`);
+    let signDepth = 0;
+    let signCurrent: QueryExpression = allowedSigns;
+    while (signCurrent.kind === 'unary') {
+      signDepth++;
+      signCurrent = signCurrent.operand;
+    }
+    assert.strictEqual(signDepth, MAX_QUERY_DEPTH);
+    assert.deepStrictEqual(signCurrent, literalExpr('number', '1'));
+
+    const overSigns = `${'+ '.repeat(MAX_QUERY_DEPTH + 1)}1`;
+    const directSigns = parseFail(overSigns, undefined, 'унарных');
+    assert.strictEqual(directSigns.kind, 'unsupported');
+    const massiveSigns = `${'+ '.repeat(20_000)}1`;
+    const expressionSigns = parseQueryExpression(massiveSigns);
+    if (expressionSigns.ok) {
+      assert.fail('ожидался отказ разбора цепочки унарных операторов');
+    }
+    assert.ok(expressionSigns.reason.includes('унарных'), expressionSigns.reason);
+    const documentSigns = parseQueryDocument(`ВЫБРАТЬ ${massiveSigns}`);
+    if (documentSigns.ok) {
+      assert.fail('ожидался отказ разбора документа с цепочкой унарных операторов');
+    }
+    assert.strictEqual(documentSigns.kind, 'unsupported');
+    assert.ok(documentSigns.reason.includes('унарных'), documentSigns.reason);
+
+    const nestedCase = (depth: number): string => {
+      let inner = '1';
+      for (let index = 0; index < depth; index++) {
+        inner = `ВЫБОР КОГДА 1 ТОГДА ${inner} ИНАЧЕ 0 КОНЕЦ`;
+      }
+      return inner;
+    };
+    const allowedCase = parseOk(nestedCase(MAX_QUERY_DEPTH));
+    assert.strictEqual(allowedCase.kind, 'case');
+    const overCase = nestedCase(MAX_QUERY_DEPTH + 1);
+    const directCase = parseFail(overCase, undefined, 'вложенности');
+    assert.strictEqual(directCase.kind, 'unsupported');
+    const expressionCase = parseQueryExpression(overCase);
+    if (expressionCase.ok) {
+      assert.fail('ожидался отказ разбора глубокого ВЫБОР');
+    }
+    assert.ok(expressionCase.reason.includes('ВЫБОР'), expressionCase.reason);
+    const documentCase = parseQueryDocument(`ВЫБРАТЬ ${nestedCase(2000)}`);
+    if (documentCase.ok) {
+      assert.fail('ожидался отказ разбора документа с глубоким ВЫБОР');
+    }
+    assert.strictEqual(documentCase.kind, 'unsupported');
+    assert.ok(documentCase.reason.includes('ВЫБОР'), documentCase.reason);
+  });
+
+  test('плоская бинарная цепочка: лимит парсера и итеративное форматирование/валидация', () => {
+    const chain = (operator: string, count: number): string =>
+      Array.from({ length: count + 1 }, () => '1').join(operator);
+    for (const operator of [' + ', ' * ', ' ИЛИ ', ' И ']) {
+      const allowed = chain(operator, MAX_QUERY_FLAT_CHAIN);
+      const parsed = parseOk(allowed);
+      assert.strictEqual(parsed.kind, 'binary');
+      if (operator === ' + ') {
+        const repaired = parseOk(formatQueryExpression(parsed));
+        assert.deepStrictEqual(repaired, parsed);
+      }
+      const tooLong = chain(operator, MAX_QUERY_FLAT_CHAIN + 1);
+      const direct = parseFail(tooLong, undefined, 'цепочки бинарных');
+      assert.strictEqual(direct.kind, 'unsupported');
+      const expressionResult = parseQueryExpression(tooLong);
+      if (expressionResult.ok) {
+        assert.fail('ожидался отказ разбора длинной цепочки');
+      }
+      assert.ok(expressionResult.reason.includes('цепочки бинарных'), expressionResult.reason);
+      const documentResult = parseQueryDocument(`ВЫБРАТЬ ${tooLong}`);
+      if (documentResult.ok) {
+        assert.fail('ожидался отказ разбора документа с длинной цепочкой');
+      }
+      assert.strictEqual(documentResult.kind, 'unsupported');
+      assert.ok(documentResult.reason.includes('цепочки бинарных'), documentResult.reason);
+    }
+    const subqueryTooLong = parseQueryDocument(
+      `ВЫБРАТЬ (ВЫБРАТЬ ${chain(' + ', MAX_QUERY_FLAT_CHAIN + 1)} ИЗ Т)`
+    );
+    if (subqueryTooLong.ok) {
+      assert.fail('ожидался отказ разбора подзапроса с длинной цепочкой');
+    }
+    assert.strictEqual(subqueryTooLong.kind, 'unsupported');
+    assert.ok(subqueryTooLong.reason.includes('цепочки бинарных'), subqueryTooLong.reason);
+
+    let deep: QueryExpression = nameExpr('Т', 'Поле');
+    for (let index = 0; index < 20_000; index++) {
+      deep = binaryExpr('+', deep, literalExpr('number', '1'));
+    }
+    const formatted = formatQueryExpression(deep);
+    assert.ok(formatted.startsWith('Т.Поле + 1 + 1'));
+    assert.ok(formatted.endsWith('+ 1'));
+    let deepUnary: QueryExpression = nameExpr('А');
+    for (let index = 0; index < 20_000; index++) {
+      deepUnary = unaryExpr('-', deepUnary);
+    }
+    assert.ok(formatQueryExpression(deepUnary).startsWith('- - '));
+    assert.strictEqual(
+      formatQueryExpression({
+        kind: 'fieldAccess',
+        value: binaryExpr('+', nameExpr('А'), literalExpr('number', '1')),
+        field: 'Поле',
+      }),
+      '(А + 1).Поле'
+    );
+
+    const document: QueryDocument = {
+      statements: [
+        {
+          kind: 'select',
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression: deep }],
+              from: null,
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+          terminated: false,
+        },
+      ],
+    };
+    assert.ok(generateQueryDocument(document).startsWith('ВЫБРАТЬ\n\tТ.Поле + 1'));
+    const errors = validateQueryDocument(document);
+    assert.ok(errors.some((message) => message.includes('не прошёл разбор')), JSON.stringify(errors));
   });
 
   test('вызовы функций, агрегаты, ВЫРАЗИТЬ и ВЫБОР', () => {

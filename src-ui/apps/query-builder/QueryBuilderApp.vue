@@ -78,6 +78,7 @@
       </template>
       <QuerySelectStatementEditor
         v-else
+        :key="`${activeStatementIndex}:${statementSession}`"
         :statement="activeStatement"
         :tables="state.tables"
         :available-fields="availableFields"
@@ -107,7 +108,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, reactive, toRefs } from 'vue';
+import { computed, onMounted, onUnmounted, provide, reactive, ref, toRefs } from 'vue';
 import { MessageBus } from '@ui-shared/api/messageBus';
 import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type { QueryBuilderStateDto } from '@ui-shared/types/queryBuilder';
@@ -151,6 +152,8 @@ if (!props.initialState) {
 const ui = reactive(createQueryBuilderUiState(props.initialState));
 provide(QUERY_BUILDER_UI_KEY, ui);
 const { state, document, activeStatementIndex, statusMessage, statusKind } = toRefs(ui);
+// Внешняя замена документа пересоздаёт редактор активной инструкции вместе с ключами строк.
+const statementSession = ref(0);
 
 const availableFields = computed(() => availableQueryBuilderFields(ui));
 const expressionErrors = computed(() => queryBuilderExpressionErrors(ui));
@@ -240,6 +243,9 @@ function cancel(): void {
 
 function handleState(message: HostToUiMessage): void {
   if (message.type === 'queryBuilderState') {
+    if (message.replaceDocument) {
+      statementSession.value += 1;
+    }
     applyQueryBuilderHostState(ui, message);
   }
 }

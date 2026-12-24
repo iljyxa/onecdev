@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { ConfigInfo } from '../../domain/Configuration';
 import type { MetaChild, MetaObject, MetaObjectProperties } from '../../domain/MetaObject';
-import type { MetaKind } from '../../domain/MetaTypes';
+import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
 import type {
   QueryMetadataFieldDto,
   QueryMetadataTableDto,
@@ -62,7 +62,15 @@ const TABLE_PREFIXES: readonly QueryTablePrefix[] = (Object.entries(ONE_C_TYPE_N
   });
 
 const TABLE_PREFIX_BY_LOWER: ReadonlyMap<string, QueryTablePrefix> = new Map(
-  TABLE_PREFIXES.map((item) => [item.prefix.toLowerCase(), item])
+  TABLE_PREFIXES.flatMap((item) => {
+    /* c8 ignore next -- все виды каталога имеют englishKind; fallback защищает будущие виды META_TYPES */
+    const english = META_TYPES[item.kind].englishKind ?? item.kind;
+    const entries: [string, QueryTablePrefix][] = [
+      [item.prefix.toLowerCase(), item],
+      [english.toLowerCase(), item],
+    ];
+    return entries;
+  })
 );
 
 const OBJECT_FIELD_TAGS = new Set(['Attribute', 'AddressingAttribute', 'Dimension', 'Resource']);
@@ -147,20 +155,27 @@ export class QueryMetadataService {
     for (const entry of TABLE_PREFIXES) {
       const names = config.info.childObjects.get(entry.kind) ?? [];
       for (const name of names) {
+        const candidates = this.pathResolver.resolveXmlCandidates(configRoot, entry.kind, name);
         const files = this.resolveObjectFiles(configRoot, entry, name);
         if (files === undefined) {
           // Отсутствующий XML тоже должен попасть в отпечатки: иначе после
           // восстановления файла без правки Configuration.xml кэш останется
           // «валидным» и не вернёт объект в список таблиц.
           incomplete = true;
-          for (const candidate of this.pathResolver.resolveXmlCandidates(configRoot, entry.kind, name)) {
+          for (const candidate of candidates) {
             objectFingerprints.set(candidate, undefined);
           }
           continue;
         }
-        // Отпечаток объекта входит в ключ кэша таблиц: новая табличная часть
-        // в XML объекта меняет состав таблиц без изменения Configuration.xml.
-        objectFingerprints.set(files.xmlPath, files.objectFingerprint);
+        // Отпечатки обоих путей-кандидатов входят в ключ кэша: появление
+        // приоритетного глубокого XML или изменение любого из файлов должно
+        // инвалидировать список, даже если сейчас выбран другой кандидат.
+        for (const candidate of candidates) {
+          objectFingerprints.set(
+            candidate,
+            candidate === files.xmlPath ? files.objectFingerprint : fileFingerprint(candidate)
+          );
+        }
         const objectInfo = files.objectInfo;
         if (objectInfo === null) {
           incomplete = true;

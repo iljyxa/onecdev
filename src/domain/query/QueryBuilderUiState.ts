@@ -5,10 +5,12 @@
 import {
   createEmptySelectStatement,
   type QueryDocument,
+  type QueryExpression,
   type QuerySelectBranch,
   type QuerySelectQuery,
   type QuerySelectStatement,
   type QueryStatement,
+  type QueryTableSource,
   type QueryTopClause,
 } from './QueryModel';
 import {
@@ -136,7 +138,23 @@ export function activeQueryStatement(ui: QueryBuilderUiState): QueryStatement | 
     : undefined;
 }
 
+/**
+ * Пока в открытом редакторе есть невалидное выражение, переключение и изменение
+ * инструкций размонтировали бы редактор и потеряли черновик с ошибкой.
+ */
+function blockStatementMutationOnExpressionErrors(ui: QueryBuilderUiState): boolean {
+  if (!hasQueryBuilderExpressionErrors(ui)) {
+    return false;
+  }
+  ui.statusKind = 'error';
+  ui.statusMessage = 'Исправьте ошибки в выражениях перед переключением или изменением инструкций.';
+  return true;
+}
+
 export function selectQueryBuilderStatement(ui: QueryBuilderUiState, index: number): void {
+  if (blockStatementMutationOnExpressionErrors(ui)) {
+    return;
+  }
   if (!isStatementIndex(ui.document, index)) {
     return;
   }
@@ -296,6 +314,10 @@ function appendStatement(
   sink: QueryBuilderUiSink,
   statement: QueryStatement
 ): void {
+  // Общий путь для обеих add-функций: проверка до изменения последней инструкции и активного индекса.
+  if (blockStatementMutationOnExpressionErrors(ui)) {
+    return;
+  }
   const statements = [...ui.document.statements];
   if (statements.length > 0) {
     const last = statements[statements.length - 1];
@@ -311,6 +333,9 @@ export function removeQueryBuilderStatement(
   sink: QueryBuilderUiSink,
   index: number
 ): void {
+  if (blockStatementMutationOnExpressionErrors(ui)) {
+    return;
+  }
   if (!isStatementIndex(ui.document, index)) {
     return;
   }
@@ -328,6 +353,9 @@ export function moveQueryBuilderStatement(
   index: number,
   offset: -1 | 1
 ): void {
+  if (blockStatementMutationOnExpressionErrors(ui)) {
+    return;
+  }
   const target = index + offset;
   if (!isStatementIndex(ui.document, index) || !isStatementIndex(ui.document, target)) {
     return;
@@ -343,6 +371,29 @@ export function moveQueryBuilderStatement(
     ui.activeStatementIndex = index;
   }
   applyQueryBuilderDocument(ui, sink, { ...ui.document, statements });
+}
+
+export function setQueryTableSourceParameter(
+  source: QueryTableSource,
+  index: number,
+  parameter: QueryExpression | null
+): QueryTableSource {
+  const parameters = source.parameters ?? [];
+  if (!Number.isInteger(index) || index < 0 || index >= parameters.length) {
+    return source;
+  }
+  return {
+    ...source,
+    parameters: parameters.map((item, position) => (position === index ? parameter : item)),
+  };
+}
+
+/** Очистка слота оставляет `null` на месте, чтобы не сдвигать следующие позиционные параметры. */
+export function clearQueryTableSourceParameter(
+  source: QueryTableSource,
+  index: number
+): QueryTableSource {
+  return setQueryTableSourceParameter(source, index, null);
 }
 
 function buildQueryBuilderFieldOptions(

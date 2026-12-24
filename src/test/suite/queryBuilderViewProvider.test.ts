@@ -935,9 +935,23 @@ suite('Конструктор запросов 1С: панель и правки
       () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
       'ошибка количества параметров виртуальной таблицы'
     );
-    assert.ok(lastStatus(panel).message.includes('не более 5 параметров'));
+    assert.ok(lastStatus(panel).message.includes('не более 4 параметров'));
     assert.strictEqual(panel.isDisposed(), false);
     panel.receive({ type: 'cancel' });
+  });
+
+  test('открытие слишком большого статического запроса не открывает панель и показывает предупреждение', async () => {
+    const query = `ВЫБРАТЬ ${Array.from({ length: 11_000 }, () => '1').join(', ')}`;
+    const content = `Текст = ${encodeBslStringLiteral(query, '', '\n')};`;
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    assert.strictEqual(panels.panels.length, 0);
+    assert.ok(
+      warnings.some((message) => message.includes('слишком большой')),
+      warnings.join('\n')
+    );
   });
 
   test('повторное открытие переиспользует панель, dispose закрывает, collectQueryTables рекурсивно собирает таблицы', async () => {

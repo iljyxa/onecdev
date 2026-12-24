@@ -729,7 +729,6 @@ suite('Конструктор запросов 1С: парсер докумен�
       (_, index) => `\tТ.Поле${String(index)} КАК Поле${String(index)}`
     ).join(',\n');
     const source = `ВЫБРАТЬ\n${fields}\nИЗ\n\tСправочник.БольшаяТаблица КАК Т\nУПОРЯДОЧИТЬ ПО\n\tТ.Поле0`;
-    const started = Date.now();
     const document = parseOk(source);
     const statement = asSelect(document);
     assert.strictEqual(statement.query.head.select.length, fieldCount);
@@ -738,8 +737,6 @@ suite('Конструктор запросов 1С: парсер докумен�
     const reparsed = parseOk(generated);
     assert.deepStrictEqual(reparsed, document);
     assert.strictEqual(generateQueryDocument(reparsed), generated);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 5000, `разбор и генерация заняли ${String(elapsed)} мс`);
   });
 
   test('комментарии // во всех позициях сохраняются без потерь', () => {

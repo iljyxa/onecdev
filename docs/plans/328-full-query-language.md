@@ -62,7 +62,9 @@
     `MetaKind` (префиксы не дублируются — берутся из `ONE_C_TYPE_NAMES`);
   - `QueryFieldResolver.ts` (новый) — вычисление полей/псевдонимов ВТ, подзапросов и источников;
   - `QueryBuilderProtocol.ts` — DTO и сообщения webview под `QueryDocument`;
-  - `QueryBuilderUiState.ts` — чистая UI-логика пакета, активной инструкции, редактирования и автодополнения.
+  - `QueryBuilderUiState.ts` — чистая UI-логика пакета, активной инструкции, редактирования и автодополнения;
+  - `QueryBuilderRowKeys.ts` — стабильные ключи строк UI-списков (поля выбора, соединения, группировки,
+    объединения, сортировка, параметры источника, агрегаты и группировки итогов), не зависящие от индекса.
 - `src/domain/MetaObject.ts` (аддитивно) — `MetaObjectProperties.periodicity`, `MetaChild.types` для
   корректных типов полей/периодичности регистров; `src/infra/xml/ObjectXmlReader.ts` заполняет их без
   regex-парсинга XML вне `infra/xml`.
@@ -89,7 +91,8 @@
     `formatQueryExpression`), `styles.css`.
 - Тесты (`src/test/suite/`): новые `queryKeywordsTokenizer.test.ts`, `queryExpressionAst.test.ts`,
   `queryDocumentParser.test.ts`, `queryDocumentGenerator.test.ts`, `queryTableCatalog.test.ts`,
-  `queryFieldResolver.test.ts`; обновляются `queryEngine.test.ts`, `queryMetadata.test.ts`,
+  `queryFieldResolver.test.ts`, `queryBuilderRowKeys.test.ts`; обновляются `queryEngine.test.ts`,
+  `queryMetadata.test.ts`,
   `bslQueryLiteral.test.ts`, `queryBuilderMessages.test.ts`, `queryBuilderUiState.test.ts`,
   `queryBuilderViewProvider.test.ts`, `queryBuilderCommands.test.ts`, `queryBuilderE2E.test.ts`.
 - Документация: `docs/bsl-language-support.md` (разделы «Конструктор запросов 1С» — этапы 7/documenter).
@@ -237,12 +240,19 @@ export interface QuerySubquerySource {
   readonly alias: string;              // обязателен для подзапроса в ИЗ
   readonly comments?: readonly QueryComment[];
 }
-export interface QueryJoin {
-  readonly kind: QueryJoinKind;        // inner | left | right | full
+export interface QueryExplicitJoin {
+  readonly kind: Exclude<QueryJoinKind, 'cross'>; // inner | left | right | full
   readonly source: QuerySource;
   readonly condition: QueryExpression;
   readonly comments?: readonly QueryComment[];
 }
+export interface QueryCommaJoin {
+  readonly kind: 'cross';              // источник через запятую (декартово произведение)
+  readonly source: QuerySource;
+  readonly condition?: undefined;
+  readonly comments?: readonly QueryComment[];
+}
+export type QueryJoin = QueryExplicitJoin | QueryCommaJoin;
 ```
 
 Подзапросы в `ИЗ`, `ГДЕ`, `ИМЕЮЩИЕ`, `ПО`, `ВЫБОР`, списке выбора и т.д. — `QuerySubquerySource` /
@@ -388,7 +398,17 @@ export interface QueryParenExpression {
   `Обороты`, `ОстаткиИОбороты`, `ДвиженияССубконто`, `ОборотыДтКт`), `РегистрРасчета`
   (`ДействияПериода`, `ДанныеГрафика`, `БазовыеДанные`, `ФактическиеДействия`), а также виртуальные
   таблицы планов/иных видов, где их предоставляет платформа (реестр расширяемый, тест сверяет состав
-  ключей с `META_TYPES`). Для виртуальных таблиц задаются:
+  ключей с `META_TYPES`). Канонические имена виртуальных таблиц — русские; английские имена платформы
+  хранятся как `aliases` (`SliceLast`, `SliceFirst`, `Balance`, `Turnovers`, `BalanceAndTurnovers`,
+  `RecordsWithSubconto`, `TurnoversDrCr`, `ActionPeriod`, `ScheduleData`, `BaseData`,
+  `ActualActionPeriod`) и сводятся к русскому канону при поиске/нормализации; спорные
+  `RecordsWithSubconto`, `TurnoversDrCr`, `ФактическийПериодДействия`/`ActualActionPeriod` требуют
+  сверки со справкой целевой платформы. Число позиционных параметров: накопительные `Обороты` — 4
+  (`НачалоПериода`, `КонецПериода`, `Периодичность`, `Условие`), `ОстаткиИОбороты` (накопления и
+  бухгалтерии) — 5 (`НачалоПериода`, `КонецПериода`, `Периодичность`, `МетодДополнения`, `Условие`),
+  бухгалтерские `Обороты` — 8 (`НачалоПериода`, `КонецПериода`, `Периодичность`, `УсловиеСчета`,
+  `Субконто`, `Условие`, `УсловиеКорСчета`, `КорСубконто`); все необязательны с позиционными
+  пропусками. Для виртуальных таблиц задаются:
   - параметры (`name`, `optional`, `repeatable`, `description`);
   - правила полей: поля объекта с ролью `dimensions|resources|attributes|all`, суффикс ресурса
     (`Остаток`, `Оборот`, `Приход`, `Расход`, `НачальныйОстаток`, `КонечныйОстаток`), статические поля
@@ -446,7 +466,13 @@ export interface QueryParenExpression {
 Выражения редактируются как текст через `QueryExpressionInput.vue`: на blur/ввод текст разбирается
 `parseQueryExpression`, при ошибке показывается локальная ошибка без отправки некорректного AST, при
 успехе — обновляется AST с сохранением существующих `comments`. Комментарии модели показываются в
-редакторе и не теряются при структурных правках.
+редакторе и не теряются при структурных правках. Строковые списки редактируются со стабильными ключами
+из `QueryBuilderRowKeys` (поля выбора, соединения, группировки, объединения, сортировка, параметры
+источника, агрегаты и группировки итогов) вместо индексов; при ошибках выражений переключение,
+добавление, удаление и перемещение инструкций блокируются с сообщением статуса. При открытии
+статического запроса до показа панели документ проверяется тем же бюджетом DTO, что и сообщения
+webview (`MAX_DOCUMENT_NODES = 50_000`, `MAX_DOCUMENT_DEPTH = 512`): при превышении показывается
+предупреждение, панель не открывается.
 
 ### Безопасная замена BSL-литерала
 
@@ -503,7 +529,7 @@ export function joinKindByKeywords(...words: readonly string[]): QueryJoinKind |
 
 ```ts
 // src/domain/query/QueryModel.ts
-export type QueryJoinKind = 'inner' | 'left' | 'right' | 'full';
+export type QueryJoinKind = 'inner' | 'left' | 'right' | 'full' | 'cross';
 export type QuerySortDirection = 'asc' | 'desc';
 export type QueryAggregateFunction = 'СУММА' | 'КОЛИЧЕСТВО' | 'МИН' | 'МАКС' | 'СРЕДНЕЕ';
 export const QUERY_AGGREGATE_FUNCTIONS: readonly QueryAggregateFunction[];
@@ -536,7 +562,7 @@ export function createEmptySelectStatement(): QuerySelectStatement;
 // src/domain/query/QueryExpressionParser.ts
 export type QueryExpressionParseResult =
   | { readonly ok: true; readonly expression: QueryExpression }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly kind?: 'unsupported' };
 export interface QueryExpressionParserHost {
   parseSubquery(tokens: readonly QueryToken[], openParenIndex: number): ParsedRange<QuerySelectQuery>;
 }
@@ -590,6 +616,7 @@ export interface QueryVirtualConditionalFieldRule {
 }
 export interface QueryVirtualTableDef {
   readonly name: string;
+  readonly aliases?: readonly string[];
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -1042,18 +1069,23 @@ export interface MetaChild {
   (`deepStrictEqual` DTO) — обновить ожидания, не ослабляя проверки.
 - **Ложные отказы/пропуск конструкций**: нельзя вводить эвристические запреты (`ПЕРВЫЕ`, `ИТОГИ`,
   `ПОМЕСТИТЬ`, виртуальные таблицы, подзапросы) и нельзя принимать неизвестное как raw. Парсер разбирает
-  полную грамматику; неизвестное — `invalid` с причиной и позицией; правила размещения `УПОРЯДОЧИТЬ ПО`/
-  `ИТОГИ` проверяются явно; спорные платформенные конструкции (например, табличные функции) не
-  отклоняются парсером без необходимости, а проверяются валидацией при наличии метаданных.
+  полную грамматику; синтаксически некорректное — `invalid` с причиной, а превышение `MAX_QUERY_DEPTH = 64`
+  (вложенность скобок/подзапросов/выражений, цепочки `НЕ` и `+`/`-`) или `MAX_QUERY_FLAT_CHAIN = 1024`
+  (плоская бинарная цепочка) — `kind: 'unsupported'` без частичного документа и без изменения текста;
+  правила размещения `УПОРЯДОЧИТЬ ПО`/`ИТОГИ` проверяются явно; спорные платформенные конструкции
+  (например, табличные функции) не отклоняются парсером без необходимости, а проверяются валидацией при
+  наличии метаданных.
 - **Округление/форматирование литералов**: не преобразовывать числа через `Number`, не нормализовать
   строки/даты; хранить `raw`; `!=`→`<>` и канонические русские ключевые слова — единственная
   нормализация; AST парсера канонизирует имена функций/агрегатов, чтобы `parse→generate→parse` был
   структурно равен при англ. исходнике.
 - **Производительность**: большие пакеты и тысячи объектов в `Configuration.xml`; список таблиц с
   виртуальными таблицами может раздуть состояние webview. Митигация: кэш таблиц и полей по отпечатку
-  файлов, ленивая загрузка полей по `requestTableFields`, линейный лексер/парсер без regex-бэктрекинга,
-  лимит глубины вложенности (например, 64) с явной ошибкой, отсутствие повторного `parseObjectXml` на
-  каждый запрос; тест большого запроса.
+  файлов (с отпечатками обоих путей-кандидатов XML), ленивая загрузка полей по `requestTableFields`,
+  линейный лексер/парсер без regex-бэктрекинга, лимиты `MAX_QUERY_DEPTH = 64` (глубина вложенности) и
+  `MAX_QUERY_FLAT_CHAIN = 1024` (плоские бинарные цепочки) с явным отказом `unsupported`, итеративные
+  разбор/форматирование/валидация/обход резолвера, отсутствие повторного `parseObjectXml` на каждый
+  запрос; тест большого запроса.
 - **God-объекты (~800 строк)**: парсер/генератор/валидация/резолвер/форматтер/парсер сообщений и Vue
   дробятся на отдельные модули/компоненты (см. «Затрагиваемые слои/файлы»); контролировать размер при
   ревью, не складывать все ветки AST в один `QueryParser.ts`/`queryBuilderMessages.ts`.

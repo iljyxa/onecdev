@@ -159,7 +159,6 @@ suite('Конструктор запросов 1С: каталог таблиц 
         ['НачалоПериода', true, false],
         ['КонецПериода', true, false],
         ['Периодичность', true, false],
-        ['МетодДополнения', true, false],
         ['Условие', true, false],
       ]
     );
@@ -225,6 +224,44 @@ suite('Конструктор запросов 1С: каталог таблиц 
       normalizeQueryTableName('CalculationRegister.Начисления.ФактическийПериодДействия'),
       'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЕДЕЙСТВИЯ'
     );
+  });
+
+  test('английские имена виртуальных таблиц — алиасы с русским каноном', () => {
+    const cases: readonly [MetaKind, string, string][] = [
+      ['InformationRegister', 'СрезПоследних', 'SliceLast'],
+      ['InformationRegister', 'СрезПервых', 'SliceFirst'],
+      ['AccumulationRegister', 'Остатки', 'Balance'],
+      ['AccumulationRegister', 'Обороты', 'Turnovers'],
+      ['AccumulationRegister', 'ОстаткиИОбороты', 'BalanceAndTurnovers'],
+      ['AccountingRegister', 'Остатки', 'Balance'],
+      ['AccountingRegister', 'Обороты', 'Turnovers'],
+      ['AccountingRegister', 'ОстаткиИОбороты', 'BalanceAndTurnovers'],
+      ['AccountingRegister', 'ДвиженияССубконто', 'RecordsWithSubconto'],
+      ['AccountingRegister', 'ОборотыДтКт', 'TurnoversDrCr'],
+      ['CalculationRegister', 'ДействияПериода', 'ActionPeriod'],
+      ['CalculationRegister', 'ДанныеГрафика', 'ScheduleData'],
+      ['CalculationRegister', 'БазовыеДанные', 'BaseData'],
+      ['CalculationRegister', 'ФактическиеДействия', 'ActualActionPeriod'],
+    ];
+    for (const [kind, canonical, alias] of cases) {
+      const def = findQueryVirtualTableDef(kind, canonical);
+      assert.ok(def, `${kind}.${canonical}`);
+      assert.strictEqual(findQueryVirtualTableDef(kind, alias), def, `${kind}.${alias}`);
+      assert.strictEqual(findQueryVirtualTableDef(kind, alias.toLowerCase()), def, `${kind}.${alias}`);
+      assert.strictEqual(findQueryVirtualTableDef(kind, alias.toUpperCase()), def, `${kind}.${alias}`);
+      const prefix = ONE_C_TYPE_NAMES[kind];
+      assert.ok(prefix, kind);
+      assert.strictEqual(
+        normalizeQueryTableName(`${prefix}.Объект.${alias}`),
+        `${kind.toUpperCase()}.ОБЪЕКТ.${canonical.toUpperCase()}`,
+        `${kind}.${alias}`
+      );
+      assert.strictEqual(
+        normalizeQueryTableName(`${kind}.Объект.${alias}`),
+        `${kind.toUpperCase()}.ОБЪЕКТ.${canonical.toUpperCase()}`,
+        `${kind}.${alias}`
+      );
+    }
   });
 
   test('buildVirtualTableFields применяет правила полей, суффиксы, типы и периодичность', () => {

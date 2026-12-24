@@ -115,6 +115,13 @@ function isMetadataTableName(table: string): boolean {
   return table.includes('.');
 }
 
+type ResolverTraversalTask =
+  | { readonly kind: 'expression'; readonly expression: QueryExpression }
+  | { readonly kind: 'query'; readonly query: QuerySelectQuery }
+  | { readonly kind: 'branch'; readonly branch: QuerySelectBranch }
+  | { readonly kind: 'source'; readonly source: QuerySource }
+  | { readonly kind: 'statement'; readonly statement: QueryStatement };
+
 export function collectQueryMetadataTables(document: QueryDocument): readonly string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -126,139 +133,163 @@ export function collectQueryMetadataTables(document: QueryDocument): readonly st
     seen.add(name);
     result.push(name);
   };
-  const visitExpression = (expression: QueryExpression): void => {
-    switch (expression.kind) {
-      case 'literal':
-      case 'parameter':
-      case 'name':
-        return;
-      case 'unary':
-        visitExpression(expression.operand);
-        return;
-      case 'binary':
-        visitExpression(expression.left);
-        visitExpression(expression.right);
-        return;
-      case 'between':
-        visitExpression(expression.value);
-        visitExpression(expression.low);
-        visitExpression(expression.high);
-        return;
-      case 'in':
-        visitExpression(expression.value);
-        if ('items' in expression.target) {
-          for (const item of expression.target.items) {
-            visitExpression(item);
+  const stack: ResolverTraversalTask[] = [];
+  for (let index = document.statements.length - 1; index >= 0; index--) {
+    stack.push({ kind: 'statement', statement: document.statements[index] });
+  }
+  // Явный стек вместо рекурсии: плоская цепочка бинарных операторов
+  // может быть сколь угодно длинной и не должна переполнять стек вызовов.
+  while (stack.length > 0) {
+    const task = stack[stack.length - 1];
+    stack.length -= 1;
+    switch (task.kind) {
+      case 'statement':
+        if (task.statement.kind === 'select') {
+          stack.push({ kind: 'query', query: task.statement.query });
+        }
+        break;
+      case 'query': {
+        const query = task.query;
+        if (query.totals !== undefined) {
+          for (let index = query.totals.groupBy.length - 1; index >= 0; index--) {
+            const group = query.totals.groupBy[index];
+            if (group.kind === 'field') {
+              stack.push({ kind: 'expression', expression: group.expression });
+            }
           }
-        } else {
-          visitQuery(expression.target);
+          for (let index = query.totals.aggregates.length - 1; index >= 0; index--) {
+            stack.push({ kind: 'expression', expression: query.totals.aggregates[index].expression });
+          }
         }
-        return;
-      case 'like':
-        visitExpression(expression.value);
-        visitExpression(expression.pattern);
-        if (expression.escape !== undefined) {
-          visitExpression(expression.escape);
+        for (let index = query.orderBy.length - 1; index >= 0; index--) {
+          stack.push({ kind: 'expression', expression: query.orderBy[index].expression });
         }
-        return;
-      case 'isNull':
-        visitExpression(expression.value);
-        return;
-      case 'refs':
-        visitExpression(expression.value);
-        return;
-      case 'cast':
-        visitExpression(expression.value);
-        return;
-      case 'fieldAccess':
-        visitExpression(expression.value);
-        return;
-      case 'case':
-        if (expression.operand !== undefined) {
-          visitExpression(expression.operand);
+        for (let index = query.unions.length - 1; index >= 0; index--) {
+          stack.push({ kind: 'branch', branch: query.unions[index].branch });
         }
-        for (const branch of expression.branches) {
-          visitExpression(branch.when);
-          visitExpression(branch.then);
+        stack.push({ kind: 'branch', branch: query.head });
+        break;
+      }
+      case 'branch': {
+        const branch = task.branch;
+        if (branch.having !== undefined) {
+          stack.push({ kind: 'expression', expression: branch.having });
         }
-        if (expression.otherwise !== undefined) {
-          visitExpression(expression.otherwise);
+        for (let index = branch.groupBy.length - 1; index >= 0; index--) {
+          stack.push({ kind: 'expression', expression: branch.groupBy[index] });
         }
-        return;
-      case 'call':
-        for (const argument of expression.arguments) {
-          visitExpression(argument);
+        if (branch.where !== undefined) {
+          stack.push({ kind: 'expression', expression: branch.where });
         }
-        return;
-      case 'subquery':
-        visitQuery(expression.query);
-        return;
-      case 'paren':
-        visitExpression(expression.expression);
-        return;
-    }
-  };
-  const visitSource = (source: QuerySource): void => {
-    if (source.kind === 'subquery') {
-      visitQuery(source.query);
-      return;
-    }
-    addTable(source.table);
-    for (const parameter of source.parameters ?? []) {
-      if (parameter !== null) {
-        visitExpression(parameter);
+        if (branch.from !== null) {
+          for (let index = branch.from.joins.length - 1; index >= 0; index--) {
+            const join = branch.from.joins[index];
+            if (join.condition !== undefined) {
+              stack.push({ kind: 'expression', expression: join.condition });
+            }
+            stack.push({ kind: 'source', source: join.source });
+          }
+          stack.push({ kind: 'source', source: branch.from.source });
+        }
+        for (let index = branch.select.length - 1; index >= 0; index--) {
+          stack.push({ kind: 'expression', expression: branch.select[index].expression });
+        }
+        break;
+      }
+      case 'source': {
+        const source = task.source;
+        if (source.kind === 'subquery') {
+          stack.push({ kind: 'query', query: source.query });
+          break;
+        }
+        addTable(source.table);
+        const parameters = source.parameters ?? [];
+        for (let index = parameters.length - 1; index >= 0; index--) {
+          const parameter = parameters[index];
+          if (parameter !== null) {
+            stack.push({ kind: 'expression', expression: parameter });
+          }
+        }
+        break;
+      }
+      case 'expression': {
+        const expression = task.expression;
+        switch (expression.kind) {
+          case 'literal':
+          case 'parameter':
+          case 'name':
+            break;
+          case 'unary':
+            stack.push({ kind: 'expression', expression: expression.operand });
+            break;
+          case 'binary':
+            stack.push({ kind: 'expression', expression: expression.right });
+            stack.push({ kind: 'expression', expression: expression.left });
+            break;
+          case 'between':
+            stack.push({ kind: 'expression', expression: expression.high });
+            stack.push({ kind: 'expression', expression: expression.low });
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          case 'in': {
+            if ('items' in expression.target) {
+              const items = expression.target.items;
+              for (let index = items.length - 1; index >= 0; index--) {
+                stack.push({ kind: 'expression', expression: items[index] });
+              }
+            } else {
+              stack.push({ kind: 'query', query: expression.target });
+            }
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          }
+          case 'like':
+            if (expression.escape !== undefined) {
+              stack.push({ kind: 'expression', expression: expression.escape });
+            }
+            stack.push({ kind: 'expression', expression: expression.pattern });
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          case 'isNull':
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          case 'refs':
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          case 'cast':
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          case 'fieldAccess':
+            stack.push({ kind: 'expression', expression: expression.value });
+            break;
+          case 'case':
+            if (expression.otherwise !== undefined) {
+              stack.push({ kind: 'expression', expression: expression.otherwise });
+            }
+            for (let index = expression.branches.length - 1; index >= 0; index--) {
+              const branch = expression.branches[index];
+              stack.push({ kind: 'expression', expression: branch.then });
+              stack.push({ kind: 'expression', expression: branch.when });
+            }
+            if (expression.operand !== undefined) {
+              stack.push({ kind: 'expression', expression: expression.operand });
+            }
+            break;
+          case 'call':
+            for (let index = expression.arguments.length - 1; index >= 0; index--) {
+              stack.push({ kind: 'expression', expression: expression.arguments[index] });
+            }
+            break;
+          case 'subquery':
+            stack.push({ kind: 'query', query: expression.query });
+            break;
+          case 'paren':
+            stack.push({ kind: 'expression', expression: expression.expression });
+            break;
+        }
+        break;
       }
     }
-  };
-  const visitQuery = (query: QuerySelectQuery): void => {
-    visitBranch(query.head);
-    for (const union of query.unions) {
-      visitBranch(union.branch);
-    }
-    for (const item of query.orderBy) {
-      visitExpression(item.expression);
-    }
-    if (query.totals !== undefined) {
-      for (const aggregate of query.totals.aggregates) {
-        visitExpression(aggregate.expression);
-      }
-      for (const group of query.totals.groupBy) {
-        if (group.kind === 'field') {
-          visitExpression(group.expression);
-        }
-      }
-    }
-  };
-  const visitBranch = (branch: QuerySelectQuery['head']): void => {
-    for (const item of branch.select) {
-      visitExpression(item.expression);
-    }
-    if (branch.from !== null) {
-      visitSource(branch.from.source);
-      for (const join of branch.from.joins) {
-        visitSource(join.source);
-        if (join.condition !== undefined) {
-          visitExpression(join.condition);
-        }
-      }
-    }
-    if (branch.where !== undefined) {
-      visitExpression(branch.where);
-    }
-    for (const expression of branch.groupBy) {
-      visitExpression(expression);
-    }
-    if (branch.having !== undefined) {
-      visitExpression(branch.having);
-    }
-  };
-  const visitStatement = (statement: QueryStatement): void => {
-    if (statement.kind === 'select') {
-      visitQuery(statement.query);
-    }
-  };
-  for (const statement of document.statements) {
-    visitStatement(statement);
   }
   return result;
 }
@@ -540,11 +571,13 @@ function buildTempTableEntries(
 function snapshotTempTables(
   tempTables: ReadonlyMap<string, TempTableEntry>
 ): Record<string, readonly QueryMetadataFieldDto[]> {
-  const snapshot: Record<string, readonly QueryMetadataFieldDto[]> = {};
+  // Null-прототип не даёт имени ВТ `__proto__` подменить прототип словаря;
+  // поверхностная копия сохраняет собственный ключ и обычный прототип DTO.
+  const snapshot = Object.create(null) as Record<string, readonly QueryMetadataFieldDto[]>;
   for (const entry of tempTables.values()) {
     snapshot[entry.name] = entry.fields;
   }
-  return snapshot;
+  return { ...snapshot };
 }
 
 function resolveBranchSourceList(
@@ -585,7 +618,7 @@ export function resolveQueryDocumentFields(
   const metadataIndex = buildMetadataIndex(context.metadataFields);
   const budget = createFieldBudget();
   const tempTables = new Map<string, TempTableEntry>();
-  const tempTableResult: Record<string, readonly QueryMetadataFieldDto[]> = {};
+  const tempTableResult = Object.create(null) as Record<string, readonly QueryMetadataFieldDto[]>;
   const statementSources: QueryStatementSources[] = [];
   const statementTempTables: Record<string, readonly QueryMetadataFieldDto[]>[] = [];
 
@@ -615,7 +648,7 @@ export function resolveQueryDocumentFields(
   }
 
   return {
-    tempTables: tempTableResult,
+    tempTables: { ...tempTableResult },
     statementSources,
     statementTempTables,
   };

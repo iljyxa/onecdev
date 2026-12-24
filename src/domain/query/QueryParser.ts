@@ -49,10 +49,12 @@ function unsupported(reason: string): QueryParseFailure {
 }
 
 /**
- * Глобальные проверки до грамматики: незакрытые строки, баланс скобок и
- * слишком длинная цепочка `НЕ` дают явный отказ раньше, чем парсер выражений.
- * Блочных комментариев в языке запросов 1С нет: `/*` токенизируется как
- * обычные символы `/` и `*` и затем отклоняется грамматикой.
+ * Глобальные проверки до грамматики: незакрытые строки, баланс и глубина
+ * скобок, цепочки `НЕ` и унарных `+`/`-`, вложенность `ВЫБОР` и слишком
+ * длинная плоская бинарная цепочка дают явный отказ раньше, чем парсер
+ * выражений. Блочных комментариев в языке запросов 1С нет: `/*`
+ * токенизируется как обычные символы `/` и `*` и затем отклоняется
+ * грамматикой.
  */
 function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | undefined {
   for (const token of tokens) {
@@ -61,14 +63,42 @@ function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | unde
     }
   }
   let notChain = 0;
+  let unarySignChain = 0;
+  let caseDepth = 0;
   for (const token of tokens) {
-    if (token.kind === 'word' && canonicalQueryKeyword(token.raw) === 'НЕ') {
-      notChain++;
-      if (notChain > MAX_QUERY_DEPTH) {
-        return unsupported(`Превышен лимит вложенности цепочки НЕ (${String(MAX_QUERY_DEPTH)}).`);
+    if (token.kind === 'word') {
+      const keyword = canonicalQueryKeyword(token.raw);
+      if (keyword === 'НЕ') {
+        notChain++;
+        if (notChain > MAX_QUERY_DEPTH) {
+          return unsupported(`Превышен лимит вложенности цепочки НЕ (${String(MAX_QUERY_DEPTH)}).`);
+        }
+      } else {
+        notChain = 0;
+      }
+      if (keyword === 'ВЫБОР') {
+        caseDepth++;
+        if (caseDepth > MAX_QUERY_DEPTH) {
+          return unsupported(
+            `Превышен лимит вложенности выражений ВЫБОР (${String(MAX_QUERY_DEPTH)}).`
+          );
+        }
+      } else if (keyword === 'КОНЕЦ') {
+        caseDepth = Math.max(0, caseDepth - 1);
+      }
+      unarySignChain = 0;
+      continue;
+    }
+    notChain = 0;
+    if (token.kind === 'symbol' && (token.raw === '+' || token.raw === '-')) {
+      unarySignChain++;
+      if (unarySignChain > MAX_QUERY_DEPTH) {
+        return unsupported(
+          `Превышен лимит вложенности унарных операторов (${String(MAX_QUERY_DEPTH)}).`
+        );
       }
     } else {
-      notChain = 0;
+      unarySignChain = 0;
     }
   }
   let depth = 0;
@@ -142,7 +172,7 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
       });
       const parsed = parser.parse();
       if (!parsed.ok) {
-        return invalid(parsed.reason);
+        return parsed.kind === 'unsupported' ? unsupported(parsed.reason) : invalid(parsed.reason);
       }
       let query: QuerySelectQuery = parsed.query;
       const into = parsed.into;

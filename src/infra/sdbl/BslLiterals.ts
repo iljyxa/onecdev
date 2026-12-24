@@ -197,28 +197,46 @@ function isOperandToken(token: QueryToken | undefined): boolean {
   return canonicalQueryKeyword(token.raw) === undefined;
 }
 
+function decodeQueryStringToken(token: QueryToken): string {
+  const raw = token.raw;
+  const quote = raw[0];
+  const inner = token.closed === false ? raw.slice(1) : raw.slice(1, -1);
+  return inner.split(quote + quote).join(quote);
+}
+
 /**
  * В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... Оператор
  * взятия остатка `%` отличается по контексту: после операнда (числа, имени,
  * строки, параметра или `)`) это бинарный оператор, а не плейсхолдер.
  * Комментарии лексер отбрасывает, поэтому `// %1` не срабатывает.
+ * Строковые токены запроса раскрываются и проверяются тем же правилом:
+ * `"%1"` — плейсхолдер внутри кавычек, а `"5 %2"` — текст с бинарным `%`.
  */
 export function hasBslQueryPlaceholders(queryText: string): boolean {
-  const tokens = tokenizeQueryStream(queryText).tokens;
-  for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index];
-    if (token.kind !== 'symbol' || token.raw !== '%') {
-      continue;
+  const pending = [queryText];
+  while (pending.length > 0) {
+    const text = pending[pending.length - 1];
+    pending.length -= 1;
+    const tokens = tokenizeQueryStream(text).tokens;
+    for (let index = 0; index < tokens.length; index++) {
+      const token = tokens[index];
+      if (token.kind === 'string') {
+        pending.push(decodeQueryStringToken(token));
+        continue;
+      }
+      if (token.kind !== 'symbol' || token.raw !== '%') {
+        continue;
+      }
+      const next: QueryToken | undefined =
+        index + 1 < tokens.length ? tokens[index + 1] : undefined;
+      if (next?.kind !== 'number' || next.start !== token.end) {
+        continue;
+      }
+      if (isOperandToken(tokens[index - 1])) {
+        continue;
+      }
+      return true;
     }
-    const next: QueryToken | undefined =
-      index + 1 < tokens.length ? tokens[index + 1] : undefined;
-    if (next?.kind !== 'number' || next.start !== token.end) {
-      continue;
-    }
-    if (isOperandToken(tokens[index - 1])) {
-      continue;
-    }
-    return true;
   }
   return false;
 }

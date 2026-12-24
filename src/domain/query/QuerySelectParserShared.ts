@@ -9,6 +9,10 @@ import { canonicalQueryKeyword } from './QueryKeywords';
 import type { QueryToken } from './QueryTokenizer';
 
 export const MAX_QUERY_DEPTH = 64;
+/** Лимит плоской цепочки бинарных операторов: защищает форматтер и валидатор от огромного AST. */
+export const MAX_QUERY_FLAT_CHAIN = 1024;
+
+export type QuerySyntaxFailureKind = 'unsupported' | 'invalid';
 
 export interface SelectQueryParserOptions {
   readonly allowInto: boolean;
@@ -22,19 +26,25 @@ export type SelectQueryParseResult =
       readonly into?: string;
       readonly next: number;
     }
-  | { readonly ok: false; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly kind?: QuerySyntaxFailureKind;
+    };
 
 export class QuerySyntaxFailure extends Error {
   readonly reason: string;
+  readonly kind: QuerySyntaxFailureKind;
 
-  constructor(reason: string) {
+  constructor(reason: string, kind: QuerySyntaxFailureKind) {
     super(reason);
     this.reason = reason;
+    this.kind = kind;
   }
 }
 
-export function fail(reason: string): QuerySyntaxFailure {
-  return new QuerySyntaxFailure(reason);
+export function fail(reason: string, kind: QuerySyntaxFailureKind = 'invalid'): QuerySyntaxFailure {
+  return new QuerySyntaxFailure(reason, kind);
 }
 
 export function commentsOf(token: QueryToken | undefined): QueryComment[] {

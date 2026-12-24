@@ -139,8 +139,8 @@ function parseUnaryExpression(
 ): QueryExpression | undefined {
   // Цепочка унарных операторов плоская и не считается вложением: идём
   // итеративно, чтобы глубокая цепочка не переполняла стек и не упиралась в
-  // лимит DTO. Для НЕ повторяем доменный предел MAX_QUERY_DEPTH; унарные
-  // + и - домен разбирает рекурсивно и в этот лимит не включает.
+  // лимит DTO. Для НЕ повторяем доменный предел MAX_QUERY_DEPTH; цепочку
+  // + и - DTO принимает без этого предела, глубина проверяется у основания.
   const chain: {
     readonly operator: UnaryOperator;
     readonly comments: readonly QueryComment[] | undefined;
@@ -400,16 +400,45 @@ function parseFieldAccessExpression(
   depth: number,
   host: ExpressionMessageParseHost
 ): QueryExpression | undefined {
-  if (!hasOnlyKeys(obj, ['kind', 'value', 'field', 'comments'])) {
+  // Цепочка `.Поле.Поле...` плоская, как и бинарная: разбираем её циклом,
+  // а глубину DTO считаем только для выражения-основания.
+  const chain: {
+    readonly field: string;
+    readonly comments: readonly QueryComment[] | undefined;
+  }[] = [];
+  let current: unknown = obj;
+  for (;;) {
+    const node = asRecord(current);
+    if (node === undefined) {
+      return undefined;
+    }
+    if (node.kind !== 'fieldAccess') {
+      break;
+    }
+    if (!hasOnlyKeys(node, ['kind', 'value', 'field', 'comments'])) {
+      return undefined;
+    }
+    const field = parseRequiredString(node, 'field');
+    const comments = parseExpressionComments(node, depth);
+    if (field === undefined || comments === null) {
+      return undefined;
+    }
+    chain.push({ field, comments });
+    current = node.value;
+  }
+  const base = parseExpressionMessage(current, depth + 1, host);
+  if (base === undefined) {
     return undefined;
   }
-  const value = parseExpressionMessage(obj.value, depth + 1, host);
-  const field = parseRequiredString(obj, 'field');
-  const comments = parseExpressionComments(obj, depth);
-  if (value === undefined || field === undefined || comments === null) {
-    return undefined;
+  let expression: QueryExpression = base;
+  for (let index = chain.length - 1; index >= 0; index--) {
+    const node = chain[index];
+    expression = withOptionalComments(
+      { kind: 'fieldAccess', value: expression, field: node.field },
+      node.comments
+    );
   }
-  return withOptionalComments({ kind: 'fieldAccess', value, field }, comments);
+  return expression;
 }
 
 function parseCastExpression(

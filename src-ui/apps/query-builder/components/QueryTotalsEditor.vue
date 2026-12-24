@@ -10,7 +10,11 @@
     </label>
 
     <div class="section-title">Выражения итогов</div>
-    <div v-for="(item, index) in totals.aggregates" :key="`aggregate-${index}`" class="item-row">
+    <div
+      v-for="(item, index) in totals.aggregates"
+      :key="aggregateKeys.keys[index]"
+      class="item-row"
+    >
       <QueryExpressionInput
         :model-value="item.expression"
         :available-fields="availableFields"
@@ -35,7 +39,11 @@
     <button type="button" class="secondary" @click="addAggregate">Добавить выражение</button>
 
     <div class="section-title">Группировки ПО</div>
-    <div v-for="(group, index) in totals.groupBy" :key="`group-${index}`" class="item-row">
+    <div
+      v-for="(group, index) in totals.groupBy"
+      :key="groupKeys.keys[index]"
+      class="item-row"
+    >
       <template v-if="group.kind === 'overall'">
         <span>ОБЩИЕ</span>
       </template>
@@ -68,8 +76,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  appendQueryBuilderRowKey,
+  createQueryBuilderRowKeys,
+  removeQueryBuilderRowKey,
+  resetQueryBuilderRowKeys,
+} from '../../../../src/domain/query/QueryBuilderRowKeys';
 import type {
   QueryExpression,
   QueryTotalItem,
@@ -90,10 +104,32 @@ const emit = defineEmits<{
 
 const totals = computed(() => props.totals);
 const commentsText = computed(() => commentsToText(totals.value.comments));
+const aggregateKeys = ref(
+  createQueryBuilderRowKeys(totals.value.aggregates.length, 'aggregate')
+);
+const groupKeys = ref(createQueryBuilderRowKeys(totals.value.groupBy.length, 'total-group'));
+let lastLocalTotals: QueryTotals | null = null;
 
 function updateTotals(update: (current: QueryTotals) => QueryTotals): void {
-  emit('update:totals', update(totals.value));
+  const next = update(totals.value);
+  lastLocalTotals = next;
+  emit('update:totals', next);
 }
+
+watch(
+  () => props.totals,
+  (value) => {
+    if (value === lastLocalTotals) {
+      return;
+    }
+    aggregateKeys.value = resetQueryBuilderRowKeys(
+      aggregateKeys.value,
+      value.aggregates.length
+    );
+    groupKeys.value = resetQueryBuilderRowKeys(groupKeys.value, value.groupBy.length);
+  },
+  { flush: 'sync' }
+);
 
 function itemComments(item: QueryTotalItem): string {
   return commentsToText(item.comments);
@@ -140,6 +176,7 @@ function setAggregateUpdate(
 }
 
 function addAggregate(): void {
+  aggregateKeys.value = appendQueryBuilderRowKey(aggregateKeys.value);
   updateTotals((current) => ({
     ...current,
     aggregates: [
@@ -158,6 +195,7 @@ function addAggregate(): void {
 }
 
 function removeAggregate(index: number): void {
+  aggregateKeys.value = removeQueryBuilderRowKey(aggregateKeys.value, index);
   updateTotals((current) => ({
     ...current,
     aggregates: current.aggregates.filter((_, position) => position !== index),
@@ -193,6 +231,7 @@ function setGroupUpdate(
 }
 
 function addFieldGroup(): void {
+  groupKeys.value = appendQueryBuilderRowKey(groupKeys.value);
   updateTotals((current) => ({
     ...current,
     groupBy: [
@@ -207,6 +246,7 @@ function addFieldGroup(): void {
 }
 
 function addOverallGroup(): void {
+  groupKeys.value = appendQueryBuilderRowKey(groupKeys.value);
   updateTotals((current) => ({
     ...current,
     groupBy: [...current.groupBy, { kind: 'overall' }],
@@ -214,6 +254,7 @@ function addOverallGroup(): void {
 }
 
 function removeGroup(index: number): void {
+  groupKeys.value = removeQueryBuilderRowKey(groupKeys.value, index);
   updateTotals((current) => ({
     ...current,
     groupBy: current.groupBy.filter((_, position) => position !== index),

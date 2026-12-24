@@ -41,7 +41,11 @@
     </label>
 
     <div class="section-title">Поля выбора</div>
-    <div v-for="(item, index) in branch.select" :key="`select-${index}`" class="item-row">
+    <div
+      v-for="(item, index) in branch.select"
+      :key="selectKeys.keys[index]"
+      class="item-row"
+    >
       <QueryExpressionInput
         :model-value="item.expression"
         :available-fields="availableFields"
@@ -83,7 +87,7 @@
       <button type="button" class="secondary" @click="removeFrom">Убрать источник ИЗ</button>
       <div
         v-for="(join, index) in branch.from.joins"
-        :key="`join-${index}`"
+        :key="joinKeys.keys[index]"
         class="join-editor"
       >
         <div class="row">
@@ -144,7 +148,11 @@
 
     <div class="section">
       <div class="section-title">СГРУППИРОВАТЬ ПО</div>
-      <div v-for="(expression, index) in branch.groupBy" :key="`group-${index}`" class="item-row">
+      <div
+        v-for="(expression, index) in branch.groupBy"
+        :key="groupKeys.keys[index]"
+        class="item-row"
+      >
         <QueryExpressionInput
           :model-value="expression"
           :available-fields="availableFields"
@@ -177,9 +185,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
 import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  appendQueryBuilderRowKey,
+  createQueryBuilderRowKeys,
+  removeQueryBuilderRowKey,
+  resetQueryBuilderRowKeys,
+} from '../../../../src/domain/query/QueryBuilderRowKeys';
 import type {
   QueryCommaJoin,
   QueryExplicitJoin,
@@ -207,13 +221,34 @@ const emit = defineEmits<{
 }>();
 
 const branch = computed(() => props.branch);
+const selectKeys = ref(createQueryBuilderRowKeys(branch.value.select.length, 'select'));
+const joinKeys = ref(
+  createQueryBuilderRowKeys(branch.value.from?.joins.length ?? 0, 'join')
+);
+const groupKeys = ref(createQueryBuilderRowKeys(branch.value.groupBy.length, 'group'));
+let lastLocalBranch: QuerySelectBranch | null = null;
+
+function updateBranch(update: (current: QuerySelectBranch) => QuerySelectBranch): void {
+  const next = update(branch.value);
+  lastLocalBranch = next;
+  emit('update:branch', next);
+}
+
+watch(
+  () => props.branch,
+  (value) => {
+    if (value === lastLocalBranch) {
+      return;
+    }
+    selectKeys.value = resetQueryBuilderRowKeys(selectKeys.value, value.select.length);
+    joinKeys.value = resetQueryBuilderRowKeys(joinKeys.value, value.from?.joins.length ?? 0);
+    groupKeys.value = resetQueryBuilderRowKeys(groupKeys.value, value.groupBy.length);
+  },
+  { flush: 'sync' }
+);
 
 function defaultCondition(): QueryExpression {
   return { kind: 'literal', literalKind: 'number', raw: '1' };
-}
-
-function updateBranch(update: (current: QuerySelectBranch) => QuerySelectBranch): void {
-  emit('update:branch', update(branch.value));
 }
 
 function setDistinct(value: boolean): void {
@@ -292,6 +327,7 @@ function setItemComments(index: number, value: string): void {
 }
 
 function addSelectItem(): void {
+  selectKeys.value = appendQueryBuilderRowKey(selectKeys.value);
   updateBranch((current) => ({
     ...current,
     select: [...current.select, { expression: { kind: 'name', parts: ['Поле'] } }],
@@ -299,6 +335,7 @@ function addSelectItem(): void {
 }
 
 function addStarItem(): void {
+  selectKeys.value = appendQueryBuilderRowKey(selectKeys.value);
   updateBranch((current) => ({
     ...current,
     select: [...current.select, { expression: { kind: 'name', parts: ['*'] } }],
@@ -306,6 +343,7 @@ function addStarItem(): void {
 }
 
 function removeSelectItem(index: number): void {
+  selectKeys.value = removeQueryBuilderRowKey(selectKeys.value, index);
   updateBranch((current) => ({
     ...current,
     select: current.select.filter((_, position) => position !== index),
@@ -319,6 +357,7 @@ function updateFrom(update: (current: QueryFromClause) => QueryFromClause): void
 }
 
 function addFrom(): void {
+  joinKeys.value = resetQueryBuilderRowKeys(joinKeys.value, 0);
   updateBranch((current) => ({
     ...current,
     from: { source: { kind: 'table', table: '' }, joins: [] },
@@ -326,6 +365,7 @@ function addFrom(): void {
 }
 
 function removeFrom(): void {
+  joinKeys.value = resetQueryBuilderRowKeys(joinKeys.value, 0);
   updateBranch((current) => ({ ...current, from: null }));
 }
 
@@ -343,6 +383,7 @@ function updateJoin(index: number, update: (join: QueryJoin) => QueryJoin): void
 }
 
 function addJoin(): void {
+  joinKeys.value = appendQueryBuilderRowKey(joinKeys.value);
   updateFrom((current) => ({
     ...current,
     joins: [
@@ -357,6 +398,7 @@ function addJoin(): void {
 }
 
 function removeJoin(index: number): void {
+  joinKeys.value = removeQueryBuilderRowKey(joinKeys.value, index);
   updateFrom((current) => ({
     ...current,
     joins: current.joins.filter((_, position) => position !== index),
@@ -427,6 +469,7 @@ function setGroupExpression(index: number, expression: QueryExpression): void {
 }
 
 function addGroup(): void {
+  groupKeys.value = appendQueryBuilderRowKey(groupKeys.value);
   updateBranch((current) => ({
     ...current,
     groupBy: [...current.groupBy, { kind: 'name', parts: ['Поле'] }],
@@ -434,6 +477,7 @@ function addGroup(): void {
 }
 
 function removeGroup(index: number): void {
+  groupKeys.value = removeQueryBuilderRowKey(groupKeys.value, index);
   updateBranch((current) => ({
     ...current,
     groupBy: current.groupBy.filter((_, position) => position !== index),

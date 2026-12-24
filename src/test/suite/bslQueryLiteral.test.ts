@@ -164,6 +164,17 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     );
     assert.ok(commentResult.document.statements[0].comments?.some((comment) => comment.raw === '// пример %1'));
     assert.ok(commentResult.document.trailingComments?.some((comment) => comment.raw === '// %2'));
+
+    const templateVariable =
+      'Шаблон = "ВЫБРАТЬ ""%1"" КАК Поле"; Текст = СтрШаблон(Шаблон, Значение);';
+    const variableResult = expectRejected(
+      locateQueryLiteralTarget(
+        templateVariable,
+        templateVariable.indexOf('ВЫБРАТЬ'),
+        templateVariable.indexOf('ВЫБРАТЬ')
+      )
+    );
+    assert.ok(variableResult.reason.includes('статическим'), variableResult.reason);
   });
 
   test('оператор взятия остатка % не путается с плейсхолдером', () => {
@@ -204,6 +215,9 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(hasBslQueryPlaceholders('= %1'), true);
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ %1 ИЗ Т'), true);
     assert.strictEqual(hasBslQueryPlaceholders('// комментарий %1\nВЫБРАТЬ 1'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "%1" КАК Поле'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 %2" КАК Поле'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('"он сказал ""%1"""'), true);
   });
 
   test('ведущие комментарии, пакеты и виртуальные таблицы открываются как документ', () => {

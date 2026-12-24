@@ -808,6 +808,69 @@ suite('Конструктор запросов 1С: строгий разбор 
     assert.strictEqual(parseQueryDocumentDto(huge), undefined);
   });
 
+  test('цепочка fieldAccess идёт итеративно, глубина считается от выражения-основания', () => {
+    const fieldAccessChain = (count: number, base: unknown): Record<string, unknown> => {
+      let expression: unknown = base;
+      for (let index = 0; index < count; index++) {
+        expression = {
+          kind: 'fieldAccess',
+          value: expression,
+          field: `П${String(index)}`,
+          ...(index === 300 ? { comments: [SECOND] } : {}),
+        };
+      }
+      return expression as Record<string, unknown>;
+    };
+    const parsed = parseQueryDocumentDto(
+      withMutation((doc) => {
+        itemOf(doc, 0).expression = fieldAccessChain(600, {
+          kind: 'paren',
+          expression: { kind: 'name', parts: ['А'] },
+        });
+      })
+    );
+    assert.ok(parsed !== undefined);
+    const statement = parsed.statements[0];
+    assert.strictEqual(statement.kind, 'select');
+    let current = statement.query.head.select[0].expression;
+    let depth = 0;
+    while (current.kind === 'fieldAccess') {
+      depth++;
+      if (current.field === 'П300') {
+        assert.deepStrictEqual(current.comments, [SECOND]);
+      }
+      current = current.value;
+    }
+    assert.strictEqual(depth, 600);
+    assert.strictEqual(current.kind, 'paren');
+
+    let deepBase: unknown = { kind: 'name', parts: ['А'] };
+    for (let index = 0; index < 600; index++) {
+      deepBase = { kind: 'paren', expression: deepBase };
+    }
+    assert.strictEqual(
+      parseQueryDocumentDto(
+        withMutation((doc) => {
+          itemOf(doc, 0).expression = fieldAccessChain(5, deepBase);
+        })
+      ),
+      undefined
+    );
+    assert.strictEqual(
+      parseQueryDocumentDto(
+        withMutation((doc) => {
+          itemOf(doc, 0).expression = {
+            kind: 'fieldAccess',
+            value: { kind: 'name', parts: ['А'] },
+            field: 'П',
+            extra: 1,
+          };
+        })
+      ),
+      undefined
+    );
+  });
+
   test('слишком глубокая вложенность выражений и подзапросов отклоняется без исключения', () => {
     let expression: unknown = { kind: 'name', parts: ['А'] };
     for (let index = 0; index < 600; index++) {

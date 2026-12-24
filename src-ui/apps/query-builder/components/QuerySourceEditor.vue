@@ -19,7 +19,11 @@
       </div>
       <div class="parameters">
         <div class="section-title">Параметры таблицы</div>
-        <div v-for="(parameter, index) in source.parameters ?? []" :key="index" class="item-row">
+        <div
+          v-for="(parameter, index) in source.parameters ?? []"
+          :key="parameterKeys.keys[index]"
+          class="item-row"
+        >
           <QueryExpressionInput
             v-if="parameter !== null"
             :model-value="parameter"
@@ -34,6 +38,14 @@
             @click="setParameter(index, { kind: 'parameter', name: 'Параметр' })"
           >
             Задать
+          </button>
+          <button
+            v-else
+            type="button"
+            class="secondary"
+            @click="clearParameter(index)"
+          >
+            Очистить параметр
           </button>
           <button type="button" class="secondary" @click="removeParameter(index)">
             Удалить параметр
@@ -80,13 +92,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
 import {
   availableQueryBuilderFieldsForQuery,
+  clearQueryTableSourceParameter,
+  setQueryTableSourceParameter,
   type QueryBuilderAvailableFields,
   type QueryBuilderFieldOption,
 } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  appendQueryBuilderRowKey,
+  createQueryBuilderRowKeys,
+  removeQueryBuilderRowKey,
+  resetQueryBuilderRowKeys,
+} from '../../../../src/domain/query/QueryBuilderRowKeys';
 import type {
   QueryExpression,
   QuerySelectQuery,
@@ -115,6 +135,32 @@ const ui = inject(QUERY_BUILDER_UI_KEY, null);
 const source = computed(() => props.source);
 const expanded = ref(false);
 const commentsText = computed(() => commentsToText(source.value.comments));
+const parameterKeys = ref(
+  createQueryBuilderRowKeys(
+    source.value.kind === 'table' ? source.value.parameters?.length ?? 0 : 0,
+    'parameter'
+  )
+);
+let lastLocalSource: QuerySource | null = null;
+
+function emitSource(next: QuerySource): void {
+  lastLocalSource = next;
+  emit('update:source', next);
+}
+
+watch(
+  () => props.source,
+  (value) => {
+    if (value === lastLocalSource) {
+      return;
+    }
+    parameterKeys.value = resetQueryBuilderRowKeys(
+      parameterKeys.value,
+      value.kind === 'table' ? value.parameters?.length ?? 0 : 0
+    );
+  },
+  { flush: 'sync' }
+);
 const nestedAvailableFields = computed<QueryBuilderAvailableFields>(() => {
   if (source.value.kind !== 'subquery' || ui === null) {
     return { head: [], unions: [], statement: [] };
@@ -130,21 +176,27 @@ function updateTable(update: (current: QueryTableSource) => QueryTableSource): v
   if (source.value.kind !== 'table') {
     return;
   }
-  emit('update:source', update(source.value));
+  emitSource(update(source.value));
 }
 
 function updateSubquery(update: (current: QuerySubquerySource) => QuerySubquerySource): void {
   if (source.value.kind !== 'subquery') {
     return;
   }
-  emit('update:source', update(source.value));
+  emitSource(update(source.value));
 }
 
 function setTable(value: string): void {
   if (source.value.kind !== 'table') {
     return;
   }
-  emit('update:source', { ...source.value, table: value });
+  if (value !== source.value.table) {
+    parameterKeys.value = resetQueryBuilderRowKeys(
+      parameterKeys.value,
+      source.value.parameters?.length ?? 0
+    );
+  }
+  emitSource({ ...source.value, table: value });
   const trimmed = value.trim();
   if (trimmed !== '') {
     emit('requestTableFields', trimmed);
@@ -167,15 +219,15 @@ function setSubqueryAlias(value: string): void {
 }
 
 function setParameter(index: number, expression: QueryExpression): void {
-  updateTable((current) => ({
-    ...current,
-    parameters: (current.parameters ?? []).map((item, position) =>
-      position === index ? expression : item
-    ),
-  }));
+  updateTable((current) => setQueryTableSourceParameter(current, index, expression));
+}
+
+function clearParameter(index: number): void {
+  updateTable((current) => clearQueryTableSourceParameter(current, index));
 }
 
 function addParameter(): void {
+  parameterKeys.value = appendQueryBuilderRowKey(parameterKeys.value);
   updateTable((current) => ({
     ...current,
     parameters: [
@@ -186,6 +238,7 @@ function addParameter(): void {
 }
 
 function removeParameter(index: number): void {
+  parameterKeys.value = removeQueryBuilderRowKey(parameterKeys.value, index);
   updateTable((current) =>
     current.parameters === undefined
       ? current
@@ -198,7 +251,7 @@ function removeParameter(index: number): void {
 }
 
 function setComments(value: string): void {
-  emit('update:source', withComments(source.value, value));
+  emitSource(withComments(source.value, value));
 }
 
 function updateSubqueryStatement(next: QuerySelectStatement): void {

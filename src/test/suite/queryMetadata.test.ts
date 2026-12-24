@@ -632,6 +632,42 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.strictEqual(service.getTableFieldGroups(CF_ROOT, 'Перечисление.PushУведомления')?.attributes.length, 0);
   });
 
+  test('английские префиксы и имена виртуальных таблиц находят каноническую схему, поля и параметры', () => {
+    const cases: readonly [string, string][] = [
+      ['InformationRegister.КурсыВалют.SliceLast', 'РегистрСведений.КурсыВалют.СрезПоследних'],
+      ['InformationRegister.КурсыВалют.SliceFirst', 'РегистрСведений.КурсыВалют.СрезПервых'],
+      ['AccumulationRegister.ТоварыНаСкладах.Balance', 'РегистрНакопления.ТоварыНаСкладах.Остатки'],
+      ['AccumulationRegister.ТоварыНаСкладах.Turnovers', 'РегистрНакопления.ТоварыНаСкладах.Обороты'],
+      ['AccumulationRegister.ТоварыНаСкладах.BalanceAndTurnovers', 'РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты'],
+      ['AccountingRegister.Хозрасчетный.Balance', 'РегистрБухгалтерии.Хозрасчетный.Остатки'],
+      ['AccountingRegister.Хозрасчетный.Turnovers', 'РегистрБухгалтерии.Хозрасчетный.Обороты'],
+      ['AccountingRegister.Хозрасчетный.RecordsWithSubconto', 'РегистрБухгалтерии.Хозрасчетный.ДвиженияССубконто'],
+      ['AccountingRegister.Хозрасчетный.TurnoversDrCr', 'РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт'],
+      ['CalculationRegister.Начисления.ActionPeriod', 'РегистрРасчета.Начисления.ДействияПериода'],
+      ['CalculationRegister.Начисления.ScheduleData', 'РегистрРасчета.Начисления.ДанныеГрафика'],
+      ['CalculationRegister.Начисления.BaseData', 'РегистрРасчета.Начисления.БазовыеДанные'],
+      ['CalculationRegister.Начисления.ActualActionPeriod', 'РегистрРасчета.Начисления.ФактическиеДействия'],
+    ];
+    for (const [englishTable, canonicalTable] of cases) {
+      const schema = service.getTableSchema(CF_ROOT, englishTable);
+      assert.ok(schema, englishTable);
+      assert.strictEqual(schema.table.name, canonicalTable, englishTable);
+      assert.deepStrictEqual(schema.fields, service.getTableFields(CF_ROOT, canonicalTable), englishTable);
+      const objectTable = englishTable.split('.').slice(0, 2).join('.');
+      const virtualAlias = englishTable.split('.')[2];
+      const canonicalObject = canonicalTable.split('.').slice(0, 2).join('.');
+      const canonicalVirtual = canonicalTable.split('.')[2];
+      assert.deepStrictEqual(
+        service.getVirtualTableParameters(CF_ROOT, objectTable, virtualAlias),
+        service.getVirtualTableParameters(CF_ROOT, canonicalObject, canonicalVirtual),
+        englishTable
+      );
+    }
+    const listed = service.listTables(CF_ROOT).map((table) => table.name);
+    assert.ok(listed.includes('РегистрНакопления.ТоварыНаСкладах.Остатки'));
+    assert.ok(!listed.some((name) => name.startsWith('AccumulationRegister.')));
+  });
+
   test('временная конфигурация со всеми видами каталога', () => {
     const root = createAllKindsConfig();
     try {
@@ -989,6 +1025,52 @@ suite('Конструктор запросов 1С: метаданные и вы
         'Справочник.Объект',
       ]);
       assert.ok(service.getTableFields(root, 'Справочник.Объект').some((field) => field.name === 'Поле'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('кэш списка таблиц замечает появление приоритетного глубокого XML при существующем плоском', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-priority-'));
+    try {
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Объект</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      const objectXml = (section: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>Объект</Name></Properties>
+    <ChildObjects>
+      <TabularSection>
+        <Properties><Name>${section}</Name></Properties>
+        <ChildObjects><Attribute>${typedProperty('Кол', ['xs:decimal'])}</Attribute></ChildObjects>
+      </TabularSection>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      const flatPath = path.join(root, 'Catalogs', 'Объект.xml');
+      fs.writeFileSync(flatPath, objectXml('ПлоскаяТЧ'), 'utf-8');
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+        'Справочник.Объект.ПлоскаяТЧ',
+      ]);
+
+      const deepPath = path.join(root, 'Catalogs', 'Объект', 'Объект.xml');
+      fs.mkdirSync(path.dirname(deepPath), { recursive: true });
+      fs.writeFileSync(deepPath, objectXml('ГлубокаяТЧ'), 'utf-8');
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+        'Справочник.Объект.ГлубокаяТЧ',
+      ]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

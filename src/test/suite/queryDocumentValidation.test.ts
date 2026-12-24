@@ -353,6 +353,38 @@ suite('Конструктор запросов 1С: валидация доку�
       { virtualTables: { 'РегистрНакопления.Другой.Обороты': [] } }
     );
 
+    const accumulationTurnover = findQueryVirtualTableDef('AccumulationRegister', 'Обороты');
+    assert.ok(accumulationTurnover);
+    assert.deepStrictEqual(
+      accumulationTurnover.parameters.map((parameter) => parameter.name),
+      ['НачалоПериода', 'КонецПериода', 'Периодичность', 'Условие']
+    );
+    const accumulationTurnoverOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрНакопления.ТоварыНаСкладах.Обороты': accumulationTurnover.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(1, 2, 3, 4) КАК О',
+      accumulationTurnoverOptions
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(1, 2, 3, 4, 5) КАК О',
+      'не более 4 параметров',
+      accumulationTurnoverOptions
+    );
+    const balanceAndTurnover = findQueryVirtualTableDef('AccumulationRegister', 'ОстаткиИОбороты');
+    assert.ok(balanceAndTurnover);
+    const balanceAndTurnoverOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты': balanceAndTurnover.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты(1, 2, 3, 4, 5) КАК О',
+      balanceAndTurnoverOptions
+    );
+
     const accountingTurnover = findQueryVirtualTableDef('AccountingRegister', 'Обороты');
     assert.ok(accountingTurnover);
     assert.deepStrictEqual(

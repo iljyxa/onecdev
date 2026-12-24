@@ -570,93 +570,110 @@ function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: 
   }
 }
 
+type ExpressionValidationTask = { readonly kind: 'expression'; readonly expression: unknown; readonly allowStar: boolean } | { readonly kind: 'field'; readonly field: unknown };
+
 function validateExpression(ctx: ValidationContext, stmt: StatementContext, expression: unknown, depth: number, where: string, allowStar: boolean): void {
   if (!withinDepth(ctx, depth)) {
     return;
   }
-  if (!isRecord(expression)) {
-    ctx.errors.push(`${where}: выражение должно быть объектом.`);
-    return;
-  }
-  validateComments(ctx, expression.comments, where);
-  switch (expression.kind) {
-    case 'literal':
-      validateLiteral(ctx, expression, where);
-      return;
-    case 'parameter':
-      if (!isIdentifier(expression.name)) {
-        ctx.errors.push(`${where}: некорректное имя параметра «${describeValue(expression.name)}».`);
+  const pending: ExpressionValidationTask[] = [{ kind: 'expression', expression, allowStar }];
+  // Плоские цепочки бинарных/унарных операторов и доступа к полю идём
+  // явным стеком: они не увеличивают depth, но могут быть очень длинными.
+  while (pending.length > 0) {
+    const task = pending[pending.length - 1];
+    pending.length -= 1;
+    if (task.kind === 'field') {
+      if (!isIdentifier(task.field)) {
+        ctx.errors.push(`${where}: некорректное имя поля «${describeValue(task.field)}».`);
       }
-      return;
-    case 'name':
-      validateNameExpression(ctx, expression.parts, allowStar, where);
-      return;
-    case 'unary': {
-      const operator = expression.operator;
-      if (typeof operator !== 'string' || !UNARY_OPERATORS.has(operator)) {
-        ctx.errors.push(`${where}: некорректный унарный оператор «${describeValue(operator)}».`);
-      }
-      validateExpression(ctx, stmt, expression.operand, depth, where, false);
-      return;
+      continue;
     }
-    case 'binary': {
-      const operator = expression.operator;
-      if (typeof operator !== 'string' || !BINARY_OPERATORS.has(operator)) {
-        ctx.errors.push(`${where}: некорректный бинарный оператор «${describeValue(operator)}».`);
-      }
-      // Бинарные цепочки не создают синтаксического вложения: лимит глубины
-      // должен совпадать с подсчётом скобок в парсере.
-      validateExpression(ctx, stmt, expression.left, depth, where, false);
-      validateExpression(ctx, stmt, expression.right, depth, where, false);
-      return;
+    const current = task.expression;
+    if (!isRecord(current)) {
+      ctx.errors.push(`${where}: выражение должно быть объектом.`);
+      continue;
     }
-    case 'between':
-      validateExpression(ctx, stmt, expression.value, depth, where, false);
-      validateExpression(ctx, stmt, expression.low, depth, where, false);
-      validateExpression(ctx, stmt, expression.high, depth, where, false);
-      return;
-    case 'in':
-      validateInExpression(ctx, stmt, expression, depth, where);
-      return;
-    case 'like':
-      validateExpression(ctx, stmt, expression.value, depth, where, false);
-      validateExpression(ctx, stmt, expression.pattern, depth, where, false);
-      if (expression.escape !== undefined) {
-        validateExpression(ctx, stmt, expression.escape, depth, where, false);
+    validateComments(ctx, current.comments, where);
+    switch (current.kind) {
+      case 'literal':
+        validateLiteral(ctx, current, where);
+        break;
+      case 'parameter':
+        if (!isIdentifier(current.name)) {
+          ctx.errors.push(`${where}: некорректное имя параметра «${describeValue(current.name)}».`);
+        }
+        break;
+      case 'name':
+        validateNameExpression(ctx, current.parts, task.allowStar, where);
+        break;
+      case 'unary': {
+        const operator = current.operator;
+        if (typeof operator !== 'string' || !UNARY_OPERATORS.has(operator)) {
+          ctx.errors.push(`${where}: некорректный унарный оператор «${describeValue(operator)}».`);
+        }
+        pending.push({ kind: 'expression', expression: current.operand, allowStar: false });
+        break;
       }
-      return;
-    case 'isNull':
-      validateExpression(ctx, stmt, expression.value, depth, where, false);
-      return;
-    case 'refs':
-      validateExpression(ctx, stmt, expression.value, depth, where, false);
-      validateTypeReference(ctx, expression.type, where, 'ССЫЛКА');
-      return;
-    case 'cast':
-      // Скобки ВЫРАЗИТЬ(...) — синтаксическое вложение.
-      validateExpression(ctx, stmt, expression.value, depth + 1, where, false);
-      validateTypeReference(ctx, expression.type, where);
-      return;
-    case 'case':
-      validateCaseExpression(ctx, stmt, expression, depth, where);
-      return;
-    case 'call':
-      validateCallExpression(ctx, stmt, expression, depth, where);
-      return;
-    case 'fieldAccess':
-      validateExpression(ctx, stmt, expression.value, depth, where, false);
-      if (!isIdentifier(expression.field)) {
-        ctx.errors.push(`${where}: некорректное имя поля «${describeValue(expression.field)}».`);
+      case 'binary': {
+        const operator = current.operator;
+        if (typeof operator !== 'string' || !BINARY_OPERATORS.has(operator)) {
+          ctx.errors.push(`${where}: некорректный бинарный оператор «${describeValue(operator)}».`);
+        }
+        // Бинарные цепочки не создают синтаксического вложения: лимит глубины
+        // должен совпадать с подсчётом скобок в парсере. Стек LIFO внутри
+        // validateExpression даёт тот же порядок ошибок, что и рекурсия.
+        pending.push({ kind: 'expression', expression: current.right, allowStar: false });
+        pending.push({ kind: 'expression', expression: current.left, allowStar: false });
+        break;
       }
-      return;
-    case 'subquery':
-      validateSelectQuery(ctx, stmt, expression.query, depth + 1, where);
-      return;
-    case 'paren':
-      validateExpression(ctx, stmt, expression.expression, depth + 1, where, false);
-      return;
-    default:
-      ctx.errors.push(`${where}: неизвестный вид выражения «${describeValue(expression.kind)}».`);
+      case 'between':
+        validateExpression(ctx, stmt, current.value, depth, where, false);
+        validateExpression(ctx, stmt, current.low, depth, where, false);
+        validateExpression(ctx, stmt, current.high, depth, where, false);
+        break;
+      case 'in':
+        validateInExpression(ctx, stmt, current, depth, where);
+        break;
+      case 'like':
+        validateExpression(ctx, stmt, current.value, depth, where, false);
+        validateExpression(ctx, stmt, current.pattern, depth, where, false);
+        if (current.escape !== undefined) {
+          validateExpression(ctx, stmt, current.escape, depth, where, false);
+        }
+        break;
+      case 'isNull':
+        validateExpression(ctx, stmt, current.value, depth, where, false);
+        break;
+      case 'refs':
+        validateExpression(ctx, stmt, current.value, depth, where, false);
+        validateTypeReference(ctx, current.type, where, 'ССЫЛКА');
+        break;
+      case 'cast':
+        // Скобки ВЫРАЗИТЬ(...) — синтаксическое вложение.
+        validateExpression(ctx, stmt, current.value, depth + 1, where, false);
+        validateTypeReference(ctx, current.type, where);
+        break;
+      case 'case':
+        validateCaseExpression(ctx, stmt, current, depth, where);
+        break;
+      case 'call':
+        validateCallExpression(ctx, stmt, current, depth, where);
+        break;
+      case 'fieldAccess':
+        // Проверка имени поля идёт после выражения-основания, как при рекурсии.
+        pending.push({ kind: 'field', field: current.field });
+        pending.push({ kind: 'expression', expression: current.value, allowStar: false });
+        break;
+      case 'subquery':
+        validateSelectQuery(ctx, stmt, current.query, depth + 1, where);
+        break;
+      case 'paren':
+        validateExpression(ctx, stmt, current.expression, depth + 1, where, false);
+        break;
+      default:
+        ctx.errors.push(`${where}: неизвестный вид выражения «${describeValue(current.kind)}».`);
+        break;
+    }
   }
 }
 

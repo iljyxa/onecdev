@@ -32,6 +32,7 @@ import type {
 } from '../../../infra/query/QueryMetadataService';
 import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
 import { parseQueryBuilderUiMessage } from './queryBuilderMessages';
+import { parseQueryDocumentDto } from './queryDocumentMessageParser';
 
 export type { QueryBuilderStateDto } from '../../../domain/query/QueryBuilderProtocol';
 
@@ -124,6 +125,14 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     }
     if (result.kind === 'rejected') {
       void vscode.window.showWarningMessage(`Конструктор запроса: ${result.reason}`);
+      return;
+    }
+    // Протокол webview не примет документ вне бюджета DTO: проверяем
+    // его до открытия панели, чтобы пользователь сразу увидел причину.
+    if (parseQueryDocumentDto(result.document) === undefined) {
+      void vscode.window.showWarningMessage(
+        'Конструктор запроса: запрос слишком большой или слишком глубокий для редактирования в панели.'
+      );
       return;
     }
     const config = this.requireConfiguration(editor, entries);
