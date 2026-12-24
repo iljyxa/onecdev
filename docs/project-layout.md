@@ -47,7 +47,8 @@ src/
 │   │       ├── baselineRuleset.ts    # правила текущего формата (2.21)
 │   │       └── formatRegistry.ts     # реестр «версия → ruleset» + version-guard
 │   ├── fs/
-│   │   ├── ConfigLocator.ts          # рекурсивный поиск Configuration.xml
+│   │   ├── ConfigLocator.ts          # рекурсивный поиск Configuration.xml (excludedRoots — вложенные папки)
+│   │   ├── PathKey.ts                # pathKey/physicalPath/isPathInsideRoot — границы путей и владельцы
 │   │   ├── MetaPathResolver.ts       # единый resolver: XML + все модули по ModuleSlot
 │   │   ├── ConfigurationCleanWindow.ts # окно тишины по корню конфигурации после
 │   │   │                              # импорта/обновления БД (Container.markConfigurationsClean,
@@ -115,9 +116,12 @@ src/
 │   ├── debug/                        # AdapterManifest/Installer/Archive/InstallLock, DebugSources,
 │   │                                  # AdapterConfiguration, DebugSessionRegistry/TargetLease/State
 │   ├── mcp/                          # McpServerIdentity/McpStartDecision/McpPortProbe/
-│   │                                  # McpConflictPrompt/McpHost — чистая логика жизненного цикла
-│   │                                  # встроенного MCP-сервера (bind/reuse/conflict, закрытие порта),
-│   │                                  # без vscode; см. docs/mcp-server-lifecycle.md
+│   │                                  # McpConflictPrompt/McpHost/McpProjectPin — чистая логика
+│   │                                  # жизненного цикла встроенного MCP-сервера (bind/reuse/conflict,
+│   │                                  # закрытие порта, закрепление проекта), без vscode;
+│   │                                  # см. docs/mcp-server-lifecycle.md
+│   ├── agent/                        # DesignerAgentProcess/Session, AgentPortRegistry/Probe — агент
+│   │                                  # Конфигуратора и оконный резерв SSH-портов по папкам
 │   └── skills/                       # AiSkillsInstaller — установка ИИ-навыков
 │
 ├── ui/                               # Всё, что знает про vscode API
@@ -147,12 +151,17 @@ src/
 │   │   │                              # данные — infra/repository/history/
 │   │   └── subsystem|search|repository|environment|standalone|…
 │   ├── commands/                     # CommandRegistry.registerCommands, operationProgress,
-│   │                                  # cancellableProgress и подпапки по доменам
+│   │                                  # cancellableProgress, ProjectCommandRegistry (проект до обработчика),
+│   │                                  # и подпапки по доменам
+│   ├── workspace/                    # ProjectContext/ProjectContextRuntime — жизненный цикл папки-проекта,
+│   │                                  # WorkspaceProjects (реестр и владелец ресурса), ProjectPathGuard,
+│   │                                  # ProjectFileWatchers, ProjectChangeState
 │   ├── git/                          # OnecGitContentProvider — схема onec-git для diff HEAD/индекс
 │   ├── mcp/                          # McpDebugService/DebugSources, регистрация McpDebugTools;
 │   │                                  # V8McpServer (тонкий HTTP-фасад: транспорт MCP, служебные
 │   │                                  # эндпоинты /identity+/shutdown — не MCP-инструменты,
-│   │                                  # см. docs/mcp-server-lifecycle.md), McpNodeRegistry,
+│   │                                  # см. docs/mcp-server-lifecycle.md), McpWindowCoordinator
+│   │                                  # (поколения привязки и очередь start/stop), McpNodeRegistry,
 │   │                                  # McpPropertyService; registration/McpRepositoryTools —
 │   │                                  # onecdev_repository_history (read-only)
 │   └── readonly/                     # BslReadonlyGuard, EditorReadonlyController (readonly открытых
