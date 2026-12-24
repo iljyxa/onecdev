@@ -824,6 +824,7 @@ suite('MCP-операции хранилища (#191)', function () {
     const { key, dumpDir } = setupConflictScenario();
     const dumpModHash = computeFileHash(path.join(dumpDir, REL_MOD));
     const dumpDelHash = computeFileHash(path.join(dumpDir, REL_DEL));
+    const dumpBinHash = computeFileHash(path.join(dumpDir, REL_BIN));
     const conflict = await ok<FullUpdateOutput>('update', { path: ROOT, full: true });
     assert.strictEqual(conflict.outcome, 'conflict');
     const pendingId = conflict.pending?.id;
@@ -863,6 +864,8 @@ suite('MCP-операции хранилища (#191)', function () {
     const stat = loadFileStatIndex(workspace.workspaceRoot, key);
     assert.strictEqual(stat.files[REL_MOD].hash, dumpModHash);
     assert.strictEqual(stat.files[REL_DEL].hash, dumpDelHash);
+    assert.strictEqual(stat.files[REL_BIN].hash, dumpBinHash);
+    assert.strictEqual(stat.files[REL_BIN].baselineHash, dumpBinHash, 'неподдерживаемый файл сохраняет baseline после записи');
     assert.ok(!(REL_ADD in stat.files));
     assert.ok(cleanCalls.some((roots) => roots.includes(workspace.configRoot)));
   });
@@ -893,6 +896,7 @@ suite('MCP-операции хранилища (#191)', function () {
   test('продолжение full-обновления: keep-local оставляет локальные файлы и копии выгрузки даже при dirty', async () => {
     const { key, dumpDir } = setupConflictScenario({ dirty: true });
     const dumpModHash = computeFileHash(path.join(dumpDir, REL_MOD));
+    const dumpBinHash = computeFileHash(path.join(dumpDir, REL_BIN));
     const conflict = await ok<FullUpdateOutput>('update', { path: ROOT, full: true });
     assert.strictEqual(conflict.outcome, 'conflict');
     assert.strictEqual(conflict.conflictDetails?.find((item) => item.path === REL_MOD)?.dirty, true);
@@ -924,7 +928,10 @@ suite('MCP-операции хранилища (#191)', function () {
     assert.ok(changes.changed.has(REL_MOD));
     assert.ok(changes.changed.has(REL_ADD));
     assert.strictEqual(loadHashCache(workspace.workspaceRoot, key).files[REL_MOD], dumpModHash);
-    assert.strictEqual(loadFileStatIndex(workspace.workspaceRoot, key).files[REL_MOD].hash, computeFileHash(path.join(workspace.configRoot, REL_MOD)));
+    const statAfterKeepLocal = loadFileStatIndex(workspace.workspaceRoot, key);
+    assert.strictEqual(statAfterKeepLocal.files[REL_MOD].hash, computeFileHash(path.join(workspace.configRoot, REL_MOD)));
+    assert.strictEqual(statAfterKeepLocal.files[REL_BIN].hash, computeFileHash(path.join(workspace.configRoot, REL_BIN)));
+    assert.strictEqual(statAfterKeepLocal.files[REL_BIN].baselineHash, dumpBinHash, 'keep-local сохраняет baseline выгрузки');
     assert.ok(!('pending' in result));
   });
 

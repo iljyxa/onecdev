@@ -289,7 +289,7 @@ async function tracePromiseReads<T>(rootDir: string, action: () => Promise<T>): 
 suite('RepositoryFullUpdatePerformance — крупная конфигурация и тёплый кэш', function () {
   this.timeout(60000);
 
-  test('холодный кэш хеширует все файлы и сохраняет оба кэша; прогретый — только корень и неподдерживаемые файлы', async () => {
+  test('холодный кэш хеширует все файлы и сохраняет оба кэша; прогретый — только файлы корня', async () => {
     const h = createHarness(EXTRA_SUPPORTED_FILES);
     try {
       const projectFiles = withoutDumpInfo(listFiles(h.configRoot));
@@ -314,7 +314,7 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
       assert.strictEqual(cold.metrics.walkedProjectFiles, projectFiles.length);
       assert.strictEqual(cold.metrics.walkedDumpFiles, dumpFiles.length);
       assert.strictEqual(cold.metrics.statIndexHits, 0);
-      assert.strictEqual(cold.metrics.statIndexMisses, supportedProject.length);
+      assert.strictEqual(cold.metrics.statIndexMisses, projectFiles.length);
       assert.strictEqual(cold.metrics.hashedProjectFiles, projectFiles.length);
       assert.strictEqual(cold.metrics.hashedDumpFiles, dumpFiles.length);
       assert.strictEqual(cold.metrics.skippedUnchangedDumpFiles, 0);
@@ -329,7 +329,11 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
         computeFileHash(path.join(dumpDir, 'Configuration.xml'))
       );
       const savedStatIndex = loadFileStatIndex(h.workspaceRoot, scopeKey);
-      assert.strictEqual(Object.keys(savedStatIndex.files).length, supportedProject.length);
+      assert.strictEqual(Object.keys(savedStatIndex.files).length, projectFiles.length);
+      assert.ok(unsupportedProject.length > 0);
+      for (const rel of unsupportedProject) {
+        assert.ok(savedStatIndex.files[rel], `неподдерживаемый файл ${rel} должен быть в stat-индексе`);
+      }
 
       h.outputLines.length = 0;
       const warm = await runFullUpdate(h, dumpDir);
@@ -337,23 +341,25 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
       assert.deepStrictEqual(warm.changedFiles, []);
       assert.strictEqual(warm.metrics.walkedProjectFiles, projectFiles.length);
       assert.strictEqual(warm.metrics.walkedDumpFiles, dumpFiles.length);
-      assert.strictEqual(warm.metrics.statIndexHits, supportedProject.length);
+      assert.strictEqual(warm.metrics.statIndexHits, projectFiles.length);
       assert.strictEqual(warm.metrics.statIndexMisses, 0);
       assert.strictEqual(
         warm.metrics.hashedProjectFiles,
-        unsupportedProject.length,
-        'поддерживаемые файлы проекта не должны перехешироваться'
+        0,
+        'ни один неизменённый файл проекта, включая неподдерживаемые, не должен перехешироваться'
       );
-      // HashCache хранит только поддерживаемые файлы, поэтому файлы корня и неподдерживаемые
-      // файлы вне корня (например, Help/ru.html) хешируются, а остальные единицы пропускаются.
-      const uncoveredDumpFiles = dumpFiles.filter(
-        (rel) => !isSupportedConfigFile(rel) && !rootFiles.includes(rel)
-      );
-      const expectedHashedDump = rootFiles.length + uncoveredDumpFiles.length;
-      assert.strictEqual(warm.metrics.hashedDumpFiles, expectedHashedDump);
-      assert.strictEqual(warm.metrics.skippedUnchangedDumpFiles, dumpFiles.length - expectedHashedDump);
+      // Baseline неподдерживаемых файлов берётся из stat-индекса, поэтому Help/ru.html
+      // неизменённой единицы пропускается; хешируются только файлы корня/новых/изменённых единиц.
+      assert.strictEqual(warm.metrics.hashedDumpFiles, rootFiles.length);
+      assert.strictEqual(warm.metrics.skippedUnchangedDumpFiles, dumpFiles.length - rootFiles.length);
       assert.ok(warm.metrics.skippedUnchangedDumpFiles > 1000);
       assertLogMatchesMetrics(perfLineOf(h.outputLines), warm.metrics);
+      const phaseSum = (metric: Metrics): number =>
+        Object.values(metric.phases).reduce((sum: number, value) => sum + value, 0);
+      assert.ok(
+        warm.metrics.totalDurationMs <= phaseSum(warm.metrics),
+        'totalDurationMs учитывает вложенные фазы один раз'
+      );
 
       const warmLine = perfLineOf(h.outputLines);
       const warmPhases = metricValue(warmLine, 'phases');
@@ -385,8 +391,6 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
     const h = createHarness(EXTRA_SUPPORTED_FILES);
     try {
       const projectFiles = withoutDumpInfo(listFiles(h.configRoot));
-      const supportedProject = projectFiles.filter(isSupportedConfigFile);
-      const unsupportedProject = projectFiles.filter((rel) => !isSupportedConfigFile(rel));
       const dumpDir = makeDump(h);
       const first = await runFullUpdate(h, dumpDir);
       assert.strictEqual(first.outcome, 'done', `ожидался успех: ${[...first.warnings, ...first.messages].join(' | ')}`);
@@ -407,9 +411,9 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
       h.outputLines.length = 0;
       const second = await runFullUpdate(h, dumpDir);
       assert.strictEqual(second.outcome, 'done', `ожидался успех: ${[...second.warnings, ...second.messages].join(' | ')}`);
-      assert.strictEqual(second.metrics.statIndexHits, supportedProject.length);
+      assert.strictEqual(second.metrics.statIndexHits, projectFiles.length);
       assert.strictEqual(second.metrics.statIndexMisses, 0);
-      assert.strictEqual(second.metrics.hashedProjectFiles, unsupportedProject.length);
+      assert.strictEqual(second.metrics.hashedProjectFiles, 0);
       assert.strictEqual(second.metrics.hashedDumpFiles, expectedHashedDump);
       assert.strictEqual(second.metrics.skippedUnchangedDumpFiles, dumpFiles.length - expectedHashedDump);
       assert.ok(second.metrics.skippedUnchangedDumpFiles > 900);
@@ -428,12 +432,11 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
     const h = createHarness(EXTRA_SUPPORTED_FILES);
     try {
       const projectFiles = withoutDumpInfo(listFiles(h.configRoot));
-      const supportedProject = projectFiles.filter(isSupportedConfigFile);
       const dumpDir = makeDump(h);
       const result = await runFullUpdate(h, dumpDir);
       assert.strictEqual(result.outcome, 'done', `ожидался успех: ${[...result.warnings, ...result.messages].join(' | ')}`);
       const statIndex = loadFileStatIndex(h.workspaceRoot, scopeKeyOf(h));
-      assert.strictEqual(Object.keys(statIndex.files).length, supportedProject.length);
+      assert.strictEqual(Object.keys(statIndex.files).length, projectFiles.length);
 
       const modifiedRel = 'Catalogs/Валюты/Ext/ObjectModule.bsl';
       const deletedRel = 'Catalogs/Валюты/Ext/Help.xml';
@@ -460,7 +463,6 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
     const h = createHarness(EXTRA_SUPPORTED_FILES);
     try {
       const projectFiles = withoutDumpInfo(listFiles(h.configRoot));
-      const supportedProject = projectFiles.filter(isSupportedConfigFile);
       const baselineDumpDir = makeDump(h);
       const baseline = await runFullUpdate(h, baselineDumpDir);
       assert.strictEqual(baseline.outcome, 'done', `ожидался успех: ${[...baseline.warnings, ...baseline.messages].join(' | ')}`);
@@ -486,7 +488,7 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
       const statIndex = loadFileStatIndex(h.workspaceRoot, scopeKeyOf(h));
       assert.strictEqual(statIndex.files[racyRel], undefined, 'записанный в racy-окне файл не попадает в индекс');
       assert.ok(statIndex.files['Catalogs/Валюты.xml'], 'остальные файлы должны быть в индексе');
-      assert.strictEqual(Object.keys(statIndex.files).length, supportedProject.length - 1);
+      assert.strictEqual(Object.keys(statIndex.files).length, projectFiles.length - 1);
 
       const scanner = new UnloadedChangesScanner(h.workspaceRoot, () => h.clock.ms);
       const traced = await tracePromiseReads(h.configRoot, () => scanner.scan({

@@ -5,6 +5,7 @@ import * as path from 'path';
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { buildHashSnapshot, buildScopeKey, computeFileHash, loadHashCache, saveHashCache } from '../../infra/cache/HashCache';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
+import { removePathWithRetries } from '../../infra/fs/PathRemoval';
 import { applyRepositoryMerge } from '../../infra/repository/RepositoryMergeApplier';
 import type { MergePlanEntry } from '../../infra/repository/RepositoryMergePlanner';
 import { buildRepositoryScopeKey } from '../../infra/repository/RepositoryLockState';
@@ -330,6 +331,9 @@ suite('RepositoryFullUpdatePending — сохранение, раскладка 
     assert.ok(record.guardHashes['Configuration.xml']);
     const copyPath = path.join(buildPendingRepositoryDir(workspaceRoot, target, record.id), REL_MOD);
     assert.strictEqual(fs.readFileSync(copyPath, 'utf-8'), '<dump/>');
+    const loaded = loadFullUpdatePending(workspaceRoot, target, record.id);
+    assert.ok(loaded);
+    assert.strictEqual(loaded.entries[0].dumpRel, dumpRel);
   });
 
   test('loadFullUpdatePending: отсутствует, небезопасный id, другой target, битый контракт', async () => {
@@ -364,6 +368,63 @@ suite('RepositoryFullUpdatePending — сохранение, раскладка 
       fs.writeFileSync(jsonPath, bad, 'utf-8');
       assert.strictEqual(loadFullUpdatePending(workspaceRoot, target, record.id), undefined, bad);
     }
+
+    const parsed = JSON.parse(original) as {
+      entries: Record<string, unknown>[];
+      guardHashes: Record<string, unknown>;
+      target: Record<string, unknown>;
+    };
+    const badVariants: [string, (doc: typeof parsed) => void][] = [
+      ['entry не объект', (doc) => { (doc.entries as unknown[])[0] = null; }],
+      ['rel отсутствует', (doc) => { Reflect.deleteProperty(doc.entries[0], 'rel'); }],
+      ['rel не строка', (doc) => { doc.entries[0].rel = 5; }],
+      ['rel пустой', (doc) => { doc.entries[0].rel = ''; }],
+      ['rel ../outside', (doc) => { doc.entries[0].rel = '../outside.txt'; }],
+      ['rel абсолютный posix', (doc) => { doc.entries[0].rel = '/abs/file.xml'; }],
+      ['rel с .. внутри', (doc) => { doc.entries[0].rel = 'a/../../b.xml'; }],
+      ['rel с прямым слешем', (doc) => { doc.entries[0].rel = 'a\\..\\b.xml'; }],
+      ['rel с обратным слешем', (doc) => { doc.entries[0].rel = 'Catalogs\\Файл.xml'; }],
+      ['rel с диском Windows', (doc) => { doc.entries[0].rel = 'C:\\evil.xml'; }],
+      ['rel с диском Windows posix', (doc) => { doc.entries[0].rel = 'C:/evil.xml'; }],
+      ['rel с диском без слеша', (doc) => { doc.entries[0].rel = 'C:relative.xml'; }],
+      ['rel с нулевым символом', (doc) => { doc.entries[0].rel = 'Catalogs/\0Файл.xml'; }],
+      ['rel с пустым сегментом', (doc) => { doc.entries[0].rel = 'Catalogs//Файл.xml'; }],
+      ['rel с точкой-сегментом', (doc) => { doc.entries[0].rel = './Catalogs/Файл.xml'; }],
+      ['rel с точкой внутри', (doc) => { doc.entries[0].rel = 'Catalogs/./Файл.xml'; }],
+      ['dumpRel небезопасный', (doc) => { doc.entries[0].dumpRel = '../dump.xml'; }],
+      ['dumpRel не строка', (doc) => { doc.entries[0].dumpRel = 5; }],
+      ['kind неизвестный', (doc) => { doc.entries[0].kind = 'other'; }],
+      ['localHash не строка', (doc) => { doc.entries[0].localHash = 5; }],
+      ['localHash пустой', (doc) => { doc.entries[0].localHash = ''; }],
+      ['repositoryHash не строка', (doc) => { doc.entries[0].repositoryHash = 5; }],
+      ['baseHash не строка', (doc) => { doc.entries[0].baseHash = 5; }],
+      ['dirty не булев', (doc) => { doc.entries[0].dirty = 'yes'; }],
+      ['hasBaseline не булев', (doc) => { doc.entries[0].hasBaseline = 1; }],
+      ['binary не булев', (doc) => { doc.entries[0].binary = null; }],
+      ['guardHashes с ..', (doc) => { doc.guardHashes['../outside.txt'] = 'hash'; }],
+      ['guardHashes абсолютный', (doc) => { doc.guardHashes['/abs/file.xml'] = 'hash'; }],
+      ['guardHashes с .. внутри', (doc) => { doc.guardHashes['a/../../b.xml'] = 'hash'; }],
+      ['guardHashes с обратным слешем', (doc) => { doc.guardHashes['a\\b.xml'] = 'hash'; }],
+      ['guardHashes с диском', (doc) => { doc.guardHashes['C:\\evil.xml'] = 'hash'; }],
+      ['guardHashes с нулевым символом', (doc) => { doc.guardHashes['a\0b.xml'] = null; }],
+      ['guardHashes пустой ключ', (doc) => { doc.guardHashes[''] = null; }],
+      ['guardHashes значение не строка', (doc) => { doc.guardHashes['Configuration.xml'] = 5; }],
+      ['guardHashes пустое значение', (doc) => { doc.guardHashes['Configuration.xml'] = ''; }],
+      ['target.configKind неизвестен', (doc) => { doc.target.configKind = 'other'; }],
+      ['target.configKind cfe не совпадает со scope', (doc) => { doc.target.configKind = 'cfe'; }],
+      ['target.configRoot пустой', (doc) => { doc.target.configRoot = ''; }],
+      ['target.displayName не строка', (doc) => { doc.target.displayName = 5; }],
+      ['target.extensionName не строка', (doc) => { doc.target.extensionName = 5; }],
+      ['target.extensionName строка не совпадает со scope', (doc) => { doc.target.extensionName = 'EVOLC'; }],
+    ];
+    for (const [title, mutate] of badVariants) {
+      const doc = JSON.parse(original) as typeof parsed;
+      mutate(doc);
+      const bad = JSON.stringify(doc);
+      fs.writeFileSync(jsonPath, bad, 'utf-8');
+      assert.strictEqual(loadFullUpdatePending(workspaceRoot, target, record.id), undefined, title);
+    }
+
     fs.writeFileSync(jsonPath, original, 'utf-8');
     assert.ok(loadFullUpdatePending(workspaceRoot, target, record.id));
   });
@@ -384,7 +445,8 @@ suite('RepositoryFullUpdatePending — проверка свежести', () =>
     expectStale(verify(copyRecord(record, { createdAt: 'не дата' }), 0));
   });
 
-  test('изменение, удаление и появление конфликтных файлов делает сессию устаревшей', async () => {
+  test('изменение, удаление и появление конфликтных файлов делает сессию устаревшей', async function () {
+    this.timeout(15000);
     const { workspaceRoot, configRoot, record } = await createPendingFixture();
 
     fs.appendFileSync(path.join(configRoot, REL_MOD), '\n<!-- правка после pending -->', 'utf-8');
@@ -432,6 +494,57 @@ suite('RepositoryFullUpdatePending — проверка свежести', () =>
       verifyFullUpdatePendingFreshness(corrupt.workspaceRoot, corrupt.record, [], () => new Date(NOW_MS))
     );
     assert.ok(corruptResult.reasons.some((reason) => reason.includes(REL_MOD)));
+  });
+
+  test('небезопасные пути записи и guardHashes не читаются и дают stale', async () => {
+    const { workspaceRoot, target, record } = await createPendingFixture();
+    const outside = path.join(path.dirname(target.configRoot), 'outside.txt');
+    fs.writeFileSync(outside, 'чужое', 'utf-8');
+    const unsafeEntry = { ...record.entries[0], rel: '../outside.txt' };
+    const bad = copyRecord(record, {
+      entries: [unsafeEntry, ...record.entries.slice(1)],
+      guardHashes: { ...record.guardHashes, '../outside.txt': 'hash', 'a/../../b.xml': null },
+    });
+
+    const result = expectStale(verifyFullUpdatePendingFreshness(workspaceRoot, bad, [outside], () => new Date(NOW_MS)));
+
+    assert.ok(result.reasons.some((reason) => reason.includes('../outside.txt') || reason.includes('a/../../b.xml')));
+    assert.deepStrictEqual(result.dirtyConflicts, []);
+    assert.strictEqual(fs.readFileSync(outside, 'utf-8'), 'чужое');
+    assert.throws(() => loadPendingConflictPlan(workspaceRoot, bad), /небезопас|некоррект/i);
+  });
+
+  test('повреждённая запись verifyFullUpdatePendingFreshness не падает и возвращает причины', async () => {
+    const { workspaceRoot, record } = await createPendingFixture();
+    const verify = (bad: FullUpdatePendingRecord) =>
+      expectStale(verifyFullUpdatePendingFreshness(workspaceRoot, bad, [], () => new Date(NOW_MS)));
+
+    const badTarget = verify(copyRecord(record, {
+      target: { configRoot: 5 } as unknown as FullUpdatePendingRecord['target'],
+    }));
+    assert.ok(badTarget.reasons.some((reason) => /цел/i.test(reason)));
+
+    const badGuard = verify(copyRecord(record, {
+      guardHashes: [] as unknown as FullUpdatePendingRecord['guardHashes'],
+    }));
+    assert.ok(badGuard.reasons.some((reason) => /отпечатк/i.test(reason)));
+
+    const badEntries = verify(copyRecord(record, {
+      entries: {} as unknown as FullUpdatePendingRecord['entries'],
+    }));
+    assert.ok(badEntries.reasons.some((reason) => /список конфликтов/i.test(reason)));
+
+    const badEntry = verify(copyRecord(record, {
+      entries: [null as unknown as FullUpdatePendingRecord['entries'][number], ...record.entries],
+    }));
+    assert.ok(badEntry.reasons.some((reason) => /Некорректный путь/i.test(reason)));
+
+    const badId = verify(copyRecord(record, { id: '../чужой' }));
+    assert.ok(badId.reasons.some((reason) => /идентификатор/i.test(reason)));
+    const badIdType = verify(copyRecord(record, { id: 5 as unknown as string }));
+    assert.ok(badIdType.reasons.some((reason) => /идентификатор/i.test(reason)));
+    assert.throws(() => loadPendingConflictPlan(workspaceRoot, copyRecord(record, { id: '../чужой' })), /идентификатор/i);
+    assert.throws(() => loadPendingConflictPlan(workspaceRoot, copyRecord(record, { scopeKey: '../чужая' })), /идентификатор|область/i);
   });
 
   test('dirty-конфликты возвращаются отдельно, контракт и цель проверяются', async () => {
@@ -531,5 +644,25 @@ suite('RepositoryFullUpdatePending — удаление и очистка', () =
       assert.ok(fs.existsSync(kept), kept);
     }
     assert.strictEqual(fs.existsSync(path.join(root, 'empty-scope')), false);
+  });
+
+  test('pruneFullUpdatePending не падает при гонке/ошибке удаления пустого scope-каталога', () => {
+    const workspaceRoot = makeTempDir('v8-pending-prune-race-');
+    const root = getRepositoryPendingDir(workspaceRoot);
+    const oldA = writePendingFile(root, 'scopeA', 'old-a', JSON.stringify({ createdAt: new Date(NOW_MS - FULL_UPDATE_PENDING_TTL_MS - 1).toISOString() }));
+    const oldB = writePendingFile(root, 'scopeB', 'old-b', JSON.stringify({ createdAt: new Date(NOW_MS - FULL_UPDATE_PENDING_TTL_MS - 1).toISOString() }));
+    const emptyScope = path.join(root, 'empty-scope');
+    fs.mkdirSync(emptyScope);
+    const blockedScopes = new Set([path.resolve(path.dirname(oldA)), path.resolve(emptyScope)]);
+    const removed = pruneFullUpdatePending(workspaceRoot, NOW, FULL_UPDATE_PENDING_TTL_MS, (targetPath) => {
+      if (blockedScopes.has(path.resolve(targetPath))) {
+        throw Object.assign(new Error('каталог занят'), { code: 'EBUSY' });
+      }
+      removePathWithRetries(targetPath);
+    });
+    assert.deepStrictEqual([...removed].sort(), [oldA, oldB].sort());
+    assert.ok(fs.existsSync(path.join(root, 'scopeA')), 'заблокированный пустой scope остался до следующей очистки');
+    assert.strictEqual(fs.existsSync(path.join(root, 'scopeB')), false, 'освобождённый scopeB удалён');
+    assert.ok(fs.existsSync(emptyScope));
   });
 });

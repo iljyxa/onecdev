@@ -15,6 +15,7 @@ import {
 import {
   FILE_STAT_RACY_WINDOW_MS,
   createFileStatIndexFromKnown,
+  type FileStatIndex,
 } from '../../infra/cache/FileStatIndex';
 import {
   buildScopeKey,
@@ -67,10 +68,6 @@ function withoutDumpInfo(files: readonly string[]): string[] {
 
 function rootDumpFiles(files: readonly string[]): string[] {
   return files.filter((rel) => rel === 'Configuration.xml' || rel.startsWith('Ext/'));
-}
-
-function countSupported(files: readonly string[]): number {
-  return files.filter((rel) => isSupportedConfigFile(rel)).length;
 }
 
 function cfTarget(configRoot: string, displayName = 'ТорговыйУчет'): RepositoryTarget {
@@ -185,6 +182,45 @@ suite('RepositoryFullUpdateMetrics', () => {
     assert.strictEqual(metrics.totalDurationMs, 50);
   });
 
+  test('вложенные фазы суммируются в phases, но не удваивают totalDurationMs', async () => {
+    const metrics = createFullUpdateMetrics();
+    let clock = 0;
+    await measureFullUpdatePhase(metrics, 'plan', () => clock, async () => {
+      clock += 10;
+      await measureFullUpdatePhase(metrics, 'project-scan', () => clock, () => {
+        clock += 5;
+      });
+      await measureFullUpdatePhase(metrics, 'dump-hash', () => clock, () => {
+        clock += 7;
+      });
+    });
+    assert.strictEqual(metrics.phases.plan, 22);
+    assert.strictEqual(metrics.phases['project-scan'], 5);
+    assert.strictEqual(metrics.phases['dump-hash'], 7);
+    assert.strictEqual(metrics.totalDurationMs, 22, 'внешняя фаза уже включает вложенные');
+
+    const failing = createFullUpdateMetrics();
+    let failingClock = 0;
+    await assert.rejects(
+      measureFullUpdatePhase(failing, 'plan', () => failingClock, async () => {
+        failingClock += 1;
+        await measureFullUpdatePhase(failing, 'project-scan', () => failingClock, () => {
+          failingClock += 4;
+          throw new Error('вложенный сбой');
+        });
+      }),
+      /вложенный сбой/
+    );
+    assert.strictEqual(failing.phases.plan, 5);
+    assert.strictEqual(failing.phases['project-scan'], 4);
+    assert.strictEqual(failing.totalDurationMs, 5);
+    let afterClock = 0;
+    await measureFullUpdatePhase(failing, 'apply', () => afterClock, () => {
+      afterClock += 3;
+    });
+    assert.strictEqual(failing.totalDurationMs, 8, 'после вложенной ошибки глубина снова нулевая');
+  });
+
   test('formatFullUpdateMetrics форматирует пустые фазы и все счётчики', () => {
     const empty = createFullUpdateMetrics();
     assert.strictEqual(
@@ -253,7 +289,7 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(result.metrics.hashedProjectFiles, expectedProject.length);
     assert.strictEqual(result.metrics.hashedDumpFiles, expectedDump.length);
     assert.strictEqual(result.metrics.statIndexHits, 0);
-    assert.strictEqual(result.metrics.statIndexMisses, supportedProject.length);
+    assert.strictEqual(result.metrics.statIndexMisses, expectedProject.length);
     assert.strictEqual(result.metrics.skippedUnchangedDumpFiles, 0);
     assert.strictEqual(typeof result.metrics.phases['project-scan'], 'number');
     assert.strictEqual(typeof result.metrics.phases['dump-hash'], 'number');
@@ -278,13 +314,15 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     for (const rel of expectedDump) {
       assert.strictEqual(result.dumpHashes[rel], computeFileHash(path.join(dumpDir, rel)));
     }
-    assert.deepStrictEqual(Object.keys(result.localEntries).sort(byName), supportedProject.slice().sort(byName));
-    for (const rel of supportedProject) {
+    assert.deepStrictEqual(Object.keys(result.localEntries).sort(byName), expectedProject.slice().sort(byName));
+    for (const rel of expectedProject) {
       const entry = result.localEntries[rel];
       assert.strictEqual(entry.hash, computeFileHash(path.join(projectDir, rel)));
       const stat = fs.statSync(path.join(projectDir, rel));
       assert.deepStrictEqual(entry.stat, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
+      assert.strictEqual(entry.baselineHash, undefined, 'без базовой линии baselineHash не выдумывается');
     }
+    assert.ok(supportedProject.length > 0);
     assert.deepStrictEqual(Object.keys(result.dumpRelByProjectRel).sort(byName), expectedProject);
     for (const rel of expectedProject) {
       assert.strictEqual(result.dumpRelByProjectRel[rel], rel);
@@ -300,13 +338,12 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const expectedProject = withoutDumpInfo(listTreeFiles(projectDir));
-    const supportedProject = expectedProject.filter((rel) => isSupportedConfigFile(rel));
     const unsupportedProject = expectedProject.filter((rel) => !isSupportedConfigFile(rel));
 
     const first = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs));
     const scopeKey = buildScopeKey('cf', projectDir, '');
     const statIndex = createFileStatIndexFromKnown(scopeKey, first.localEntries, nowMs);
-    assert.strictEqual(Object.keys(statIndex.files).length, supportedProject.length);
+    assert.strictEqual(Object.keys(statIndex.files).length, expectedProject.length);
 
     const moduleRel = 'Catalogs/Валюты/Ext/ObjectModule.bsl';
     const unitFiles = [
@@ -335,9 +372,10 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
 
     assert.strictEqual(second.metrics.hashedDumpFiles, expectedHashedDump);
     assert.strictEqual(second.metrics.skippedUnchangedDumpFiles, expectedSkippedDump);
-    assert.strictEqual(second.metrics.statIndexHits, supportedProject.length);
+    assert.strictEqual(second.metrics.statIndexHits, expectedProject.length);
     assert.strictEqual(second.metrics.statIndexMisses, 0);
-    assert.strictEqual(second.metrics.hashedProjectFiles, unsupportedProject.length);
+    assert.strictEqual(second.metrics.hashedProjectFiles, 0);
+    assert.ok(unsupportedProject.length > 0, 'в фикстуре должны быть неподдерживаемые файлы');
 
     const moduleEntry = second.plan.entries.find((entry) => entry.rel === moduleRel);
     assert.ok(moduleEntry);
@@ -374,8 +412,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(dirtyEntry.action, 'conflict-write');
     assert.strictEqual(classifyMergeConflict(dirtyEntry), 'modified');
     assert.strictEqual(third.metrics.statIndexMisses, 1);
-    assert.strictEqual(third.metrics.statIndexHits, supportedProject.length - 1);
-    assert.strictEqual(third.metrics.hashedProjectFiles, unsupportedProject.length + 1);
+    assert.strictEqual(third.metrics.statIndexHits, expectedProject.length - 1);
+    assert.strictEqual(third.metrics.hashedProjectFiles, 1);
     assert.strictEqual(third.metrics.hashedDumpFiles, expectedHashedDump);
     assert.strictEqual(third.metrics.skippedUnchangedDumpFiles, expectedSkippedDump);
   });
@@ -464,7 +502,7 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(second.dumpRelByProjectRel[locallyDeletedRel], locallyDeletedRel);
   });
 
-  test('локальные правка/добавление/удаление и двоичный файл; localEntries только для поддерживаемых путей', async () => {
+  test('локальные правка/добавление/удаление и двоичный файл; localEntries по всем файлам проекта', async () => {
     const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-local-project-');
     const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-local-dump-');
     const target = cfTarget(projectDir);
@@ -519,18 +557,218 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(isTextMergeFile(binaryRel), false);
     assert.strictEqual(binaryEntry.repositoryHash, first.dumpHashes[binaryRel]);
     assert.strictEqual(binaryEntry.localHash, computeFileHash(path.join(projectDir, binaryRel)));
-    assert.strictEqual(binaryRel in result.localEntries, false);
-    assert.ok(Object.keys(result.localEntries).every((rel) => isSupportedConfigFile(rel)));
+    assert.ok(binaryRel in result.localEntries);
+    assert.strictEqual(result.localEntries[binaryRel].hash, computeFileHash(path.join(projectDir, binaryRel)));
+    assert.strictEqual(result.localEntries[binaryRel].baselineHash, first.dumpHashes[binaryRel]);
     assert.ok(localAddedRel in result.localEntries);
     assert.strictEqual(deletedRel in result.localEntries, false);
+    const currentFiles = expectedProject.filter((rel) => rel !== deletedRel).concat(localAddedRel).sort(byName);
+    assert.deepStrictEqual(Object.keys(result.localEntries).sort(byName), currentFiles);
+    assert.ok(supportedProject.length > 0 && unsupportedProject.length > 0);
 
-    const expectedHits = supportedProject.length - 2;
+    const expectedHits = expectedProject.length - 3;
     assert.strictEqual(result.metrics.statIndexHits, expectedHits);
-    assert.strictEqual(result.metrics.statIndexMisses, 2);
-    assert.strictEqual(result.metrics.hashedProjectFiles, unsupportedProject.length + 2);
+    assert.strictEqual(result.metrics.statIndexMisses, 3);
+    assert.strictEqual(result.metrics.hashedProjectFiles, 3);
     assert.strictEqual(result.metrics.hashedDumpFiles, rootDumpFiles(expectedDump).length);
     assert.strictEqual(result.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootDumpFiles(expectedDump).length);
     assert.deepStrictEqual(result.dumpHashes, first.dumpHashes);
+  });
+
+  test('неподдерживаемые файлы: baselineHash из statIndex, fallback старого индекса и keep-local', async function () {
+    this.timeout(15000);
+    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-dump-');
+    const target = cfTarget(projectDir);
+    const nowMs = Date.now() + 3_600_000;
+    const relHelp = 'Catalogs/Валюты/Ext/Help/ru.html';
+    const expectedProject = withoutDumpInfo(listTreeFiles(projectDir));
+    const expectedDump = withoutDumpInfo(listTreeFiles(dumpDir));
+    assert.strictEqual(isSupportedConfigFile(relHelp), false);
+
+    const first = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs));
+    const scopeKey = buildScopeKey('cf', projectDir, '');
+    const supportedBase: Record<string, string> = {};
+    for (const [rel, hash] of Object.entries(first.dumpHashes)) {
+      if (isSupportedConfigFile(rel)) {
+        supportedBase[rel] = hash;
+      }
+    }
+    const withBaselineEntries = Object.fromEntries(Object.entries(first.localEntries).map(([rel, known]) => [
+      rel,
+      isSupportedConfigFile(rel) ? known : { ...known, baselineHash: first.dumpHashes[rel] },
+    ]));
+    const explicitIndex = createFileStatIndexFromKnown(scopeKey, withBaselineEntries, nowMs);
+    const rootFiles = rootDumpFiles(expectedDump);
+
+    const warm = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      statIndex: explicitIndex,
+    }));
+    assert.strictEqual(warm.metrics.hashedProjectFiles, 0);
+    assert.strictEqual(warm.metrics.statIndexHits, expectedProject.length);
+    assert.strictEqual(warm.metrics.hashedDumpFiles, rootFiles.length, 'неподдерживаемый файл неизменённой единицы не хешируется');
+    assert.strictEqual(warm.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootFiles.length);
+    assert.ok(warm.plan.entries.every((entry) => entry.action === 'noop'));
+
+    const legacyIndex = createFileStatIndexFromKnown(scopeKey, first.localEntries, nowMs);
+    const fallback = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      statIndex: legacyIndex,
+    }));
+    assert.strictEqual(fallback.metrics.hashedProjectFiles, 0);
+    assert.strictEqual(fallback.metrics.hashedDumpFiles, rootFiles.length);
+    assert.strictEqual(fallback.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootFiles.length);
+
+    const fromSnapshot = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      snapshotHashes: { [relHelp]: first.dumpHashes[relHelp] },
+      statIndex: legacyIndex,
+    }));
+    assert.strictEqual(fromSnapshot.metrics.hashedDumpFiles, rootFiles.length, 'baseline неподдерживаемого файла берётся из снимка');
+
+    const withoutUnsupported: FileStatIndex = {
+      schemaVersion: explicitIndex.schemaVersion,
+      scopeKey,
+      files: Object.fromEntries(Object.entries(explicitIndex.files).filter(([rel]) => rel !== relHelp)),
+    };
+    const noBaseline = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      statIndex: withoutUnsupported,
+    }));
+    assert.strictEqual(noBaseline.metrics.hashedDumpFiles, rootFiles.length + 1, 'без baseline неподдерживаемый файл хешируется');
+    assert.strictEqual(noBaseline.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootFiles.length - 1);
+
+    fs.appendFileSync(path.join(projectDir, relHelp), '\n<!-- локальная правка -->', 'utf-8');
+    fs.appendFileSync(path.join(dumpDir, relHelp), '\n<!-- версия хранилища -->', 'utf-8');
+    bumpDumpInfoVersion(path.join(dumpDir, CONFIG_DUMP_INFO_FILE), 'Catalog.Валюты', 'unsupported-keep-local');
+    const localHash = computeFileHash(path.join(projectDir, relHelp));
+    const dumpHash = computeFileHash(path.join(dumpDir, relHelp));
+
+    const conflict = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      statIndex: explicitIndex,
+    }));
+    const conflictEntry = conflict.plan.entries.find((entry) => entry.rel === relHelp);
+    assert.ok(conflictEntry);
+    assert.strictEqual(conflictEntry.action, 'conflict-write');
+    assert.strictEqual(conflictEntry.localHash, localHash);
+    assert.strictEqual(conflictEntry.repositoryHash, dumpHash);
+    assert.strictEqual(conflictEntry.baseHash, first.dumpHashes[relHelp]);
+
+    const keptLocalEntries = Object.fromEntries(Object.entries(conflict.localEntries).map(([rel, known]) => [
+      rel,
+      rel === relHelp ? { ...known, baselineHash: dumpHash } : known,
+    ]));
+    const keptIndex = createFileStatIndexFromKnown(scopeKey, keptLocalEntries, nowMs);
+    const next = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      statIndex: keptIndex,
+    }));
+    const nextEntry = next.plan.entries.find((entry) => entry.rel === relHelp);
+    assert.ok(nextEntry);
+    assert.strictEqual(nextEntry.action, 'conflict-write', 'keep-local сохраняет baseline и конфликт на следующем обновлении');
+    assert.strictEqual(nextEntry.baseHash, dumpHash);
+    assert.strictEqual(nextEntry.localHash, localHash);
+    assert.strictEqual(nextEntry.repositoryHash, dumpHash);
+  });
+
+  test('неподдерживаемые файлы: добавление, удаление и молчаливые write/delete', async function () {
+    this.timeout(15000);
+    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-change-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-change-dump-');
+    const target = cfTarget(projectDir);
+    const nowMs = Date.now() + 3_600_000;
+    const relHelp = 'Catalogs/Валюты/Ext/Help/ru.html';
+    const relAdded = 'Catalogs/Валюты/Ext/Help/local.html';
+
+    const first = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs));
+    const scopeKey = buildScopeKey('cf', projectDir, '');
+    const baselineEntries = Object.fromEntries(Object.entries(first.localEntries).map(([rel, known]) => [
+      rel,
+      isSupportedConfigFile(rel) ? known : { ...known, baselineHash: first.dumpHashes[rel] },
+    ]));
+    const statIndex = createFileStatIndexFromKnown(scopeKey, baselineEntries, nowMs);
+    const supportedBase: Record<string, string> = {};
+    for (const [rel, hash] of Object.entries(first.dumpHashes)) {
+      if (isSupportedConfigFile(rel)) {
+        supportedBase[rel] = hash;
+      }
+    }
+
+    fs.writeFileSync(path.join(projectDir, relAdded), '<html>локальный</html>', 'utf-8');
+    fs.rmSync(path.join(projectDir, relHelp));
+    const localChanges = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: supportedBase,
+      statIndex,
+    }));
+    const addedEntry = localChanges.plan.entries.find((entry) => entry.rel === relAdded);
+    assert.ok(addedEntry);
+    assert.strictEqual(addedEntry.action, 'conflict-delete');
+    assert.strictEqual(classifyMergeConflict(addedEntry), 'added');
+    assert.strictEqual(addedEntry.baseHash, null);
+    assert.strictEqual(addedEntry.repositoryHash, null);
+    const deletedEntry = localChanges.plan.entries.find((entry) => entry.rel === relHelp);
+    assert.ok(deletedEntry);
+    assert.strictEqual(deletedEntry.action, 'conflict-write');
+    assert.strictEqual(classifyMergeConflict(deletedEntry), 'deleted');
+    assert.strictEqual(deletedEntry.localHash, null);
+    assert.strictEqual(deletedEntry.baseHash, first.dumpHashes[relHelp]);
+
+    const cleanProject = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-silent-project-');
+    const cleanDump = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-silent-dump-');
+    const cleanTarget = cfTarget(cleanProject);
+    const cleanFirst = await planRepositoryFullUpdate(optionsFor(cleanTarget, cleanProject, cleanDump, nowMs));
+    const cleanKey = buildScopeKey('cf', cleanProject, '');
+    const cleanEntries = Object.fromEntries(Object.entries(cleanFirst.localEntries).map(([rel, known]) => [
+      rel,
+      isSupportedConfigFile(rel) ? known : { ...known, baselineHash: cleanFirst.dumpHashes[rel] },
+    ]));
+    const cleanIndex = createFileStatIndexFromKnown(cleanKey, cleanEntries, nowMs);
+    const cleanBase: Record<string, string> = {};
+    for (const [rel, hash] of Object.entries(cleanFirst.dumpHashes)) {
+      if (isSupportedConfigFile(rel)) {
+        cleanBase[rel] = hash;
+      }
+    }
+    fs.appendFileSync(path.join(cleanDump, relHelp), '\n<!-- новая версия -->', 'utf-8');
+    bumpDumpInfoVersion(path.join(cleanDump, CONFIG_DUMP_INFO_FILE), 'Catalog.Валюты', 'unsupported-silent');
+    const silentWrite = await planRepositoryFullUpdate(optionsFor(cleanTarget, cleanProject, cleanDump, nowMs, {
+      baseHashes: cleanBase,
+      statIndex: cleanIndex,
+    }));
+    const writeEntry = silentWrite.plan.entries.find((entry) => entry.rel === relHelp);
+    assert.ok(writeEntry);
+    assert.strictEqual(writeEntry.action, 'write');
+    assert.strictEqual(writeEntry.localHash, cleanFirst.dumpHashes[relHelp]);
+    assert.strictEqual(writeEntry.repositoryHash, computeFileHash(path.join(cleanDump, relHelp)));
+
+    const deleteProject = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-delete-project-');
+    const deleteDump = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-delete-dump-');
+    const deleteTarget = cfTarget(deleteProject);
+    const deleteFirst = await planRepositoryFullUpdate(optionsFor(deleteTarget, deleteProject, deleteDump, nowMs));
+    const deleteKey = buildScopeKey('cf', deleteProject, '');
+    const deleteEntries = Object.fromEntries(Object.entries(deleteFirst.localEntries).map(([rel, known]) => [
+      rel,
+      isSupportedConfigFile(rel) ? known : { ...known, baselineHash: deleteFirst.dumpHashes[rel] },
+    ]));
+    const deleteIndex = createFileStatIndexFromKnown(deleteKey, deleteEntries, nowMs);
+    const deleteBase: Record<string, string> = {};
+    for (const [rel, hash] of Object.entries(deleteFirst.dumpHashes)) {
+      if (isSupportedConfigFile(rel)) {
+        deleteBase[rel] = hash;
+      }
+    }
+    fs.rmSync(path.join(deleteDump, relHelp));
+    const silentDelete = await planRepositoryFullUpdate(optionsFor(deleteTarget, deleteProject, deleteDump, nowMs, {
+      baseHashes: deleteBase,
+      statIndex: deleteIndex,
+    }));
+    const deleteEntry = silentDelete.plan.entries.find((entry) => entry.rel === relHelp);
+    assert.ok(deleteEntry);
+    assert.strictEqual(deleteEntry.action, 'delete');
+    assert.strictEqual(deleteEntry.repositoryHash, null);
+    assert.strictEqual(deleteEntry.baseHash, deleteFirst.dumpHashes[relHelp]);
   });
 });
 
@@ -763,16 +1001,13 @@ suite('RepositoryFullUpdatePlan — отсутствующий/битый Config
     assert.strictEqual(result.metrics.hashedDumpFiles, expectedDump.length);
     assert.strictEqual(result.metrics.skippedUnchangedDumpFiles, 0);
     assert.strictEqual(result.metrics.statIndexHits, 0);
-    assert.strictEqual(result.metrics.statIndexMisses, countSupported(expectedProject));
+    assert.strictEqual(result.metrics.statIndexMisses, expectedProject.length);
     assert.strictEqual(result.configDumpInfoSource, null);
     assert.strictEqual(result.configDumpInfoChanged, true);
     assert.strictEqual(result.hasReliableBaseline, false);
     assert.ok(result.plan.entries.every((entry) => entry.action === 'noop'));
     assert.deepStrictEqual(Object.keys(result.dumpHashes).sort(byName), expectedDump);
-    assert.deepStrictEqual(
-      Object.keys(result.localEntries).sort(byName),
-      expectedProject.filter((rel) => isSupportedConfigFile(rel)).sort(byName)
-    );
+    assert.deepStrictEqual(Object.keys(result.localEntries).sort(byName), expectedProject.slice().sort(byName));
   });
 });
 
@@ -833,11 +1068,10 @@ suite('RepositoryFullUpdatePlan — раскладки XML, ошибки и гр
     assert.strictEqual('Catalogs/Тест.xml' in result.dumpHashes, false);
     assert.strictEqual(result.metrics.skippedUnchangedDumpFiles, 2);
     assert.strictEqual(result.metrics.hashedDumpFiles, 3);
-    assert.strictEqual('Unknown/Файл.txt' in result.localEntries, false);
     assert.strictEqual(result.dumpHashes['Unknown/Файл.txt'], computeFileHash(dumpUnknown));
     assert.strictEqual(result.dumpHashes['Catalogs/БезXml/Ext/Module.bsl'], computeFileHash(dumpNoXml));
     assert.strictEqual(result.dumpHashes['Catalogs/Тест/Ext/ObjectModule.bsl'], computeFileHash(dumpModule));
-    assert.strictEqual(result.localEntries['Unknown/Файл.txt'], undefined);
+    assert.strictEqual(result.localEntries['Unknown/Файл.txt'].hash, computeFileHash(projectUnknown));
     assert.strictEqual(result.localEntries['Catalogs/БезXml/Ext/Module.bsl'].hash, computeFileHash(projectNoXml));
     assert.strictEqual(result.localEntries['Catalogs/Тест/Ext/ObjectModule.bsl'].hash, computeFileHash(projectModule));
     assert.strictEqual(result.localEntries['Configuration.xml'].hash, computeFileHash(path.join(projectDir, 'Configuration.xml')));

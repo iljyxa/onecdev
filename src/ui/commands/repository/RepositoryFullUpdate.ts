@@ -168,6 +168,15 @@ export async function runRepositoryFullUpdate(
     locksResumed: false,
     metrics,
   };
+  const recordMergeResult = (merge: MergeApplyResult): void => {
+    result.changedFiles.push(...merge.writtenFiles, ...merge.deletedFiles);
+    result.deletedFiles.push(...merge.deletedFiles);
+    result.keptLocalFiles.push(...merge.keptLocalFiles);
+  };
+  const recordFinalizeResult = (finalize: FinalizeFullUpdateResult): void => {
+    result.changedFiles.push(...finalize.writtenFiles, ...finalize.deletedFiles);
+    result.deletedFiles.push(...finalize.deletedFiles);
+  };
   const label = `Обновление «${target.displayName}» из хранилища`;
   const flowDeps = recordFlowDeps(deps, result);
   if (!ensureRepositoryGuardFree(services, flowDeps, label)) {
@@ -254,7 +263,7 @@ export async function runRepositoryFullUpdate(
       result.outcome = 'done';
       flowDeps.notifyInfo(`Конфигурация «${target.displayName}» обновлена из хранилища, файлы проекта заменены.`);
       if (connected) {
-        await measureFullUpdatePhase(metrics, 'locks', nowClock, () => resumeRepositoryLocks(
+        const locksOutcome = await measureFullUpdatePhase(metrics, 'locks', nowClock, () => resumeRepositoryLocks(
           target,
           services,
           flowDeps,
@@ -263,7 +272,7 @@ export async function runRepositoryFullUpdate(
             progress.report({ ...event, ...phase(3, event.phase), target: event.target });
           }
         ));
-        result.locksResumed = true;
+        result.locksResumed = locksOutcome === 'done';
       }
       return result;
     }
@@ -401,6 +410,7 @@ export async function runRepositoryFullUpdate(
           backupDir: operationBackupDir,
           services,
         }));
+        recordMergeResult(merge);
         const updatedEntries = updateLocalEntriesAfterApply(
           localEntries,
           currentPlan,
@@ -437,6 +447,10 @@ export async function runRepositoryFullUpdate(
           saveHashCache: saveHashCacheImpl,
           saveFileStatIndex: saveFileStatIndexImpl,
         });
+        recordFinalizeResult(finalize);
+        if (finalize.syncError !== undefined) {
+          throw new Error(finalize.syncError);
+        }
         const savedPending = isMcp && pendingConflictEntries.length > 0
           ? saveFullUpdatePending(
             projectRoot,
@@ -484,18 +498,7 @@ export async function runRepositoryFullUpdate(
       break;
     }
 
-    const writtenFiles = [
-      ...iterationOutcomes.flatMap((item) => item.merge.writtenFiles),
-      ...completedFinalize.writtenFiles,
-    ];
-    const deletedFiles = [
-      ...iterationOutcomes.flatMap((item) => item.merge.deletedFiles),
-      ...completedFinalize.deletedFiles,
-    ];
-    const keptLocalFiles = iterationOutcomes.flatMap((item) => item.merge.keptLocalFiles);
-    result.changedFiles = [...writtenFiles, ...deletedFiles];
-    result.deletedFiles = deletedFiles;
-    result.keptLocalFiles = keptLocalFiles;
+    const keptLocalFiles = result.keptLocalFiles;
     applied = 'база уже обновлена, файлы проекта заменены';
     if (pendingRecord) {
       applied = 'база уже обновлена, файлы проекта заменены частично: есть конфликты';
@@ -565,7 +568,7 @@ export async function runRepositoryFullUpdate(
     result.outcome = 'done';
     flowDeps.notifyInfo(`Конфигурация «${target.displayName}» обновлена из хранилища, файлы проекта заменены.`);
     if (connected) {
-      await measureFullUpdatePhase(metrics, 'locks', nowClock, () => resumeRepositoryLocks(
+      const locksOutcome = await measureFullUpdatePhase(metrics, 'locks', nowClock, () => resumeRepositoryLocks(
         target,
         services,
         flowDeps,
@@ -574,7 +577,7 @@ export async function runRepositoryFullUpdate(
           progress.report({ ...event, ...phase(7, event.phase), target: event.target });
         }
       ));
-      result.locksResumed = true;
+      result.locksResumed = locksOutcome === 'done';
     }
   } catch (error) {
     result.outcome = 'failed';

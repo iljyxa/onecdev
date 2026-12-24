@@ -13,7 +13,9 @@ import {
   buildHashSnapshotWithStatIndex,
   buildHashSnapshotWithStatIndexAsync,
   createEmptyFileStatIndex,
+  FILE_STAT_INDEX_SCHEMA_VERSION,
   loadFileStatIndex,
+  saveFileStatIndex,
 } from '../../infra/cache/FileStatIndex';
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { CONFIGURATION_ROOT_LOCK_NAME } from '../../infra/repository/RepositoryObjectNames';
@@ -245,6 +247,30 @@ suite('#189 UnloadedChangesScanner — не загруженные в базу �
     fs.mkdirSync(directoryNamedLikeXml);
     const afterDirectory = scanner.refreshFiles(deleted, [directoryNamedLikeXml]);
     assert.strictEqual(afterDirectory.changed.size, 0, 'каталог — не файл выгрузки');
+  });
+
+  test('сканер сохраняет записи неподдерживаемых файлов и их baselineHash', async () => {
+    saveBaseline(ws);
+    const scopeKey = buildScopeKey('cf', ws.configRoot);
+    const scanner = new UnloadedChangesScanner(ws.projectRoot, () => Date.now() + 60_000);
+    const first = await scanner.scan({ kind: 'cf', rootPath: ws.configRoot });
+    assert.strictEqual(first.hasBaseline, true);
+    const unsupportedEntry = {
+      size: 12, mtimeMs: 1000, ctimeMs: 1000, hash: 'local-html', baselineHash: 'base-html',
+    };
+    const loaded = loadFileStatIndex(ws.projectRoot, scopeKey);
+    saveFileStatIndex(ws.projectRoot, {
+      schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+      scopeKey,
+      files: { ...loaded.files, 'Catalogs/Валюты/Ext/Help/ru.html': unsupportedEntry },
+    });
+
+    const second = await scanner.scan({ kind: 'cf', rootPath: ws.configRoot });
+    const index = loadFileStatIndex(ws.projectRoot, scopeKey);
+
+    assert.strictEqual(second.changed.size, 0);
+    assert.strictEqual(second.deleted.size, 0);
+    assert.deepStrictEqual(index.files['Catalogs/Валюты/Ext/Help/ru.html'], unsupportedEntry);
   });
 
   test('сбой записи stat-индекса не обрывает подсчёт', async () => {

@@ -857,3 +857,14 @@ interface RepositoryUpdateToolResult {
   зависимости; новых `new Service` в командах нет; файлы ≤ ~800 строк, без `any`.
 - Один этап — один запуск `implementer`; после каждого этапа — связанные тесты, `npm run compile`, `npm run lint`;
   после последнего — `qa-gate.sh`, `reviewer`, `documenter`, PR с `Closes #314`.
+
+## Доработка по RETURN ревьюера
+
+- Базовая линия неподдерживаемых `isSupportedConfigFile` файлов хранится в `FileStatIndex` (аддитивное `baselineHash`, `schemaVersion: 1`) и сохраняется при пересборке индекса сканером; `HashCache` по-прежнему содержит только поддерживаемые файлы. Тёплое полное обновление не перехеширует неподдерживаемые файлы неизменённых единиц.
+- `measureFullUpdatePhase` учитывает вложенность: `totalDurationMs` — только время фаз верхнего уровня, `phases` — каждая фаза.
+- `resumeRepositoryLocks` возвращает `'done'|'busy'|'failed'`; `locksResumed` в результате полного обновления истинен только при `'done'`.
+- `skippedConcurrentFiles` обновляют/удаляют запись в `FileStatIndex` по фактическому состоянию файла.
+- `loadFullUpdatePending` валидирует все пути и поля записи (безопасные относительные POSIX-пути без `..`/абсолютных/дисковых префиксов); повреждённый или подменённый pending даёт `stale` без записи вне `configRoot`.
+- `finalizeFullUpdateInLease` сначала сохраняет `HashCache`/`FileStatIndex`; при их ошибке `ConfigDumpInfo.xml` не меняется.
+- `changedFiles`/`deletedFiles`/`keptLocalFiles` результата пополняются сразу после каждого применённого шага, чтобы частичное выполнение было видно при последующей ошибке.
+- `pruneFullUpdatePending` удаляет опустевший scope-каталог через `removePathWithRetries`, ошибки удаления не срывают очистку.

@@ -6,6 +6,7 @@ import {
   computeFileHashAsync,
   createHashSnapshot,
   isMissingSnapshotPath,
+  isSupportedConfigFile,
   resolveHashCacheFileStem,
   walkSupportedFiles,
   walkSupportedFilesAsync,
@@ -27,6 +28,8 @@ export interface FileStatEntry {
   mtimeMs: number;
   ctimeMs: number;
   hash: string;
+  /** Базовая линия версии хранилища для файлов вне HashCache (неподдерживаемые пути). */
+  baselineHash?: string;
 }
 
 /**
@@ -55,6 +58,7 @@ export function createEmptyFileStatIndex(scopeKey: string): FileStatIndex {
 export interface KnownFileStat {
   hash: string;
   stat: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>;
+  baselineHash?: string | null;
 }
 
 /** Строит индекс из уже известных хешей и stat без чтения файлов; racy-файлы не попадают в индекс. */
@@ -89,12 +93,16 @@ export function upsertFileStatEntry(
 }
 
 function toFileStatEntry(known: KnownFileStat): FileStatEntry {
-  return {
+  const entry: FileStatEntry = {
     size: known.stat.size,
     mtimeMs: known.stat.mtimeMs,
     ctimeMs: known.stat.ctimeMs,
     hash: known.hash,
   };
+  if (typeof known.baselineHash === 'string' && known.baselineHash.length > 0) {
+    entry.baselineHash = known.baselineHash;
+  }
+  return entry;
 }
 
 /**
@@ -123,7 +131,11 @@ export function loadFileStatIndex(projectRoot: string, scopeKey: string): FileSt
   const files: Record<string, FileStatEntry> = {};
   for (const [relativePath, value] of Object.entries(parsed.files)) {
     if (isFileStatEntry(value)) {
-      files[relativePath] = { size: value.size, mtimeMs: value.mtimeMs, ctimeMs: value.ctimeMs, hash: value.hash };
+      const entry: FileStatEntry = { size: value.size, mtimeMs: value.mtimeMs, ctimeMs: value.ctimeMs, hash: value.hash };
+      if (value.baselineHash !== undefined) {
+        entry.baselineHash = value.baselineHash;
+      }
+      files[relativePath] = entry;
     }
   }
   return { schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION, scopeKey, files };
@@ -219,6 +231,13 @@ class StatIndexSnapshotAccumulator {
 
   constructor(previous: FileStatIndex, private readonly nowMs: number, private readonly onFiles?: ReportFiles) {
     this.previousFiles = previous.files;
+    // Обход читает только поддерживаемые пути: записи неподдерживаемых файлов
+    // переносим из прежнего индекса, чтобы не потерять их baseline для полного обновления.
+    for (const [relativePath, entry] of Object.entries(previous.files)) {
+      if (!isSupportedConfigFile(relativePath)) {
+        this.indexFiles[relativePath] = entry;
+      }
+    }
   }
 
   /** Хеш из индекса, если stat файла не изменился; иначе файл нужно перехешировать. */
@@ -268,7 +287,8 @@ function hasSameEntries(
     return left?.size === right.size
       && left.mtimeMs === right.mtimeMs
       && left.ctimeMs === right.ctimeMs
-      && left.hash === right.hash;
+      && left.hash === right.hash
+      && left.baselineHash === right.baselineHash;
   });
 }
 
@@ -282,7 +302,9 @@ function isFileStatEntry(value: unknown): value is FileStatEntry {
     && isFiniteNumber(value.mtimeMs)
     && isFiniteNumber(value.ctimeMs)
     && typeof value.hash === 'string'
-    && value.hash.length > 0;
+    && value.hash.length > 0
+    && (value.baselineHash === undefined
+      || (typeof value.baselineHash === 'string' && value.baselineHash.length > 0));
 }
 
 function isFiniteNumber(value: unknown): value is number {

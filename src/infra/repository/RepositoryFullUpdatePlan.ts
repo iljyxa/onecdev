@@ -126,6 +126,24 @@ function lookupHash(hashes: Readonly<Record<string, string>> | undefined, rel: s
   return hashes && Object.prototype.hasOwnProperty.call(hashes, rel) ? hashes[rel] : null;
 }
 
+/**
+ * Базовая линия файла: для поддерживаемых — HashCache/снимок захватов, для
+ * неподдерживаемых (их нет в HashCache) — baselineHash из stat-индекса, затем
+ * внешние хеши и для старых индексов — последний известный хеш записи.
+ */
+function resolveBaseHash(options: FullUpdatePlanOptions, rel: string): string | null {
+  if (isSupportedConfigFile(rel)) {
+    return lookupHash(options.baseHashes, rel) ?? lookupHash(options.snapshotHashes, rel);
+  }
+  const indexEntry = options.statIndex?.files[rel];
+  if (indexEntry !== undefined && typeof indexEntry.baselineHash === 'string') {
+    return indexEntry.baselineHash;
+  }
+  return lookupHash(options.baseHashes, rel)
+    ?? lookupHash(options.snapshotHashes, rel)
+    ?? (indexEntry !== undefined ? indexEntry.hash : null);
+}
+
 function collectUnchangedUnits(
   previous: ReadonlyMap<string, string>,
   next: ReadonlyMap<string, string>,
@@ -197,22 +215,25 @@ export async function planRepositoryFullUpdate(options: FullUpdatePlanOptions): 
       const stat = fs.statSync(fullPath);
       const statView: StatView = { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
       const supported = isSupportedConfigFile(rel);
-      const indexEntry = supported ? options.statIndex?.files[rel] : undefined;
+      const indexEntry = options.statIndex?.files[rel];
       let hash: string;
       if (indexEntry !== undefined && !isRacyFileStat(stat, nowMs) && isFileStatEntryReusable(indexEntry, stat)) {
         metrics.statIndexHits += 1;
         hash = indexEntry.hash;
       } else {
-        if (supported) {
-          metrics.statIndexMisses += 1;
-        }
+        metrics.statIndexMisses += 1;
         hash = computeFileHash(fullPath);
         metrics.hashedProjectFiles += 1;
       }
       byRel.set(rel, { hash, stat: statView });
-      if (supported) {
-        entries[rel] = { hash, stat: statView };
+      const known: KnownFileStat = { hash, stat: statView };
+      if (!supported) {
+        const baseline = resolveBaseHash(options, rel);
+        if (baseline !== null) {
+          known.baselineHash = baseline;
+        }
       }
+      entries[rel] = known;
       reportFile();
     }
     return { files, byRel, entries };
@@ -244,7 +265,7 @@ export async function planRepositoryFullUpdate(options: FullUpdatePlanOptions): 
       dumpByProjectRel.set(projectRel, dumpRel);
       dumpRelByProjectRel[projectRel] = dumpRel;
       const unitFullName = resolveLockUnitByRelativePath(dumpRel, options.target);
-      const baseHash = lookupHash(options.baseHashes, projectRel) ?? lookupHash(options.snapshotHashes, projectRel);
+      const baseHash = resolveBaseHash(options, projectRel);
       let repositoryHash: string;
       if (
         unitFullName !== null
@@ -273,7 +294,7 @@ export async function planRepositoryFullUpdate(options: FullUpdatePlanOptions): 
       rel,
       repositoryHash: dumpRel !== undefined ? dumpHashes[dumpRel] : null,
       localHash: local !== undefined ? local.hash : null,
-      baseHash: lookupHash(options.baseHashes, rel) ?? lookupHash(options.snapshotHashes, rel),
+      baseHash: resolveBaseHash(options, rel),
       scope: ALL_SCOPE,
     };
     if (dumpRel !== undefined && dumpRel !== rel) {

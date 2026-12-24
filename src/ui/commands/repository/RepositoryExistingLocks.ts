@@ -119,6 +119,8 @@ interface BatchResult {
   keptLocal: number;
 }
 
+export type ResumeRepositoryLocksOutcome = 'done' | 'busy' | 'failed';
+
 /** Пакетный запуск после импорта или по кнопке в уведомлении. */
 export async function resumeRepositoryLocks(
   target: RepositoryTarget,
@@ -126,7 +128,7 @@ export async function resumeRepositoryLocks(
   deps: RepositoryFileSyncDeps = DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
   requested: readonly string[] = [],
   report?: ReportProgress
-): Promise<void> {
+): Promise<ResumeRepositoryLocksOutcome> {
   const label = `Синхронизация собственных захватов «${target.displayName}»`;
   let progress: ReturnType<typeof repositoryProgress> | undefined;
   try {
@@ -163,11 +165,16 @@ export async function resumeRepositoryLocks(
       return result;
     });
 
-    if (leased.acquired && leased.value) {
+    if (!leased.acquired) {
+      return 'busy';
+    }
+    if (leased.value) {
       reportBatch(target, leased.value, services, deps);
     }
+    return 'done';
   } catch (error) {
     reportFlowError(services, deps, label, error);
+    return 'failed';
   } finally {
     progress?.dispose();
   }

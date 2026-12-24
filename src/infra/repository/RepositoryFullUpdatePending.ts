@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { computeFileHash } from '../cache/HashCache';
 import { writeFileAtomic } from '../fs/AtomicFileWriter';
-import { removePathWithRetries } from '../fs/PathRemoval';
+import { removePathWithRetries, type RemoveTree } from '../fs/PathRemoval';
 import { isStale, mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 import { buildRepositoryScopeKey } from './RepositoryLockState';
 import type { MergeChoice } from './RepositoryMergeApplier';
@@ -81,6 +81,51 @@ function isSafePendingId(id: string): boolean {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Относительный POSIX-путь внутри configRoot/pending без выхода за пределы каталога. */
+function isSafePendingRelativePath(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length === 0 || value.includes('\\') || value.includes('\0')) {
+    return false;
+  }
+  if (path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value)) {
+    return false;
+  }
+  return value.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
+function isHashOrNull(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && value.length > 0);
+}
+
+function isPendingConflictKind(value: unknown): value is FullUpdateConflictKind {
+  return value === 'modified' || value === 'added' || value === 'deleted';
+}
+
+function isValidPendingTarget(value: unknown): value is RepositoryTarget {
+  return isPlainObject(value)
+    && typeof value.configRoot === 'string' && value.configRoot.length > 0
+    && (value.configKind === 'cf' || value.configKind === 'cfe')
+    && typeof value.displayName === 'string'
+    && (value.extensionName === undefined || typeof value.extensionName === 'string');
+}
+
+function isValidPendingEntry(value: unknown): value is PendingConflictRecord {
+  return isPlainObject(value)
+    && isSafePendingRelativePath(value.rel)
+    && (value.dumpRel === undefined || isSafePendingRelativePath(value.dumpRel))
+    && isPendingConflictKind(value.kind)
+    && isHashOrNull(value.localHash)
+    && isHashOrNull(value.repositoryHash)
+    && isHashOrNull(value.baseHash)
+    && typeof value.dirty === 'boolean'
+    && typeof value.hasBaseline === 'boolean'
+    && typeof value.binary === 'boolean';
+}
+
+function isValidGuardHashes(value: unknown): value is Record<string, string | null> {
+  return isPlainObject(value)
+    && Object.entries(value).every(([rel, expected]) => isSafePendingRelativePath(rel) && isHashOrNull(expected));
 }
 
 function isSupportedSchemaVersion(version: number): boolean {
@@ -193,13 +238,19 @@ export function loadFullUpdatePending(
     if (typeof parsed.id !== 'string' || typeof parsed.createdAt !== 'string' || typeof parsed.scopeKey !== 'string') {
       return undefined;
     }
-    if (!isPlainObject(parsed.target) || !Array.isArray(parsed.entries) || !isPlainObject(parsed.guardHashes)) {
+    if (!isValidPendingTarget(parsed.target)) {
+      return undefined;
+    }
+    if (!Array.isArray(parsed.entries) || !parsed.entries.every(isValidPendingEntry)) {
+      return undefined;
+    }
+    if (!isValidGuardHashes(parsed.guardHashes)) {
       return undefined;
     }
     if (parsed.id !== id || parsed.scopeKey !== scopeKey) {
       return undefined;
     }
-    if (buildRepositoryScopeKey(parsed.target as unknown as RepositoryTarget) !== scopeKey) {
+    if (buildRepositoryScopeKey(parsed.target) !== scopeKey) {
       return undefined;
     }
     return parsed as unknown as FullUpdatePendingRecord;
@@ -220,6 +271,14 @@ export function loadPendingConflictPlan(
   workspaceRoot: string,
   record: FullUpdatePendingRecord
 ): { plan: MergePlan; dumpDir: string } {
+  if (!isSafePendingId(record.id) || !isSafePendingId(record.scopeKey)) {
+    throw new Error('Некорректный идентификатор или область pending-сессии');
+  }
+  for (const entry of record.entries) {
+    if (!isSafePendingRelativePath(entry.rel)) {
+      throw new Error(`Некорректный путь «${entry.rel}» в pending-сессии`);
+    }
+  }
   const entries: MergePlanEntry[] = record.entries.map((entry) => ({
     rel: entry.rel,
     repositoryHash: entry.repositoryHash,
@@ -251,36 +310,66 @@ export function verifyFullUpdatePendingFreshness(
   if (!isSupportedSchemaVersion(record.schemaVersion)) {
     reasons.push('Некорректный формат pending-сессии');
   }
-  if (record.scopeKey !== buildRepositoryScopeKey(record.target)) {
+  const targetValid = isValidPendingTarget(record.target);
+  if (!targetValid) {
+    reasons.push('Некорректная цель pending-сессии');
+  }
+  const scopeValid = targetValid && record.scopeKey === buildRepositoryScopeKey(record.target);
+  if (targetValid && !scopeValid) {
     reasons.push('Pending-сессия относится к другой цели хранилища');
   }
+  const idSafe = typeof record.id === 'string' && isSafePendingId(record.id);
+  if (!idSafe) {
+    reasons.push('Некорректный идентификатор pending-сессии');
+  }
+  const sessionSafe = scopeValid && idSafe;
   const createdMs = Date.parse(record.createdAt);
   if (Number.isNaN(createdMs) || isStale(createdMs, nowMs, FULL_UPDATE_PENDING_TTL_MS)) {
     reasons.push('Срок ожидания pending-сессии истёк');
   }
 
-  for (const [rel, expected] of Object.entries(record.guardHashes)) {
-    const actual = fileHashOrNull(path.join(record.target.configRoot, rel));
-    if (actual !== expected) {
-      reasons.push(`Файл «${rel}» изменился после создания pending-сессии`);
+  if (!isPlainObject(record.guardHashes)) {
+    reasons.push('Некорректный список отпечатков состояния pending-сессии');
+  } else if (targetValid) {
+    for (const [rel, expected] of Object.entries(record.guardHashes)) {
+      if (!isSafePendingRelativePath(rel)) {
+        reasons.push(`Некорректный путь «${rel}» в pending-сессии`);
+        continue;
+      }
+      const actual = fileHashOrNull(path.join(record.target.configRoot, rel));
+      if (actual !== expected) {
+        reasons.push(`Файл «${rel}» изменился после создания pending-сессии`);
+      }
     }
   }
 
-  const repositoryDir = pendingRepositoryDir(workspaceRoot, record.scopeKey, record.id);
-  for (const entry of record.entries) {
-    if (entry.repositoryHash === null) {
-      continue;
-    }
-    const copyPath = path.join(repositoryDir, entry.rel);
-    if (!fs.existsSync(copyPath) || computeFileHash(copyPath) !== entry.repositoryHash) {
-      reasons.push(`Копия версии выгрузки для «${entry.rel}» отсутствует или повреждена`);
+  const repositoryDir = sessionSafe ? pendingRepositoryDir(workspaceRoot, record.scopeKey, record.id) : null;
+  if (!Array.isArray(record.entries)) {
+    reasons.push('Некорректный список конфликтов pending-сессии');
+  } else {
+    for (const entry of record.entries) {
+      if (!isPlainObject(entry) || !isSafePendingRelativePath(entry.rel)) {
+        reasons.push(`Некорректный путь «${String(isPlainObject(entry) ? entry.rel : undefined)}» в pending-сессии`);
+        continue;
+      }
+      if (entry.repositoryHash === null || repositoryDir === null) {
+        continue;
+      }
+      const copyPath = path.join(repositoryDir, entry.rel);
+      if (!fs.existsSync(copyPath) || computeFileHash(copyPath) !== entry.repositoryHash) {
+        reasons.push(`Копия версии выгрузки для «${entry.rel}» отсутствует или повреждена`);
+      }
     }
   }
 
   const dirtySet = new Set(dirtyAbsolutePaths.map((filePath) => path.resolve(filePath)));
-  const dirtyConflicts = record.entries
-    .filter((entry) => dirtySet.has(path.resolve(record.target.configRoot, entry.rel)))
-    .map((entry) => entry.rel);
+  const dirtyConflicts = targetValid && Array.isArray(record.entries)
+    ? record.entries
+      .filter((entry) => isPlainObject(entry)
+        && isSafePendingRelativePath(entry.rel)
+        && dirtySet.has(path.resolve(record.target.configRoot, entry.rel)))
+      .map((entry) => entry.rel)
+    : [];
   if (reasons.length > 0 || dirtyConflicts.length > 0) {
     return { fresh: false, reasons, dirtyConflicts };
   }
@@ -308,7 +397,8 @@ export function discardFullUpdatePending(
 export function pruneFullUpdatePending(
   workspaceRoot: string,
   now: Date,
-  maxAgeMs = FULL_UPDATE_PENDING_TTL_MS
+  maxAgeMs = FULL_UPDATE_PENDING_TTL_MS,
+  removePath: RemoveTree = removePathWithRetries
 ): string[] {
   const root = getRepositoryPendingDir(workspaceRoot);
   const nowMs = now.getTime();
@@ -326,15 +416,19 @@ export function pruneFullUpdatePending(
       try {
         const createdMs = readPendingCreatedAt(path.join(sessionDir, 'pending.json'));
         if (isStale(createdMs, nowMs, maxAgeMs)) {
-          removePathWithRetries(sessionDir);
+          removePath(sessionDir);
           removed.push(sessionDir);
         }
       } catch {
         // Сбой чтения или удаления одной сессии не должен мешать очистке остальных.
       }
     }
-    if (fs.readdirSync(scopeDir).length === 0) {
-      fs.rmdirSync(scopeDir);
+    try {
+      if (readDirOrEmpty(scopeDir).length === 0) {
+        removePath(scopeDir);
+      }
+    } catch {
+      // Сессию успели создать или каталог занят — оставляем до следующей очистки.
     }
   }
   return removed;

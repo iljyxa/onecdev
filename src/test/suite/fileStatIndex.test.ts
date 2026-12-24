@@ -90,6 +90,9 @@ suite('FileStatIndex', () => {
         scopeKey,
         files: {
           'Catalogs/Тест.xml': { size: 42, mtimeMs: 1700000000123.456, ctimeMs: 1700000000000.789, hash: 'abc' },
+          'Catalogs/Валюты/Ext/Help/ru.html': {
+            size: 7, mtimeMs: 1700000000123.456, ctimeMs: 1700000000000.789, hash: 'local-abc', baselineHash: 'base-abc',
+          },
         },
       };
       saveFileStatIndex(tempRoot, index);
@@ -186,6 +189,9 @@ suite('FileStatIndex', () => {
       ['ctimeMs — строка', '{"size":1,"mtimeMs":1,"ctimeMs":"1","hash":"h"}'],
       ['hash — число', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":5}'],
       ['hash — пустая строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":""}'],
+      ['baselineHash — число', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":5}'],
+      ['baselineHash — пустая строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":""}'],
+      ['baselineHash — null', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":null}'],
     ];
 
     for (const [title, badEntryJson] of badEntryCases) {
@@ -420,6 +426,50 @@ suite('FileStatIndex', () => {
       assert.strictEqual(second.hashedCount, 1);
       assert.strictEqual(second.indexChanged, true);
     });
+
+    test('пересборка индекса сканером сохраняет записи неподдерживаемых файлов и их baselineHash', () => {
+      const farFuture = Date.now() + 3_600_000;
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
+      const unsupportedEntry: FileStatEntry = {
+        size: 6, mtimeMs: 1000, ctimeMs: 1000, hash: 'local-readme', baselineHash: 'base-readme',
+      };
+      const withUnsupported: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: { ...first.index.files, 'README.md': unsupportedEntry },
+      };
+      saveFileStatIndex(tempRoot, withUnsupported);
+      const loaded = loadFileStatIndex(tempRoot, scopeKey);
+
+      const second = buildHashSnapshotWithStatIndex(scopeKey, configDir, loaded, farFuture + 1000);
+
+      assert.strictEqual(second.hashedCount, 0);
+      assert.strictEqual(second.indexChanged, false);
+      assert.deepStrictEqual(second.index.files['README.md'], unsupportedEntry);
+      assert.strictEqual('README.md' in second.snapshot.files, false, 'неподдерживаемый файл не попадает в HashCache-снапшот');
+    });
+
+    test('появление/исчезновение baselineHash у поддерживаемой записи считается изменением индекса', () => {
+      const farFuture = Date.now() + 3_600_000;
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
+      const supportRel = 'Catalogs/Тест.xml';
+      const forged: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          ...first.index.files,
+          [supportRel]: { ...first.index.files[supportRel], baselineHash: 'лишний-baseline' },
+        },
+      };
+
+      const second = buildHashSnapshotWithStatIndex(scopeKey, configDir, forged, farFuture + 1000);
+
+      assert.strictEqual(second.hashedCount, 0);
+      assert.strictEqual(second.indexChanged, true);
+      assert.strictEqual(second.index.files[supportRel].baselineHash, undefined);
+    });
   });
 
   suite('createFileStatIndexFromKnown / upsertFileStatEntry', () => {
@@ -440,6 +490,9 @@ suite('FileStatIndex', () => {
     test('валидные записи переносятся без чтения файлов, racy и будущие отбрасываются', () => {
       const entries: Record<string, KnownFileStat> = {
         'Catalogs/Валидный.xml': { hash: 'h-valid', stat: oldStat },
+        'Help/ru.html': { hash: 'h-local', stat: oldStat, baselineHash: 'h-base' },
+        'Catalogs/БезBaseline.html': { hash: 'h-local-2', stat: oldStat, baselineHash: null },
+        'Catalogs/ПустойBaseline.html': { hash: 'h-local-3', stat: oldStat, baselineHash: '' },
         'Catalogs/Racy.xml': { hash: 'h-racy', stat: racyStat },
         'Catalogs/Будущий.xml': { hash: 'h-future', stat: futureStat },
       };
@@ -451,6 +504,9 @@ suite('FileStatIndex', () => {
         scopeKey,
         files: {
           'Catalogs/Валидный.xml': { ...oldStat, hash: 'h-valid' },
+          'Help/ru.html': { ...oldStat, hash: 'h-local', baselineHash: 'h-base' },
+          'Catalogs/БезBaseline.html': { ...oldStat, hash: 'h-local-2' },
+          'Catalogs/ПустойBaseline.html': { ...oldStat, hash: 'h-local-3' },
         },
       });
     });
@@ -481,6 +537,22 @@ suite('FileStatIndex', () => {
       assert.deepStrictEqual(base.files['Catalogs/Цель.xml'], { ...oldStat, hash: 'old' });
       assert.deepStrictEqual(updated.files['Catalogs/Цель.xml'], { ...nextStat, hash: 'new' });
       assert.deepStrictEqual(updated.files['Catalogs/Сосед.xml'], { ...oldStat, hash: 'neighbor' });
+
+      const withBaseline = upsertFileStatEntry(
+        base,
+        'Help/ru.html',
+        { hash: 'local', stat: nextStat, baselineHash: 'base' },
+        nowMs
+      );
+      assert.deepStrictEqual(withBaseline.files['Help/ru.html'], { ...nextStat, hash: 'local', baselineHash: 'base' });
+      const cleared = upsertFileStatEntry(
+        withBaseline,
+        'Help/ru.html',
+        { hash: 'local-2', stat: nextStat, baselineHash: null },
+        nowMs
+      );
+      assert.strictEqual(cleared.files['Help/ru.html'].baselineHash, undefined);
+      assert.strictEqual(cleared.files['Help/ru.html'].hash, 'local-2');
     });
 
     test('upsertFileStatEntry с null удаляет запись (в том числе отсутствующую)', () => {

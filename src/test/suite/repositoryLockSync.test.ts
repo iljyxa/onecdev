@@ -2061,7 +2061,7 @@ suite('#281 — пакетное продолжение собственных �
       fs.appendFileSync(local, '\n// Проект');
       fs.appendFileSync(path.join(base, relative), '\n// База');
       const warnings: string[] = [];
-      let resumed: Promise<void> | undefined;
+      let resumed: ReturnType<typeof resumeRepositoryLocks> | undefined;
       const deps = baseDeps({
         dumpToTemp: fixture.dumpToTemp.bind(fixture),
         notifyWarning: (message) => { warnings.push(message); },
@@ -2360,17 +2360,23 @@ suite('#281 — пакетное продолжение собственных �
     const errors: string[] = [];
     const deps = baseDeps({ notifyError: (message) => { errors.push(message); } });
     try {
-      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.strictEqual(await resumeRepositoryLocks(h.target, h.services, deps), 'done');
       assert.strictEqual(errors.length, 0);
-      await resumeRepositoryLocks(h.target, h.services, deps, [owner]);
+      assert.strictEqual(await resumeRepositoryLocks(h.target, h.services, deps, [owner]), 'failed');
       assert.match(errors.pop() ?? '', /не удалось подтвердить актуальное состояние/);
       await h.repositoryService.saveBinding(h.target, { repoPath: path.join(h.workspaceRoot, 'missing'), repoUser: 'Admin', repoPassword: '' });
-      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.strictEqual(await resumeRepositoryLocks(h.target, h.services, deps), 'failed');
       assert.match(errors.pop() ?? '', /1cv8ddb/);
       await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
       h.repositoryService.lockState.applyLock(h.target, { anchor: owner, members: [owner, form, currency], mode: 'object' });
-      await resumeRepositoryLocks(h.target, h.services, deps);
+      assert.strictEqual(await resumeRepositoryLocks(h.target, h.services, deps), 'done');
       assert.strictEqual(errors.length, 0);
+      const held = h.guard.tryAcquire('Другая операция');
+      try {
+        assert.strictEqual(await resumeRepositoryLocks(h.target, h.services, deps), 'busy');
+      } finally {
+        held?.release();
+      }
     } finally {
       fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
     }

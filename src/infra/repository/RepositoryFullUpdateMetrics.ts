@@ -32,19 +32,34 @@ export function createFullUpdateMetrics(): FullUpdateMetrics {
   };
 }
 
+/**
+ * Глубина вложенных фаз: внешняя фаза уже включает время вложенных, поэтому в
+ * totalDurationMs попадает только время вызова верхнего уровня, а phases — все.
+ */
+const phaseDepth = new WeakMap<FullUpdateMetrics, number>();
+
 export async function measureFullUpdatePhase<T>(
   metrics: FullUpdateMetrics,
   phase: FullUpdatePhase,
   clock: () => number,
   fn: () => Promise<T> | T
 ): Promise<T> {
+  const depth = phaseDepth.get(metrics) ?? 0;
+  phaseDepth.set(metrics, depth + 1);
   const startedAt = clock();
   try {
     return await fn();
   } finally {
+    if (depth === 0) {
+      phaseDepth.delete(metrics);
+    } else {
+      phaseDepth.set(metrics, depth);
+    }
     const elapsed = clock() - startedAt;
     metrics.phases[phase] = (metrics.phases[phase] ?? 0) + elapsed;
-    metrics.totalDurationMs += elapsed;
+    if (depth === 0) {
+      metrics.totalDurationMs += elapsed;
+    }
   }
 }
 
