@@ -15,6 +15,7 @@ import { registerCfeBatchCommands } from './ext/CfeBatchCommands';
 import { registerCfeToolsCommands } from './ext/CfeToolsCommands';
 import { registerExtensionCommands } from './ext/ExtensionCommands';
 import { registerFormToolsCommands } from './form/FormToolsCommands';
+import { registerFormatStringCommands } from './format/FormatStringCommand';
 import { registerAddMetadataCommand } from './metadata/AddMetadataCommand';
 import { registerMetadataReportCommands } from './metadata/MetadataReportCommands';
 import { registerRemoveMetadataCommand } from './metadata/RemoveMetadataCommand';
@@ -74,6 +75,7 @@ export function registerCommands(
   registerTemplateToolsCommands(context, services);
   registerExternalObjectCommands(context, services);
   registerFormToolsCommands(context, services);
+  registerFormatStringCommands(context, services);
   registerTreeSearchCommands(context, services);
   registerFileCompareCommands(context, services);
   registerInitializeProjectCommand(context, services);

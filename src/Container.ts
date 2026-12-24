@@ -23,6 +23,7 @@ import { TreeSearchViewProvider } from './ui/views/search/TreeSearchViewProvider
 import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadataDecorationProvider';
 import { LspManager } from './lsp/LspManager';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
+import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
 import { RepositoryConnectionViewProvider } from './ui/views/RepositoryConnectionViewProvider';
 import { RepositoryHistoryViewProvider } from './ui/views/repositoryHistory/RepositoryHistoryViewProvider';
 import { ProjectEnvironmentViewProvider } from './ui/views/environment/ProjectEnvironmentViewProvider';
@@ -69,6 +70,7 @@ export class Container {
   private fileCompareControllerValue: FileCompareController | undefined;
   private repositoryConnectionViewProvider!: RepositoryConnectionViewProvider;
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
+  private formatStringViewProvider!: FormatStringViewProvider;
   private repositoryHistoryViewProvider!: RepositoryHistoryViewProvider;
   private projectEnvironmentViewProvider!: ProjectEnvironmentViewProvider;
   private standaloneServerViewProvider!: StandaloneServerViewProvider;
@@ -252,6 +254,7 @@ export class Container {
       subsystemEditorViewProvider: this.subsystemEditorViewProvider,
       repositoryConnectionViewProvider: this.repositoryConnectionViewProvider,
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
+      formatStringViewProvider: this.formatStringViewProvider,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       lspManager: this.lspManagerValue,
       projectEnvironmentViewProvider: this.projectEnvironmentViewProvider,
@@ -317,6 +320,8 @@ export class Container {
     );
     this.repositoryConnectionViewProvider = new RepositoryConnectionViewProvider(this.context.extensionUri);
     this.repositoryCommitViewProvider = new RepositoryCommitViewProvider(this.context.extensionUri);
+    this.formatStringViewProvider = new FormatStringViewProvider(this.context.extensionUri);
+    this.context.subscriptions.push(this.formatStringViewProvider);
     this.repositoryHistoryViewProvider = new RepositoryHistoryViewProvider(
       this.context.extensionUri,
       runtime.repositoryHistoryService

@@ -141,6 +141,7 @@ type SharedServiceKey =
   | 'subsystemEditorViewProvider'
   | 'repositoryConnectionViewProvider'
   | 'repositoryCommitViewProvider'
+  | 'formatStringViewProvider'
   | 'repositoryHistoryViewProvider'
   | 'lspManager'
   | 'projectEnvironmentViewProvider'
