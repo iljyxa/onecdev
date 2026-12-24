@@ -5,7 +5,7 @@ import {
   parseFormatString,
   toFormatStringFields,
 } from '../../domain/formatString/FormatStringParameters';
-import { previewFormattedValue } from '../../domain/formatString/FormatStringPreview';
+import { getFormatLocale, previewFormattedValue } from '../../domain/formatString/FormatStringPreview';
 import {
   encodeBslStringLiteral,
   findFormatStringTarget,
@@ -471,5 +471,20 @@ suite('BSL-литерал и поиск цели', () => {
     assert.strictEqual(cursorAfterLiteral.mode, 'create');
     const cursorBeforeLiteral = findFormatStringTarget('x = "a"', 0, 0);
     assert.strictEqual(cursorBeforeLiteral.mode, 'create');
+  });
+});
+
+suite('Форматная строка 1С - определения локалей', () => {
+  test('getFormatLocale возвращает разделители и тексты для ru и en', () => {
+    const ru = getFormatLocale('ru');
+    assert.deepStrictEqual(
+      [ru.decimalSeparator, ru.groupSeparator, ru.trueText, ru.falseText, ru.dateFormat],
+      [',', '\u00A0', 'Да', 'Нет', 'dd.MM.yyyy']
+    );
+    const en = getFormatLocale('en');
+    assert.deepStrictEqual(
+      [en.decimalSeparator, en.groupSeparator, en.trueText, en.falseText, en.dateFormat],
+      ['.', ',', 'Yes', 'No', 'MM/dd/yyyy']
+    );
   });
 });
