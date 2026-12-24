@@ -602,8 +602,8 @@ export async function runRepositoryFullUpdate(
 }
 
 function recordFlowDeps(deps: RepositoryFileSyncDeps, result: RepositoryFullUpdateResult): RepositoryFileSyncDeps {
-  return {
-    ...deps,
+  // Не spread: тесты передают прокси-объект внедрения, у которого spread теряет все методы.
+  const overrides: Pick<RepositoryFileSyncDeps, 'notifyBusy' | 'notifyInfo' | 'notifyWarning' | 'notifyError'> = {
     notifyBusy: (message) => {
       result.messages.push(message);
       deps.notifyBusy(message);
@@ -621,6 +621,14 @@ function recordFlowDeps(deps: RepositoryFileSyncDeps, result: RepositoryFullUpda
       deps.notifyError(message);
     },
   };
+  return new Proxy(deps, {
+    get(target, prop, receiver): unknown {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(overrides, prop)) {
+        return Reflect.get(overrides, prop);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 }
 
 function createConflictDetails(
