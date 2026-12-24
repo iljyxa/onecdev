@@ -30,6 +30,8 @@ import type {
   SubsystemXmlService,
 } from '../../infra/xml';
 import type { BslAnalyzerConfigService } from '../../infra/environment';
+import type { BslDiagnosticsBaselineService } from '../../infra/bsl/BslDiagnosticsBaselineService';
+import type { LspManager } from '../../lsp/LspManager';
 import type { MetadataTreeProvider } from '../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../tree/TreeNode';
 import type { PropertiesViewProvider } from '../views/properties/PropertiesViewProvider';
@@ -78,6 +80,8 @@ export interface CommandServices {
   repositoryHistoryService: RepositoryHistoryService;
   repositoryHistoryViewProvider: RepositoryHistoryViewProvider;
   bslAnalyzerConfigService: BslAnalyzerConfigService;
+  bslBaselineService?: BslDiagnosticsBaselineService;
+  lspManager?: LspManager;
   projectEnvironmentViewProvider: ProjectEnvironmentViewProvider;
   aiMcpViewProvider?: AiMcpViewProvider;
   universalPanelViewProvider?: UniversalPanelViewProvider;

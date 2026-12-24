@@ -35,7 +35,7 @@ export function resolveWritePathInsideRoot(
  * Существование — через `lstat`: висячий симлинк не «пропускается» как несуществующий,
  * а валит `realpath` — запись через него отклоняется, а не проверяется лексически.
  */
-function realPathOfExistingPrefix(absolutePath: string): string {
+export function realPathOfExistingPrefix(absolutePath: string): string {
   const tail: string[] = [];
   let current = absolutePath;
   while (!entryExists(current) && path.dirname(current) !== current) {

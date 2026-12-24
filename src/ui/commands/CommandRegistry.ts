@@ -9,6 +9,7 @@ import { registerDbCommands } from './db/DbCommands';
 import { registerExternalObjectCommands } from './external/ExternalObjectCommands';
 import { registerFileCompareCommands } from './fileCompare/FileCompareController';
 import { registerBorrowToExtensionCommand } from './ext/BorrowToExtensionCommand';
+import { registerBslBaselineCommands } from './bsl/BslBaselineCommands';
 import { registerCfFileCommands } from './ext/CfFileCommands';
 import { registerCfeBatchCommands } from './ext/CfeBatchCommands';
 import { registerCfeToolsCommands } from './ext/CfeToolsCommands';
@@ -86,6 +87,13 @@ export function registerCommands(
   registerRepositoryCommands(context, services);
   registerRepositoryLockStatusCommands(context, services);
   registerRepositoryHistoryCommands(context, services);
+  if (services.bslBaselineService && services.lspManager) {
+    registerBslBaselineCommands(context, {
+      bslBaselineService: services.bslBaselineService,
+      lspManager: services.lspManager,
+      outputChannel: services.outputChannel,
+    });
+  }
 }
 
 export { registerBslTemplateCommands } from './snippets/BslTemplateCommands';

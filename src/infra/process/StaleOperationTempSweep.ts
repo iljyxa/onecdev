@@ -1,4 +1,5 @@
 import { pruneStaleAgentDumps } from '../agent/AgentDumpCleanup';
+import { pruneStaleBaselineSnapshots } from '../bsl/BslBaselineSnapshots';
 import { pruneStaleImportTempDirs } from '../fs/WorkspaceTempDir';
 
 /**
@@ -16,9 +17,9 @@ export interface StaleOperationTempSweepResult {
 
 /**
  * Подметание хвостов операций, прерванных аварийным завершением extension host:
- * `import-temp/*` и одноразовых выгрузок агента. Шаги независимы: сбой одного не
- * мешает другому и возвращается текстом, а не исключением — очистка не должна
- * срывать активацию.
+ * `import-temp/*`, одноразовые выгрузки агента и временные файлы снимка baseline
+ * `.onecdev-bsl-snapshot-*`. Шаги независимы: сбой одного не мешает другому и
+ * возвращается текстом, а не исключением — очистка не должна срывать активацию.
  */
 export async function sweepStaleOperationTemp(
   workspaceRoot: string,
@@ -28,6 +29,7 @@ export async function sweepStaleOperationTemp(
   const steps: readonly (() => Promise<string[]>)[] = [
     () => pruneStaleImportTempDirs(workspaceRoot, now, maxAgeMs),
     () => pruneStaleAgentDumps(workspaceRoot, now, maxAgeMs),
+    () => pruneStaleBaselineSnapshots(workspaceRoot, now, maxAgeMs),
   ];
   const removed: string[] = [];
   const failures: string[] = [];

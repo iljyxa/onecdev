@@ -77,6 +77,7 @@ import { AiSkillsInstaller } from './infra/skills/AiSkillsInstaller';
 import { StandaloneServerService } from './infra/standalone';
 import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadataDecorationProvider';
 import { LspManager } from './lsp/LspManager';
+import { BslDiagnosticsBaselineService } from './infra/bsl/BslDiagnosticsBaselineService';
 import { BslReadonlyGuard } from './ui/readonly/BslReadonlyGuard';
 import { EditorReadonlyController } from './ui/readonly/EditorReadonlyController';
 import { registerSupportWatcher } from './ui/support/SupportWatcher';
@@ -177,6 +178,7 @@ export class Container {
   readonly bslAnalyzerMcpService: BslAnalyzerMcpService;
   readonly aiMcpViewProvider: AiMcpViewProvider;
   readonly lspManager: LspManager;
+  readonly bslBaselineService: BslDiagnosticsBaselineService;
   readonly changeDetector: ConfigurationChangeDetector;
   private readonly unloadedChangesScanner: UnloadedChangesScanner;
   readonly workingSetFilterController: WorkingSetFilterController;
@@ -407,6 +409,11 @@ export class Container {
         this.outputChannel.appendLine(line);
       }
     });
+    this.bslBaselineService = new BslDiagnosticsBaselineService(
+      workspaceFolder.uri.fsPath,
+      this.outputChannel,
+      { describeBinary: () => this.lspManager.describeAnalyzerBinary() }
+    );
     const extensionPackageJson = context.extension.packageJSON as { version?: string };
     this.mcpServer = new V8McpServer(
       this.buildMcpCommandServices(),
@@ -743,6 +750,8 @@ export class Container {
       repositoryHistoryService: this.repositoryHistoryService,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       bslAnalyzerConfigService: this.bslAnalyzerConfigService,
+      bslBaselineService: this.bslBaselineService,
+      lspManager: this.lspManager,
       projectEnvironmentViewProvider: this.projectEnvironmentViewProvider,
       standaloneServerService: this.standaloneServerService,
       standaloneServerViewProvider: this.standaloneServerViewProvider,
