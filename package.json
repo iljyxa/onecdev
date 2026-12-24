@@ -602,6 +602,18 @@
         "title": "BSL Analyzer: Показать лог"
       },
       {
+        "command": "onecdev.bslBaseline.acceptDiagnostic",
+        "title": "BSL Analyzer: Принять замечание"
+      },
+      {
+        "command": "onecdev.bslBaseline.acceptFile",
+        "title": "BSL Analyzer: Принять текущие замечания файла"
+      },
+      {
+        "command": "onecdev.bslBaseline.restore",
+        "title": "BSL Analyzer: Восстановить принятые замечания файла"
+      },
+      {
         "command": "onecdev.repository.connect",
         "title": "Подключить к хранилищу",
         "icon": "$(plug)"
@@ -952,6 +964,18 @@
         {
           "command": "onecdev.bsl.surround.region",
           "when": "false"
+        },
+        {
+          "command": "onecdev.bslBaseline.acceptDiagnostic",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.bslBaseline.acceptFile",
+          "when": "editorLangId == bsl && resourceScheme == file"
+        },
+        {
+          "command": "onecdev.bslBaseline.restore",
+          "when": "editorLangId == bsl && resourceScheme == file"
         }
       ],
       "editor/context": [
@@ -959,6 +983,16 @@
           "submenu": "onecdev.bslSurroundMenu",
           "when": "editorLangId == bsl && editorHasSelection",
           "group": "1_modification@1"
+        },
+        {
+          "command": "onecdev.bslBaseline.acceptFile",
+          "when": "editorLangId == bsl && resourceScheme == file",
+          "group": "3_analysis@1"
+        },
+        {
+          "command": "onecdev.bslBaseline.restore",
+          "when": "editorLangId == bsl && resourceScheme == file",
+          "group": "3_analysis@2"
         }
       ],
       "onecdev.bslSurroundMenu": [

@@ -18,8 +18,14 @@ export interface BslAnalyzerVersion {
  */
 export type SourceExcludeSupport = 'supported' | 'unsupported' | 'unknown';
 
+/** Минимальная версия с опубликованным CLI/LSP `[diagnostics.baseline]` (исследование #255). */
+export const BSL_ANALYZER_DIAGNOSTICS_BASELINE_MIN_VERSION = '0.4.7';
+
+export type DiagnosticsBaselineSupport = 'supported' | 'unsupported' | 'unknown';
+
 /** Тот же порог, что в строковой константе, — числами, чтобы не разбирать её при каждом сравнении. */
 const SOURCE_EXCLUDE_MIN: BslAnalyzerVersion = { major: 0, minor: 2, patch: 85 };
+const DIAGNOSTICS_BASELINE_MIN: BslAnalyzerVersion = { major: 0, minor: 4, patch: 7 };
 
 const DEFAULT_PROBE_TIMEOUT_MS = 5000;
 /** Выводу `--version` хватает сотни байт; предел защищает от бинарника, льющего бесконечный stdout. */
@@ -48,6 +54,14 @@ export function resolveSourceExcludeSupport(versionText: string | undefined): So
     return 'unknown';
   }
   return compareBslAnalyzerVersions(version, SOURCE_EXCLUDE_MIN) >= 0 ? 'supported' : 'unsupported';
+}
+
+export function resolveDiagnosticsBaselineSupport(versionText: string | undefined): DiagnosticsBaselineSupport {
+  const version = parseBslAnalyzerVersion(versionText);
+  if (!version) {
+    return 'unknown';
+  }
+  return compareBslAnalyzerVersions(version, DIAGNOSTICS_BASELINE_MIN) >= 0 ? 'supported' : 'unsupported';
 }
 
 /**
