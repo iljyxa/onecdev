@@ -139,6 +139,7 @@ suite('Внутренний CLI — пароль передаётся через
       const fakeV8 = createCaptureFakeDesigner(captureDir, captureFile);
       const infoBasePath = path.join(dir, 'база с пробелом');
 
+      const userName = 'Админ';
       process.env.ELECTRON_RUN_AS_NODE = '1';
       const { channel, lines } = createOutputChannel();
       const result = await runInternalCliCommand(
@@ -146,7 +147,7 @@ suite('Внутренний CLI — пароль передаётся через
           cliArgs: [
             'update-configuration',
             '-InfoBasePath', infoBasePath,
-            '-UserName', 'Admin',
+            '-UserName', userName,
             '-V8Path', fakeV8,
             '-Password', SECRET,
           ],
@@ -168,7 +169,7 @@ suite('Внутренний CLI — пароль передаётся через
       assert.strictEqual(runs.length, 1);
       const [run] = runs;
       assert.ok(run.args.includes(`/P${SECRET}`), `1cv8 обязан получить /P из env: ${run.args.join(' ')}`);
-      assert.ok(run.args.includes('/NАдмин'), run.args.join(' '));
+      assert.ok(run.args.includes(`/N${userName}`), run.args.join(' '));
       assert.ok(run.paramContent.includes(`/P"${escapedForParamFile(SECRET)}"`), run.paramContent);
       assert.ok(run.paramContent.includes(`/F "${infoBasePath}"`), run.paramContent);
       assert.strictEqual(run.rawArgs.length, 1, `в argv 1cv8 только /@<файл>: ${run.rawArgs.join(' ')}`);
