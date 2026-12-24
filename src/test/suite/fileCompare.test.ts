@@ -289,6 +289,7 @@ suite('OnecRepositoryContentProvider — содержимое эталонной
     const second = provider.store('/project/Module.bsl', 'вторая версия');
 
     provider.release(first.with({ scheme: 'file' }));
+    provider.release(first.with({ query: '' }));
     assert.strictEqual(provider.provideTextDocumentContent(first), 'первая версия');
     provider.release(first);
     assert.strictEqual(provider.provideTextDocumentContent(first), '');
