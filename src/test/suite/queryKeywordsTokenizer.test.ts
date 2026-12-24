@@ -18,6 +18,8 @@ suite('Конструктор запросов 1С: ключевые слова 
     const pairs: readonly (readonly [string, string])[] = [
       ['select', 'ВЫБРАТЬ'],
       ['ВЫБРАТЬ', 'ВЫБРАТЬ'],
+      ['allowed', 'РАЗРЕШЕННЫЕ'],
+      ['разрешенные', 'РАЗРЕШЕННЫЕ'],
       ['distinct', 'РАЗЛИЧНЫЕ'],
       ['top', 'ПЕРВЫЕ'],
       ['as', 'КАК'],
@@ -52,6 +54,10 @@ suite('Конструктор запросов 1С: ключевые слова 
       ['in', 'В'],
       ['between', 'МЕЖДУ'],
       ['like', 'ПОДОБНО'],
+      ['escape', 'СПЕЦСИМВОЛ'],
+      ['спецсимвол', 'СПЕЦСИМВОЛ'],
+      ['refs', 'ССЫЛКА'],
+      ['ссылка', 'ССЫЛКА'],
       ['is', 'ЕСТЬ'],
       ['cast', 'ВЫРАЗИТЬ'],
       ['case', 'ВЫБОР'],
@@ -138,7 +144,7 @@ suite('Конструктор запросов 1С: ключевые слова 
     for (const word of ['из', 'SELECT', 'ИСТИНА', 'null', 'Выбор', 'left', 'ВСЕ', 'Только']) {
       assert.strictEqual(isReservedAliasWord(word), true, word);
     }
-    for (const word of ['Поле', 'Поле2', '', 'НеИзСловаря']) {
+    for (const word of ['Поле', 'Поле2', '', 'НеИзСловаря', 'Ссылка', 'ALLOWED', 'REFS', 'ESCAPE']) {
       assert.strictEqual(isReservedAliasWord(word), false, word);
     }
 

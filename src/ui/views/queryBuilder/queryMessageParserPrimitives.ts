@@ -3,6 +3,7 @@
  * проверка формы объектов, допустимых ключей, enum и комментариев.
  * Webview — недоверенная сторона, поэтому любой мусор даёт undefined.
  */
+import { isValidQueryCommentRaw } from '../../../domain/query/QueryModel';
 import type {
   QueryComment,
   QueryJoinKind,
@@ -133,7 +134,7 @@ function parseComment(raw: unknown): QueryComment | undefined {
     return undefined;
   }
   const text = asString(obj.raw);
-  if (obj.kind !== 'line' || text === undefined || text === '') {
+  if (obj.kind !== 'line' || text === undefined || !isValidQueryCommentRaw(text)) {
     return undefined;
   }
   return { kind: 'line', raw: text };

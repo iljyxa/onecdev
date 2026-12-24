@@ -32,6 +32,8 @@ export interface QueryVirtualConditionalFieldRule {
 
 export interface QueryVirtualTableDef {
   readonly name: string;
+  /** Дополнительные имена платформы (перевод/историческое имя); канон остаётся в `name`. */
+  readonly aliases?: readonly string[];
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -92,6 +94,20 @@ const TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
   parameter('МетодДополнения', true, false, 'Метод дополнения групп записей.'),
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
+];
+
+// У «Обороты» регистра бухгалтерии восемь позиционных параметров платформы:
+// границы периода, периодичность, отборы по счёту/корсчёту и субконто.
+// Список накопления (5 позиций) для этого не подходит.
+const ACCOUNTING_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
+  parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
+  parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
+  parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
+  parameter('УсловиеСчета', true, false, 'Условие отбора оборотов по счету.'),
+  parameter('Субконто', true, false, 'Условие отбора оборотов по субконто.'),
+  parameter('Условие', true, false, 'Общее условие отбора записей регистра.'),
+  parameter('УсловиеКорСчета', true, false, 'Условие отбора оборотов по корреспондирующему счету.'),
+  parameter('КорСубконто', true, false, 'Условие отбора оборотов по корреспондирующему субконто.'),
 ];
 
 const MOVEMENT_PARAMETERS: readonly QueryVirtualTableParameter[] = [
@@ -238,7 +254,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'Обороты',
-        parameters: TURNOVER_PARAMETERS,
+        parameters: ACCOUNTING_TURNOVER_PARAMETERS,
         fields: [
           objectField('dimensions'),
           objectField('resources', 'Оборот'),
@@ -325,6 +341,9 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'ФактическиеДействия',
+        // Имя таблицы платформы спорное: в справках встречаются и русский
+        // вариант «ФактическийПериодДействия», и английский ActualActionPeriod.
+        aliases: ['ФактическийПериодДействия', 'ActualActionPeriod'],
         parameters: CALCULATION_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -393,20 +412,35 @@ const QUERY_TABLE_KIND_BY_PREFIX: ReadonlyMap<string, MetaKind> = new Map(
 /**
  * Каноническое имя таблицы запроса: русский и английский префиксы вида
  * (`Справочник`/`Catalog`, `РегистрНакопления`/`AccumulationRegister`)
- * сводятся к виду из META_TYPES, остальные части — к верхнему регистру.
+ * сводятся к виду из META_TYPES, псевдонимы виртуальных таблиц — к канону,
+ * остальные части — к верхнему регистру.
  */
 export function normalizeQueryTableName(name: string): string {
-  return name
-    .split('.')
-    .map((part, index) => {
-      const trimmed = part.trim();
-      if (index !== 0) {
-        return trimmed.toUpperCase();
+  const parts = name.split('.').map((part) => part.trim());
+  const kind = QUERY_TABLE_KIND_BY_PREFIX.get(parts[0].toLowerCase());
+  return parts
+    .map((trimmed, index) => {
+      if (index === 0) {
+        return kind === undefined ? trimmed.toUpperCase() : kind.toUpperCase();
       }
-      const kind = QUERY_TABLE_KIND_BY_PREFIX.get(trimmed.toLowerCase());
-      return kind === undefined ? trimmed.toUpperCase() : kind.toUpperCase();
+      if (index === 2 && kind !== undefined) {
+        const virtualTable = findQueryVirtualTableDef(kind, trimmed);
+        if (virtualTable !== undefined) {
+          return virtualTable.name.toUpperCase();
+        }
+      }
+      return trimmed.toUpperCase();
     })
     .join('.');
+}
+
+/**
+ * Имя временной таблицы — обычный идентификатор без префикса вида:
+ * сравниваем только без учёта регистра и внешних пробелов, иначе
+ * `ПОМЕСТИТЬ Справочник` и `ПОМЕСТИТЬ Catalog` склеились бы в одну ВТ.
+ */
+export function normalizeQueryTempTableName(name: string): string {
+  return name.trim().toUpperCase();
 }
 
 export function getQueryTableKindDef(kind: MetaKind): QueryTableKindDef | undefined {
@@ -417,9 +451,11 @@ export function findQueryVirtualTableDef(
   kind: MetaKind,
   virtualTableName: string
 ): QueryVirtualTableDef | undefined {
-  const lower = virtualTableName.toLowerCase();
+  const lower = virtualTableName.trim().toLowerCase();
   return getQueryTableKindDef(kind)?.virtualTables.find(
-    (table) => table.name.toLowerCase() === lower
+    (table) =>
+      table.name.toLowerCase() === lower ||
+      (table.aliases ?? []).some((alias) => alias.toLowerCase() === lower)
   );
 }
 

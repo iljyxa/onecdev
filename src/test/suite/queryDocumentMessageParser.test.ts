@@ -47,6 +47,7 @@ function buildFullDocument(): QueryDocument {
   };
   const selectQuery: QuerySelectQuery = {
     head: {
+      allowed: true,
       distinct: true,
       top: { count: '10', comments: [LINE] },
       select: [
@@ -158,6 +159,41 @@ function buildFullDocument(): QueryDocument {
         },
         { expression: { kind: 'subquery', query: minimalQuery(), comments: [LINE] } },
         { expression: { kind: 'paren', expression: NAME, comments: [SECOND] } },
+        {
+          expression: {
+            kind: 'refs',
+            value: NAME,
+            type: {
+              parts: ['Справочник', 'Товары'],
+              parameters: ['10'],
+              comments: [LINE],
+            },
+            negated: true,
+            comments: [SECOND],
+          },
+        },
+        {
+          expression: {
+            kind: 'like',
+            value: NAME,
+            pattern: LITERAL,
+            escape: { kind: 'literal', literalKind: 'string', raw: '"!"' },
+            negated: false,
+            comments: [LINE],
+          },
+        },
+        {
+          expression: {
+            kind: 'fieldAccess',
+            value: {
+              kind: 'cast',
+              value: NAME,
+              type: { parts: ['Документ', 'Заказ'] },
+            },
+            field: 'Номер',
+            comments: [SECOND],
+          },
+        },
       ],
       from: {
         source: {
@@ -430,6 +466,9 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['comment extra key', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 'x', extra: 1 }]; }],
       ['comment raw type', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 1 }]; }],
       ['comment empty raw', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: '' }]; }],
+      ['comment missing slashes', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 'ВЫБРАТЬ 2;' }]; }],
+      ['comment extra line', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: '//a\nВЫБРАТЬ 2;' }]; }],
+      ['comment cr', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: '//a\rВЫБРАТЬ 2;' }]; }],
       ['query extra key', (d) => { queryOf(d).extra = 1; }],
       ['query head null', (d) => { queryOf(d).head = null; }],
       ['query unions type', (d) => { queryOf(d).unions = {}; }],
@@ -442,6 +481,8 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['union branch null', (d) => { asObj(asList(queryOf(d).unions)[0]).branch = null; }],
       ['union comments type', (d) => { asObj(asList(queryOf(d).unions)[0]).comments = 1; }],
       ['branch extra key', (d) => { headOf(d).extra = 1; }],
+      ['branch allowed type', (d) => { headOf(d).allowed = 'да'; }],
+      ['branch allowed number', (d) => { headOf(d).allowed = 1; }],
       ['branch distinct type', (d) => { headOf(d).distinct = 1; }],
       ['branch select type', (d) => { headOf(d).select = {}; }],
       ['branch select null item', (d) => { asList(headOf(d).select)[0] = null; }],
@@ -596,6 +637,24 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['paren extra', (d) => { exprOf(d, 15).extra = 1; }],
       ['paren expression null', (d) => { exprOf(d, 15).expression = null; }],
       ['paren comments type', (d) => { exprOf(d, 15).comments = 1; }],
+      ['refs extra', (d) => { exprOf(d, 16).extra = 1; }],
+      ['refs value null', (d) => { exprOf(d, 16).value = null; }],
+      ['refs type null', (d) => { exprOf(d, 16).type = null; }],
+      ['refs type extra', (d) => { asObj(exprOf(d, 16).type).extra = 1; }],
+      ['refs type parts type', (d) => { asObj(exprOf(d, 16).type).parts = 'x'; }],
+      ['refs negated type', (d) => { exprOf(d, 16).negated = 1; }],
+      ['refs comments type', (d) => { exprOf(d, 16).comments = 1; }],
+      ['like escape extra', (d) => { exprOf(d, 17).extra = 1; }],
+      ['like escape value null', (d) => { exprOf(d, 17).value = null; }],
+      ['like escape pattern null', (d) => { exprOf(d, 17).pattern = null; }],
+      ['like escape null', (d) => { exprOf(d, 17).escape = null; }],
+      ['like escape invalid', (d) => { exprOf(d, 17).escape = { kind: 'literal' }; }],
+      ['like escape negated type', (d) => { exprOf(d, 17).negated = 1; }],
+      ['like escape comments type', (d) => { exprOf(d, 17).comments = 1; }],
+      ['fieldAccess extra', (d) => { exprOf(d, 18).extra = 1; }],
+      ['fieldAccess value null', (d) => { exprOf(d, 18).value = null; }],
+      ['fieldAccess field type', (d) => { exprOf(d, 18).field = 1; }],
+      ['fieldAccess comments type', (d) => { exprOf(d, 18).comments = 1; }],
     ];
     for (const [label, mutator] of invalidExpressions) {
       assert.strictEqual(parseQueryDocumentDto(withMutation(mutator)), undefined, label);
@@ -634,6 +693,88 @@ suite('Конструктор запросов 1С: строгий разбор 
     }
     assert.strictEqual(parseQueryDocument(nestedFrom(65)).ok, false);
     assert.strictEqual(parseQueryDocument(nestedIn(65)).ok, false);
+  });
+
+  test('цепочка унарных операторов идёт итеративно: НЕ до 64, минус/плюс без глубины', () => {
+    const unaryChain = (operator: string, count: number): unknown => {
+      let expression: unknown = { kind: 'name', parts: ['А'] };
+      for (let index = 0; index < count; index++) {
+        expression = { kind: 'unary', operator, operand: expression };
+      }
+      return expression;
+    };
+    const parseExpressionDto = (expression: unknown): QueryExpression | undefined => {
+      const parsed = parseQueryDocumentDto(
+        withMutation((doc) => {
+          itemOf(doc, 0).expression = expression;
+        })
+      );
+      const statement = parsed?.statements[0];
+      if (statement?.kind !== 'select') {
+        return undefined;
+      }
+      return statement.query.head.select[0].expression;
+    };
+
+    const not64 = parseExpressionDto(unaryChain('NOT', 64));
+    assert.ok(not64);
+    let notDepth = 0;
+    let current: QueryExpression = not64;
+    while (current.kind === 'unary') {
+      assert.strictEqual(current.operator, 'NOT');
+      notDepth++;
+      current = current.operand;
+    }
+    assert.strictEqual(notDepth, 64);
+    assert.deepStrictEqual(current, { kind: 'name', parts: ['А'] });
+
+    assert.strictEqual(parseExpressionDto(unaryChain('NOT', 600)), undefined);
+    assert.strictEqual(parseExpressionDto(unaryChain('NOT', 65)), undefined);
+    assert.strictEqual(
+      parseExpressionDto({
+        kind: 'unary',
+        operator: '+',
+        operand: { kind: 'unknown' },
+      }),
+      undefined
+    );
+
+    const signs = parseExpressionDto(unaryChain('-', 600));
+    assert.ok(signs);
+    let signDepth = 0;
+    let signCurrent: QueryExpression = signs;
+    while (signCurrent.kind === 'unary') {
+      assert.strictEqual(signCurrent.operator, '-');
+      signDepth++;
+      signCurrent = signCurrent.operand;
+    }
+    assert.strictEqual(signDepth, 600);
+    assert.deepStrictEqual(signCurrent, { kind: 'name', parts: ['А'] });
+
+    const mixed = parseExpressionDto(
+      {
+        kind: 'unary',
+        operator: '+',
+        operand: {
+          kind: 'unary',
+          operator: '-',
+          operand: { kind: 'name', parts: ['А'] },
+          comments: [SECOND],
+        },
+        comments: [LINE],
+      }
+    );
+    assert.deepStrictEqual(mixed, {
+      kind: 'unary',
+      operator: '+',
+      operand: {
+        kind: 'unary',
+        operator: '-',
+        operand: { kind: 'name', parts: ['А'] },
+        comments: [SECOND],
+      },
+      comments: [LINE],
+    });
   });
 
   test('плоская бинарная цепочка любой длины и общий лимит размера DTO', () => {
@@ -695,6 +836,27 @@ suite('Конструктор запросов 1С: строгий разбор 
       statements: [{ kind: 'select', query: nested, terminated: false }],
     };
     assert.strictEqual(parseQueryDocumentDto(JSON.parse(JSON.stringify(deepSource))), undefined);
+  });
+
+  test('РАЗРЕШЕННЫЕ=false нормализуется, комментарии // без переводов строк валидны', () => {
+    const withoutAllowed = parseQueryDocumentDto(
+      withMutation((doc) => {
+        headOf(doc).allowed = false;
+      })
+    );
+    const statement = withoutAllowed?.statements[0];
+    assert.ok(statement?.kind === 'select');
+    assert.strictEqual('allowed' in statement.query.head, false);
+    assert.strictEqual(statement.query.head.distinct, true);
+
+    const comments = {
+      statements: [],
+      trailingComments: [
+        { kind: 'line', raw: '//' },
+        { kind: 'line', raw: '// обычный комментарий' },
+      ],
+    };
+    assert.deepStrictEqual(parseQueryDocumentDto(comments), comments);
   });
 
   test('сообщения webview: строгие ключи, типы, пустые таблицы и валидный документ', () => {

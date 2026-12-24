@@ -14,7 +14,9 @@ import {
 import {
   collectQueryMetadataTables,
   resolveQueryDocumentFields,
+  resolveQuerySelectQuerySources,
   type QueryResolvedSource,
+  type QueryStatementSources,
 } from './QueryFieldResolver';
 import type {
   QueryBuilderHostMessage,
@@ -196,6 +198,26 @@ export function setQueryBuilderDistinct(
   );
 }
 
+export function setQueryBuilderAllowed(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  value: boolean
+): void {
+  updateActiveSelectStatement(ui, sink, (statement) =>
+    updateSelectHead(statement, (head) => {
+      if (value) {
+        return head.allowed === true ? head : { ...head, allowed: true };
+      }
+      if (head.allowed === undefined) {
+        return head;
+      }
+      const rest = { ...head };
+      Reflect.deleteProperty(rest, 'allowed');
+      return rest;
+    })
+  );
+}
+
 export function setQueryBuilderTop(
   ui: QueryBuilderUiState,
   sink: QueryBuilderUiSink,
@@ -344,6 +366,18 @@ function buildQueryBuilderFieldOptions(
   return options;
 }
 
+function buildAvailableFields(
+  sources: QueryStatementSources
+): QueryBuilderAvailableFields {
+  const head = buildQueryBuilderFieldOptions(sources.head);
+  const unions = sources.unions.map((branch) => buildQueryBuilderFieldOptions(branch));
+  const statementFields = buildQueryBuilderFieldOptions([
+    ...sources.head,
+    ...sources.unions.flat(),
+  ]);
+  return { head, unions, statement: statementFields };
+}
+
 export function availableQueryBuilderFields(ui: QueryBuilderUiState): QueryBuilderAvailableFields {
   const statement = activeQueryStatement(ui);
   if (statement?.kind !== 'select') {
@@ -353,13 +387,26 @@ export function availableQueryBuilderFields(ui: QueryBuilderUiState): QueryBuild
     metadataFields: ui.state.fields,
   });
   const sources = resolved.statementSources[ui.activeStatementIndex];
-  const head = buildQueryBuilderFieldOptions(sources.head);
-  const unions = sources.unions.map((branch) => buildQueryBuilderFieldOptions(branch));
-  const statementFields = buildQueryBuilderFieldOptions([
-    ...sources.head,
-    ...sources.unions.flat(),
-  ]);
-  return { head, unions, statement: statementFields };
+  return buildAvailableFields(sources);
+}
+
+/**
+ * Поля для произвольного запроса внутри активной инструкции (подзапроса):
+ * ВТ берутся из снимка перед активной инструкцией, поэтому подзапрос не
+ * наследует псевдонимы внешней ветви, но видит ВТ предыдущих инструкций.
+ */
+export function availableQueryBuilderFieldsForQuery(
+  ui: QueryBuilderUiState,
+  query: QuerySelectQuery
+): QueryBuilderAvailableFields {
+  const resolved = resolveQueryDocumentFields(ui.document, {
+    metadataFields: ui.state.fields,
+  });
+  const sources = resolveQuerySelectQuerySources(query, {
+    metadataFields: ui.state.fields,
+    tempTables: resolved.statementTempTables[ui.activeStatementIndex] ?? {},
+  });
+  return buildAvailableFields(sources);
 }
 
 export function requestQueryBuilderTableFields(sink: QueryBuilderUiSink, table: string): void {

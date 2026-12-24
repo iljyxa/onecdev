@@ -13,6 +13,7 @@ import type {
   QuerySelectQuery,
   QueryTypeReference,
 } from '../../../domain/query/QueryModel';
+import { MAX_QUERY_DEPTH } from '../../../domain/query/QuerySelectParserShared';
 import {
   BINARY_OPERATORS,
   LITERAL_KINDS,
@@ -68,12 +69,16 @@ export function parseExpressionMessage(
       return parseLikeExpression(obj, depth, host);
     case 'isNull':
       return parseIsNullExpression(obj, depth, host);
+    case 'refs':
+      return parseRefsExpression(obj, depth, host);
     case 'cast':
       return parseCastExpression(obj, depth, host);
     case 'case':
       return parseCaseExpression(obj, depth, host);
     case 'call':
       return parseCallExpression(obj, depth, host);
+    case 'fieldAccess':
+      return parseFieldAccessExpression(obj, depth, host);
     case 'subquery':
       return parseSubqueryExpression(obj, depth, host);
     case 'paren':
@@ -132,16 +137,54 @@ function parseUnaryExpression(
   depth: number,
   host: ExpressionMessageParseHost
 ): QueryExpression | undefined {
-  if (!hasOnlyKeys(obj, ['kind', 'operator', 'operand', 'comments'])) {
+  // Цепочка унарных операторов плоская и не считается вложением: идём
+  // итеративно, чтобы глубокая цепочка не переполняла стек и не упиралась в
+  // лимит DTO. Для НЕ повторяем доменный предел MAX_QUERY_DEPTH; унарные
+  // + и - домен разбирает рекурсивно и в этот лимит не включает.
+  const chain: {
+    readonly operator: UnaryOperator;
+    readonly comments: readonly QueryComment[] | undefined;
+  }[] = [];
+  let notCount = 0;
+  let current: unknown = obj;
+  for (;;) {
+    const node = asRecord(current);
+    if (node === undefined) {
+      return undefined;
+    }
+    if (node.kind !== 'unary') {
+      break;
+    }
+    if (!hasOnlyKeys(node, ['kind', 'operator', 'operand', 'comments'])) {
+      return undefined;
+    }
+    const operator = parseEnum<UnaryOperator>(node.operator, UNARY_OPERATORS);
+    const comments = parseExpressionComments(node, depth);
+    if (operator === undefined || comments === null) {
+      return undefined;
+    }
+    if (operator === 'NOT') {
+      notCount++;
+      if (notCount > MAX_QUERY_DEPTH) {
+        return undefined;
+      }
+    }
+    chain.push({ operator, comments });
+    current = node.operand;
+  }
+  const base = parseExpressionMessage(current, depth, host);
+  if (base === undefined) {
     return undefined;
   }
-  const operator = parseEnum<UnaryOperator>(obj.operator, UNARY_OPERATORS);
-  const operand = parseExpressionMessage(obj.operand, depth + 1, host);
-  const comments = parseExpressionComments(obj, depth);
-  if (operator === undefined || operand === undefined || comments === null) {
-    return undefined;
+  let expression = base;
+  for (let index = chain.length - 1; index >= 0; index--) {
+    const node = chain[index];
+    expression = withOptionalComments(
+      { kind: 'unary', operator: node.operator, operand: expression },
+      node.comments
+    );
   }
-  return withOptionalComments({ kind: 'unary', operator, operand }, comments);
+  return expression;
 }
 
 function parseBinaryExpression(
@@ -292,7 +335,7 @@ function parseLikeExpression(
   depth: number,
   host: ExpressionMessageParseHost
 ): QueryExpression | undefined {
-  if (!hasOnlyKeys(obj, ['kind', 'value', 'pattern', 'negated', 'comments'])) {
+  if (!hasOnlyKeys(obj, ['kind', 'value', 'pattern', 'escape', 'negated', 'comments'])) {
     return undefined;
   }
   const value = parseExpressionMessage(obj.value, depth + 1, host);
@@ -302,7 +345,14 @@ function parseLikeExpression(
   if (value === undefined || pattern === undefined || negated === undefined || comments === null) {
     return undefined;
   }
-  return withOptionalComments({ kind: 'like', value, pattern, negated }, comments);
+  if (obj.escape === undefined) {
+    return withOptionalComments({ kind: 'like', value, pattern, negated }, comments);
+  }
+  const escape = parseExpressionMessage(obj.escape, depth + 1, host);
+  if (escape === undefined) {
+    return undefined;
+  }
+  return withOptionalComments({ kind: 'like', value, pattern, escape, negated }, comments);
 }
 
 function parseIsNullExpression(
@@ -320,6 +370,46 @@ function parseIsNullExpression(
     return undefined;
   }
   return withOptionalComments({ kind: 'isNull', value, negated }, comments);
+}
+
+function parseRefsExpression(
+  obj: Record<string, unknown>,
+  depth: number,
+  host: ExpressionMessageParseHost
+): QueryExpression | undefined {
+  if (!hasOnlyKeys(obj, ['kind', 'value', 'type', 'negated', 'comments'])) {
+    return undefined;
+  }
+  const value = parseExpressionMessage(obj.value, depth + 1, host);
+  const type = parseTypeReference(obj.type, depth + 1);
+  const negated = asBoolean(obj.negated);
+  const comments = parseExpressionComments(obj, depth);
+  if (
+    value === undefined ||
+    type === undefined ||
+    negated === undefined ||
+    comments === null
+  ) {
+    return undefined;
+  }
+  return withOptionalComments({ kind: 'refs', value, type, negated }, comments);
+}
+
+function parseFieldAccessExpression(
+  obj: Record<string, unknown>,
+  depth: number,
+  host: ExpressionMessageParseHost
+): QueryExpression | undefined {
+  if (!hasOnlyKeys(obj, ['kind', 'value', 'field', 'comments'])) {
+    return undefined;
+  }
+  const value = parseExpressionMessage(obj.value, depth + 1, host);
+  const field = parseRequiredString(obj, 'field');
+  const comments = parseExpressionComments(obj, depth);
+  if (value === undefined || field === undefined || comments === null) {
+    return undefined;
+  }
+  return withOptionalComments({ kind: 'fieldAccess', value, field }, comments);
 }
 
 function parseCastExpression(

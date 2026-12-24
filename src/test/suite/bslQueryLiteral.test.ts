@@ -10,6 +10,7 @@ import {
   decodeBslString,
   detectSourceEol,
   encodeBslStringLiteral,
+  hasBslQueryPlaceholders,
   lineIndentAt,
   scanBslSource,
 } from '../../infra/sdbl/BslLiterals';
@@ -163,6 +164,46 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     );
     assert.ok(commentResult.document.statements[0].comments?.some((comment) => comment.raw === '// пример %1'));
     assert.ok(commentResult.document.trailingComments?.some((comment) => comment.raw === '// %2'));
+  });
+
+  test('оператор взятия остатка % не путается с плейсхолдером', () => {
+    for (const query of [
+      'ВЫБРАТЬ 5 %2 КАК Остаток',
+      'ВЫБРАТЬ 5 % 2 КАК Остаток',
+      'ВЫБРАТЬ Т.А %2 КАК Остаток ИЗ Т КАК Т',
+    ]) {
+      const literal = encodeBslStringLiteral(query, '', '\n');
+      const source = `Текст = ${literal};`;
+      expectOk(locateQueryLiteralTarget(source, source.indexOf('ВЫБРАТЬ'), source.indexOf('ВЫБРАТЬ')));
+    }
+
+    for (const query of [
+      'ВЫБРАТЬ %1 ИЗ Т',
+      'ВЫБРАТЬ А ИЗ Т ГДЕ А = %1',
+      'ВЫБРАТЬ 1, %2 ИЗ Т',
+      'ВЫБРАТЬ (1 + %1) КАК П ИЗ Т',
+    ]) {
+      const literal = encodeBslStringLiteral(query, '', '\n');
+      const source = `Текст = ${literal};`;
+      const result = expectRejected(
+        locateQueryLiteralTarget(source, source.indexOf('ВЫБРАТЬ'), source.indexOf('ВЫБРАТЬ'))
+      );
+      assert.ok(result.reason.includes('%1') || result.reason.includes('%2'), result.reason);
+    }
+
+    assert.strictEqual(hasBslQueryPlaceholders('5 %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('5 % 2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('А %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('"строка" %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('&Параметр %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('(5) %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('5 %'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('5 %Поле'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('% 1'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('%1'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('= %1'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ %1 ИЗ Т'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('// комментарий %1\nВЫБРАТЬ 1'), false);
   });
 
   test('ведущие комментарии, пакеты и виртуальные таблицы открываются как документ', () => {

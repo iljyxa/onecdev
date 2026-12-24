@@ -7,6 +7,7 @@ import {
   formatQueryFieldType,
   getQueryTableKindDef,
   normalizeQueryTableName,
+  normalizeQueryTempTableName,
   type QueryObjectFieldGroups,
   type QueryVirtualTableDef,
 } from '../../domain/query/QueryTableCatalog';
@@ -72,6 +73,9 @@ suite('Конструктор запросов 1С: каталог таблиц 
     }
     assert.strictEqual(normalizeQueryTableName('  справочник . товары '), 'CATALOG.ТОВАРЫ');
     assert.strictEqual(normalizeQueryTableName('Функция'), 'ФУНКЦИЯ');
+    assert.strictEqual(normalizeQueryTempTableName('  справочник '), 'СПРАВОЧНИК');
+    assert.strictEqual(normalizeQueryTempTableName('Catalog'), 'CATALOG');
+    assert.strictEqual(normalizeQueryTempTableName('Справочник'), 'СПРАВОЧНИК');
   });
 
   test('обычные таблицы, табличные части и встроенные поля видов', () => {
@@ -149,7 +153,35 @@ suite('Конструктор запросов 1С: каталог таблиц 
     );
     const turnoverOnly = findQueryVirtualTableDef('AccumulationRegister', 'Обороты');
     assert.ok(turnoverOnly);
-    assert.ok(turnoverOnly.parameters.every((parameter) => parameter.optional));
+    assert.deepStrictEqual(
+      turnoverOnly.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
+        ['Периодичность', true, false],
+        ['МетодДополнения', true, false],
+        ['Условие', true, false],
+      ]
+    );
+    const accountingTurnover = findQueryVirtualTableDef('AccountingRegister', 'Обороты');
+    assert.ok(accountingTurnover);
+    assert.deepStrictEqual(
+      accountingTurnover.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
+        ['Периодичность', true, false],
+        ['УсловиеСчета', true, false],
+        ['Субконто', true, false],
+        ['Условие', true, false],
+        ['УсловиеКорСчета', true, false],
+        ['КорСубконто', true, false],
+      ]
+    );
+    assert.deepStrictEqual(
+      findQueryVirtualTableDef('AccountingRegister', 'ОборотыДтКт')?.parameters.map((parameter) => parameter.name),
+      ['НачалоПериода', 'КонецПериода', 'Условие']
+    );
     const movements = findQueryVirtualTableDef('AccountingRegister', 'ДвиженияССубконто');
     assert.ok(movements);
     assert.deepStrictEqual(
@@ -173,6 +205,26 @@ suite('Конструктор запросов 1С: каталог таблиц 
     assert.ok(calcType);
     assert.strictEqual(calcType.optional, true);
     assert.strictEqual(calcType.repeatable, true);
+
+    const actualActions = findQueryVirtualTableDef('CalculationRegister', 'ФактическиеДействия');
+    assert.ok(actualActions);
+    for (const alias of ['ActualActionPeriod', 'ФактическийПериодДействия']) {
+      assert.strictEqual(findQueryVirtualTableDef('CalculationRegister', alias), actualActions, alias);
+      assert.strictEqual(
+        findQueryVirtualTableDef('CalculationRegister', alias.toLowerCase()),
+        actualActions,
+        alias
+      );
+      assert.strictEqual(
+        normalizeQueryTableName(`РегистрРасчета.Начисления.${alias}`),
+        'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЕДЕЙСТВИЯ',
+        alias
+      );
+    }
+    assert.strictEqual(
+      normalizeQueryTableName('CalculationRegister.Начисления.ФактическийПериодДействия'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЕДЕЙСТВИЯ'
+    );
   });
 
   test('buildVirtualTableFields применяет правила полей, суффиксы, типы и периодичность', () => {

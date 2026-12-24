@@ -5,8 +5,12 @@ import type {
   QuerySelectBranch,
   QuerySelectQuery,
 } from '../../domain/query/QueryModel';
+import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
-import { normalizeQueryTableName } from '../../domain/query/QueryTableCatalog';
+import {
+  findQueryVirtualTableDef,
+  normalizeQueryTableName,
+} from '../../domain/query/QueryTableCatalog';
 import {
   validateQueryDocument,
   type QueryValidationOptions,
@@ -115,6 +119,13 @@ suite('Конструктор запросов 1С: валидация доку�
       '// перед\nВЫБРАТЬ //c\n 1 // хвост',
       'ВЫБРАТЬ ПЕРВЫЕ 10 1',
       'ВЫБРАТЬ ПЕРВЫЕ &Кол 1',
+      'ВЫБРАТЬ РАЗРЕШЕННЫЕ РАЗЛИЧНЫЕ ПЕРВЫЕ 10 1',
+      'SELECT ALLOWED 1',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.Ссылка ССЫЛКА Справочник.Товары',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.Ссылка НЕ ССЫЛКА Справочник.Товары',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.Имя ПОДОБНО "%a%" СПЕЦСИМВОЛ "!"',
+      'ВЫБРАТЬ ВЫРАЗИТЬ(Т.Регистратор КАК Документ.Заказ).Номер КАК Номер ИЗ Справочник.Т КАК Т',
+      'ВЫБРАТЬ ВЫРАЗИТЬ(Т.Регистратор КАК Документ.Заказ).Ссылка.Номер ИЗ Справочник.Т КАК Т',
       'ВЫБРАТЬ ВЫБОР КОГДА 1 = 1 ТОГДА 1 ИНАЧЕ 0 КОНЕЦ, ВЫБОР 1 КОГДА 1 ТОГДА 2 КОНЕЦ',
       [
         'ВЫБРАТЬ РАЗЛИЧНЫЕ ПЕРВЫЕ 10',
@@ -173,6 +184,27 @@ suite('Конструктор запросов 1С: валидация доку�
     assertInvalidSource('ВЫБРАТЬ 1 ИЗ Чужая КАК Ч', 'Чужая');
   });
 
+  test('временные таблицы сравниваются без учёта регистра и не склеивают префиксы видов', () => {
+    assertValid(
+      [
+        'ВЫБРАТЬ 1 ПОМЕСТИТЬ Справочник;',
+        'ВЫБРАТЬ 2 ПОМЕСТИТЬ Catalog;',
+        'ВЫБРАТЬ * ИЗ Справочник;',
+        'ВЫБРАТЬ * ИЗ Catalog;',
+        'УНИЧТОЖИТЬ справочник;',
+        'ВЫБРАТЬ * ИЗ catalog;',
+      ].join(' ')
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Справочник; ВЫБРАТЬ 1 ПОМЕСТИТЬ Catalog; УНИЧТОЖИТЬ справочник; ВЫБРАТЬ 1 ИЗ Справочник',
+      'уничтожена'
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Справочник; УНИЧТОЖИТЬ Catalog;',
+      'не существует'
+    );
+  });
+
   test('metadataTables: известные и неизвестные таблицы, нормализация имён', () => {
     const query = 'ВЫБРАТЬ 1 ИЗ Справочник.Товары КАК Т';
     assertValid(query);
@@ -209,6 +241,25 @@ suite('Конструктор запросов 1С: валидация доку�
     assert.strictEqual(
       normalizeQueryTableName('  регистрнакопления . товары . остатки '),
       'ACCUMULATIONREGISTER.ТОВАРЫ.ОСТАТКИ'
+    );
+  });
+
+  test('виртуальная таблица регистра расчёта распознаётся по псевдониму', () => {
+    const actualActions = findQueryVirtualTableDef('CalculationRegister', 'ФактическийПериодДействия');
+    assert.ok(actualActions);
+    const options: QueryValidationOptions = {
+      metadataTables: new Set(['РегистрРасчета.Начисления.ФактическиеДействия']),
+      virtualTables: {
+        'РегистрРасчета.Начисления.ФактическиеДействия': actualActions.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрРасчета.Начисления.ФактическийПериодДействия КАК Ф',
+      options
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ CalculationRegister.Начисления.ActualActionPeriod КАК Ф',
+      options
     );
   });
 
@@ -300,6 +351,44 @@ suite('Конструктор запросов 1С: валидация доку�
     assertValid(
       'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Нач, &Кон) КАК О',
       { virtualTables: { 'РегистрНакопления.Другой.Обороты': [] } }
+    );
+
+    const accountingTurnover = findQueryVirtualTableDef('AccountingRegister', 'Обороты');
+    assert.ok(accountingTurnover);
+    assert.deepStrictEqual(
+      accountingTurnover.parameters.map((parameter) => parameter.name),
+      [
+        'НачалоПериода',
+        'КонецПериода',
+        'Периодичность',
+        'УсловиеСчета',
+        'Субконто',
+        'Условие',
+        'УсловиеКорСчета',
+        'КорСубконто',
+      ]
+    );
+    const accountingOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрБухгалтерии.Хозрасчетный.Обороты': accountingTurnover.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Обороты(, , , , , , , ) КАК О',
+      accountingOptions
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Обороты(&Нач, &Кон, Авто, , , Условие.А = 1, , ) КАК О',
+      accountingOptions
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Обороты(1, 2, 3, 4, 5, 6, 7) КАК О',
+      accountingOptions
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Обороты(1, 2, 3, 4, 5, 6, 7, 8, 9) КАК О',
+      'не более 8 параметров',
+      accountingOptions
     );
   });
 
@@ -787,6 +876,7 @@ suite('Конструктор запросов 1С: валидация доку�
       [{ kind: 'cast', value: literal(), type: null }, 'тип'],
       [{ kind: 'cast', value: literal(), type: { parts: [] } }, 'тип'],
       [{ kind: 'cast', value: literal(), type: { parts: ['1Т'] } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: [42] } }, 'тип'],
       [{ kind: 'cast', value: literal(), type: { parts: ['СТРОКА'], parameters: '10' } }, 'тип'],
       [{ kind: 'cast', value: literal(), type: { parts: ['СТРОКА'], parameters: [] } }, 'тип'],
       [{ kind: 'cast', value: literal(), type: { parts: 'СТРОКА' } }, 'тип'],
@@ -813,6 +903,13 @@ suite('Конструктор запросов 1С: валидация доку�
       [{ kind: 'call', name: 'СУММА', distinct: false, star: false, arguments: [literal(), literal()] }, 'один аргумент'],
       [{ kind: 'subquery', query: null }, 'запрос'],
       [{ kind: 'paren', expression: null }, 'выражение'],
+      [{ kind: 'like', value: literal(), pattern: literal(), escape: null, negated: false }, 'выражение'],
+      [{ kind: 'refs', value: null, type: { parts: ['Справочник', 'Т'] }, negated: false }, 'выражение'],
+      [{ kind: 'refs', value: literal(), type: null, negated: false }, 'тип'],
+      [{ kind: 'refs', value: literal(), type: { parts: ['1Т'] }, negated: false }, 'тип'],
+      [{ kind: 'fieldAccess', value: null, field: 'Номер' }, 'выражение'],
+      [{ kind: 'fieldAccess', value: literal(), field: null }, 'имя поля'],
+      [{ kind: 'fieldAccess', value: literal(), field: '1Поле' }, 'имя поля'],
     ];
     for (const [expression, part] of invalidExpressions) {
       const errors = assertInvalid(docWithExpression(expression));
@@ -834,6 +931,11 @@ suite('Конструктор запросов 1С: валидация доку�
       { kind: 'call', name: 'Функция', distinct: false, star: false, arguments: [] },
       { kind: 'name', parts: ['Т', 'Где'] },
       { kind: 'name', parts: ['*'] },
+      { kind: 'like', value: literal(), pattern: literal(), escape: { kind: 'literal', literalKind: 'string', raw: '"!"' }, negated: false },
+      { kind: 'refs', value: literal(), type: { parts: ['Справочник', 'Т'] }, negated: false },
+      { kind: 'refs', value: literal(), type: { parts: ['Справочник', 'Т'] }, negated: true },
+      { kind: 'fieldAccess', value: { kind: 'cast', value: literal(), type: { parts: ['Строка'] } }, field: 'Номер' },
+      { kind: 'fieldAccess', value: { kind: 'cast', value: literal(), type: { parts: ['Строка'] } }, field: 'В' },
     ];
     for (const expression of validExpressions) {
       assert.deepStrictEqual(validateQueryDocument(docWithExpression(expression)), [], JSON.stringify(expression));
@@ -897,6 +999,9 @@ suite('Конструктор запросов 1С: валидация доку�
       [null],
       [{ kind: 'line', raw: '' }],
       [{ kind: 'line', raw: 1 }],
+      [{ kind: 'line', raw: 'ВЫБРАТЬ 2;' }],
+      [{ kind: 'line', raw: '//a\nВЫБРАТЬ 2;' }],
+      [{ kind: 'line', raw: '//a\rВЫБРАТЬ 2;' }],
       [{ kind: 'other', raw: '//x' }],
       [{ kind: 'block', raw: '/*c*/' }],
     ];
@@ -924,6 +1029,63 @@ suite('Конструктор запросов 1С: валидация доку�
       }),
       'комментари'
     );
+    assert.deepStrictEqual(
+      validateQueryDocument({
+        ...docWithBranch({}),
+        trailingComments: [
+          { kind: 'line', raw: '//' },
+          { kind: 'line', raw: '// обычный комментарий' },
+        ],
+      }),
+      []
+    );
+  });
+
+  test('литералы: raw проверяется лексером и не допускает подмены инструкциями', () => {
+    const validLiterals: readonly [string, QueryExpression, string][] = [
+      ['number', { kind: 'literal', literalKind: 'number', raw: '1.50' }, '1.50'],
+      ['string double', { kind: 'literal', literalKind: 'string', raw: '"a""b"' }, '"a""b"'],
+      ['string single', { kind: 'literal', literalKind: 'string', raw: "'дата'" }, "'дата'"],
+      ['boolean ru', { kind: 'literal', literalKind: 'boolean', raw: 'ИСТИНА' }, 'ИСТИНА'],
+      ['boolean en', { kind: 'literal', literalKind: 'boolean', raw: 'FALSE' }, 'FALSE'],
+      ['null ru', { kind: 'literal', literalKind: 'null', raw: 'NULL' }, 'NULL'],
+      ['null lower', { kind: 'literal', literalKind: 'null', raw: 'null' }, 'null'],
+      ['date string', { kind: 'literal', literalKind: 'string', raw: '"20240101"' }, '"20240101"'],
+    ];
+    for (const [, expression, raw] of validLiterals) {
+      const doc = docWithExpression(expression);
+      assert.deepStrictEqual(validateQueryDocument(doc), []);
+      assert.ok(generateQueryDocument(doc).includes(raw), raw);
+    }
+
+    const invalidLiterals: readonly unknown[] = [
+      { kind: 'literal', literalKind: 'number', raw: '1; ВЫБРАТЬ 2' },
+      { kind: 'literal', literalKind: 'number', raw: '1 2' },
+      { kind: 'literal', literalKind: 'number', raw: '1 + 1' },
+      { kind: 'literal', literalKind: 'number', raw: 'ИСТИНА' },
+      { kind: 'literal', literalKind: 'number', raw: ' 1' },
+      { kind: 'literal', literalKind: 'string', raw: 'a' },
+      { kind: 'literal', literalKind: 'string', raw: '"a" + "b"' },
+      { kind: 'literal', literalKind: 'string', raw: '"незакрыта' },
+      { kind: 'literal', literalKind: 'boolean', raw: 'ИСТИНА И ЛОЖЬ' },
+      { kind: 'literal', literalKind: 'boolean', raw: '1' },
+      { kind: 'literal', literalKind: 'boolean', raw: 'NULL' },
+      { kind: 'literal', literalKind: 'null', raw: 'NULL; УНИЧТОЖИТЬ Вт' },
+      { kind: 'literal', literalKind: 'null', raw: 'ИСТИНА' },
+      { kind: 'literal', literalKind: 'null', raw: '1' },
+      { kind: 'literal', literalKind: 'number', raw: '//c\n1' },
+      { kind: 'literal', literalKind: 'number', raw: '1 //c' },
+    ];
+    for (const expression of invalidLiterals) {
+      assertInvalid(docWithExpression(expression), 'литерал');
+    }
+  });
+
+  test('признак РАЗРЕШЕННЫЕ в ветви проверяется по типу', () => {
+    assert.deepStrictEqual(validateQueryDocument(docWithBranch({ allowed: true })), []);
+    assert.deepStrictEqual(validateQueryDocument(docWithBranch({ allowed: false })), []);
+    assertInvalid(docWithBranch({ allowed: 'да' }), 'РАЗРЕШЕННЫЕ');
+    assertInvalid(docWithBranch({ allowed: 1 }), 'РАЗРЕШЕННЫЕ');
   });
 
   test('лимит глубины считает синтаксическое вложение, а не плоские цепочки', () => {
@@ -948,10 +1110,13 @@ suite('Конструктор запросов 1С: валидация доку�
   });
 
   test('контрольный roundtrip сообщает причину, если генерация дала неразбираемый текст', () => {
-    const doc = docWithExpression({
-      kind: 'literal',
-      literalKind: 'string',
-      raw: '"незакрыта',
+    // Выражение проходит структурную валидацию, но зарезервированное слово
+    // в имени таблицы не разбирается парсером источника — срабатывает roundtrip.
+    const doc = docWithBranch({
+      from: {
+        source: { kind: 'table', table: 'ВЫБРАТЬ.Т' },
+        joins: [],
+      },
     });
     const errors = validateQueryDocument(doc);
     assert.ok(errors.some((message) => message.includes('разбор')), errors.join('\n'));

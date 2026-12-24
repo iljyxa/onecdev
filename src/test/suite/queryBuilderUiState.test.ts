@@ -8,6 +8,7 @@ import {
   applyQueryBuilderHostState,
   applyQueryBuilderHostStatus,
   availableQueryBuilderFields,
+  availableQueryBuilderFieldsForQuery,
   clearQueryBuilderExpressionError,
   cloneQueryDocument,
   createQueryBuilderUiState,
@@ -18,6 +19,7 @@ import {
   requestInitialQueryBuilderFields,
   requestQueryBuilderTableFields,
   selectQueryBuilderStatement,
+  setQueryBuilderAllowed,
   setQueryBuilderAutoOrder,
   setQueryBuilderDistinct,
   setQueryBuilderExpressionError,
@@ -37,6 +39,7 @@ import {
   type QueryStatement,
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 
 function parseOk(source: string): QueryDocument {
   const result = parseQueryDocument(source);
@@ -578,6 +581,103 @@ suite('Конструктор запросов 1С: чистая UI-логика
         { value: 'Пр.В', label: 'Пр.В' },
       ],
     });
+  });
+
+  test('availableFields подзапроса: поля внутренней области и ВТ, без полей внешней ветви', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК X ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      'ВЫБРАТЬ Q.X ИЗ (ВЫБРАТЬ T.X ИЗ Вт КАК T) КАК Q',
+    ].join('\n'));
+    const fields = {
+      'Справочник.Товары': [{ name: 'Код', synonym: 'Код товара', type: 'Строка' }],
+      'Справочник.Склады': [{ name: 'Поле', synonym: 'Поле склада', type: 'Число' }],
+    };
+    const ui = createQueryBuilderUiState(initialState(document, 1, fields));
+    const outer = document.statements[1];
+    if (outer.kind !== 'select') {
+      assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+    }
+    const source = outer.query.head.from?.source;
+    if (source?.kind !== 'subquery') {
+      assert.fail('Ожидался подзапрос в ИЗ');
+    }
+    const nestedFields = [{ value: 'T.X', label: 'T.X — Код товара' }];
+    assert.deepStrictEqual(availableQueryBuilderFieldsForQuery(ui, source.query), {
+      head: nestedFields,
+      unions: [],
+      statement: nestedFields,
+    });
+
+    const unionDocument = parseOk([
+      'ВЫБРАТЬ Т.Код КАК X ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      [
+        'ВЫБРАТЬ Q.X ИЗ (',
+        '  ВЫБРАТЬ T.X ИЗ Вт КАК T',
+        '  ОБЪЕДИНИТЬ ВСЕ',
+        '  ВЫБРАТЬ Ск.Поле ИЗ Справочник.Склады КАК Ск',
+        ') КАК Q',
+      ].join('\n'),
+    ].join('\n'));
+    const unionUi = createQueryBuilderUiState(initialState(unionDocument, 1, fields));
+    const unionOuter = unionDocument.statements[1];
+    if (unionOuter.kind !== 'select') {
+      assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+    }
+    const unionSource = unionOuter.query.head.from?.source;
+    if (unionSource?.kind !== 'subquery') {
+      assert.fail('Ожидался подзапрос в ИЗ');
+    }
+    assert.deepStrictEqual(availableQueryBuilderFieldsForQuery(unionUi, unionSource.query), {
+      head: nestedFields,
+      unions: [[{ value: 'Ск.Поле', label: 'Ск.Поле — Поле склада' }]],
+      statement: [
+        { value: 'T.X', label: 'T.X — Код товара' },
+        { value: 'Ск.Поле', label: 'Ск.Поле — Поле склада' },
+      ],
+    });
+
+    const emptyUi = createQueryBuilderUiState(initialState({ statements: [] }, 0, fields));
+    const noTempQuery = parseOk('ВЫБРАТЬ T.X ИЗ Вт КАК T');
+    if (noTempQuery.statements[0].kind !== 'select') {
+      assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+    }
+    assert.deepStrictEqual(
+      availableQueryBuilderFieldsForQuery(emptyUi, noTempQuery.statements[0].query),
+      { head: [], unions: [], statement: [] }
+    );
+  });
+
+  test('переключатель РАЗРЕШЕННЫЕ: установка, снятие и предпросмотр', () => {
+    const document = parseOk('ВЫБРАТЬ Т.Код ИЗ Справочник.Т КАК Т');
+    const ui = createQueryBuilderUiState(initialState(document));
+    const sink = createSink();
+    setQueryBuilderAllowed(ui, sink, false);
+    if (ui.document.statements[0].kind !== 'select') {
+      assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+    }
+    assert.strictEqual('allowed' in ui.document.statements[0].query.head, false);
+
+    setQueryBuilderAllowed(ui, sink, true);
+    const head = ui.document.statements[0].query.head;
+    assert.strictEqual(head.allowed, true);
+    assert.ok(generateQueryDocument(ui.document).startsWith('ВЫБРАТЬ РАЗРЕШЕННЫЕ'));
+    setQueryBuilderAllowed(ui, sink, true);
+    assert.strictEqual(head.allowed, true);
+
+    setQueryBuilderAllowed(ui, sink, false);
+    assert.strictEqual('allowed' in ui.document.statements[0].query.head, false);
+    assert.strictEqual(generateQueryDocument(ui.document).startsWith('ВЫБРАТЬ РАЗРЕШЕННЫЕ'), false);
+    setQueryBuilderAllowed(ui, sink, false);
+
+    const dropUi = createQueryBuilderUiState(initialState(parseOk('УНИЧТОЖИТЬ Вт')));
+    const dropSink = createSink();
+    setQueryBuilderAllowed(dropUi, dropSink, true);
+    setQueryBuilderAllowed(dropUi, dropSink, false);
+    const emptyUi = createQueryBuilderUiState(initialState({ statements: [] }));
+    const emptySink = createSink();
+    setQueryBuilderAllowed(emptyUi, emptySink, true);
+    assert.strictEqual(dropSink.messages.length, 0);
+    assert.strictEqual(emptySink.messages.length, 0);
   });
 
   test('реестр ошибок выражений: установка, повтор, сообщения и очистка', () => {

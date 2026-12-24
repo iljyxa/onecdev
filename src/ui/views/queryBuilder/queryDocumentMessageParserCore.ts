@@ -171,17 +171,20 @@ function parseSelectBranch(raw: unknown, depth: number): QuerySelectBranch | und
   if (
     obj === undefined ||
     !hasOnlyKeys(obj, [
-      'distinct', 'top', 'select', 'from', 'where', 'groupBy', 'having', 'comments',
+      'allowed', 'distinct', 'top', 'select', 'from', 'where', 'groupBy', 'having', 'comments',
     ])
   ) {
     return undefined;
   }
+  const allowedRaw = obj.allowed;
+  const allowed = allowedRaw === undefined ? undefined : asBoolean(allowedRaw);
   const distinct = asBoolean(obj.distinct);
   const select = parseList(obj.select, depth, parseSelectItem);
   const from = parseFromClause(obj.from, depth + 1);
   const groupBy = parseList(obj.groupBy, depth, parseExpressionItem);
   const comments = parseOptionalComments(obj.comments, depth);
   if (
+    (allowedRaw !== undefined && allowed === undefined) ||
     distinct === undefined ||
     select === undefined ||
     from === undefined ||
@@ -212,6 +215,7 @@ function parseSelectBranch(raw: unknown, depth: number): QuerySelectBranch | und
     }
   }
   const branch: QuerySelectBranch = {
+    ...(allowed === true ? { allowed: true } : {}),
     distinct,
     ...(top === undefined ? {} : { top }),
     select,

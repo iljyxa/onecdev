@@ -12,8 +12,15 @@ import { parseQueryDocument } from './QueryParser';
 import { isReservedAliasWord } from './QueryKeywords';
 import {
   normalizeQueryTableName,
+  normalizeQueryTempTableName,
   type QueryVirtualTableParameter,
 } from './QueryTableCatalog';
+import {
+  QUERY_IDENTIFIER,
+  validateQueryComments,
+  validateQueryLiteral,
+  validateQueryTypeReference,
+} from './QueryValueRules';
 
 export interface QueryValidationOptions {
   readonly metadataTables?: ReadonlySet<string>;
@@ -22,13 +29,11 @@ export interface QueryValidationOptions {
 }
 
 const DEFAULT_MAX_DEPTH = 64;
-const IDENTIFIER = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 const NUMBER_OR_PARAMETER = /^(?:\d+(?:\.\d+)?|&[\p{L}_][\p{L}\p{N}_]*)$/u;
 const UNARY_OPERATORS = new Set<string>(['+', '-', 'NOT']);
 const BINARY_OPERATORS = new Set<string>([
   '+', '-', '*', '/', '%', '=', '<>', '<', '<=', '>', '>=', 'AND', 'OR',
 ]);
-const LITERAL_KINDS = new Set<string>(['string', 'number', 'boolean', 'null']);
 const JOIN_KINDS = new Set<string>(['inner', 'left', 'right', 'full', 'cross']);
 const SORT_DIRECTIONS = new Set<string>(['asc', 'desc']);
 const HIERARCHY_KINDS = new Set<string>(['none', 'hierarchy', 'onlyHierarchy']);
@@ -76,7 +81,7 @@ function buildMetadataSet(
 }
 
 function isIdentifier(value: unknown): value is string {
-  return typeof value === 'string' && IDENTIFIER.test(value);
+  return typeof value === 'string' && QUERY_IDENTIFIER.test(value);
 }
 
 function withinDepth(ctx: ValidationContext, depth: number): boolean {
@@ -88,24 +93,7 @@ function withinDepth(ctx: ValidationContext, depth: number): boolean {
 }
 
 function validateComments(ctx: ValidationContext, comments: unknown, where: string): void {
-  if (comments === undefined) {
-    return;
-  }
-  const list = asArray(comments);
-  if (list === undefined) {
-    ctx.errors.push(`${where}: некорректные комментарии.`);
-    return;
-  }
-  for (const comment of list) {
-    if (
-      !isRecord(comment) ||
-      typeof comment.raw !== 'string' ||
-      comment.raw === '' ||
-      comment.kind !== 'line'
-    ) {
-      ctx.errors.push(`${where}: некорректные комментарии.`);
-    }
-  }
+  validateQueryComments(ctx.errors, comments, where);
 }
 
 function validateAlias(ctx: ValidationContext, alias: unknown, where: string): void {
@@ -123,7 +111,7 @@ function validateTableName(ctx: ValidationContext, table: unknown, where: string
     return undefined;
   }
   const parts = table.split('.').map((part) => part.trim());
-  if (parts.length > 3 || parts.some((part) => !IDENTIFIER.test(part))) {
+  if (parts.length > 3 || parts.some((part) => !QUERY_IDENTIFIER.test(part))) {
     ctx.errors.push(`${where}: некорректное имя таблицы «${table}».`);
     return undefined;
   }
@@ -213,7 +201,7 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
   validateSelectQuery(ctx, { number, state }, query, 0, where);
   // ВТ из ПОМЕСТИТЬ становится доступной только последующим инструкциям.
   if (intoName !== undefined) {
-    const normalized = normalizeQueryTableName(intoName);
+    const normalized = normalizeQueryTempTableName(intoName);
     state.activeTempTables.add(normalized);
     state.destroyedTempTables.delete(normalized);
   }
@@ -233,7 +221,7 @@ function validateDropStatement(ctx: ValidationContext, state: PackageState, stat
     );
     return;
   }
-  const normalized = normalizeQueryTableName(parts[0]);
+  const normalized = normalizeQueryTempTableName(parts[0]);
   if (!state.activeTempTables.has(normalized)) {
     ctx.errors.push(
       `${where}: временная таблица «${table}» не существует.`
@@ -302,6 +290,9 @@ function validateSelectBranch(ctx: ValidationContext, stmt: StatementContext, br
     return;
   }
   validateComments(ctx, branch.comments, where);
+  if (branch.allowed !== undefined && typeof branch.allowed !== 'boolean') {
+    ctx.errors.push(`${where}: некорректный признак РАЗРЕШЕННЫЕ.`);
+  }
   if (branch.top !== undefined) {
     const top = branch.top;
     if (!isRecord(top)) {
@@ -466,7 +457,7 @@ function validateTableSource(ctx: ValidationContext, stmt: StatementContext, sou
     if (parameters !== undefined) {
       return;
     }
-    const normalized = normalizeQueryTableName(parts[0]);
+    const normalized = normalizeQueryTempTableName(parts[0]);
     if (stmt.state.activeTempTables.has(normalized)) {
       return;
     }
@@ -630,9 +621,16 @@ function validateExpression(ctx: ValidationContext, stmt: StatementContext, expr
     case 'like':
       validateExpression(ctx, stmt, expression.value, depth, where, false);
       validateExpression(ctx, stmt, expression.pattern, depth, where, false);
+      if (expression.escape !== undefined) {
+        validateExpression(ctx, stmt, expression.escape, depth, where, false);
+      }
       return;
     case 'isNull':
       validateExpression(ctx, stmt, expression.value, depth, where, false);
+      return;
+    case 'refs':
+      validateExpression(ctx, stmt, expression.value, depth, where, false);
+      validateTypeReference(ctx, expression.type, where, 'ССЫЛКА');
       return;
     case 'cast':
       // Скобки ВЫРАЗИТЬ(...) — синтаксическое вложение.
@@ -644,6 +642,12 @@ function validateExpression(ctx: ValidationContext, stmt: StatementContext, expr
       return;
     case 'call':
       validateCallExpression(ctx, stmt, expression, depth, where);
+      return;
+    case 'fieldAccess':
+      validateExpression(ctx, stmt, expression.value, depth, where, false);
+      if (!isIdentifier(expression.field)) {
+        ctx.errors.push(`${where}: некорректное имя поля «${describeValue(expression.field)}».`);
+      }
       return;
     case 'subquery':
       validateSelectQuery(ctx, stmt, expression.query, depth + 1, where);
@@ -657,12 +661,7 @@ function validateExpression(ctx: ValidationContext, stmt: StatementContext, expr
 }
 
 function validateLiteral(ctx: ValidationContext, expression: Record<string, unknown>, where: string): void {
-  if (typeof expression.literalKind !== 'string' || !LITERAL_KINDS.has(expression.literalKind)) {
-    ctx.errors.push(`${where}: некорректный вид литерала «${describeValue(expression.literalKind)}».`);
-  }
-  if (typeof expression.raw !== 'string' || expression.raw.trim() === '') {
-    ctx.errors.push(`${where}: пустой или некорректный литерал.`);
-  }
+  validateQueryLiteral(ctx.errors, expression, where);
 }
 
 function validateNameExpression(ctx: ValidationContext, parts: unknown, allowStar: boolean, where: string): void {
@@ -712,33 +711,13 @@ function validateInExpression(ctx: ValidationContext, stmt: StatementContext, ex
   validateSelectQuery(ctx, stmt, target, depth + 1, where);
 }
 
-function validateTypeReference(ctx: ValidationContext, type: unknown, where: string): void {
-  if (!isRecord(type)) {
-    ctx.errors.push(`${where}: некорректный тип в ВЫРАЗИТЬ.`);
-    return;
-  }
-  validateComments(ctx, type.comments, `${where}: тип`);
-  const parts = asArray(type.parts);
-  if (parts === undefined || parts.length === 0) {
-    ctx.errors.push(`${where}: пустое имя типа в ВЫРАЗИТЬ.`);
-  } else if (parts.some((part) => !isIdentifier(part))) {
-    ctx.errors.push(`${where}: некорректное имя типа в ВЫРАЗИТЬ.`);
-  }
-  const parameters = type.parameters;
-  if (parameters !== undefined) {
-    const parameterList = asArray(parameters);
-    if (
-      parameterList === undefined ||
-      parameterList.length === 0 ||
-      parameterList.some(
-        (parameter) =>
-          typeof parameter !== 'string' ||
-          (!IDENTIFIER.test(parameter) && !/^\d+$/u.test(parameter))
-      )
-    ) {
-      ctx.errors.push(`${where}: некорректные параметры типа в ВЫРАЗИТЬ.`);
-    }
-  }
+function validateTypeReference(
+  ctx: ValidationContext,
+  type: unknown,
+  where: string,
+  context = 'ВЫРАЗИТЬ'
+): void {
+  validateQueryTypeReference(ctx.errors, type, where, context);
 }
 
 function validateCaseExpression(ctx: ValidationContext, stmt: StatementContext, expression: Record<string, unknown>, depth: number, where: string): void {

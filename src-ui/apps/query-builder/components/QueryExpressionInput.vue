@@ -1,5 +1,10 @@
 <template>
-  <div class="expression-input">
+  <div
+    ref="containerRef"
+    class="expression-input"
+    @keydown="onKeydown"
+    @focusout="onFocusOut"
+  >
     <textarea
       ref="inputRef"
       class="expression-text"
@@ -9,18 +14,19 @@
       :disabled="disabled"
       @focus="onFocus"
       @input="onInput"
-      @blur="onBlur"
-      @click="updateCaret"
+      @click="onCaretInteraction"
       @keyup="updateCaret"
     />
     <div v-if="focused && suggestions.length > 0" class="expression-suggestions" role="listbox">
       <button
-        v-for="field in suggestions"
+        v-for="(field, index) in suggestions"
         :key="field.value"
         type="button"
-        class="expression-suggestion"
+        :class="['expression-suggestion', { active: index === activeIndex }]"
         role="option"
+        :aria-selected="index === activeIndex"
         @mousedown.prevent
+        @mouseenter="activeIndex = index"
         @click="applySuggestion(field)"
       >{{ field.label }}</button>
     </div>
@@ -66,10 +72,13 @@ const emit = defineEmits<{
 
 const ui = inject(QUERY_BUILDER_UI_KEY, null);
 const instanceId = nextQueryExpressionInputId();
+const containerRef = ref<HTMLDivElement | null>(null);
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const text = ref(formatQueryExpression(props.modelValue));
 const localError = ref('');
 const focused = ref(false);
+const dismissed = ref(false);
+const activeIndex = ref(0);
 const caretPosition = ref(text.value.length);
 
 function setError(message: string): void {
@@ -83,7 +92,7 @@ const autocomplete = computed(() =>
   findQueryExpressionAutocomplete(text.value, caretPosition.value, props.availableFields)
 );
 const suggestions = computed(() =>
-  focused.value ? autocomplete.value.suggestions : []
+  focused.value && !dismissed.value ? autocomplete.value.suggestions : []
 );
 
 watch(
@@ -93,6 +102,24 @@ watch(
       text.value = formatQueryExpression(value);
       caretPosition.value = text.value.length;
       setError('');
+    }
+  }
+);
+
+watch(
+  () => autocomplete.value.fragment,
+  () => {
+    activeIndex.value = 0;
+  }
+);
+
+watch(
+  () => suggestions.value.length,
+  (length) => {
+    if (length === 0) {
+      activeIndex.value = 0;
+    } else if (activeIndex.value >= length) {
+      activeIndex.value = length - 1;
     }
   }
 );
@@ -113,8 +140,15 @@ function updateCaret(event: Event): void {
   caretPosition.value = (event.target as HTMLTextAreaElement).selectionStart;
 }
 
+function onCaretInteraction(event: Event): void {
+  dismissed.value = false;
+  updateCaret(event);
+}
+
 function onFocus(event: FocusEvent): void {
   focused.value = true;
+  dismissed.value = false;
+  activeIndex.value = 0;
   updateCaret(event);
 }
 
@@ -122,12 +156,55 @@ function onInput(event: Event): void {
   const element = event.target as HTMLTextAreaElement;
   text.value = element.value;
   caretPosition.value = element.selectionStart;
+  dismissed.value = false;
+  activeIndex.value = 0;
   commit();
 }
 
-function onBlur(): void {
+function onFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget;
+  // Фокус внутри компонента (например, на кнопке подсказки) не закрывает список.
+  if (next !== null && containerRef.value?.contains(next as Node) === true) {
+    return;
+  }
   focused.value = false;
+  dismissed.value = false;
   commit();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  const list = suggestions.value;
+  if (list.length === 0) {
+    return;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    dismissed.value = true;
+    return;
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    activeIndex.value = (activeIndex.value + 1) % list.length;
+    return;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    activeIndex.value = (activeIndex.value - 1 + list.length) % list.length;
+    return;
+  }
+  if (
+    (event.key === 'Enter' || event.key === 'Tab') &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey
+  ) {
+    const field = list[activeIndex.value] ?? list[0];
+    if (field !== undefined) {
+      event.preventDefault();
+      applySuggestion(field);
+    }
+  }
 }
 
 function applySuggestion(field: QueryBuilderFieldOption): void {
@@ -138,6 +215,7 @@ function applySuggestion(field: QueryBuilderFieldOption): void {
   );
   text.value = applied.text;
   caretPosition.value = applied.caret;
+  dismissed.value = false;
   commit();
   void nextTick(() => {
     const element = inputRef.value;

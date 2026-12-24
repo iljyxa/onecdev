@@ -408,9 +408,37 @@ suite('Конструктор запросов 1С: метаданные и вы
       assert.ok(!missing.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
 
       fs.writeFileSync(catalogXml, xmlForKind('Catalog', 'Объект_Catalog', true), 'utf-8');
+      // parseObjectXml кэширует по mtimeMs: на быстрой перезаписи Windows
+      // может выдать ту же метку времени, поэтому сдвигаем её явно.
+      const restoredTime = new Date(Date.now() + 2000);
+      fs.utimesSync(catalogXml, restoredTime, restoredTime);
       const restored = service.readTables(root);
       assert.strictEqual(restored.incomplete, undefined);
       assert.ok(restored.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('кэш отсутствующего объекта: удаление XML и восстановление без правки Configuration.xml', () => {
+    const root = createAllKindsConfig();
+    const service = new QueryMetadataService();
+    try {
+      const listNames = (): string[] => service.listTables(root).map((table) => table.name);
+      assert.ok(listNames().includes('Справочник.Объект_Catalog'));
+
+      const catalogXml = path.join(root, 'Catalogs', 'Объект_Catalog.xml');
+      fs.rmSync(catalogXml, { force: true });
+      assert.ok(!listNames().includes('Справочник.Объект_Catalog'));
+      assert.strictEqual(service.readTables(root).incomplete, true);
+
+      fs.writeFileSync(catalogXml, xmlForKind('Catalog', 'Объект_Catalog', true), 'utf-8');
+      const restoredTime = new Date(Date.now() + 2000);
+      fs.utimesSync(catalogXml, restoredTime, restoredTime);
+      const restored = listNames();
+      assert.ok(restored.includes('Справочник.Объект_Catalog'));
+      assert.ok(restored.includes('Справочник.Объект_Catalog.ТЧ'));
+      assert.strictEqual(service.readTables(root).incomplete, undefined);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -478,6 +506,21 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.deepStrictEqual(
       service.getVirtualTableParameters(CF_ROOT, 'РегистрСведений.КурсыВалют', 'срезпоследних'),
       service.getVirtualTableParameters(CF_ROOT, 'РегистрСведений.КурсыВалют', 'СрезПоследних')
+    );
+    assert.deepStrictEqual(
+      service
+        .getVirtualTableParameters(CF_ROOT, 'РегистрБухгалтерии.Хозрасчетный', 'Обороты')
+        .map((parameter) => parameter.name),
+      [
+        'НачалоПериода',
+        'КонецПериода',
+        'Периодичность',
+        'УсловиеСчета',
+        'Субконто',
+        'Условие',
+        'УсловиеКорСчета',
+        'КорСубконто',
+      ]
     );
     assert.deepStrictEqual(
       service.getVirtualTableParameters(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах', 'НетТакой'),
@@ -550,6 +593,27 @@ suite('Конструктор запросов 1С: метаданные и вы
     const calculation = service.getTableFields(CF_ROOT, 'РегистрРасчета.Начисления.БазовыеДанные');
     assert.ok(calculation.some((field) => field.name === 'Сумма' && field.type === 'Число'));
     assert.ok(calculation.some((field) => field.name === 'Организация' && field.type === 'Справочник.Организации'));
+    const actualActionsAlias = service.getTableSchema(
+      CF_ROOT,
+      'РегистрРасчета.Начисления.ФактическийПериодДействия'
+    );
+    assert.ok(actualActionsAlias);
+    assert.strictEqual(actualActionsAlias.virtualTable?.name, 'ФактическиеДействия');
+    assert.strictEqual(actualActionsAlias.table.name, 'РегистрРасчета.Начисления.ФактическиеДействия');
+    assert.deepStrictEqual(
+      service.getTableFields(CF_ROOT, 'РегистрРасчета.Начисления.ActualActionPeriod'),
+      actualActionsAlias.fields
+    );
+    assert.deepStrictEqual(
+      service.getVirtualTableParameters(
+        CF_ROOT,
+        'РегистрРасчета.Начисления',
+        'ФактическийПериодДействия'
+      ),
+      actualActionsAlias.table.parameters
+    );
+    assert.ok(byName.has('РегистрРасчета.Начисления.ФактическиеДействия'));
+    assert.ok(!byName.has('РегистрРасчета.Начисления.ФактическийПериодДействия'));
     assert.deepStrictEqual(
       service
         .getVirtualTableParameters(CF_ROOT, 'РегистрРасчета.Начисления', 'БазовыеДанные')

@@ -49,15 +49,26 @@ function unsupported(reason: string): QueryParseFailure {
 }
 
 /**
- * Глобальные проверки до грамматики: незакрытые строки и баланс скобок дают
- * явный отказ раньше, чем рекурсивный парсер выражений. Блочных комментариев
- * в языке запросов 1С нет: `/*` токенизируется как обычные символы `/` и `*`
- * и затем отклоняется грамматикой.
+ * Глобальные проверки до грамматики: незакрытые строки, баланс скобок и
+ * слишком длинная цепочка `НЕ` дают явный отказ раньше, чем парсер выражений.
+ * Блочных комментариев в языке запросов 1С нет: `/*` токенизируется как
+ * обычные символы `/` и `*` и затем отклоняется грамматикой.
  */
 function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | undefined {
   for (const token of tokens) {
     if (token.kind === 'string' && token.closed === false) {
       return invalid('Незакрытый строковый литерал.');
+    }
+  }
+  let notChain = 0;
+  for (const token of tokens) {
+    if (token.kind === 'word' && canonicalQueryKeyword(token.raw) === 'НЕ') {
+      notChain++;
+      if (notChain > MAX_QUERY_DEPTH) {
+        return unsupported(`Превышен лимит вложенности цепочки НЕ (${String(MAX_QUERY_DEPTH)}).`);
+      }
+    } else {
+      notChain = 0;
     }
   }
   let depth = 0;

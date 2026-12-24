@@ -2,6 +2,8 @@
  * Сканирование строковых литералов BSL и кодирование многострочных строк
  * с продолжением через `|`. Чистый модуль: без vscode, fs и path.
  */
+import { canonicalQueryKeyword } from '../../domain/query/QueryKeywords';
+import { tokenizeQueryStream, type QueryToken } from '../../domain/query/QueryTokenizer';
 
 export interface BslStringLiteral {
   readonly start: number;
@@ -182,7 +184,41 @@ export function isBslStringTemplateCall(scan: BslSourceScan, literal: BslStringL
   return index >= 0 && scan.tokens[index].kind === 'word' && scan.tokens[index].upper === 'СТРШАБЛОН';
 }
 
-/** В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... */
+function isOperandToken(token: QueryToken | undefined): boolean {
+  if (token === undefined) {
+    return false;
+  }
+  if (token.kind === 'number' || token.kind === 'string' || token.kind === 'parameter') {
+    return true;
+  }
+  if (token.kind === 'symbol') {
+    return token.raw === ')';
+  }
+  return canonicalQueryKeyword(token.raw) === undefined;
+}
+
+/**
+ * В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... Оператор
+ * взятия остатка `%` отличается по контексту: после операнда (числа, имени,
+ * строки, параметра или `)`) это бинарный оператор, а не плейсхолдер.
+ * Комментарии лексер отбрасывает, поэтому `// %1` не срабатывает.
+ */
 export function hasBslQueryPlaceholders(queryText: string): boolean {
-  return /%\d+/u.test(queryText);
+  const tokens = tokenizeQueryStream(queryText).tokens;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.kind !== 'symbol' || token.raw !== '%') {
+      continue;
+    }
+    const next: QueryToken | undefined =
+      index + 1 < tokens.length ? tokens[index + 1] : undefined;
+    if (next?.kind !== 'number' || next.start !== token.end) {
+      continue;
+    }
+    if (isOperandToken(tokens[index - 1])) {
+      continue;
+    }
+    return true;
+  }
+  return false;
 }

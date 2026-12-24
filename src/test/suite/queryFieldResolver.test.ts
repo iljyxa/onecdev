@@ -9,9 +9,11 @@ import type {
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import {
+  MAX_QUERY_RESOLVED_FIELDS,
   collectQueryMetadataTables,
   inferQuerySelectItemName,
   resolveQueryDocumentFields,
+  resolveQuerySelectQuerySources,
 } from '../../domain/query/QueryFieldResolver';
 
 function parseOk(source: string): QueryDocument {
@@ -24,6 +26,10 @@ function parseOk(source: string): QueryDocument {
 
 function tableSource(table: string, alias = 'И'): QueryTableSource {
   return { kind: 'table', table, alias };
+}
+
+function collectTablesOf(source: string): readonly string[] {
+  return collectQueryMetadataTables(parseOk(source));
 }
 
 function minimalQuery(table?: string): QuerySelectQuery {
@@ -325,6 +331,7 @@ suite('Конструктор запросов 1С: резолвер полей 
     assert.deepStrictEqual(resolveQueryDocumentFields({ statements: [] }, { metadataFields }), {
       tempTables: {},
       statementSources: [],
+      statementTempTables: [],
     });
     assert.deepStrictEqual(
       resolveQueryDocumentFields(
@@ -342,6 +349,7 @@ suite('Конструктор запросов 1С: резолвер полей 
           { head: [], unions: [] },
           { head: [], unions: [] },
         ],
+        statementTempTables: [{}, {}],
       }
     );
   });
@@ -749,5 +757,184 @@ suite('Конструктор запросов 1С: резолвер полей 
         ],
       },
     ]);
+  });
+
+  test('бюджет раскрытия полей: 24 шага *, * не раздувают результат', () => {
+    const statements = ['ВЫБРАТЬ 1 КАК Х ПОМЕСТИТЬ Вт0;'];
+    for (let step = 1; step <= 24; step++) {
+      statements.push(`ВЫБРАТЬ *, * ПОМЕСТИТЬ Вт${String(step)} ИЗ Вт${String(step - 1)};`);
+    }
+    const result = resolveQueryDocumentFields(parseOk(statements.join('\n')), { metadataFields });
+    const totalTempFields = Object.values(result.tempTables).reduce(
+      (sum, fields) => sum + fields.length,
+      0
+    );
+    assert.ok(
+      totalTempFields <= MAX_QUERY_RESOLVED_FIELDS + 32,
+      `Суммарно полей ВТ: ${String(totalTempFields)}`
+    );
+    assert.deepStrictEqual(result.tempTables['Вт11'], [{ name: '*' }]);
+    assert.deepStrictEqual(result.tempTables['Вт24'], [{ name: '*' }]);
+  });
+
+  test('бюджет раскрытия полей: квалифицированная Т.* и источник выше бюджета', () => {
+    const mediumFields = Array.from({ length: 3000 }, (_, index) => ({
+      name: `П${String(index + 1)}`,
+    }));
+    const qualified = parseOk(
+      'ВЫБРАТЬ Т.* ПОМЕСТИТЬ ВтЧасть ИЗ Справочник.Средняя КАК Т'
+    );
+    const qualifiedResult = resolveQueryDocumentFields(qualified, {
+      metadataFields: { 'Справочник.Средняя': mediumFields },
+    });
+    assert.deepStrictEqual(qualifiedResult.tempTables['ВтЧасть'], [{ name: '*' }]);
+    assert.strictEqual(qualifiedResult.statementSources[0].head[0].fields.length, 3000);
+
+    const hugeFields = Array.from(
+      { length: MAX_QUERY_RESOLVED_FIELDS + 1 },
+      (_, index) => ({ name: `П${String(index + 1)}` })
+    );
+    const huge = parseOk('ВЫБРАТЬ * ПОМЕСТИТЬ ВтОгромная ИЗ Справочник.Огромная КАК Т');
+    const hugeResult = resolveQueryDocumentFields(huge, {
+      metadataFields: { 'Справочник.Огромная': hugeFields },
+    });
+    assert.deepStrictEqual(hugeResult.tempTables['ВтОгромная'], [{ name: '*' }]);
+    assert.deepStrictEqual(hugeResult.statementSources[0].head, [
+      { alias: 'Т', table: 'Справочник.Огромная', fields: [] },
+    ]);
+  });
+
+  test('виртуальная таблица регистра расчёта распознаётся по псевдониму', () => {
+    const aliasMetadata = {
+      'РегистрРасчета.Начисления.ФактическийПериодДействия': [
+        { name: 'ПериодДействия', type: 'Дата' },
+      ],
+    };
+    const document = parseOk([
+      'ВЫБРАТЬ Ф.ПериодДействия',
+      'ИЗ РегистрРасчета.Начисления.ФактическийПериодДействия КАК Ф',
+    ].join('\n'));
+    const result = resolveQueryDocumentFields(document, { metadataFields: aliasMetadata });
+    assert.deepStrictEqual(result.statementSources[0].head, [
+      {
+        alias: 'Ф',
+        table: 'РегистрРасчета.Начисления.ФактическийПериодДействия',
+        fields: [
+          {
+            name: 'ПериодДействия',
+            type: 'Дата',
+            qualifiedName: 'Ф.ПериодДействия',
+            origin: 'virtual',
+          },
+        ],
+      },
+    ]);
+  });
+
+  test('сбор таблиц обходит ССЫЛКА, ПОДОБНО с СПЕЦСИМВОЛ и доступ к полю', () => {
+    const source = [
+      'ВЫБРАТЬ 1',
+      'ИЗ Справочник.Основной КАК Т',
+      'ГДЕ Т.А ПОДОБНО "%" СПЕЦСИМВОЛ "!"',
+      '  И Т.Ссылка ССЫЛКА Справочник.Товары',
+      '  И ВЫРАЗИТЬ(Т.Регистратор КАК Документ.Заказ).Номер = 1',
+    ].join('\n');
+    assert.deepStrictEqual(collectTablesOf(source), ['Справочник.Основной']);
+  });
+
+  test('resolveQuerySelectQuerySources: подзапрос видит ВТ предыдущей инструкции, но не поля внешней ветви', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК X ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      'ВЫБРАТЬ Q.X ИЗ (ВЫБРАТЬ T.X ИЗ Вт КАК T) КАК Q',
+    ].join('\n'));
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    assert.deepStrictEqual(resolved.statementTempTables[0], {});
+    assert.deepStrictEqual(resolved.statementTempTables[1], {
+      Вт: [{ name: 'X', synonym: 'Код товара', type: 'Строка' }],
+    });
+    const outer = document.statements[1];
+    if (outer.kind !== 'select') {
+      assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+    }
+    const source = outer.query.head.from?.source;
+    if (source?.kind !== 'subquery') {
+      assert.fail('Ожидался подзапрос в ИЗ');
+    }
+    const withTemp = resolveQuerySelectQuerySources(source.query, {
+      metadataFields,
+      tempTables: resolved.statementTempTables[1],
+    });
+    assert.deepStrictEqual(
+      withTemp.head.map((item) => ({
+        alias: item.alias,
+        fields: item.fields.map((field) => field.qualifiedName),
+      })),
+      [{ alias: 'T', fields: ['T.X'] }]
+    );
+    assert.deepStrictEqual(withTemp.unions, []);
+    const withoutTemp = resolveQuerySelectQuerySources(source.query, { metadataFields });
+    assert.deepStrictEqual(
+      withoutTemp.head.map((item) => ({
+        alias: item.alias,
+        fields: item.fields.map((field) => field.qualifiedName),
+      })),
+      [{ alias: 'T', fields: [] }]
+    );
+  });
+
+  test('resolveQuerySelectQuerySources разделяет основную ветвь и ОБЪЕДИНИТЬ с контекстом ВТ', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК X ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      [
+        'ВЫБРАТЬ Q.X ИЗ (',
+        '  ВЫБРАТЬ T.X ИЗ Вт КАК T',
+        '  ОБЪЕДИНИТЬ ВСЕ',
+        '  ВЫБРАТЬ Ск.Поле ИЗ Справочник.Склады КАК Ск',
+        ') КАК Q',
+      ].join('\n'),
+    ].join('\n'));
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    const outer = document.statements[1];
+    if (outer.kind !== 'select') {
+      assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+    }
+    const source = outer.query.head.from?.source;
+    if (source?.kind !== 'subquery') {
+      assert.fail('Ожидался подзапрос в ИЗ');
+    }
+    const sources = resolveQuerySelectQuerySources(source.query, {
+      metadataFields,
+      tempTables: resolved.statementTempTables[1],
+    });
+    assert.deepStrictEqual(
+      sources.head.map((item) => ({
+        alias: item.alias,
+        fields: item.fields.map((field) => field.qualifiedName),
+      })),
+      [{ alias: 'T', fields: ['T.X'] }]
+    );
+    assert.deepStrictEqual(
+      sources.unions.map((branch) =>
+        branch.map((item) => ({
+          alias: item.alias,
+          fields: item.fields.map((field) => field.qualifiedName),
+        }))
+      ),
+      [[{ alias: 'Ск', fields: ['Ск.Товар', 'Ск.Поле'] }]]
+    );
+  });
+
+  test('снимок ВТ перед инструкцией не включает ВТ текущего ПОМЕСТИТЬ и сохраняет ВТ после УНИЧТОЖИТЬ', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК Код ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      'ВЫБРАТЬ Вр.Код ПОМЕСТИТЬ Вт2 ИЗ Вт КАК Вр;',
+      'УНИЧТОЖИТЬ Вт;',
+      'ВЫБРАТЬ 1 ИЗ Вт2 КАК Вр2',
+    ].join('\n'));
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    assert.deepStrictEqual(Object.keys(resolved.statementTempTables[0]), []);
+    assert.deepStrictEqual(Object.keys(resolved.statementTempTables[1]), ['Вт']);
+    assert.deepStrictEqual(Object.keys(resolved.statementTempTables[2]), ['Вт', 'Вт2']);
+    assert.deepStrictEqual(Object.keys(resolved.statementTempTables[3]), ['Вт2']);
   });
 });

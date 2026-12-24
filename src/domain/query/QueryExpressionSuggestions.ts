@@ -5,7 +5,7 @@
  * `&Имя` поля не предлагаются и не заменяются. Чистый домен.
  */
 import type { QueryBuilderFieldOption } from './QueryBuilderUiState';
-import { tokenizeQueryStream } from './QueryTokenizer';
+import { tokenizeQueryStream, type QueryToken } from './QueryTokenizer';
 
 export interface QueryExpressionSuggestionFragment {
   readonly start: number;
@@ -57,19 +57,138 @@ function isSuppressedAt(text: string, position: number): boolean {
   return false;
 }
 
+function isWordToken(token: QueryToken | undefined): boolean {
+  return token?.kind === 'word';
+}
+
+function isDotToken(token: QueryToken | undefined): boolean {
+  return token?.kind === 'symbol' && token.raw === '.';
+}
+
+function isChainToken(token: QueryToken | undefined): boolean {
+  return isWordToken(token) || isDotToken(token);
+}
+
+function isAlternatingChainPair(left: QueryToken, right: QueryToken): boolean {
+  return (
+    (isWordToken(left) && isDotToken(right)) ||
+    (isDotToken(left) && isWordToken(right))
+  );
+}
+
+function hasLeadingComments(token: QueryToken): boolean {
+  return token.leadingComments !== undefined && token.leadingComments.length > 0;
+}
+
+/**
+ * Находит всё квалифицированное имя вокруг курсора, включая пробелы вокруг
+ * точек (`Т. На`): замена подсказки должна убрать их целиком, иначе перед
+ * выбранным полем останется префикс `Т.`.
+ */
+function findQualifiedNameSpan(
+  text: string,
+  caret: number
+): { readonly start: number; readonly end: number } | undefined {
+  const tokens = tokenizeQueryStream(text).tokens;
+  let anchor = -1;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (isChainToken(token) && token.start <= caret && caret <= token.end) {
+      anchor = index;
+      break;
+    }
+  }
+  if (anchor === -1) {
+    let left = -1;
+    let right = -1;
+    for (let index = 0; index < tokens.length; index++) {
+      const token = tokens[index];
+      if (token.end <= caret && isChainToken(token)) {
+        left = index;
+      }
+    }
+    for (let index = tokens.length - 1; index >= 0; index--) {
+      const token = tokens[index];
+      if (token.start >= caret && isChainToken(token)) {
+        right = index;
+      }
+    }
+    if (
+      left !== -1 &&
+      right !== -1 &&
+      left + 1 === right &&
+      isAlternatingChainPair(tokens[left], tokens[right]) &&
+      !hasLeadingComments(tokens[right]) &&
+      /^\s*$/u.test(text.slice(tokens[left].end, tokens[right].start))
+    ) {
+      anchor = left;
+    } else {
+      return undefined;
+    }
+  }
+  let startIndex = anchor;
+  let endIndex = anchor;
+  while (startIndex > 0) {
+    const previous = tokens[startIndex - 1];
+    const current = tokens[startIndex];
+    if (
+      !isChainToken(previous) ||
+      !isAlternatingChainPair(previous, current) ||
+      hasLeadingComments(current)
+    ) {
+      break;
+    }
+    startIndex--;
+  }
+  while (endIndex + 1 < tokens.length) {
+    const current = tokens[endIndex];
+    const next = tokens[endIndex + 1];
+    if (
+      !isChainToken(next) ||
+      !isAlternatingChainPair(current, next) ||
+      hasLeadingComments(next)
+    ) {
+      break;
+    }
+    endIndex++;
+  }
+  while (startIndex < endIndex && isDotToken(tokens[startIndex])) {
+    startIndex++;
+  }
+  let hasWord = false;
+  for (let index = startIndex; index <= endIndex; index++) {
+    if (isWordToken(tokens[index])) {
+      hasWord = true;
+      break;
+    }
+  }
+  if (!hasWord) {
+    return undefined;
+  }
+  return { start: tokens[startIndex].start, end: tokens[endIndex].end };
+}
+
 export function findQueryExpressionAutocomplete(
   text: string,
   caret: number,
   fields: readonly QueryBuilderFieldOption[]
 ): QueryExpressionAutocomplete {
   const end = Math.max(0, Math.min(caret, text.length));
-  let start = end;
-  while (start > 0 && FIELD_FRAGMENT_CHAR.test(text[start - 1])) {
-    start--;
-  }
-  let fragmentEnd = end;
-  while (fragmentEnd < text.length && FIELD_FRAGMENT_CHAR.test(text[fragmentEnd])) {
-    fragmentEnd++;
+  const span = findQualifiedNameSpan(text, end);
+  let start: number;
+  let fragmentEnd: number;
+  if (span !== undefined) {
+    start = span.start;
+    fragmentEnd = span.end;
+  } else {
+    start = end;
+    while (start > 0 && FIELD_FRAGMENT_CHAR.test(text[start - 1])) {
+      start--;
+    }
+    fragmentEnd = end;
+    while (fragmentEnd < text.length && FIELD_FRAGMENT_CHAR.test(text[fragmentEnd])) {
+      fragmentEnd++;
+    }
   }
   const fragmentText = text.slice(start, fragmentEnd);
   const fragment: QueryExpressionSuggestionFragment = {
@@ -81,8 +200,9 @@ export function findQueryExpressionAutocomplete(
     return { fragment, suggestions: [] };
   }
   // Фильтруем по части слева от курсора: курсор может стоять внутри
-  // существующего имени, а заменяется весь фрагмент целиком.
-  const normalized = text.slice(start, end).toLowerCase();
+  // существующего имени, а заменяется весь фрагмент целиком. Пробелы
+  // вокруг точек в квалифицированном имени на фильтрацию не влияют.
+  const normalized = text.slice(start, end).replace(/\s+/gu, '').toLowerCase();
   const suggestions = fields.filter((field) =>
     field.value.toLowerCase().includes(normalized)
   );

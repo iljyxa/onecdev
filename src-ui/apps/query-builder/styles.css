@@ -195,6 +195,11 @@
   background: var(--vscode-list-hoverBackground, #2a2d2e);
 }
 
+.query-builder button.expression-suggestion.active {
+  background: var(--vscode-list-activeSelectionBackground, #094771);
+  color: var(--vscode-list-activeSelectionForeground, #fff);
+}
+
 .query-builder .field-error {
   color: var(--vscode-errorForeground, #f48771);
   font-size: 0.85em;

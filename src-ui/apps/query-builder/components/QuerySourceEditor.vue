@@ -42,7 +42,7 @@
         <button type="button" class="secondary" @click="addParameter">Добавить параметр</button>
       </div>
     </template>
-    <template v-else>
+    <template v-else-if="source.kind === 'subquery'">
       <div class="row">
         <label class="grow">Псевдоним подзапроса
           <input
@@ -54,9 +54,11 @@
           {{ expanded ? 'Свернуть подзапрос' : 'Редактировать подзапрос' }}
         </button>
       </div>
-      <div v-if="expanded && subqueryStatement" class="sub-editor">
+      <!-- v-show сохраняет смонтированный редактор: черновик и ошибка выражения
+           не теряются при сворачивании подзапроса. -->
+      <div v-show="expanded" class="sub-editor">
         <QuerySelectStatementEditor
-          :statement="subqueryStatement"
+          :statement="subqueryStatementFor(source.query)"
           :tables="tables"
           :available-fields="nestedAvailableFields"
           :allow-into="false"
@@ -78,20 +80,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, inject, ref } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
-import type {
-  QueryBuilderAvailableFields,
-  QueryBuilderFieldOption,
+import {
+  availableQueryBuilderFieldsForQuery,
+  type QueryBuilderAvailableFields,
+  type QueryBuilderFieldOption,
 } from '../../../../src/domain/query/QueryBuilderUiState';
 import type {
   QueryExpression,
+  QuerySelectQuery,
   QuerySelectStatement,
   QuerySource,
   QuerySubquerySource,
   QueryTableSource,
 } from '../../../../src/domain/query/QueryModel';
 import { commentsToText, withComments } from '../comments';
+import { QUERY_BUILDER_UI_KEY } from '../context';
 import QueryExpressionInput from './QueryExpressionInput.vue';
 import QuerySelectStatementEditor from './QuerySelectStatementEditor.vue';
 
@@ -106,19 +111,20 @@ const emit = defineEmits<{
   (event: 'requestTableFields', table: string): void;
 }>();
 
+const ui = inject(QUERY_BUILDER_UI_KEY, null);
 const source = computed(() => props.source);
 const expanded = ref(false);
 const commentsText = computed(() => commentsToText(source.value.comments));
-const subqueryStatement = computed<QuerySelectStatement | undefined>(() =>
-  source.value.kind === 'subquery'
-    ? { kind: 'select', query: source.value.query, terminated: false }
-    : undefined
-);
-const nestedAvailableFields = computed<QueryBuilderAvailableFields>(() => ({
-  head: props.availableFields,
-  unions: [],
-  statement: props.availableFields,
-}));
+const nestedAvailableFields = computed<QueryBuilderAvailableFields>(() => {
+  if (source.value.kind !== 'subquery' || ui === null) {
+    return { head: [], unions: [], statement: [] };
+  }
+  return availableQueryBuilderFieldsForQuery(ui, source.value.query);
+});
+
+function subqueryStatementFor(query: QuerySelectQuery): QuerySelectStatement {
+  return { kind: 'select', query, terminated: false };
+}
 
 function updateTable(update: (current: QueryTableSource) => QueryTableSource): void {
   if (source.value.kind !== 'table') {

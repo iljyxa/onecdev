@@ -147,6 +147,9 @@ function formatBranch(
   const lines: string[] = [];
   pushCommentLines(lines, branch.comments, level);
   let header = `${indent(level)}ВЫБРАТЬ`;
+  if (branch.allowed === true) {
+    header += ' РАЗРЕШЕННЫЕ';
+  }
   if (branch.distinct) {
     header += ' РАЗЛИЧНЫЕ';
   }

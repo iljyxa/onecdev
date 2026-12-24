@@ -419,6 +419,35 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ Т.А.', 'invalid');
   });
 
+  test('модификатор РАЗРЕШЕННЫЕ/ALLOWED и порядок с РАЗЛИЧНЫЕ/ПЕРВЫЕ', () => {
+    const allowed = asSelect(parseOk('ВЫБРАТЬ РАЗРЕШЕННЫЕ Т.А ИЗ Т'));
+    assert.strictEqual(allowed.query.head.allowed, true);
+    assert.strictEqual(allowed.query.head.distinct, false);
+
+    const english = asSelect(parseOk('SELECT ALLOWED DISTINCT TOP 5 T.A FROM T'));
+    assert.strictEqual(english.query.head.allowed, true);
+    assert.strictEqual(english.query.head.distinct, true);
+    assert.strictEqual(english.query.head.top?.count, '5');
+
+    const plain = asSelect(parseOk('ВЫБРАТЬ 1'));
+    assert.strictEqual(plain.query.head.allowed, undefined);
+
+    parseFail('ВЫБРАТЬ РАЗЛИЧНЫЕ РАЗРЕШЕННЫЕ 1', 'invalid', 'РАЗРЕШЕННЫЕ');
+    parseFail('ВЫБРАТЬ ПЕРВЫЕ 5 РАЗРЕШЕННЫЕ 1', 'invalid', 'РАЗРЕШЕННЫЕ');
+    parseFail('ВЫБРАТЬ РАЗРЕШЕННЫЕ', 'invalid', 'выбор');
+    parseFail('ВЫБРАТЬ РАЗРЕШЕННЫЕ РАЗРЕШЕННЫЕ 1', 'invalid', 'РАЗРЕШЕННЫЕ');
+    const contextName = asSelect(parseOk('ВЫБРАТЬ Ссылка, Разрешенные ИЗ Справочник.Т КАК Т'));
+    assert.deepStrictEqual(contextName.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['Ссылка'],
+    });
+    assert.deepStrictEqual(contextName.query.head.select[1].expression, {
+      kind: 'name',
+      parts: ['Разрешенные'],
+    });
+    assert.strictEqual(contextName.query.head.allowed, undefined);
+  });
+
   test('объединения и правила размещения УПОРЯДОЧИТЬ ПО / ИТОГИ', () => {
     const document = parseOk([
       'ВЫБРАТЬ 1 КАК Поле1',

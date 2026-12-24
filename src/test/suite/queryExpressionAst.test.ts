@@ -19,6 +19,7 @@ import {
   parseExpressionRange,
   type QueryExpressionParserHost,
 } from '../../domain/query/QueryExpressionParser';
+import { parseQueryDocument, parseQueryExpression } from '../../domain/query/QueryParser';
 import { QuerySubqueryHost } from '../../domain/query/QuerySelectQueryParser';
 import { tokenizeQueryStream } from '../../domain/query/QueryTokenizer';
 
@@ -392,6 +393,321 @@ suite('Конструктор запросов 1С: AST и разбор выра
       )
     );
     assertRoundtrip(parseOk('Т.А В (1) И Т.Б ЕСТЬ NULL'));
+  });
+
+  test('оператор ССЫЛКА/REFS: типы, отрицание, комментарии и roundtrip', () => {
+    const refs = parseOk('Т.Ссылка ССЫЛКА Справочник.Товары');
+    assert.deepStrictEqual(refs, {
+      kind: 'refs',
+      value: nameExpr('Т', 'Ссылка'),
+      type: { parts: ['Справочник', 'Товары'] },
+      negated: false,
+    });
+    assertRoundtrip(refs);
+
+    const english = parseOk('T.Ref REFS Catalog.Products');
+    assert.deepStrictEqual(english, {
+      kind: 'refs',
+      value: nameExpr('T', 'Ref'),
+      type: { parts: ['Catalog', 'Products'] },
+      negated: false,
+    });
+    assertRoundtrip(english);
+
+    const negated = parseOk('Т.Ссылка НЕ ССЫЛКА Справочник.Товары');
+    assert.deepStrictEqual(negated, {
+      kind: 'refs',
+      value: nameExpr('Т', 'Ссылка'),
+      type: { parts: ['Справочник', 'Товары'] },
+      negated: true,
+    });
+    assertRoundtrip(negated);
+
+    const negatedParen = parseOk('НЕ (Т.Ссылка ССЫЛКА Справочник.Товары)');
+    assert.deepStrictEqual(negatedParen, unaryExpr('NOT', {
+      kind: 'paren',
+      expression: {
+        kind: 'refs',
+        value: nameExpr('Т', 'Ссылка'),
+        type: { parts: ['Справочник', 'Товары'] },
+        negated: false,
+      },
+    }));
+    assertRoundtrip(negatedParen);
+
+    const commented = parseOk(
+      '//lead\nТ.Ссылка //c1\n ССЫЛКА //c2\n Справочник //c3\n . //c4\n Товары'
+    );
+    assert.deepStrictEqual(commented, {
+      kind: 'refs',
+      value: withComments(nameExpr('Т', 'Ссылка'), [comment('line', '//lead')]),
+      type: {
+        parts: ['Справочник', 'Товары'],
+        comments: [
+          comment('line', '//c1'),
+          comment('line', '//c2'),
+          comment('line', '//c3'),
+          comment('line', '//c4'),
+        ],
+      },
+      negated: false,
+    });
+    assertRoundtrip(commented);
+
+    const commaRefs = parseOk('Ф(0 //b\n, А ССЫЛКА Справочник.Т)');
+    assert.deepStrictEqual(commaRefs, {
+      kind: 'call',
+      name: 'Ф',
+      distinct: false,
+      star: false,
+      arguments: [
+        literalExpr('number', '0'),
+        {
+          kind: 'refs',
+          value: withComments(nameExpr('А'), [comment('line', '//b')]),
+          type: { parts: ['Справочник', 'Т'] },
+          negated: false,
+        },
+      ],
+    });
+    assertRoundtrip(commaRefs);
+
+    const closeRefs = parseOk('(А ССЫЛКА Справочник.Т //c\n)');
+    assert.deepStrictEqual(closeRefs, {
+      kind: 'paren',
+      expression: {
+        kind: 'refs',
+        value: nameExpr('А'),
+        type: { parts: ['Справочник', 'Т'], comments: [comment('line', '//c')] },
+        negated: false,
+      },
+    });
+    assertRoundtrip(closeRefs);
+
+    parseFail('А ССЫЛКА', undefined, 'тип');
+    parseFail('А НЕ ССЫЛКА', undefined, 'тип');
+    assert.deepStrictEqual(parseQueryExpression('A REFS'), {
+      ok: false,
+      reason: 'ожидается имя типа',
+    });
+  });
+
+  test('ПОДОБНО ... СПЕЦСИМВОЛ/LIKE ... ESCAPE: символ экранирования, комментарии и roundtrip', () => {
+    const escaped = parseOk('Т.А ПОДОБНО "%abc%" СПЕЦСИМВОЛ "!"');
+    assert.deepStrictEqual(escaped, {
+      kind: 'like',
+      value: nameExpr('Т', 'А'),
+      pattern: literalExpr('string', '"%abc%"'),
+      escape: literalExpr('string', '"!"'),
+      negated: false,
+    });
+    assertRoundtrip(escaped);
+
+    const english = parseOk('T.A NOT LIKE "%a%" ESCAPE "!"');
+    assert.deepStrictEqual(english, {
+      kind: 'like',
+      value: nameExpr('T', 'A'),
+      pattern: literalExpr('string', '"%a%"'),
+      escape: literalExpr('string', '"!"'),
+      negated: true,
+    });
+    assertRoundtrip(english);
+
+    const commented = parseOk(
+      'А //l\n ПОДОБНО //p\n "%" //e\n СПЕЦСИМВОЛ //s\n "!"'
+    );
+    assert.deepStrictEqual(commented, {
+      kind: 'like',
+      value: nameExpr('А'),
+      pattern: withComments(literalExpr('string', '"%"'), [
+        comment('line', '//l'),
+        comment('line', '//p'),
+      ]),
+      escape: withComments(literalExpr('string', '"!"'), [
+        comment('line', '//e'),
+        comment('line', '//s'),
+      ]),
+      negated: false,
+    });
+    assertRoundtrip(commented);
+
+    const trailingInParen = parseOk('(А ПОДОБНО "%" СПЕЦСИМВОЛ "!" //c\n)');
+    assert.deepStrictEqual(trailingInParen, {
+      kind: 'paren',
+      expression: {
+        kind: 'like',
+        value: nameExpr('А'),
+        pattern: literalExpr('string', '"%"'),
+        escape: withComments(literalExpr('string', '"!"'), [comment('line', '//c')]),
+        negated: false,
+      },
+    });
+    assertRoundtrip(trailingInParen);
+
+    parseFail('А ПОДОБНО "%" СПЕЦСИМВОЛ', undefined);
+    parseFail('А ПОДОБНО "%" СПЕЦСИМВОЛ И Б', undefined);
+    parseFail('A LIKE "%" ESCAPE', undefined);
+  });
+
+  test('доступ к полю после ВЫРАЗИТЬ, скобок и вызова функции', () => {
+    const castField = parseOk('ВЫРАЗИТЬ(Т.Регистратор КАК Документ.Заказ).Номер');
+    assert.deepStrictEqual(castField, {
+      kind: 'fieldAccess',
+      value: {
+        kind: 'cast',
+        value: nameExpr('Т', 'Регистратор'),
+        type: { parts: ['Документ', 'Заказ'] },
+      },
+      field: 'Номер',
+    });
+    assertRoundtrip(castField);
+
+    const castChain = parseOk('CAST(T.Ref AS Document.Order).Number.Code');
+    assert.deepStrictEqual(castChain, {
+      kind: 'fieldAccess',
+      value: {
+        kind: 'fieldAccess',
+        value: {
+          kind: 'cast',
+          value: nameExpr('T', 'Ref'),
+          type: { parts: ['Document', 'Order'] },
+        },
+        field: 'Number',
+      },
+      field: 'Code',
+    });
+    assertRoundtrip(castChain);
+
+    const parenField = parseOk('(Т.Ссылка).Номер');
+    assert.deepStrictEqual(parenField, {
+      kind: 'fieldAccess',
+      value: { kind: 'paren', expression: nameExpr('Т', 'Ссылка') },
+      field: 'Номер',
+    });
+    assertRoundtrip(parenField);
+
+    const callField = parseOk('Ф(А).Поле');
+    assert.deepStrictEqual(callField, {
+      kind: 'fieldAccess',
+      value: {
+        kind: 'call',
+        name: 'Ф',
+        distinct: false,
+        star: false,
+        arguments: [nameExpr('А')],
+      },
+      field: 'Поле',
+    });
+    assertRoundtrip(callField);
+
+    const commented = parseOk('ВЫРАЗИТЬ(А КАК Строка) //a\n . //b\n Номер');
+    assert.deepStrictEqual(commented, {
+      kind: 'fieldAccess',
+      value: {
+        kind: 'cast',
+        value: nameExpr('А'),
+        type: { parts: ['Строка'] },
+      },
+      field: 'Номер',
+      comments: [comment('line', '//a'), comment('line', '//b')],
+    });
+    assertRoundtrip(commented);
+
+    const trailingInParen = parseOk('(ВЫРАЗИТЬ(А КАК Строка).Номер //c\n)');
+    assert.deepStrictEqual(trailingInParen, {
+      kind: 'paren',
+      expression: {
+        kind: 'fieldAccess',
+        value: {
+          kind: 'cast',
+          value: nameExpr('А'),
+          type: { parts: ['Строка'] },
+        },
+        field: 'Номер',
+        comments: [comment('line', '//c')],
+      },
+    });
+    assertRoundtrip(trailingInParen);
+
+    const commaField = parseOk('Ф(0 //b\n, ВЫРАЗИТЬ(А КАК Строка).Поле)');
+    assert.deepStrictEqual(commaField, {
+      kind: 'call',
+      name: 'Ф',
+      distinct: false,
+      star: false,
+      arguments: [
+        literalExpr('number', '0'),
+        {
+          kind: 'fieldAccess',
+          value: {
+            kind: 'cast',
+            value: nameExpr('А'),
+            type: { parts: ['Строка'] },
+            comments: [comment('line', '//b')],
+          },
+          field: 'Поле',
+        },
+      ],
+    });
+    assertRoundtrip(commaField);
+
+    parseFail('ВЫРАЗИТЬ(А КАК Строка).', undefined, 'имя поля');
+    parseFail('ВЫРАЗИТЬ(А КАК Строка).&П', undefined, 'имя поля');
+    parseFail('1.Поле', undefined, 'оператор');
+  });
+
+  test('подзапрос в выражении с РАЗРЕШЕННЫЕ форматируется канонически', () => {
+    const host = new QuerySubqueryHost();
+    const subquery = parseOk('(ВЫБРАТЬ РАЗРЕШЕННЫЕ 1)', host);
+    assert.deepStrictEqual(subquery, {
+      kind: 'subquery',
+      query: {
+        head: {
+          allowed: true,
+          distinct: false,
+          select: [{ expression: literalExpr('number', '1') }],
+          from: null,
+          groupBy: [],
+        },
+        unions: [],
+        orderBy: [],
+        autoOrder: false,
+      },
+    });
+    assertRoundtrip(subquery, host);
+    assert.strictEqual(formatQueryExpression(subquery), '(ВЫБРАТЬ РАЗРЕШЕННЫЕ 1)');
+  });
+
+  test('лимит цепочки НЕ без скобок: понятный отказ без переполнения стека', () => {
+    const allowedChain = `${'НЕ '.repeat(64)}А`;
+    const parsed = parseOk(allowedChain);
+    let depth = 0;
+    let current: QueryExpression = parsed;
+    while (current.kind === 'unary') {
+      depth++;
+      current = current.operand;
+    }
+    assert.strictEqual(depth, 64);
+    assert.deepStrictEqual(current, nameExpr('А'));
+
+    parseFail(`${'НЕ '.repeat(65)}А`, undefined, 'цепочки НЕ');
+    const expressionResult = parseQueryExpression(`${'НЕ '.repeat(10_000)}А`);
+    if (expressionResult.ok) {
+      assert.fail('ожидался отказ разбора выражения');
+    }
+    assert.ok(expressionResult.reason.includes('цепочки НЕ'), expressionResult.reason);
+    const documentResult = parseQueryDocument(`ВЫБРАТЬ ${'НЕ '.repeat(10_000)}А`);
+    if (documentResult.ok) {
+      assert.fail('ожидался отказ разбора документа');
+    }
+    assert.strictEqual(documentResult.kind, 'unsupported');
+    assert.ok(documentResult.reason.includes('цепочки НЕ'), documentResult.reason);
+
+    const parens = parseOk('НЕ (НЕ (НЕ А))');
+    assertRoundtrip(parens);
+    const chained = parseOk('НЕ НЕ НЕ А');
+    assert.deepStrictEqual(chained, unaryExpr('NOT', unaryExpr('NOT', unaryExpr('NOT', nameExpr('А')))));
+    assertRoundtrip(chained);
   });
 
   test('вызовы функций, агрегаты, ВЫРАЗИТЬ и ВЫБОР', () => {

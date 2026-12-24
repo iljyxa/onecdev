@@ -4,6 +4,14 @@
       <label class="check">
         <input
           type="checkbox"
+          :checked="branch.allowed === true"
+          @change="setAllowed(($event.target as HTMLInputElement).checked)"
+        >
+        РАЗРЕШЕННЫЕ
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
           :checked="branch.distinct"
           @change="setDistinct(($event.target as HTMLInputElement).checked)"
         >
@@ -210,6 +218,20 @@ function updateBranch(update: (current: QuerySelectBranch) => QuerySelectBranch)
 
 function setDistinct(value: boolean): void {
   updateBranch((current) => ({ ...current, distinct: value }));
+}
+
+function setAllowed(value: boolean): void {
+  updateBranch((current) => {
+    if (value) {
+      return current.allowed === true ? current : { ...current, allowed: true };
+    }
+    if (current.allowed === undefined) {
+      return current;
+    }
+    const rest = { ...current };
+    Reflect.deleteProperty(rest, 'allowed');
+    return rest;
+  });
 }
 
 function setTop(value: string): void {

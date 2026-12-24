@@ -104,6 +104,7 @@ function expressionPrecedence(expression: QueryExpression): number {
     case 'in':
     case 'like':
     case 'isNull':
+    case 'refs':
       return PRECEDENCE_COMPARISON;
     default:
       return PRECEDENCE_PRIMARY;
@@ -167,6 +168,10 @@ function formatExpression(
   expression: QueryExpression,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
+  // Комментарии доступа к полю печатаются после точки, перед именем поля.
+  if (expression.kind === 'fieldAccess') {
+    return formatExpressionBody(expression, options);
+  }
   return formatComments(expression.comments, options) + formatExpressionBody(expression, options);
 }
 
@@ -200,10 +205,17 @@ function formatExpressionBody(
       const keyword = expression.hierarchy ? 'В ИЕРАРХИИ' : 'В';
       return `${formatExpression(expression.value, options)} ${negated}${keyword} ${formatInTarget(expression.target, options)}`;
     }
-    case 'like':
-      return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ПОДОБНО ${formatExpression(expression.pattern, options)}`;
+    case 'like': {
+      const escape =
+        expression.escape === undefined
+          ? ''
+          : ` СПЕЦСИМВОЛ ${formatExpression(expression.escape, options)}`;
+      return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ПОДОБНО ${formatExpression(expression.pattern, options)}${escape}`;
+    }
     case 'isNull':
       return `${formatExpression(expression.value, options)} ${expression.negated ? 'ЕСТЬ НЕ NULL' : 'ЕСТЬ NULL'}`;
+    case 'refs':
+      return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ССЫЛКА ${formatTypeReference(expression.type, options)}`;
     case 'cast':
       return `ВЫРАЗИТЬ(${formatExpression(expression.value, options)} КАК ${formatTypeReference(expression.type, options)})`;
     case 'case':
@@ -214,6 +226,10 @@ function formatExpressionBody(
         ? '*'
         : expression.arguments.map((argument) => formatExpression(argument, options)).join(', ');
       return `${expression.name}(${prefix}${args})`;
+    }
+    case 'fieldAccess': {
+      const receiver = formatUnaryOperand(expression.value, PRECEDENCE_PRIMARY, options);
+      return `${receiver}.${formatComments(expression.comments, options)}${expression.field}`;
     }
     case 'subquery':
       return `(${formatSubqueryText(expression.query, options)})`;
@@ -296,7 +312,7 @@ function formatSelectBranch(
   branch: QuerySelectBranch,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  let text = `${formatComments(branch.comments, options)}ВЫБРАТЬ${branch.distinct ? ' РАЗЛИЧНЫЕ' : ''}`;
+  let text = `${formatComments(branch.comments, options)}ВЫБРАТЬ${branch.allowed === true ? ' РАЗРЕШЕННЫЕ' : ''}${branch.distinct ? ' РАЗЛИЧНЫЕ' : ''}`;
   if (branch.top !== undefined) {
     text += ` ПЕРВЫЕ ${formatComments(branch.top.comments, options)}${branch.top.count}`;
   }

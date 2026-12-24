@@ -48,7 +48,7 @@ interface QueryBuilderSession {
   readonly configRoot: string;
   readonly documentModel: QueryDocument;
   readonly tables: readonly QueryMetadataTable[];
-  /** false — Configuration.xml не прочитан, пустой список таблиц не означает отсутствие таблиц. */
+  /** false — Configuration.xml не прочитан или каталог неполный: пустой/неполный список не означает отсутствие таблиц. */
   readonly tablesLoaded: boolean;
   readonly fields: ReadonlyMap<string, readonly QueryMetadataField[]>;
 }

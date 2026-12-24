@@ -21,6 +21,11 @@ export interface QueryComment {
   readonly raw: string;
 }
 
+/** Лексическая форма комментария: `//` и никаких переводов строк внутри. */
+export function isValidQueryCommentRaw(raw: string): boolean {
+  return raw.startsWith('//') && !raw.includes('\n') && !raw.includes('\r');
+}
+
 export interface QueryTopClause {
   readonly count: string;
   readonly comments?: readonly QueryComment[];
@@ -100,6 +105,7 @@ export interface QueryFromClause {
 }
 
 export interface QuerySelectBranch {
+  readonly allowed?: boolean;
   readonly distinct: boolean;
   readonly top?: QueryTopClause;
   readonly select: readonly QuerySelectItem[];
@@ -156,9 +162,11 @@ export type QueryExpression =
   | QueryInExpression
   | QueryLikeExpression
   | QueryIsNullExpression
+  | QueryRefsExpression
   | QueryCastExpression
   | QueryCaseExpression
   | QueryCallExpression
+  | QueryFieldAccessExpression
   | QuerySubqueryExpression
   | QueryParenExpression;
 
@@ -237,6 +245,8 @@ export interface QueryLikeExpression {
   readonly kind: 'like';
   readonly value: QueryExpression;
   readonly pattern: QueryExpression;
+  /** Символ экранирования после СПЕЦСИМВОЛ / ESCAPE. */
+  readonly escape?: QueryExpression;
   readonly negated: boolean;
   readonly comments?: readonly QueryComment[];
 }
@@ -244,6 +254,15 @@ export interface QueryLikeExpression {
 export interface QueryIsNullExpression {
   readonly kind: 'isNull';
   readonly value: QueryExpression;
+  readonly negated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Проверка принадлежности выражения типу: `Выражение ССЫЛКА Тип`. */
+export interface QueryRefsExpression {
+  readonly kind: 'refs';
+  readonly value: QueryExpression;
+  readonly type: QueryTypeReference;
   readonly negated: boolean;
   readonly comments?: readonly QueryComment[];
 }
@@ -281,6 +300,14 @@ export interface QueryCallExpression {
   readonly distinct: boolean;
   readonly star: boolean;
   readonly arguments: readonly QueryExpression[];
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Доступ к полю результата выражения: `ВЫРАЗИТЬ(...).Номер`. */
+export interface QueryFieldAccessExpression {
+  readonly kind: 'fieldAccess';
+  readonly value: QueryExpression;
+  readonly field: string;
   readonly comments?: readonly QueryComment[];
 }
 

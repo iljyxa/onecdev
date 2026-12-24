@@ -181,11 +181,21 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     this.index++;
 
     let deferredSelectComments: QueryComment[] = [];
+    // Порядок модификаторов платформы: РАЗРЕШЕННЫЕ, РАЗЛИЧНЫЕ, ПЕРВЫЕ.
+    let allowed = false;
+    if (this.isKeywordHere('РАЗРЕШЕННЫЕ')) {
+      deferredSelectComments.push(...commentsOf(this.current()));
+      this.index++;
+      allowed = true;
+    }
     let distinct = false;
     if (this.isKeywordHere('РАЗЛИЧНЫЕ')) {
       deferredSelectComments.push(...commentsOf(this.current()));
       this.index++;
       distinct = true;
+    }
+    if (this.isKeywordHere('РАЗРЕШЕННЫЕ')) {
+      throw fail('РАЗРЕШЕННЫЕ должно идти до РАЗЛИЧНЫЕ и ПЕРВЫЕ.');
     }
 
     let top: QueryTopClause | undefined;
@@ -208,6 +218,9 @@ export class SelectQueryParser extends SelectQueryStructureParser {
           : { comments: deferredSelectComments }),
       };
       deferredSelectComments = [];
+    }
+    if (this.isKeywordHere('РАЗРЕШЕННЫЕ')) {
+      throw fail('РАЗРЕШЕННЫЕ должно идти до РАЗЛИЧНЫЕ и ПЕРВЫЕ.');
     }
 
     const selectItems: QuerySelectItem[] = [];
@@ -328,6 +341,7 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     }
 
     const branch: QuerySelectBranch = {
+      ...(allowed ? { allowed: true } : {}),
       distinct,
       ...(top === undefined ? {} : { top }),
       select: selectItems,

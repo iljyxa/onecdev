@@ -55,6 +55,10 @@ export function prependComments(expression: QueryExpression, extra: readonly Que
       return { ...expression, value: prependComments(expression.value, extra) };
     case 'isNull':
       return { ...expression, value: prependComments(expression.value, extra) };
+    case 'refs':
+      return { ...expression, value: prependComments(expression.value, extra) };
+    case 'fieldAccess':
+      return { ...expression, value: prependComments(expression.value, extra) };
     default:
       return { ...expression, comments: [...extra, ...(expression.comments ?? [])] };
   }
@@ -91,9 +95,12 @@ export function appendTrailingComments(expression: QueryExpression, extra: reado
       return { ...expression, target: appendQueryTrailingComments(target, extra) };
     }
     case 'like':
-      return { ...expression, pattern: appendTrailingComments(expression.pattern, extra) };
+      return expression.escape === undefined
+        ? { ...expression, pattern: appendTrailingComments(expression.pattern, extra) }
+        : { ...expression, escape: appendTrailingComments(expression.escape, extra) };
     case 'isNull':
       return { ...expression, value: appendTrailingComments(expression.value, extra) };
+    case 'refs':
     case 'cast': {
       const type = expression.type;
       return {

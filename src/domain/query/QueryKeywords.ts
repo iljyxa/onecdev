@@ -12,6 +12,7 @@ interface KeywordGroup {
 
 const KEYWORD_GROUPS: readonly KeywordGroup[] = [
   { canonical: 'ВЫБРАТЬ', aliases: ['SELECT'] },
+  { canonical: 'РАЗРЕШЕННЫЕ', aliases: ['ALLOWED'] },
   { canonical: 'РАЗЛИЧНЫЕ', aliases: ['DISTINCT'] },
   { canonical: 'ПЕРВЫЕ', aliases: ['TOP'] },
   { canonical: 'КАК', aliases: ['AS'] },
@@ -44,6 +45,8 @@ const KEYWORD_GROUPS: readonly KeywordGroup[] = [
   { canonical: 'В', aliases: ['IN'] },
   { canonical: 'МЕЖДУ', aliases: ['BETWEEN'] },
   { canonical: 'ПОДОБНО', aliases: ['LIKE'] },
+  { canonical: 'СПЕЦСИМВОЛ', aliases: ['ESCAPE'] },
+  { canonical: 'ССЫЛКА', aliases: ['REFS'] },
   { canonical: 'ЕСТЬ', aliases: ['IS'] },
   { canonical: 'ВЫРАЗИТЬ', aliases: ['CAST'] },
   { canonical: 'ВЫБОР', aliases: ['CASE'] },
@@ -56,14 +59,24 @@ const KEYWORD_GROUPS: readonly KeywordGroup[] = [
   { canonical: 'NULL', aliases: [] },
 ];
 
+// Слова, которые являются оператором/модификатором только в своей позиции:
+// `Ссылка` — штатный реквизит и частый псевдоним, поэтому его нельзя делать
+// зарезервированным словом наравне с `ВЫБРАТЬ` или `ГДЕ`.
+const CONTEXTUAL_KEYWORDS = new Set<string>(['РАЗРЕШЕННЫЕ', 'СПЕЦСИМВОЛ', 'ССЫЛКА']);
+
 const KEYWORD_BY_RAW = new Map<string, string>();
 const RESERVED_WORDS = new Set<string>();
 for (const group of KEYWORD_GROUPS) {
-  RESERVED_WORDS.add(group.canonical);
+  const reserved = !CONTEXTUAL_KEYWORDS.has(group.canonical);
+  if (reserved) {
+    RESERVED_WORDS.add(group.canonical);
+  }
   for (const form of [group.canonical, ...group.aliases]) {
     const upper = form.toUpperCase();
     KEYWORD_BY_RAW.set(upper, group.canonical);
-    RESERVED_WORDS.add(upper);
+    if (reserved) {
+      RESERVED_WORDS.add(upper);
+    }
   }
 }
 
@@ -166,6 +179,12 @@ export function canonicalFunctionName(raw: string): string {
 
 export function isReservedAliasWord(word: string): boolean {
   return RESERVED_WORDS.has(word.toUpperCase());
+}
+
+/** Ключевое слово, допустимое как имя поля вне своей грамматической позиции. */
+export function isContextualQueryKeyword(raw: string): boolean {
+  const canonical = KEYWORD_BY_RAW.get(raw.toUpperCase());
+  return canonical !== undefined && CONTEXTUAL_KEYWORDS.has(canonical);
 }
 
 export function sortDirectionByKeyword(word: string): QuerySortDirection | undefined {
