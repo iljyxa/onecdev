@@ -70,6 +70,8 @@ import { ensureEnvJson } from './infra/repository/envJsonTemplate';
 import { GitMetadataStatusService } from './infra/git/GitMetadataStatusService';
 import { MetadataChangesViewProvider } from './ui/views/changes/MetadataChangesViewProvider';
 import { OnecGitContentProvider, ONEC_GIT_SCHEME } from './ui/git/OnecGitContentProvider';
+import { OnecRepositoryContentProvider, ONEC_REPOSITORY_SCHEME } from './ui/git/OnecRepositoryContentProvider';
+import { FileCompareController } from './ui/commands/fileCompare/FileCompareController';
 import { AiSkillsInstaller } from './infra/skills/AiSkillsInstaller';
 import { StandaloneServerService } from './infra/standalone';
 import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadataDecorationProvider';
@@ -130,6 +132,9 @@ export class Container {
   readonly gitMetadataDecorationProvider: GitMetadataDecorationProvider;
   readonly metadataChangesViewProvider: MetadataChangesViewProvider;
   readonly onecGitContentProvider: OnecGitContentProvider;
+  readonly onecRepositoryContentProvider: OnecRepositoryContentProvider;
+  readonly fileCompareController: FileCompareController;
+  private workspaceGitRoot: string | null = null;
   private gitDecorationWatcher: vscode.Disposable | undefined;
   private changesConfigRoots: readonly ConfigEntry[] = [];
   readonly repositoryConnectionViewProvider: RepositoryConnectionViewProvider;
@@ -235,6 +240,7 @@ export class Container {
 
     this.changesConfigRoots = findConfigurations(workspaceFolder.uri.fsPath);
     this.onecGitContentProvider = new OnecGitContentProvider();
+    this.onecRepositoryContentProvider = new OnecRepositoryContentProvider();
 
     context.subscriptions.push(
       vscode.window.registerFileDecorationProvider(this.gitMetadataDecorationProvider),
@@ -427,6 +433,11 @@ export class Container {
       () => this.mcpServer.stop()
     );
     context.subscriptions.push(this.mcpServer, this.bslAnalyzerMcpService, this.aiMcpViewProvider);
+    this.fileCompareController = new FileCompareController(
+      this.buildCommandServices(),
+      () => this.workspaceGitRoot,
+      this.onecRepositoryContentProvider
+    );
   }
 
   /** Шаблоны доступны также в окне без папки проекта. */
@@ -460,6 +471,7 @@ export class Container {
     c.wireUniversalPanelView();
     c.wireSupportWatcher();
     c.wireMetadataChangesView();
+    c.wireFileCompareContext();
     void c.wireGitStateWatcher();
     c.wireConfigurationOperationContext();
     c.wireReadonlyGuard();
@@ -627,6 +639,16 @@ export class Container {
     );
   }
 
+  /** Доступность сравнения файла зависит от активного редактора, хранилища и Git. */
+  private wireFileCompareContext(): void {
+    this.context.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor(() => this.fileCompareController.refreshContext()),
+      vscode.workspace.onDidCloseTextDocument(({ uri }) => this.onecRepositoryContentProvider.release(uri)),
+      this.repositoryService.onDidChangeConnection(() => this.fileCompareController.refreshContext())
+    );
+    this.fileCompareController.refreshContext();
+  }
+
   /**
    * Контекст enablement команд импорта/обновления выставляется только отсюда:
    * guard общий для всех путей (включая синхронизацию с хранилищем), поэтому
@@ -656,6 +678,7 @@ export class Container {
       ...this.buildMcpCommandServices(),
       aiMcpViewProvider: this.aiMcpViewProvider,
       universalPanelViewProvider: this.universalPanelViewProvider,
+      fileCompareController: this.fileCompareController,
     };
   }
 
@@ -870,6 +893,7 @@ export class Container {
         { webviewOptions: { retainContextWhenHidden: true } }
       ),
       vscode.workspace.registerTextDocumentContentProvider(ONEC_GIT_SCHEME, this.onecGitContentProvider),
+      vscode.workspace.registerTextDocumentContentProvider(ONEC_REPOSITORY_SCHEME, this.onecRepositoryContentProvider),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
         this.metadataChangesViewProvider.refresh();
       })
@@ -926,11 +950,13 @@ export class Container {
       workspaceRoot,
       () => this.scheduleDecorationRefresh(),
       (gitRoot) => {
+        this.workspaceGitRoot = gitRoot;
         this.gitMetadataStatusService.setGitRoot(gitRoot);
         this.metadataChangesViewProvider.setGitRoot(gitRoot);
         this.gitDecorationWatcher?.dispose();
         this.gitDecorationWatcher = gitRoot ? this.wireGitDecorationWatcher(gitRoot) : undefined;
         void vscode.commands.executeCommand('setContext', 'onecdev.hasGitRepository', gitRoot !== null);
+        this.fileCompareController.refreshContext();
         this.scheduleDecorationRefresh();
       }
     );

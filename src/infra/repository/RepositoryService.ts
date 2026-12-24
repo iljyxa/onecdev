@@ -86,6 +86,9 @@ interface CachedTarget {
   target: RepositoryTarget | null;
 }
 
+/** Подписчик изменения подключения цели к хранилищу. */
+export type RepositoryConnectionListener = (target: RepositoryTarget) => void;
+
 const REPOSITORY_NAMESPACE = 'http://v8.1c.ru/8.3/config/objects';
 
 /**
@@ -171,6 +174,7 @@ export class RepositoryService {
   private readonly lockStateStore: RepositoryLockState;
   private readonly snapshotStore: RepositoryLockSnapshotStore;
   private readonly lockStatusService: RepositoryLockStatusService;
+  private readonly connectionListeners = new Set<RepositoryConnectionListener>();
 
   constructor(
     private readonly workspaceRoot: string,
@@ -276,12 +280,20 @@ export class RepositoryService {
     this.lockStateStore.resetScope(target, true);
     // Снимки описывают захваты прежней привязки — эталонами для новой они не являются.
     this.snapshotStore.discardAll(target);
+    this.notifyConnectionChanged(target);
   }
 
   async clearBinding(target: RepositoryTarget): Promise<void> {
     await this.bindings.clearBinding(target);
     this.lockStateStore.clearScope(target);
     this.snapshotStore.discardAll(target);
+    this.notifyConnectionChanged(target);
+  }
+
+  /** Тонкая подписка на изменение подключения цели — для контекста меню редактора. */
+  onDidChangeConnection(listener: RepositoryConnectionListener): { dispose(): void } {
+    this.connectionListeners.add(listener);
+    return { dispose: () => { this.connectionListeners.delete(listener); } };
   }
 
   /** Возвращает `true`, если для цели сохранён пароль хранилища в SecretStorage. */
@@ -317,6 +329,7 @@ export class RepositoryService {
 
   setConnected(target: RepositoryTarget, connected: boolean): void {
     this.lockStateStore.setConnected(target, connected);
+    this.notifyConnectionChanged(target);
   }
 
   isLocked(target: RepositoryTarget, fullName: string): boolean {
@@ -689,6 +702,17 @@ export class RepositoryService {
       return;
     }
     fs.rmSync(filePath, { force: true });
+  }
+
+  private notifyConnectionChanged(target: RepositoryTarget): void {
+    for (const listener of [...this.connectionListeners]) {
+      try {
+        listener(target);
+      } catch {
+        // Сбой подписчика (например, обновление контекста меню) не должен ломать
+        // сохранение привязки, отключение или смену состояния подключения.
+      }
+    }
   }
 
   private writeObjectsFile(target: RepositoryTarget, xml: string): string {
