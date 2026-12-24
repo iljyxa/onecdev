@@ -219,30 +219,27 @@ function recordTransitions(
   transitions: string[] | undefined,
   logDetails: boolean
 ): void {
-  const groups = [
-    { label: 'Потерян локальный захват', units: result.released },
-    { label: 'Захвачено вне проекта', units: result.acquiredElsewhere.filter((name) => !result.ownElsewhere.includes(name)) },
-  ];
-  for (const { label, units } of groups) {
-    if (units.length === 0) {
-      continue;
-    }
-    const details = `${label} в «${target.displayName}»`;
-    const count = `${String(units.length)} ед.`;
-    if (transitions && !logDetails && units.length > 1) {
-      transitions.push(`${details}: ${count}`);
-      continue;
-    }
-    const owners = units.map((name) => {
-      const info = services.repositoryService.getLockInfo(target, name);
-      return info.state === 'foreign' || info.state === 'own-elsewhere' ? `${name} (${info.user})` : name;
-    });
-    if (logDetails) {
-      services.outputChannel.appendLine(`${LOG_PREFIX} ${details}: ${owners.join(', ')}.`);
-    }
-    const summary = units.length === 1 ? owners[0] : `${count} Подробности в журнале «1С Редактор»`;
-    transitions?.push(`${details}: ${summary}.`);
+  // Появление, освобождение и смена владельца чужих захватов — штатное состояние
+  // хранилища: дерево обновляется по событию состояния, уведомлять пользователя не о чем.
+  const units = result.released;
+  if (units.length === 0) {
+    return;
   }
+  const details = `Потерян локальный захват в «${target.displayName}»`;
+  const count = `${String(units.length)} ед.`;
+  if (transitions && !logDetails && units.length > 1) {
+    transitions.push(`${details}: ${count}`);
+    return;
+  }
+  const owners = units.map((name) => {
+    const info = services.repositoryService.getLockInfo(target, name);
+    return info.state === 'foreign' || info.state === 'own-elsewhere' ? `${name} (${info.user})` : name;
+  });
+  if (logDetails) {
+    services.outputChannel.appendLine(`${LOG_PREFIX} ${details}: ${owners.join(', ')}.`);
+  }
+  const summary = units.length === 1 ? owners[0] : `${count} Подробности в журнале «1С Редактор»`;
+  transitions?.push(`${details}: ${summary}.`);
 }
 
 /**
