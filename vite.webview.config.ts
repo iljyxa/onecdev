@@ -18,6 +18,7 @@ const entries = {
   'format-string': 'src-ui/apps/format-string/main.ts',
   universal: 'src-ui/apps/universal/main.ts',
   properties: 'src-ui/apps/properties/main.ts',
+  'query-builder': 'src-ui/apps/query-builder/main.ts',
 };
 
 function webviewManifestPlugin(): Plugin {

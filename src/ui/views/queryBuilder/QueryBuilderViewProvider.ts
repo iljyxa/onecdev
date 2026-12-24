@@ -1,0 +1,392 @@
+import * as fs from 'fs';
+import * as vscode from 'vscode';
+import type { ConfigEntry } from '../../../domain/Configuration';
+import { createEmptyQueryModel, validateQueryModel, type QueryModel } from '../../../domain/query/QueryModel';
+import { generateQuery } from '../../../domain/query/QueryGenerator';
+import { parseQuery } from '../../../domain/query/QueryParser';
+import type {
+  QueryBuilderHostMessage,
+  QueryBuilderStateDto,
+} from '../../../domain/query/QueryBuilderProtocol';
+import {
+  createQueryInsertionTarget,
+  locateQueryLiteralTarget,
+  renderQueryInsertion,
+  renderQueryLiteralEdit,
+  type QueryInsertionTarget,
+  type QueryLiteralTarget,
+} from '../../../infra/query/BslQueryLiteral';
+import { selectQueryConfiguration } from '../../../infra/query/QueryConfigSelector';
+import type {
+  QueryMetadataField,
+  QueryMetadataService,
+  QueryMetadataTable,
+} from '../../../infra/query/QueryMetadataService';
+import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
+import { parseQueryBuilderUiMessage } from './queryBuilderMessages';
+
+export type { QueryBuilderStateDto } from '../../../domain/query/QueryBuilderProtocol';
+
+type QueryEditTarget = QueryLiteralTarget | QueryInsertionTarget;
+
+interface QueryBuilderSession {
+  readonly document: vscode.TextDocument;
+  readonly documentUri: vscode.Uri;
+  readonly sourceText: string;
+  readonly diskText: string | undefined;
+  readonly version: number;
+  readonly mode: 'create' | 'edit';
+  readonly target: QueryEditTarget;
+  readonly configRoot: string;
+  readonly model: QueryModel;
+  readonly tables: readonly QueryMetadataTable[];
+  readonly fields: ReadonlyMap<string, readonly QueryMetadataField[]>;
+}
+
+interface QueryBuilderPanelEntry {
+  readonly panel: vscode.WebviewPanel;
+  readonly sessionRef: { current: QueryBuilderSession };
+  readonly messages: vscode.Disposable;
+}
+
+const PANEL_TITLE = 'Конструктор запроса 1С';
+const PANEL_VIEW_TYPE = 'onecdevQueryBuilderPanel';
+
+/**
+ * Панель визуального конструктора запросов 1С: создание запроса в позиции курсора
+ * и редактирование существующего статического литерала. Подтверждение применяет
+ * правку только если документ и его текст не изменились с момента открытия панели.
+ */
+export class QueryBuilderViewProvider implements vscode.Disposable {
+  private entry: QueryBuilderPanelEntry | undefined;
+
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly metadata: QueryMetadataService
+  ) {}
+
+  create(editor: vscode.TextEditor | undefined, entries: readonly ConfigEntry[]): void {
+    if (!this.ensureBslEditor(editor)) {
+      return;
+    }
+    const config = this.requireConfiguration(editor, entries);
+    if (config === undefined) {
+      return;
+    }
+    const document = editor.document;
+    const source = document.getText();
+    const offset = document.offsetAt(editor.selection.active);
+    const tableResult = this.metadata.readTables(config.rootPath);
+    if (tableResult.error !== undefined) {
+      void vscode.window.showWarningMessage(tableResult.error);
+    }
+    const session: QueryBuilderSession = {
+      document,
+      documentUri: document.uri,
+      sourceText: source,
+      diskText: readFileText(document.uri),
+      version: document.version,
+      mode: 'create',
+      target: withDocumentEol(createQueryInsertionTarget(source, offset), document),
+      configRoot: config.rootPath,
+      model: createEmptyQueryModel(),
+      tables: tableResult.tables,
+      fields: new Map(),
+    };
+    this.openPanel(session);
+  }
+
+  open(editor: vscode.TextEditor | undefined, entries: readonly ConfigEntry[]): void {
+    if (!this.ensureBslEditor(editor)) {
+      return;
+    }
+    const document = editor.document;
+    const source = document.getText();
+    const result = locateQueryLiteralTarget(
+      source,
+      document.offsetAt(editor.selection.start),
+      document.offsetAt(editor.selection.end)
+    );
+    if (result.kind === 'not-found') {
+      void vscode.window.showWarningMessage(result.reason);
+      return;
+    }
+    if (result.kind === 'rejected') {
+      void vscode.window.showWarningMessage(`Конструктор запроса: ${result.reason}`);
+      return;
+    }
+    const config = this.requireConfiguration(editor, entries);
+    if (config === undefined) {
+      return;
+    }
+    const tableResult = this.metadata.readTables(config.rootPath);
+    if (tableResult.error !== undefined) {
+      void vscode.window.showWarningMessage(tableResult.error);
+    }
+    const fields = new Map<string, readonly QueryMetadataField[]>();
+    for (const table of collectQueryTables(result.model)) {
+      fields.set(table, this.metadata.getTableFields(config.rootPath, table));
+    }
+    const session: QueryBuilderSession = {
+      document,
+      documentUri: document.uri,
+      sourceText: source,
+      diskText: readFileText(document.uri),
+      version: document.version,
+      mode: 'edit',
+      target: withDocumentEol(result.target, document),
+      configRoot: config.rootPath,
+      model: result.model,
+      tables: tableResult.tables,
+      fields,
+    };
+    this.openPanel(session);
+  }
+
+  dispose(): void {
+    this.entry?.panel.dispose();
+  }
+
+  private ensureBslEditor(editor: vscode.TextEditor | undefined): editor is vscode.TextEditor {
+    if (editor === undefined) {
+      void vscode.window.showWarningMessage('Откройте редактор модуля BSL, чтобы использовать конструктор запросов.');
+      return false;
+    }
+    if (editor.document.languageId !== 'bsl') {
+      void vscode.window.showWarningMessage('Конструктор запросов доступен только в модулях BSL.');
+      return false;
+    }
+    return true;
+  }
+
+  private requireConfiguration(editor: vscode.TextEditor, entries: readonly ConfigEntry[]): ConfigEntry | undefined {
+    const config = selectQueryConfiguration(entries, editor.document.uri.fsPath);
+    if (config === undefined) {
+      void vscode.window.showWarningMessage('В рабочей области не найдена конфигурация 1С для выбора таблиц и полей.');
+    }
+    return config;
+  }
+
+  private openPanel(session: QueryBuilderSession): void {
+    if (this.entry !== undefined) {
+      this.entry.sessionRef.current = session;
+      this.entry.panel.reveal(vscode.ViewColumn.Active);
+      this.postState(this.entry.panel, session, true);
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(
+      PANEL_VIEW_TYPE,
+      PANEL_TITLE,
+      vscode.ViewColumn.Active,
+      { enableScripts: true, retainContextWhenHidden: false }
+    );
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'ui')],
+    };
+    const sessionRef = { current: session };
+    const messages = panel.webview.onDidReceiveMessage((raw: unknown) => {
+      this.handleMessage(panel, sessionRef, raw);
+    });
+    const entry: QueryBuilderPanelEntry = { panel, sessionRef, messages };
+    this.entry = entry;
+    panel.onDidDispose(() => {
+      messages.dispose();
+      this.entry = undefined;
+    });
+    panel.webview.html = new WebviewHtmlFactory(this.extensionUri).renderVueWebviewHtml({
+      webview: panel.webview,
+      title: PANEL_TITLE,
+      entry: 'query-builder',
+      viewKind: 'query-builder',
+      initialState: buildState(session),
+      csp: { allowStyles: true },
+    });
+  }
+
+  private handleMessage(
+    panel: vscode.WebviewPanel,
+    sessionRef: { current: QueryBuilderSession },
+    raw: unknown
+  ): void {
+    const message = parseQueryBuilderUiMessage(raw);
+    if (message === undefined) {
+      this.postStatus(panel, 'error', 'Некорректное сообщение панели конструктора запроса — изменение не применено.');
+      return;
+    }
+    const session = sessionRef.current;
+    switch (message.type) {
+      case 'ready':
+        this.postState(panel, session, true);
+        return;
+      case 'cancel':
+        panel.dispose();
+        return;
+      case 'requestTableFields': {
+        if (!session.fields.has(message.table)) {
+          const fields = new Map(session.fields);
+          fields.set(message.table, this.metadata.getTableFields(session.configRoot, message.table));
+          sessionRef.current = { ...session, fields };
+        }
+        this.postState(panel, sessionRef.current, false);
+        return;
+      }
+      case 'update':
+        sessionRef.current = { ...session, model: message.model };
+        this.postPreview(panel, sessionRef.current);
+        return;
+      case 'confirm':
+        sessionRef.current = { ...session, model: message.model };
+        void this.confirm(panel, sessionRef, message.model);
+        return;
+    }
+  }
+
+  private async confirm(
+    panel: vscode.WebviewPanel,
+    sessionRef: { current: QueryBuilderSession },
+    model: QueryModel
+  ): Promise<void> {
+    const session = sessionRef.current;
+    const errors = validateQueryModel(model);
+    if (errors.length > 0) {
+      this.postPreview(panel, session);
+      this.postStatus(panel, 'error', errors[0]);
+      return;
+    }
+    const queryText = generateQuery(model);
+    const parsed = parseQuery(queryText);
+    /* c8 ignore start -- защитная повторная проверка: validateQueryModel уже разбирает тот же детерминированный текст */
+    if (!parsed.ok) {
+      this.postStatus(panel, 'error', `Запрос не прошёл проверку: ${parsed.reason}`);
+      return;
+    }
+    /* c8 ignore stop */
+    const document = vscode.workspace.textDocuments.find(
+      (item) => item.uri.toString() === session.documentUri.toString()
+    );
+    if (document === undefined) {
+      this.postStatus(panel, 'error', 'Документ больше не открыт — изменение не применено.');
+      return;
+    }
+    if (document.version !== session.version) {
+      this.postStatus(panel, 'error', 'Документ изменён во время работы конструктора — изменение не применено.');
+      return;
+    }
+    if (document !== session.document) {
+      this.postStatus(panel, 'error', 'Документ был закрыт и открыт заново — изменение не применено.');
+      return;
+    }
+    if (session.diskText !== undefined) {
+      const diskText = readFileText(session.documentUri);
+      if (diskText !== session.diskText && diskText !== session.sourceText) {
+        this.postStatus(panel, 'error', 'Файл документа изменён на диске — изменение не применено.');
+        return;
+      }
+    }
+    const currentText = document.getText();
+    if (!isTargetStillActual(currentText, session.target)) {
+      this.postStatus(panel, 'error', 'Цель правки устарела — литерал или позиция вставки изменились, изменение не применено.');
+      return;
+    }
+    if (currentText !== session.sourceText) {
+      this.postStatus(panel, 'error', 'Текст документа изменился с момента открытия конструктора — изменение не применено.');
+      return;
+    }
+    const editPlan = session.target.kind === 'literal'
+      ? renderQueryLiteralEdit(session.target, queryText)
+      : renderQueryInsertion(session.target, queryText);
+    const edit = new vscode.WorkspaceEdit();
+    const range = new vscode.Range(document.positionAt(editPlan.start), document.positionAt(editPlan.end));
+    if (editPlan.start === editPlan.end) {
+      edit.insert(document.uri, range.start, editPlan.newText);
+    } else {
+      edit.replace(document.uri, range, editPlan.newText);
+    }
+    const applied = await vscode.workspace.applyEdit(edit);
+    if (!applied) {
+      this.postStatus(panel, 'error', 'Не удалось изменить документ.');
+      return;
+    }
+    panel.dispose();
+  }
+
+  private postState(panel: vscode.WebviewPanel, session: QueryBuilderSession, replaceModel: boolean): void {
+    this.postMessage(panel, {
+      type: 'queryBuilderState',
+      state: buildState(session),
+      replaceModel,
+    });
+  }
+
+  private postPreview(panel: vscode.WebviewPanel, session: QueryBuilderSession): void {
+    const model = session.model;
+    this.postMessage(panel, {
+      type: 'queryBuilderPreview',
+      previewQuery: generateQuery(model),
+      validationErrors: validateQueryModel(model),
+    });
+  }
+
+  private postStatus(panel: vscode.WebviewPanel, kind: 'error' | 'success' | 'idle', message: string): void {
+    this.postMessage(panel, { type: 'queryBuilderStatus', kind, message });
+  }
+
+  private postMessage(panel: vscode.WebviewPanel, message: QueryBuilderHostMessage): void {
+    void panel.webview.postMessage(message);
+  }
+}
+
+export function collectQueryTables(model: QueryModel): string[] {
+  const tables: string[] = [];
+  if (model.from !== null) {
+    tables.push(model.from.table);
+  }
+  for (const join of model.joins) {
+    if (!tables.includes(join.source.table)) {
+      tables.push(join.source.table);
+    }
+  }
+  return tables;
+}
+
+function withDocumentEol<T extends QueryEditTarget>(target: T, document: vscode.TextDocument): T {
+  const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+  return { ...target, eol };
+}
+
+function readFileText(uri: vscode.Uri): string | undefined {
+  if (uri.scheme !== 'file') {
+    return undefined;
+  }
+  try {
+    return fs.readFileSync(uri.fsPath, 'utf-8').replace(/^\uFEFF/u, '');
+  } catch {
+    return undefined;
+  }
+}
+
+function isTargetStillActual(source: string, target: QueryEditTarget): boolean {
+  if (target.kind === 'literal') {
+    return target.start >= 0 &&
+      target.end <= source.length &&
+      source.slice(target.start, target.end) === target.literalText;
+  }
+  return target.offset >= 0 && target.offset <= source.length;
+}
+
+function buildState(session: QueryBuilderSession): QueryBuilderStateDto {
+  const fields: Record<string, readonly QueryMetadataField[]> = {};
+  for (const [table, list] of session.fields) {
+    fields[table] = list;
+  }
+  const model = session.model;
+  return {
+    mode: session.mode,
+    model,
+    previewQuery: generateQuery(model),
+    validationErrors: validateQueryModel(model),
+    tables: session.tables,
+    fields,
+  };
+}

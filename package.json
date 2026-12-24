@@ -138,6 +138,16 @@
         "enablement": "editorLangId == bsl && !editorReadonly"
       },
       {
+        "command": "onecdev.queryBuilder.create",
+        "title": "1С: Создать запрос в конструкторе",
+        "enablement": "editorLangId == bsl && !editorReadonly"
+      },
+      {
+        "command": "onecdev.queryBuilder.open",
+        "title": "1С: Открыть запрос в конструкторе",
+        "enablement": "editorLangId == bsl && !editorReadonly"
+      },
+      {
         "command": "onecdev.bslTemplates.run",
         "title": "1С: Выполнить шаблон BSL"
       },
@@ -1003,6 +1013,16 @@
           "command": "onecdev.compareFile",
           "when": "onecdev.canCompareFile",
           "group": "1_modification@2"
+        },
+        {
+          "command": "onecdev.queryBuilder.create",
+          "when": "editorLangId == bsl && !editorReadonly",
+          "group": "1_modification@3"
+        },
+        {
+          "command": "onecdev.queryBuilder.open",
+          "when": "editorLangId == bsl && !editorReadonly",
+          "group": "1_modification@4"
         },
         {
           "command": "onecdev.bslBaseline.acceptFile",

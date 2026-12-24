@@ -28,6 +28,16 @@ suite('Редактирование SDBL (#258)', () => {
     assert.strictEqual(formatQuery(source + ' // часть\n + хвост', 5, '  '), undefined);
   });
 
+  test('шаблоны и плейсхолдеры не форматируются и не дают параметров', () => {
+    const template = 'З = СтрШаблон("ВЫБРАТЬ %1 ИЗ Т", А);';
+    assert.strictEqual(formatQuery(template, template.indexOf('ВЫБРАТЬ'), '  '), undefined);
+    const placeholder = 'З = "ВЫБРАТЬ %1 ИЗ Т";';
+    assert.strictEqual(formatQuery(placeholder, placeholder.indexOf('ВЫБРАТЬ'), '  '), undefined);
+    const params = 'З = "ВЫБРАТЬ &Имя, &И";';
+    assert.deepStrictEqual(parameters(template, template.indexOf('ВЫБРАТЬ')), []);
+    assert.deepStrictEqual(parameters(params, params.indexOf('"', 4)), []);
+  });
+
   test('различает URL в строке, оператор и длинный комментарий после запроса', () => {
     const query = '"ВЫБРАТЬ А, Б ИЗ Т"';
     for (const prefix of ['Текст = "https://пример/" + ', 'Часть + // текст\n  ']) {
@@ -66,6 +76,10 @@ suite('Редактирование SDBL (#258)', () => {
       const prefix = source + tail;
       assert.deepStrictEqual(parameters(prefix, prefix.length), []);
     }
+    const bare = 'З = "ВЫБРАТЬ &Имя, &';
+    assert.deepStrictEqual(parameters(bare, bare.length), ['Имя']);
+    const semicolon = 'З = "ВЫБРАТЬ &Имя;';
+    assert.deepStrictEqual(parameters(semicolon, semicolon.length), []);
   });
 
   test('middleware обрабатывает только Enter в запросе', async () => {
