@@ -1,12 +1,23 @@
 /**
- * Привязка комментариев-тривии к узлам AST выражений.
- * Вынесено из парсера, чтобы парсер не разрастался и правила привязки
- * можно было читать отдельно от грамматики.
+ * Привязка комментариев-тривии к узлам AST выражений и запросов.
+ * Правило хвостовых комментариев: комментарий после фрагмента относится
+ * к правому крайнему узлу этого фрагмента; у подзапроса таким узлом является
+ * конец его запроса, а не голова `ВЫБРАТЬ`, чтобы не переставлять комментарии.
  */
 import type {
   QueryComment,
   QueryExpression,
+  QueryFromClause,
+  QueryJoin,
+  QueryOrderItem,
+  QuerySelectBranch,
+  QuerySelectItem,
   QuerySelectQuery,
+  QuerySource,
+  QueryTableSource,
+  QueryTotals,
+  QueryTotalsGroup,
+  QueryUnionBranch,
 } from './QueryModel';
 import type { QueryCommentTrivia } from './QueryTokenizer';
 
@@ -77,7 +88,7 @@ export function appendTrailingComments(expression: QueryExpression, extra: reado
           target: { items: [...items.slice(0, -1), appendTrailingComments(last, extra)] },
         };
       }
-      return { ...expression, target: appendQueryHeadComments(target, extra) };
+      return { ...expression, target: appendQueryTrailingComments(target, extra) };
     }
     case 'like':
       return { ...expression, pattern: appendTrailingComments(expression.pattern, extra) };
@@ -114,7 +125,7 @@ export function appendTrailingComments(expression: QueryExpression, extra: reado
       return appendToNode(expression, extra);
     }
     case 'subquery':
-      return { ...expression, query: appendQueryHeadComments(expression.query, extra) };
+      return { ...expression, query: appendQueryTrailingComments(expression.query, extra) };
     case 'unary':
       return { ...expression, operand: appendTrailingComments(expression.operand, extra) };
     case 'paren':
@@ -135,7 +146,183 @@ export function prependQueryHeadComments(
   return { ...query, head: { ...head, comments: [...extra, ...(head.comments ?? [])] } };
 }
 
-function appendQueryHeadComments(query: QuerySelectQuery, extra: readonly QueryComment[]): QuerySelectQuery {
-  const head = query.head;
-  return { ...query, head: { ...head, comments: [...(head.comments ?? []), ...extra] } };
+function appendComments(
+  existing: readonly QueryComment[] | undefined,
+  extra: readonly QueryComment[]
+): readonly QueryComment[] {
+  return [...(existing ?? []), ...extra];
+}
+
+export function appendExpressionComments(
+  expression: QueryExpression,
+  extra: readonly QueryComment[]
+): QueryExpression {
+  if (extra.length === 0) {
+    return expression;
+  }
+  return appendTrailingComments(expression, extra);
+}
+
+export function appendTableSourceComments(
+  source: QueryTableSource,
+  extra: readonly QueryComment[]
+): QueryTableSource {
+  const parameters = source.parameters;
+  if (parameters !== undefined) {
+    // Последние слоты могут быть пропущены (null), поэтому ищем крайний
+    // заданный параметр: комментарий должен остаться внутри его выражения.
+    for (let index = parameters.length - 1; index >= 0; index--) {
+      const parameter = parameters[index];
+      if (parameter === null) {
+        continue;
+      }
+      return {
+        ...source,
+        parameters: [
+          ...parameters.slice(0, index),
+          appendExpressionComments(parameter, extra),
+          ...parameters.slice(index + 1),
+        ],
+      };
+    }
+  }
+  return { ...source, comments: appendComments(source.comments, extra) };
+}
+
+export function appendSourceComments(
+  source: QuerySource,
+  extra: readonly QueryComment[]
+): QuerySource {
+  if (extra.length === 0) {
+    return source;
+  }
+  if (source.kind === 'subquery') {
+    return { ...source, query: appendQueryTrailingComments(source.query, extra) };
+  }
+  return appendTableSourceComments(source, extra);
+}
+
+export function prependSourceComments(
+  source: QuerySource,
+  extra: readonly QueryComment[]
+): QuerySource {
+  if (extra.length === 0) {
+    return source;
+  }
+  return { ...source, comments: [...extra, ...(source.comments ?? [])] };
+}
+
+function appendJoinConditions(from: QueryFromClause, extra: readonly QueryComment[]): QueryFromClause {
+  const joins = from.joins;
+  if (joins.length === 0) {
+    return { ...from, source: appendSourceComments(from.source, extra) };
+  }
+  const last = joins[joins.length - 1];
+  const updated: QueryJoin = last.kind === 'cross'
+    ? { ...last, source: appendSourceComments(last.source, extra) }
+    : { ...last, condition: appendExpressionComments(last.condition, extra) };
+  return { ...from, joins: [...joins.slice(0, -1), updated] };
+}
+
+function appendSelectItemComments(
+  select: readonly QuerySelectItem[],
+  extra: readonly QueryComment[]
+): readonly QuerySelectItem[] {
+  if (select.length === 0) {
+    return select;
+  }
+  const last = select[select.length - 1];
+  return [...select.slice(0, -1), { ...last, expression: appendExpressionComments(last.expression, extra) }];
+}
+
+export function appendBranchComments(
+  branch: QuerySelectBranch,
+  extra: readonly QueryComment[]
+): QuerySelectBranch {
+  if (extra.length === 0) {
+    return branch;
+  }
+  if (branch.having !== undefined) {
+    return { ...branch, having: appendExpressionComments(branch.having, extra) };
+  }
+  if (branch.groupBy.length > 0) {
+    const last = branch.groupBy[branch.groupBy.length - 1];
+    return {
+      ...branch,
+      groupBy: [...branch.groupBy.slice(0, -1), appendExpressionComments(last, extra)],
+    };
+  }
+  if (branch.where !== undefined) {
+    return { ...branch, where: appendExpressionComments(branch.where, extra) };
+  }
+  if (branch.from !== null) {
+    return { ...branch, from: appendJoinConditions(branch.from, extra) };
+  }
+  return { ...branch, select: appendSelectItemComments(branch.select, extra) };
+}
+
+function updateLastBranch(
+  query: QuerySelectQuery,
+  update: (branch: QuerySelectBranch) => QuerySelectBranch
+): QuerySelectQuery {
+  const unions = query.unions;
+  if (unions.length === 0) {
+    return { ...query, head: update(query.head) };
+  }
+  const last: QueryUnionBranch = unions[unions.length - 1];
+  return {
+    ...query,
+    unions: [...unions.slice(0, -1), { ...last, branch: update(last.branch) }],
+  };
+}
+
+function appendOrderItemComments(
+  orderBy: readonly QueryOrderItem[],
+  extra: readonly QueryComment[]
+): readonly QueryOrderItem[] {
+  const last = orderBy[orderBy.length - 1];
+  return [...orderBy.slice(0, -1), { ...last, expression: appendExpressionComments(last.expression, extra) }];
+}
+
+function appendTotalsComments(totals: QueryTotals, extra: readonly QueryComment[]): QueryTotals {
+  const groups = totals.groupBy;
+  if (groups.length === 0) {
+    return { ...totals, comments: appendComments(totals.comments, extra) };
+  }
+  const last = groups[groups.length - 1];
+  const updated: QueryTotalsGroup =
+    last.kind === 'overall'
+      ? { ...last, comments: appendComments(last.comments, extra) }
+      : { ...last, expression: appendExpressionComments(last.expression, extra) };
+  return { ...totals, groupBy: [...groups.slice(0, -1), updated] };
+}
+
+/**
+ * Хвост запроса без ИТОГИ: комментарий стоит после последней ветви/сортировки,
+ * но до ИТОГИ, поэтому ИТОГИ в этот узел не затягивается.
+ */
+export function appendQueryPreTotalsComments(
+  query: QuerySelectQuery,
+  extra: readonly QueryComment[]
+): QuerySelectQuery {
+  if (extra.length === 0) {
+    return query;
+  }
+  if (query.orderBy.length > 0) {
+    return { ...query, orderBy: appendOrderItemComments(query.orderBy, extra) };
+  }
+  return updateLastBranch(query, (branch) => appendBranchComments(branch, extra));
+}
+
+export function appendQueryTrailingComments(
+  query: QuerySelectQuery,
+  extra: readonly QueryComment[]
+): QuerySelectQuery {
+  if (extra.length === 0) {
+    return query;
+  }
+  if (query.totals !== undefined) {
+    return { ...query, totals: appendTotalsComments(query.totals, extra) };
+  }
+  return appendQueryPreTotalsComments(query, extra);
 }

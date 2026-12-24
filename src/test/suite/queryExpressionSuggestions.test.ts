@@ -41,7 +41,7 @@ suite('Конструктор запросов 1С: подсказки поле�
     );
     assert.deepStrictEqual(
       findQueryExpressionAutocomplete('Т.Код', -5, FIELDS).fragment,
-      { start: 0, end: 0, text: '' }
+      { start: 0, end: 5, text: 'Т.Код' }
     );
     assert.deepStrictEqual(
       findQueryExpressionAutocomplete('Т.Код', 100, FIELDS).fragment,
@@ -68,7 +68,16 @@ suite('Конструктор запросов 1С: подсказки поле�
     assert.strictEqual(replaced.text, 'Т.Наименование + Т.Код');
   });
 
-  test('многострочный текст и комментарий не мешают определению фрагмента', () => {
+  test('замена включает остаток имени справа от курсора и не трогает хвост выражения', () => {
+    const source = 'Т.Код + 1';
+    const result = findQueryExpressionAutocomplete(source, 3, FIELDS);
+    assert.deepStrictEqual(result.fragment, { start: 0, end: 5, text: 'Т.Код' });
+    assert.deepStrictEqual(result.suggestions.map((field) => field.value), ['Т.Код']);
+    const applied = applyQueryExpressionSuggestion(source, result.fragment, 'Т.Код');
+    assert.deepStrictEqual(applied, { text: 'Т.Код + 1', caret: 5 });
+  });
+
+  test('многострочный текст и комментарий перед выражением не мешают определению фрагмента', () => {
     const source = '// комментарий\nТ.На';
     const result = findQueryExpressionAutocomplete(source, source.length, FIELDS);
     assert.deepStrictEqual(result.fragment, {
@@ -79,5 +88,49 @@ suite('Конструктор запросов 1С: подсказки поле�
     assert.deepStrictEqual(result.suggestions.map((field) => field.value), [
       'Т.Наименование',
     ]);
+  });
+
+  test('внутри строки, комментария и параметра поля не предлагаются и не заменяются', () => {
+    const cases: readonly [string, number][] = [
+      ['Т.А = "Т.На"', 9],
+      ["Т.А = 'Т.Код'", 9],
+      ['Т.А = "a""Т.На"', 13],
+      ['Т.А = 1 // Т.На', 'Т.А = 1 // Т.На'.length],
+      ['// Т.На\nТ.А', 6],
+      ['&На', 3],
+      ['Т.А = &Параметр', 14],
+    ];
+    for (const [source, caret] of cases) {
+      const result = findQueryExpressionAutocomplete(source, caret, FIELDS);
+      assert.deepStrictEqual(result.suggestions, [], `${source} @ ${String(caret)}`);
+      const applied = applyQueryExpressionSuggestion(
+        source,
+        result.fragment,
+        'Т.Код'
+      );
+      assert.strictEqual(applied.text, source, `${source} @ ${String(caret)}`);
+    }
+
+    // Строка правее курсора не подавляет подсказку, незакрытая строка — подавляет.
+    const beforeString = findQueryExpressionAutocomplete('Т.На + "строка"', 4, FIELDS);
+    assert.deepStrictEqual(beforeString.fragment, { start: 0, end: 4, text: 'Т.На' });
+    assert.deepStrictEqual(beforeString.suggestions.map((field) => field.value), [
+      'Т.Наименование',
+    ]);
+    const unclosed = 'Т.А = "незакрыто';
+    const unclosedResult = findQueryExpressionAutocomplete(unclosed, unclosed.length, FIELDS);
+    assert.deepStrictEqual(unclosedResult.suggestions, []);
+    assert.strictEqual(
+      applyQueryExpressionSuggestion(unclosed, unclosedResult.fragment, 'Т.Код').text,
+      unclosed
+    );
+
+    // После закрытой строки, комментария и параметра подсказки снова работают.
+    const afterString = findQueryExpressionAutocomplete('"Т.На" + Т.Ко', 14, FIELDS);
+    assert.deepStrictEqual(afterString.suggestions.map((field) => field.value), ['Т.Код']);
+    const afterComment = findQueryExpressionAutocomplete('// Т.На\nТ.Ко', 14, FIELDS);
+    assert.deepStrictEqual(afterComment.suggestions.map((field) => field.value), ['Т.Код']);
+    const afterParameter = findQueryExpressionAutocomplete('&На + Т.Ко', 11, FIELDS);
+    assert.deepStrictEqual(afterParameter.suggestions.map((field) => field.value), ['Т.Код']);
   });
 });

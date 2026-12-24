@@ -21,10 +21,20 @@
         <div class="section-title">Параметры таблицы</div>
         <div v-for="(parameter, index) in source.parameters ?? []" :key="index" class="item-row">
           <QueryExpressionInput
+            v-if="parameter !== null"
             :model-value="parameter"
             :available-fields="availableFields"
             @update:modelValue="setParameter(index, $event)"
           />
+          <span v-else>Параметр не задан</span>
+          <button
+            v-if="parameter === null"
+            type="button"
+            class="secondary"
+            @click="setParameter(index, { kind: 'parameter', name: 'Параметр' })"
+          >
+            Задать
+          </button>
           <button type="button" class="secondary" @click="removeParameter(index)">
             Удалить параметр
           </button>
@@ -48,8 +58,9 @@
         <QuerySelectStatementEditor
           :statement="subqueryStatement"
           :tables="tables"
-          :available-fields="availableFields"
+          :available-fields="nestedAvailableFields"
           :allow-into="false"
+          :show-comments="false"
           @update:statement="updateSubqueryStatement"
           @request-table-fields="requestTableFields"
         />
@@ -69,7 +80,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
-import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import type {
+  QueryBuilderAvailableFields,
+  QueryBuilderFieldOption,
+} from '../../../../src/domain/query/QueryBuilderUiState';
 import type {
   QueryExpression,
   QuerySelectStatement,
@@ -100,6 +114,11 @@ const subqueryStatement = computed<QuerySelectStatement | undefined>(() =>
     ? { kind: 'select', query: source.value.query, terminated: false }
     : undefined
 );
+const nestedAvailableFields = computed<QueryBuilderAvailableFields>(() => ({
+  head: props.availableFields,
+  unions: [],
+  statement: props.availableFields,
+}));
 
 function updateTable(update: (current: QueryTableSource) => QueryTableSource): void {
   if (source.value.kind !== 'table') {
@@ -161,15 +180,15 @@ function addParameter(): void {
 }
 
 function removeParameter(index: number): void {
-  updateTable((current) => {
-    const next = (current.parameters ?? []).filter((_, position) => position !== index);
-    if (next.length === 0) {
-      const rest = { ...current };
-      Reflect.deleteProperty(rest, 'parameters');
-      return rest;
-    }
-    return { ...current, parameters: next };
-  });
+  updateTable((current) =>
+    current.parameters === undefined
+      ? current
+      : {
+          ...current,
+          // Пустой список параметров сохраняет синтаксис табличной функции «Функция()».
+          parameters: current.parameters.filter((_, position) => position !== index),
+        }
+  );
 }
 
 function setComments(value: string): void {

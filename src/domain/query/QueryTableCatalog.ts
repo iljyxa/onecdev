@@ -84,25 +84,34 @@ const BALANCE_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
 ];
 
+// Границы периода необязательны: платформа допускает, например,
+// `РегистрНакопления.Т.Обороты` и `Обороты(, , , , Условие)` без периода.
 const TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
-  parameter('НачалоПериода', false, false, 'Начало периода оборотов.'),
-  parameter('КонецПериода', false, false, 'Конец периода оборотов.'),
+  parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
+  parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
   parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
   parameter('МетодДополнения', true, false, 'Метод дополнения групп записей.'),
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
 ];
 
 const MOVEMENT_PARAMETERS: readonly QueryVirtualTableParameter[] = [
-  parameter('НачалоПериода', false, false, 'Начало периода выборки движений.'),
-  parameter('КонецПериода', false, false, 'Конец периода выборки движений.'),
+  parameter('НачалоПериода', true, false, 'Начало периода выборки движений.'),
+  parameter('КонецПериода', true, false, 'Конец периода выборки движений.'),
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
 ];
 
 const CALCULATION_PARAMETERS: readonly QueryVirtualTableParameter[] = [
-  parameter('НачалоПериода', false, false, 'Начало периода расчета.'),
-  parameter('КонецПериода', false, false, 'Конец периода расчета.'),
+  parameter('НачалоПериода', true, false, 'Начало периода расчета.'),
+  parameter('КонецПериода', true, false, 'Конец периода расчета.'),
   parameter('ВидРасчета', true, true, 'Виды расчета для отбора данных.'),
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
+];
+
+// У «ДанныеГрафика» контракт отличается от прочих таблиц регистра расчета:
+// платформа принимает условие отбора (например, `ДанныеГрафика(Организация = &Организация)`),
+// поэтому параметры опциональны и допускают произвольный набор позиций.
+const GRAPH_PARAMETERS: readonly QueryVirtualTableParameter[] = [
+  parameter('Условие', true, true, 'Условие отбора и параметры данных графика.'),
 ];
 
 const SUBCONTO_FIELDS: readonly QueryVirtualFieldRule[] = [1, 2, 3].map((index) =>
@@ -296,7 +305,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
       {
         name: 'ДанныеГрафика',
-        parameters: CALCULATION_PARAMETERS,
+        parameters: GRAPH_PARAMETERS,
         fields: [
           objectField('dimensions'),
           objectField('resources'),
@@ -357,6 +366,48 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
     virtualTables: [],
   },
 };
+
+/**
+ * Русский префикс таблицы запроса выводится из единого реестра META_TYPES:
+ * метка вида без пробелов/дефисов и с «ё»→«е» совпадает с ONE_C_TYPE_NAMES
+ * (Справочник, РегистрНакопления, ПланВидовРасчета, …), поэтому отдельный
+ * словарь префиксов в домене не дублируется.
+ */
+function queryTableRussianPrefix(kind: MetaKind): string {
+  const label = META_TYPES[kind].label;
+  return label.replace(/[\s-]/gu, '').replace(/ё/g, 'е').replace(/Ё/g, 'Е');
+}
+
+const QUERY_TABLE_KIND_BY_PREFIX: ReadonlyMap<string, MetaKind> = new Map(
+  (Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]).flatMap((kind) => {
+    /* c8 ignore next -- все виды каталога сейчас имеют englishKind; fallback защищает будущие виды META_TYPES */
+    const english = META_TYPES[kind].englishKind ?? kind;
+    const entries: [string, MetaKind][] = [
+      [queryTableRussianPrefix(kind).toLowerCase(), kind],
+      [english.toLowerCase(), kind],
+    ];
+    return entries;
+  })
+);
+
+/**
+ * Каноническое имя таблицы запроса: русский и английский префиксы вида
+ * (`Справочник`/`Catalog`, `РегистрНакопления`/`AccumulationRegister`)
+ * сводятся к виду из META_TYPES, остальные части — к верхнему регистру.
+ */
+export function normalizeQueryTableName(name: string): string {
+  return name
+    .split('.')
+    .map((part, index) => {
+      const trimmed = part.trim();
+      if (index !== 0) {
+        return trimmed.toUpperCase();
+      }
+      const kind = QUERY_TABLE_KIND_BY_PREFIX.get(trimmed.toLowerCase());
+      return kind === undefined ? trimmed.toUpperCase() : kind.toUpperCase();
+    })
+    .join('.');
+}
 
 export function getQueryTableKindDef(kind: MetaKind): QueryTableKindDef | undefined {
   return QUERY_TABLE_KIND_DEFS[kind];

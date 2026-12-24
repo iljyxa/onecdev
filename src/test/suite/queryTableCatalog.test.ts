@@ -6,6 +6,7 @@ import {
   findQueryVirtualTableDef,
   formatQueryFieldType,
   getQueryTableKindDef,
+  normalizeQueryTableName,
   type QueryObjectFieldGroups,
   type QueryVirtualTableDef,
 } from '../../domain/query/QueryTableCatalog';
@@ -51,6 +52,26 @@ suite('Конструктор запросов 1С: каталог таблиц 
     }
     assert.strictEqual(getQueryTableKindDef('Report'), undefined);
     assert.strictEqual(getQueryTableKindDef('configuration'), undefined);
+
+    for (const kind of keys) {
+      const prefix = ONE_C_TYPE_NAMES[kind];
+      assert.ok(prefix !== undefined);
+      assert.strictEqual(
+        normalizeQueryTableName(`${prefix}.Объект`),
+        `${kind.toUpperCase()}.ОБЪЕКТ`,
+        kind
+      );
+      const english = META_TYPES[kind].englishKind;
+      if (english !== undefined) {
+        assert.strictEqual(
+          normalizeQueryTableName(`${english}.Объект`),
+          `${kind.toUpperCase()}.ОБЪЕКТ`,
+          english
+        );
+      }
+    }
+    assert.strictEqual(normalizeQueryTableName('  справочник . товары '), 'CATALOG.ТОВАРЫ');
+    assert.strictEqual(normalizeQueryTableName('Функция'), 'ФУНКЦИЯ');
   });
 
   test('обычные таблицы, табличные части и встроенные поля видов', () => {
@@ -119,12 +140,31 @@ suite('Конструктор запросов 1С: каталог таблиц 
     assert.deepStrictEqual(
       turnover.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
       [
-        ['НачалоПериода', false, false],
-        ['КонецПериода', false, false],
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
         ['Периодичность', true, false],
         ['МетодДополнения', true, false],
         ['Условие', true, false],
       ]
+    );
+    const turnoverOnly = findQueryVirtualTableDef('AccumulationRegister', 'Обороты');
+    assert.ok(turnoverOnly);
+    assert.ok(turnoverOnly.parameters.every((parameter) => parameter.optional));
+    const movements = findQueryVirtualTableDef('AccountingRegister', 'ДвиженияССубконто');
+    assert.ok(movements);
+    assert.deepStrictEqual(
+      movements.parameters.map((parameter) => [parameter.name, parameter.optional]),
+      [
+        ['НачалоПериода', true],
+        ['КонецПериода', true],
+        ['Условие', true],
+      ]
+    );
+    const graph = findQueryVirtualTableDef('CalculationRegister', 'ДанныеГрафика');
+    assert.ok(graph);
+    assert.deepStrictEqual(
+      graph.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [['Условие', true, true]]
     );
 
     const baseData = findQueryVirtualTableDef('CalculationRegister', 'БазовыеДанные');

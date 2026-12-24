@@ -6,6 +6,7 @@ import type {
   QuerySelectQuery,
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { normalizeQueryTableName } from '../../domain/query/QueryTableCatalog';
 import {
   validateQueryDocument,
   type QueryValidationOptions,
@@ -111,8 +112,7 @@ suite('Конструктор запросов 1С: валидация доку�
       'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А В (ВЫБРАТЬ 1)',
       'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А В ИЕРАРХИИ (ВЫБРАТЬ 1)',
       'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А = // комментарий\n 1',
-      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А = /* комментарий */ 1',
-      '// перед\nВЫБРАТЬ /*c*/ 1 // хвост',
+      '// перед\nВЫБРАТЬ //c\n 1 // хвост',
       'ВЫБРАТЬ ПЕРВЫЕ 10 1',
       'ВЫБРАТЬ ПЕРВЫЕ &Кол 1',
       'ВЫБРАТЬ ВЫБОР КОГДА 1 = 1 ТОГДА 1 ИНАЧЕ 0 КОНЕЦ, ВЫБОР 1 КОГДА 1 ТОГДА 2 КОНЕЦ',
@@ -195,6 +195,21 @@ suite('Конструктор запросов 1С: валидация доку�
     assertInvalidSource('ВЫБРАТЬ 1 ИЗ Temp', 'Temp', {
       metadataTables: new Set(['Temp']),
     });
+
+    // Русские и английские префиксы видов таблиц нормализуются к одному канону.
+    assertValid('ВЫБРАТЬ 1 ИЗ Catalog.Товары КАК Т', {
+      metadataTables: new Set(['Справочник.Товары']),
+    });
+    assertValid('ВЫБРАТЬ 1 ИЗ ПланВидовРасчета.Начисления КАК Вид', {
+      metadataTables: new Set(['ПЛАНВИДОВРАСЧЕТА.НАЧИСЛЕНИЯ']),
+    });
+    assertValid('ВЫБРАТЬ 1 ИЗ AccumulationRegister.Товары.Остатки КАК О', {
+      metadataTables: new Set(['РегистрНакопления.Товары.Остатки']),
+    });
+    assert.strictEqual(
+      normalizeQueryTableName('  регистрнакопления . товары . остатки '),
+      'ACCUMULATIONREGISTER.ТОВАРЫ.ОСТАТКИ'
+    );
   });
 
   test('virtualTables: количество параметров по каталогу, обязательные и повторяемые', () => {
@@ -245,6 +260,42 @@ suite('Конструктор запросов 1С: валидация доку�
       'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты КАК О',
       'не менее 2 параметров',
       turnover
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(, &Кон) КАК О',
+      'обязателен',
+      turnover
+    );
+
+    const nullableTurnover: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрНакопления.ТоварыНаСкладах.Обороты': [
+          { name: 'НачалоПериода', optional: true, repeatable: false, description: '' },
+          { name: 'КонецПериода', optional: true, repeatable: false, description: '' },
+          { name: 'Условие', optional: true, repeatable: false, description: '' },
+        ],
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты КАК О',
+      nullableTurnover
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(, , Условие.Склад = &Склад) КАК О',
+      nullableTurnover
+    );
+    assertValid('ВЫБРАТЬ 1 ИЗ Функция(, 2) КАК Ф');
+    assertValid('ВЫБРАТЬ 1 ИЗ Функция(1, ) КАК Ф');
+
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрРасчета.Начисления.ДанныеГрафика(Условие.А = 1, Условие.Б = 2) КАК Д',
+      {
+        virtualTables: {
+          'РегистрРасчета.Начисления.ДанныеГрафика': [
+            { name: 'Условие', optional: true, repeatable: true, description: '' },
+          ],
+        },
+      }
     );
     assertValid(
       'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Нач, &Кон) КАК О',
@@ -411,15 +462,14 @@ suite('Конструктор запросов 1С: валидация доку�
     assertInvalid(noTotals(null), 'ИТОГИ');
     assertInvalid(noTotals({ aggregates: 'нет', groupBy: [{ kind: 'overall' }] }), 'агрегат');
     assertInvalid(noTotals({ aggregates: [], groupBy: [{ kind: 'overall' }] }), 'агрегат');
-    assertInvalid(noTotals({ aggregates: [{ aggregate: 'СУММА', expression: literal() }], groupBy: 'нет' }), 'группировок');
-    assertInvalid(noTotals({ aggregates: [{ aggregate: 'СУММА', expression: literal() }], groupBy: [] }), 'группировок');
+    assertInvalid(noTotals({ aggregates: [{ expression: literal() }], groupBy: 'нет' }), 'группировок');
+    assertInvalid(noTotals({ aggregates: [{ expression: literal() }], groupBy: [] }), 'группировок');
     assertInvalid(
       noTotals({
         aggregates: [
           null,
-          { aggregate: 'НЕИЗВЕСТНО', expression: literal() },
-          { aggregate: 42, expression: literal() },
-          { aggregate: 'СУММА', expression: { kind: 'name', parts: ['*'] } },
+          { expression: literal() },
+          { expression: { kind: 'name', parts: ['*'] } },
         ],
         groupBy: [null, { kind: 'bad' }],
       }),
@@ -427,7 +477,21 @@ suite('Конструктор запросов 1С: валидация доку�
     );
     assertInvalid(
       noTotals({
-        aggregates: [{ aggregate: 'СУММА', expression: literal() }],
+        aggregates: [{ expression: literal(), alias: 'ГДЕ' }],
+        groupBy: [{ kind: 'overall' }],
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      noTotals({
+        aggregates: [{ expression: { kind: 'literal', literalKind: 'number', raw: 42 } }],
+        groupBy: [{ kind: 'overall' }],
+      }),
+      'литерал'
+    );
+    assertInvalid(
+      noTotals({
+        aggregates: [{ expression: literal() }],
         groupBy: [
           { kind: 'overall' },
           { kind: 'field', expression: literal(), hierarchy: 'bad' },
@@ -439,7 +503,7 @@ suite('Конструктор запросов 1С: валидация доку�
     assert.deepStrictEqual(
       validateQueryDocument(
         noTotals({
-          aggregates: [{ aggregate: 'СУММА', expression: literal() }],
+          aggregates: [{ expression: literal(), alias: 'Итог' }],
           groupBy: [{ kind: 'field', expression: literal(), hierarchy: 'none' }],
         })
       ),
@@ -682,7 +746,7 @@ suite('Конструктор запросов 1С: валидация доку�
             unions: [],
             orderBy: [],
             autoOrder: false,
-            totals: { aggregates: [{ aggregate: 'СУММА', expression: literal() }], groupBy: [{ kind: 'overall' }] },
+            totals: { aggregates: [{ expression: literal() }], groupBy: [{ kind: 'overall' }] },
           },
         },
       ],
@@ -815,7 +879,7 @@ suite('Конструктор запросов 1С: валидация доку�
               autoOrder: false,
               totals: {
                 aggregates: [
-                  { aggregate: 'СУММА', expression: { kind: 'name', parts: ['*'] } },
+                  { expression: { kind: 'name', parts: ['*'] } },
                 ],
                 groupBy: [{ kind: 'overall' }],
               },
@@ -834,6 +898,7 @@ suite('Конструктор запросов 1С: валидация доку�
       [{ kind: 'line', raw: '' }],
       [{ kind: 'line', raw: 1 }],
       [{ kind: 'other', raw: '//x' }],
+      [{ kind: 'block', raw: '/*c*/' }],
     ];
     for (const trailingComments of cases) {
       assertInvalid({ statements: [{ kind: 'drop', table: 'Вт', terminated: false }], trailingComments }, 'комментари');
@@ -848,30 +913,38 @@ suite('Конструктор запросов 1С: валидация доку�
       }),
       'комментари'
     );
-    assert.deepStrictEqual(
-      validateQueryDocument(
-        docWithBranch({
-          select: [
-            {
-              expression: literal(),
-              comments: [{ kind: 'block', raw: '/*c*/' }],
-            },
-          ],
-        })
-      ),
-      []
+    assertInvalid(
+      docWithBranch({
+        select: [
+          {
+            expression: literal(),
+            comments: [{ kind: 'block', raw: '/*c*/' }],
+          },
+        ],
+      }),
+      'комментари'
     );
   });
 
-  test('лимит глубины вложенности', () => {
+  test('лимит глубины считает синтаксическое вложение, а не плоские цепочки', () => {
     const simple = parseOk('ВЫБРАТЬ 1');
-    assertInvalid(simple, 'лимит вложенности', { maxDepth: 0 });
+    assert.deepStrictEqual(validateQueryDocument(simple, { maxDepth: 0 }), []);
+    assert.deepStrictEqual(
+      validateQueryDocument(parseOk('ВЫБРАТЬ 1 + 2 + 3 * 4 - 5'), { maxDepth: 0 }),
+      []
+    );
+    assertInvalid(parseOk('ВЫБРАТЬ (1)'), 'лимит вложенности', { maxDepth: 0 });
 
     const nested = parseOk(
       'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П2) КАК П1'
     );
-    assert.deepStrictEqual(validateQueryDocument(nested), []);
-    assertInvalid(nested, 'лимит вложенности', { maxDepth: 5 });
+    assert.deepStrictEqual(validateQueryDocument(nested, { maxDepth: 2 }), []);
+    assertInvalid(nested, 'лимит вложенности', { maxDepth: 1 });
+
+    // Длинная плоская цепочка не должна упираться в лимит вложенности.
+    const terms = Array.from({ length: 600 }, (_, index) => String(index + 1)).join(' + ');
+    const chain = parseOk(`ВЫБРАТЬ ${terms}`);
+    assert.deepStrictEqual(validateQueryDocument(chain, { maxDepth: 5 }), []);
   });
 
   test('контрольный roundtrip сообщает причину, если генерация дала неразбираемый текст', () => {

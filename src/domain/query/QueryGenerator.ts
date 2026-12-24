@@ -65,7 +65,7 @@ function formatInlineComments(
   }
   let text = '';
   for (const comment of comments) {
-    text += comment.kind === 'line' ? `${comment.raw}\n${indent(level)}` : `${comment.raw} `;
+    text += `${comment.raw}\n${indent(level)}`;
   }
   return text;
 }
@@ -76,6 +76,7 @@ function formatInlineComments(
  */
 function formatExpressionAt(expression: QueryExpression, level: number): string {
   return formatQueryExpression(expression, {
+    indent: indent(level),
     formatSubquery: (query) =>
       `\n${formatQuery(query, level + 1).join('\n')}\n${indent(level)}`,
   });
@@ -228,7 +229,9 @@ function formatTableSource(source: QueryTableSource, level: number): string {
   const parameters =
     source.parameters !== undefined
       ? `(${source.parameters
-          .map((parameter) => formatExpressionAt(parameter, level))
+          .map((parameter) =>
+            parameter === null ? '' : formatExpressionAt(parameter, level)
+          )
           .join(', ')})`
       : '';
   const alias = source.alias !== undefined ? ` КАК ${source.alias}` : '';
@@ -275,7 +278,8 @@ function formatTotals(totals: QueryTotals, level: number): string[] {
 }
 
 function formatTotalItem(item: QueryTotalItem, level: number): string {
-  return `${formatInlineComments(item.comments, level)}${item.aggregate}(${formatExpressionAt(item.expression, level)})`;
+  const alias = item.alias !== undefined ? ` КАК ${item.alias}` : '';
+  return `${formatInlineComments(item.comments, level)}${formatExpressionAt(item.expression, level)}${alias}`;
 }
 
 function formatTotalsGroup(

@@ -29,7 +29,6 @@ import {
   type QueryExpressionParserHost,
 } from './QueryExpressionParser';
 import {
-  canonicalAggregateName,
   canonicalQueryKeyword,
   isReservedAliasWord,
   joinKindByKeywords,
@@ -39,8 +38,8 @@ import type { QueryToken } from './QueryTokenizer';
 import {
   CLAUSE_STOP_COMMA,
   JOIN_KEYWORDS,
-  NO_KEYWORD_STOP_COMMA,
   TOTALS_GROUP_STOP,
+  TOTALS_ITEM_STOP,
   applyPrepend,
   commentsOf,
   fail,
@@ -263,7 +262,7 @@ export abstract class SelectQueryStructureParser {
     const openToken = this.current();
     let pendingComments = commentsOf(openToken);
     this.index++;
-    const parameters: QueryExpression[] = [];
+    const parameters: (QueryExpression | null)[] = [];
     if (this.currentRaw() === ')') {
       const closeToken = this.current();
       const extra = [...pendingComments, ...commentsOf(closeToken)];
@@ -276,6 +275,17 @@ export abstract class SelectQueryStructureParser {
       };
     }
     for (;;) {
+      if (this.currentRaw() === ',' || this.currentRaw() === ')') {
+        // Пустой слот позиционного параметра: в 1С допустимо, например,
+        // `Остатки(, Условие = &Условие)`. Между запятыми он сохраняет позицию.
+        parameters.push(null);
+        if (this.currentRaw() === ',') {
+          pendingComments.push(...commentsOf(this.current()));
+          this.index++;
+          continue;
+        }
+        break;
+      }
       const start = this.index;
       const end = this.scanExpressionEnd(start, CLAUSE_STOP_COMMA);
       if (end === start) {
@@ -285,6 +295,7 @@ export abstract class SelectQueryStructureParser {
       this.index = end;
       if (pendingComments.length > 0) {
         expression = prependComments(expression, pendingComments);
+        pendingComments = [];
       }
       parameters.push(expression);
       if (this.currentRaw() === ',') {
@@ -295,15 +306,28 @@ export abstract class SelectQueryStructureParser {
       if (this.currentRaw() !== ')') {
         throw fail('Не закрыта скобка параметров таблицы.');
       }
-      const closeToken = this.tokens[this.index];
-      const closeComments = commentsOf(closeToken);
-      if (closeComments.length > 0) {
-        const last = parameters[parameters.length - 1];
-        parameters[parameters.length - 1] = appendExpressionComments(last, closeComments);
-      }
-      this.index++;
       break;
     }
+    const closeToken = this.tokens[this.index];
+    const trailingComments = [...pendingComments, ...commentsOf(closeToken)];
+    if (trailingComments.length > 0) {
+      let lastIndex = parameters.length - 1;
+      while (lastIndex >= 0 && parameters[lastIndex] === null) {
+        lastIndex--;
+      }
+      if (lastIndex >= 0) {
+        const last = parameters[lastIndex];
+        if (last !== null) {
+          parameters[lastIndex] = appendExpressionComments(last, trailingComments);
+        }
+      } else {
+        source = {
+          ...source,
+          comments: [...(source.comments ?? []), ...trailingComments],
+        };
+      }
+    }
+    this.index++;
     return { ...source, parameters };
   }
 
@@ -450,58 +474,33 @@ export abstract class SelectQueryStructureParser {
       if (this.isKeywordHere('ПО')) {
         throw fail('Пустой список агрегатов ИТОГИ.');
       }
-      const aggregateToken = this.current();
-      if (aggregateToken?.kind !== 'word') {
-        throw fail('в ИТОГИ ожидается агрегатная функция.');
+      const start = this.index;
+      const end = this.scanExpressionEnd(start, TOTALS_ITEM_STOP);
+      if (end === start) {
+        throw fail('в ИТОГИ ожидается выражение.');
       }
-      const aggregate = canonicalAggregateName(aggregateToken.raw);
-      if (aggregate === undefined) {
-        throw fail(`неизвестная агрегатная функция «${aggregateToken.raw}» в ИТОГИ.`);
-      }
-      const itemComments = [...pendingItemComments, ...commentsOf(aggregateToken)];
-      this.index++;
-      if (this.currentRaw() !== '(') {
-        throw fail(`после агрегатной функции ${aggregate} ожидается «(».`);
-      }
-      const openToken = this.tokens[this.index];
-      const openComments = commentsOf(openToken);
-      this.index++;
-      let expression: QueryExpression;
-      const starToken = this.tokens[this.index];
-      const afterStar = this.tokens[this.index + 1];
-      if (
-        aggregate === 'КОЛИЧЕСТВО' &&
-        starToken.kind === 'symbol' &&
-        starToken.raw === '*' &&
-        afterStar.raw === ')'
-      ) {
-        const comments = [...openComments, ...commentsOf(starToken)];
-        expression = {
-          kind: 'name',
-          parts: ['*'],
-          ...(comments.length === 0 ? {} : { comments }),
-        };
+      let expression = this.parseExpressionRangeWithContext(start, end, 'ИТОГИ');
+      this.index = end;
+      expression = applyPrepend(expression, pendingItemComments);
+      let alias: string | undefined;
+      if (this.isKeywordHere('КАК')) {
+        const gapComments = commentsOf(this.current());
         this.index++;
-      } else {
-        const start = this.index;
-        const end = this.scanExpressionEnd(start, NO_KEYWORD_STOP_COMMA);
-        if (end === start) {
-          throw fail(`пустой аргумент агрегатной функции ${aggregate}.`);
+        const aliasToken = this.current();
+        if (aliasToken?.kind !== 'word') {
+          throw fail('после КАК ожидается псевдоним.');
         }
-        expression = this.parseExpressionRangeWithContext(start, end, 'ИТОГИ');
-        this.index = end;
-        expression = prependComments(expression, openComments);
+        if (isReservedAliasWord(aliasToken.raw)) {
+          throw fail(`Недопустимый псевдоним «${aliasToken.raw}».`);
+        }
+        gapComments.push(...commentsOf(aliasToken));
+        this.index++;
+        expression = appendExpressionComments(expression, gapComments);
+        alias = aliasToken.raw;
       }
-      if (this.currentRaw() !== ')') {
-        throw fail(`не закрыта скобка агрегатной функции ${aggregate}.`);
-      }
-      const closeToken = this.tokens[this.index];
-      expression = appendExpressionComments(expression, commentsOf(closeToken));
-      this.index++;
       aggregates.push({
-        aggregate,
         expression,
-        ...(itemComments.length === 0 ? {} : { comments: itemComments }),
+        ...(alias === undefined ? {} : { alias }),
       });
       if (this.currentRaw() !== ',') {
         break;

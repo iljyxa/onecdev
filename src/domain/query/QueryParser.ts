@@ -28,11 +28,7 @@ import {
   QuerySubqueryHost,
   SelectQueryParser,
 } from './QuerySelectQueryParser';
-import {
-  tokenizeQueryStream,
-  type QueryCommentTrivia,
-  type QueryToken,
-} from './QueryTokenizer';
+import { tokenizeQueryStream, type QueryToken } from './QueryTokenizer';
 
 export interface QueryParseFailure {
   readonly ok: false;
@@ -52,28 +48,16 @@ function unsupported(reason: string): QueryParseFailure {
   return { ok: false, kind: 'unsupported', reason };
 }
 
-function isUnclosedBlockComment(comment: QueryCommentTrivia): boolean {
-  return comment.kind === 'block' && (comment.raw.length < 4 || !comment.raw.endsWith('*/'));
-}
-
 /**
- * Глобальные проверки до грамматики: незакрытые строки/комментарии и баланс
- * скобок дают явный отказ раньше, чем рекурсивный парсер выражений.
+ * Глобальные проверки до грамматики: незакрытые строки и баланс скобок дают
+ * явный отказ раньше, чем рекурсивный парсер выражений. Блочных комментариев
+ * в языке запросов 1С нет: `/*` токенизируется как обычные символы `/` и `*`
+ * и затем отклоняется грамматикой.
  */
-function precheckTokens(
-  tokens: readonly QueryToken[],
-  trailingComments: readonly QueryCommentTrivia[]
-): QueryParseFailure | undefined {
+function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | undefined {
   for (const token of tokens) {
     if (token.kind === 'string' && token.closed === false) {
       return invalid('Незакрытый строковый литерал.');
-    }
-  }
-  // Незакрытый блочный комментарий лексер дочитывает до конца текста,
-  // поэтому он всегда попадает в хвост, а не в leadingComments токена.
-  for (const comment of trailingComments) {
-    if (isUnclosedBlockComment(comment)) {
-      return invalid('Незакрытый блочный комментарий.');
     }
   }
   let depth = 0;
@@ -120,7 +104,7 @@ function tokenAt(tokens: readonly QueryToken[], index: number): QueryToken | und
 
 export function parseQueryDocument(source: string): QueryDocumentParseResult {
   const stream = tokenizeQueryStream(source);
-  const precheck = precheckTokens(stream.tokens, stream.trailingComments);
+  const precheck = precheckTokens(stream.tokens);
   if (precheck !== undefined) {
     return precheck;
   }
@@ -239,7 +223,7 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
 
 export function parseQueryExpression(source: string): QueryExpressionParseResult {
   const stream = tokenizeQueryStream(source);
-  const precheck = precheckTokens(stream.tokens, stream.trailingComments);
+  const precheck = precheckTokens(stream.tokens);
   if (precheck !== undefined) {
     return { ok: false, reason: precheck.reason };
   }

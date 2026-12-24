@@ -14,11 +14,11 @@ import {
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 
 const LINE: { readonly kind: 'line'; readonly raw: string } = { kind: 'line', raw: '// комментарий' };
-const BLOCK: { readonly kind: 'block'; readonly raw: string } = { kind: 'block', raw: '/* блок */' };
+const SECOND: { readonly kind: 'line'; readonly raw: string } = { kind: 'line', raw: '// второй' };
 
 const NAME: QueryExpression = { kind: 'name', parts: ['Т', 'Поле'] };
 const LITERAL: QueryExpression = { kind: 'literal', literalKind: 'string', raw: '"x"', comments: [LINE] };
-const PARAM: QueryExpression = { kind: 'parameter', name: 'П', comments: [BLOCK] };
+const PARAM: QueryExpression = { kind: 'parameter', name: 'П', comments: [SECOND] };
 const NUMBER: QueryExpression = { kind: 'literal', literalKind: 'number', raw: '1' };
 
 function minimalBranch(): QuerySelectBranch {
@@ -50,7 +50,7 @@ function buildFullDocument(): QueryDocument {
       distinct: true,
       top: { count: '10', comments: [LINE] },
       select: [
-        { expression: LITERAL, alias: 'Литерал', comments: [BLOCK] },
+        { expression: LITERAL, alias: 'Литерал', comments: [SECOND] },
         { expression: PARAM },
         { expression: NAME, alias: 'Поле' },
         {
@@ -62,7 +62,7 @@ function buildFullDocument(): QueryDocument {
             operator: '=',
             left: NAME,
             right: LITERAL,
-            comments: [BLOCK],
+            comments: [SECOND],
           },
         },
         {
@@ -95,7 +95,7 @@ function buildFullDocument(): QueryDocument {
             target: minimalQuery(),
             hierarchy: true,
             negated: true,
-            comments: [BLOCK],
+            comments: [SECOND],
           },
         },
         {
@@ -118,7 +118,7 @@ function buildFullDocument(): QueryDocument {
               parameters: ['10', '2'],
               comments: [LINE],
             },
-            comments: [BLOCK],
+            comments: [SECOND],
           },
         },
         {
@@ -133,7 +133,7 @@ function buildFullDocument(): QueryDocument {
               },
             ],
             otherwise: { kind: 'literal', literalKind: 'null', raw: 'NULL' },
-            comments: [BLOCK],
+            comments: [SECOND],
           },
         },
         {
@@ -153,26 +153,26 @@ function buildFullDocument(): QueryDocument {
             distinct: false,
             star: true,
             arguments: [],
-            comments: [BLOCK],
+            comments: [SECOND],
           },
         },
         { expression: { kind: 'subquery', query: minimalQuery(), comments: [LINE] } },
-        { expression: { kind: 'paren', expression: NAME, comments: [BLOCK] } },
+        { expression: { kind: 'paren', expression: NAME, comments: [SECOND] } },
       ],
       from: {
         source: {
           kind: 'table',
           table: 'Справочник.Т',
-          parameters: [LITERAL, PARAM],
+          parameters: [LITERAL, null, PARAM],
           alias: 'Т',
-          comments: [BLOCK],
+          comments: [SECOND],
         },
         joins: [
           {
             kind: 'left',
             source: { kind: 'subquery', query: minimalQuery(), alias: 'П', comments: [LINE] },
             condition: { kind: 'binary', operator: '=', left: NAME, right: NAME },
-            comments: [BLOCK],
+            comments: [SECOND],
           },
           {
             kind: 'inner',
@@ -198,7 +198,7 @@ function buildFullDocument(): QueryDocument {
       where: { kind: 'binary', operator: 'AND', left: NAME, right: LITERAL },
       groupBy: [NAME],
       having: { kind: 'call', name: 'ЕСТЬNULL', distinct: false, star: false, arguments: [NAME, NUMBER] },
-      comments: [BLOCK],
+      comments: [SECOND],
     },
     unions: [
       {
@@ -208,22 +208,22 @@ function buildFullDocument(): QueryDocument {
       },
     ],
     orderBy: [
-      { expression: NAME, direction: 'desc', comments: [BLOCK] },
+      { expression: NAME, direction: 'desc', comments: [SECOND] },
       { expression: NAME },
     ],
     autoOrder: true,
     totals: {
       aggregates: [
-        { aggregate: 'СУММА', expression: NAME, comments: [LINE] },
-        { aggregate: 'КОЛИЧЕСТВО', expression: { kind: 'name', parts: ['*'] } },
+        { expression: NAME, alias: 'Итого', comments: [LINE] },
+        { expression: { kind: 'name', parts: ['*'] } },
       ],
       groupBy: [
-        { kind: 'overall', comments: [BLOCK] },
+        { kind: 'overall', comments: [SECOND] },
         { kind: 'field', expression: NAME, hierarchy: 'onlyHierarchy', comments: [LINE] },
         { kind: 'field', expression: NAME, hierarchy: 'none' },
         { kind: 'field', expression: NAME, hierarchy: 'hierarchy' },
       ],
-      comments: [BLOCK],
+      comments: [SECOND],
     },
   };
   const selectStatement: QuerySelectStatement = {
@@ -236,9 +236,9 @@ function buildFullDocument(): QueryDocument {
   return {
     statements: [
       selectStatement,
-      { kind: 'drop', table: 'Вт', terminated: true, comments: [BLOCK] },
+      { kind: 'drop', table: 'Вт', terminated: true, comments: [SECOND] },
     ],
-    trailingComments: [LINE, BLOCK],
+    trailingComments: [LINE, SECOND],
   };
 }
 
@@ -354,7 +354,7 @@ suite('Конструктор запросов 1С: строгий разбор 
       orderBy: [{ expression: NUMBER }],
       autoOrder: false,
       totals: {
-        aggregates: [{ aggregate: 'МИН', expression: NUMBER }],
+        aggregates: [{ expression: NUMBER, alias: 'Мин' }],
         groupBy: [{ kind: 'overall' }],
       },
     };
@@ -426,6 +426,7 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['drop table type', (d) => { statement(d, 1).table = 1; }],
       ['drop terminated type', (d) => { statement(d, 1).terminated = 1; }],
       ['drop comments invalid kind', (d) => { statement(d, 1).comments = [{ kind: 'other', raw: 'x' }]; }],
+      ['drop comments block kind rejected', (d) => { statement(d, 1).comments = [{ kind: 'block', raw: '/*x*/' }]; }],
       ['comment extra key', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 'x', extra: 1 }]; }],
       ['comment raw type', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 1 }]; }],
       ['comment empty raw', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: '' }]; }],
@@ -461,7 +462,7 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['table source table type', (d) => { asObj(fromOf(d).source).table = 1; }],
       ['table source alias type', (d) => { asObj(fromOf(d).source).alias = 1; }],
       ['table source parameters type', (d) => { asObj(fromOf(d).source).parameters = {}; }],
-      ['table source parameter null', (d) => { asList(asObj(fromOf(d).source).parameters)[0] = null; }],
+      ['table source parameter invalid', (d) => { asList(asObj(fromOf(d).source).parameters)[0] = 'x'; }],
       ['table source comments type', (d) => { asObj(fromOf(d).source).comments = 1; }],
       ['join extra key', (d) => { asObj(asList(fromOf(d).joins)[0]).extra = 1; }],
       ['join kind invalid', (d) => { asObj(asList(fromOf(d).joins)[0]).kind = 'bad'; }],
@@ -487,11 +488,11 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['totals extra', (d) => { asObj(queryOf(d).totals).extra = 1; }],
       ['totals aggregates type', (d) => { asObj(queryOf(d).totals).aggregates = {}; }],
       ['totals aggregates item null', (d) => { asList(asObj(queryOf(d).totals).aggregates)[0] = null; }],
-      ['totals aggregate invalid', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).aggregate = 'ПЛОХО'; }],
-      ['totals aggregate type', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).aggregate = 1; }],
+      ['totals aggregate alias type', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).alias = 1; }],
       ['totals aggregate expression null', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).expression = null; }],
       ['totals aggregate comments type', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).comments = 1; }],
       ['totals aggregate extra', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).extra = 1; }],
+      ['totals legacy aggregate key', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).aggregate = 'СУММА'; }],
       ['totals groupBy type', (d) => { asObj(queryOf(d).totals).groupBy = {}; }],
       ['totals group null', (d) => { asList(asObj(queryOf(d).totals).groupBy)[0] = null; }],
       ['totals group unknown kind', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[0]).kind = 'bad'; }],
@@ -533,6 +534,7 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['binary extra', (d) => { exprOf(d, 4).extra = 1; }],
       ['binary operator invalid', (d) => { exprOf(d, 4).operator = '=='; }],
       ['binary left null', (d) => { exprOf(d, 4).left = null; }],
+      ['binary left invalid object', (d) => { exprOf(d, 4).left = { kind: 'literal' }; }],
       ['binary right null', (d) => { exprOf(d, 4).right = null; }],
       ['binary comments type', (d) => { exprOf(d, 4).comments = 1; }],
       ['between extra', (d) => { exprOf(d, 5).extra = 1; }],
@@ -632,6 +634,37 @@ suite('Конструктор запросов 1С: строгий разбор 
     }
     assert.strictEqual(parseQueryDocument(nestedFrom(65)).ok, false);
     assert.strictEqual(parseQueryDocument(nestedIn(65)).ok, false);
+  });
+
+  test('плоская бинарная цепочка любой длины и общий лимит размера DTO', () => {
+    let expression: Record<string, unknown> = {
+      kind: 'literal',
+      literalKind: 'number',
+      raw: '1',
+    };
+    for (let index = 0; index < 1000; index++) {
+      expression = {
+        kind: 'binary',
+        operator: '+',
+        left: expression,
+        right: { kind: 'literal', literalKind: 'number', raw: '1' },
+        ...(index === 500 ? { comments: [SECOND] } : {}),
+      };
+    }
+    const raw = withMutation((doc) => {
+      itemOf(doc, 0).expression = expression;
+    });
+    const parsed = parseQueryDocumentDto(raw);
+    assert.ok(parsed !== undefined);
+    const firstStatement = parsed.statements[0];
+    assert.strictEqual(firstStatement.kind, 'select');
+    assert.strictEqual(firstStatement.query.head.select[0].expression.kind, 'binary');
+
+    const huge = {
+      statements: [],
+      trailingComments: Array.from({ length: 20_000 }, () => ({ kind: 'line', raw: '//x' })),
+    };
+    assert.strictEqual(parseQueryDocumentDto(huge), undefined);
   });
 
   test('слишком глубокая вложенность выражений и подзапросов отклоняется без исключения', () => {

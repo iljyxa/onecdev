@@ -23,6 +23,8 @@ import type {
 export interface QueryExpressionFormatterOptions {
   /** Позволяет генератору документа подставить своё форматирование подзапроса. */
   readonly formatSubquery?: (query: QuerySelectQuery) => string;
+  /** Отступ продолжения строк после строчных комментариев внутри выражения. */
+  readonly indent?: string;
 }
 
 const BINARY_OPERATOR_TEXT: Readonly<Record<QueryBinaryOperator, string>> = {
@@ -48,13 +50,108 @@ const JOIN_TITLES: Readonly<Record<Exclude<QueryJoinKind, 'cross'>, string>> = {
   full: 'ПОЛНОЕ СОЕДИНЕНИЕ',
 };
 
-function formatComments(comments: readonly QueryComment[] | undefined): string {
+// Приоритеты повторяют грамматику QueryExpressionParser: чем выше число,
+// тем крепче связывает конструкция. Скобки добавляются только там, где без
+// них изменилась бы структура AST при повторном разборе.
+const PRECEDENCE_OR = 1;
+const PRECEDENCE_AND = 2;
+const PRECEDENCE_NOT = 3;
+const PRECEDENCE_COMPARISON = 4;
+const PRECEDENCE_ADDITIVE = 5;
+const PRECEDENCE_MULTIPLICATIVE = 6;
+const PRECEDENCE_UNARY = 7;
+const PRECEDENCE_PRIMARY = 8;
+
+const NON_ASSOCIATIVE_OPERATORS: ReadonlySet<QueryBinaryOperator> = new Set([
+  '=',
+  '<>',
+  '<',
+  '<=',
+  '>',
+  '>=',
+]);
+
+function binaryPrecedence(operator: QueryBinaryOperator): number {
+  switch (operator) {
+    case 'OR':
+      return PRECEDENCE_OR;
+    case 'AND':
+      return PRECEDENCE_AND;
+    case '=':
+    case '<>':
+    case '<':
+    case '<=':
+    case '>':
+    case '>=':
+      return PRECEDENCE_COMPARISON;
+    case '+':
+    case '-':
+      return PRECEDENCE_ADDITIVE;
+    case '*':
+    case '/':
+    case '%':
+      return PRECEDENCE_MULTIPLICATIVE;
+  }
+}
+
+function expressionPrecedence(expression: QueryExpression): number {
+  switch (expression.kind) {
+    case 'binary':
+      return binaryPrecedence(expression.operator);
+    case 'unary':
+      return expression.operator === 'NOT' ? PRECEDENCE_NOT : PRECEDENCE_UNARY;
+    case 'between':
+    case 'in':
+    case 'like':
+    case 'isNull':
+      return PRECEDENCE_COMPARISON;
+    default:
+      return PRECEDENCE_PRIMARY;
+  }
+}
+
+function wrapInParentheses(expression: QueryExpression, options: QueryExpressionFormatterOptions | undefined): string {
+  return `(${formatExpression(expression, options)})`;
+}
+
+function formatBinaryOperand(
+  expression: QueryExpression,
+  parentPrecedence: number,
+  side: 'left' | 'right',
+  nonAssociative: boolean,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const precedence = expressionPrecedence(expression);
+  const needsParentheses =
+    side === 'left'
+      ? precedence < parentPrecedence || (nonAssociative && precedence === parentPrecedence)
+      : precedence <= parentPrecedence;
+  return needsParentheses
+    ? wrapInParentheses(expression, options)
+    : formatExpression(expression, options);
+}
+
+function formatUnaryOperand(
+  expression: QueryExpression,
+  parentPrecedence: number,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  return expressionPrecedence(expression) < parentPrecedence
+    ? wrapInParentheses(expression, options)
+    : formatExpression(expression, options);
+}
+
+function formatComments(
+  comments: readonly QueryComment[] | undefined,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
   if (comments === undefined) {
     return '';
   }
+  const indent = options?.indent ?? '';
   let text = '';
   for (const comment of comments) {
-    text += comment.kind === 'line' ? `${comment.raw}\n` : `${comment.raw} `;
+    text += `${comment.raw}\n${indent}`;
   }
   return text;
 }
@@ -70,7 +167,7 @@ function formatExpression(
   expression: QueryExpression,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  return formatComments(expression.comments) + formatExpressionBody(expression, options);
+  return formatComments(expression.comments, options) + formatExpressionBody(expression, options);
 }
 
 function formatExpressionBody(
@@ -86,10 +183,16 @@ function formatExpressionBody(
       return expression.parts.join('.');
     case 'unary': {
       const operator = expression.operator === 'NOT' ? 'НЕ' : expression.operator;
-      return `${operator} ${formatExpression(expression.operand, options)}`;
+      const precedence = expression.operator === 'NOT' ? PRECEDENCE_NOT : PRECEDENCE_UNARY;
+      return `${operator} ${formatUnaryOperand(expression.operand, precedence, options)}`;
     }
-    case 'binary':
-      return `${formatExpression(expression.left, options)} ${BINARY_OPERATOR_TEXT[expression.operator]} ${formatExpression(expression.right, options)}`;
+    case 'binary': {
+      const precedence = binaryPrecedence(expression.operator);
+      const nonAssociative = NON_ASSOCIATIVE_OPERATORS.has(expression.operator);
+      const left = formatBinaryOperand(expression.left, precedence, 'left', nonAssociative, options);
+      const right = formatBinaryOperand(expression.right, precedence, 'right', nonAssociative, options);
+      return `${left} ${BINARY_OPERATOR_TEXT[expression.operator]} ${right}`;
+    }
     case 'between':
       return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}МЕЖДУ ${formatExpression(expression.low, options)} И ${formatExpression(expression.high, options)}`;
     case 'in': {
@@ -102,7 +205,7 @@ function formatExpressionBody(
     case 'isNull':
       return `${formatExpression(expression.value, options)} ${expression.negated ? 'ЕСТЬ НЕ NULL' : 'ЕСТЬ NULL'}`;
     case 'cast':
-      return `ВЫРАЗИТЬ(${formatExpression(expression.value, options)} КАК ${formatTypeReference(expression.type)})`;
+      return `ВЫРАЗИТЬ(${formatExpression(expression.value, options)} КАК ${formatTypeReference(expression.type, options)})`;
     case 'case':
       return formatCaseExpression(expression, options);
     case 'call': {
@@ -140,9 +243,12 @@ function formatSubqueryText(
   return formatQuerySelectQuery(query, options);
 }
 
-function formatTypeReference(type: QueryTypeReference): string {
+function formatTypeReference(
+  type: QueryTypeReference,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
   const parameters = type.parameters !== undefined ? `(${type.parameters.join(', ')})` : '';
-  return `${formatComments(type.comments)}${type.parts.join('.')}${parameters}`;
+  return `${formatComments(type.comments, options)}${type.parts.join('.')}${parameters}`;
 }
 
 function formatCaseExpression(
@@ -154,7 +260,7 @@ function formatCaseExpression(
     text += ` ${formatExpression(expression.operand, options)}`;
   }
   for (const branch of expression.branches) {
-    text += ` ${formatComments(branch.comments)}КОГДА ${formatExpression(branch.when, options)} ТОГДА ${formatExpression(branch.then, options)}`;
+    text += ` ${formatComments(branch.comments, options)}КОГДА ${formatExpression(branch.when, options)} ТОГДА ${formatExpression(branch.then, options)}`;
   }
   if (expression.otherwise !== undefined) {
     text += ` ИНАЧЕ ${formatExpression(expression.otherwise, options)}`;
@@ -170,7 +276,7 @@ function formatQuerySelectQuery(
   for (const union of query.unions) {
     const all = union.all ? ' ВСЕ' : '';
     parts.push(
-      `${formatComments(union.comments)}ОБЪЕДИНИТЬ${all} ${formatSelectBranch(union.branch, options)}`
+      `${formatComments(union.comments, options)}ОБЪЕДИНИТЬ${all} ${formatSelectBranch(union.branch, options)}`
     );
   }
   if (query.orderBy.length > 0) {
@@ -190,19 +296,19 @@ function formatSelectBranch(
   branch: QuerySelectBranch,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  let text = `${formatComments(branch.comments)}ВЫБРАТЬ${branch.distinct ? ' РАЗЛИЧНЫЕ' : ''}`;
+  let text = `${formatComments(branch.comments, options)}ВЫБРАТЬ${branch.distinct ? ' РАЗЛИЧНЫЕ' : ''}`;
   if (branch.top !== undefined) {
-    text += ` ПЕРВЫЕ ${formatComments(branch.top.comments)}${branch.top.count}`;
+    text += ` ПЕРВЫЕ ${formatComments(branch.top.comments, options)}${branch.top.count}`;
   }
   text += ` ${branch.select.map((item) => formatSelectItem(item, options)).join(', ')}`;
   if (branch.from !== null) {
     text += ` ИЗ ${formatSource(branch.from.source, options)}`;
     for (const join of branch.from.joins) {
       if (join.kind === 'cross') {
-        text += `, ${formatComments(join.comments)}${formatSource(join.source, options)}`;
+        text += `, ${formatComments(join.comments, options)}${formatSource(join.source, options)}`;
         continue;
       }
-      text += ` ${formatComments(join.comments)}${JOIN_TITLES[join.kind]} ${formatSource(join.source, options)} ПО ${formatExpression(join.condition, options)}`;
+      text += ` ${formatComments(join.comments, options)}${JOIN_TITLES[join.kind]} ${formatSource(join.source, options)} ПО ${formatExpression(join.condition, options)}`;
     }
   }
   if (branch.where !== undefined) {
@@ -224,7 +330,7 @@ function formatSelectItem(
 ): string {
   const expression = formatExpression(item.expression, options);
   const alias = item.alias !== undefined ? ` КАК ${item.alias}` : '';
-  return `${formatComments(item.comments)}${expression}${alias}`;
+  return `${formatComments(item.comments, options)}${expression}${alias}`;
 }
 
 function formatOrderItem(
@@ -232,7 +338,7 @@ function formatOrderItem(
   options: QueryExpressionFormatterOptions | undefined
 ): string {
   const direction = item.direction === undefined ? '' : item.direction === 'asc' ? ' ВОЗР' : ' УБЫВ';
-  return `${formatComments(item.comments)}${formatExpression(item.expression, options)}${direction}`;
+  return `${formatComments(item.comments, options)}${formatExpression(item.expression, options)}${direction}`;
 }
 
 function formatSource(
@@ -242,12 +348,14 @@ function formatSource(
   if (source.kind === 'table') {
     const parameters =
       source.parameters !== undefined
-        ? `(${source.parameters.map((item) => formatExpression(item, options)).join(', ')})`
+        ? `(${source.parameters
+            .map((item) => (item === null ? '' : formatExpression(item, options)))
+            .join(', ')})`
         : '';
     const alias = source.alias !== undefined ? ` КАК ${source.alias}` : '';
-    return `${formatComments(source.comments)}${source.table}${parameters}${alias}`;
+    return `${formatComments(source.comments, options)}${source.table}${parameters}${alias}`;
   }
-  return `${formatComments(source.comments)}(${formatQuerySelectQuery(source.query, options)}) КАК ${source.alias}`;
+  return `${formatComments(source.comments, options)}(${formatQuerySelectQuery(source.query, options)}) КАК ${source.alias}`;
 }
 
 function formatTotals(
@@ -258,14 +366,15 @@ function formatTotals(
     .map((item) => formatTotalItem(item, options))
     .join(', ');
   const groups = totals.groupBy.map((group) => formatTotalsGroup(group, options)).join(', ');
-  return `${formatComments(totals.comments)}ИТОГИ ${aggregates} ПО ${groups}`;
+  return `${formatComments(totals.comments, options)}ИТОГИ ${aggregates} ПО ${groups}`;
 }
 
 function formatTotalItem(
   item: QueryTotalItem,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  return `${formatComments(item.comments)}${item.aggregate}(${formatExpression(item.expression, options)})`;
+  const alias = item.alias !== undefined ? ` КАК ${item.alias}` : '';
+  return `${formatComments(item.comments, options)}${formatExpression(item.expression, options)}${alias}`;
 }
 
 function formatTotalsGroup(
@@ -273,7 +382,7 @@ function formatTotalsGroup(
   options: QueryExpressionFormatterOptions | undefined
 ): string {
   if (group.kind === 'overall') {
-    return `${formatComments(group.comments)}ОБЩИЕ`;
+    return `${formatComments(group.comments, options)}ОБЩИЕ`;
   }
   const hierarchy =
     group.hierarchy === 'onlyHierarchy'
@@ -281,5 +390,5 @@ function formatTotalsGroup(
       : group.hierarchy === 'hierarchy'
         ? ' ИЕРАРХИЯ'
         : '';
-  return `${formatComments(group.comments)}${formatExpression(group.expression, options)}${hierarchy}`;
+  return `${formatComments(group.comments, options)}${formatExpression(group.expression, options)}${hierarchy}`;
 }

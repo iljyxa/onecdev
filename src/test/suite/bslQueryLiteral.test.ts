@@ -163,12 +163,12 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.ok(lineResult.document.statements[0].comments?.some((comment) => comment.raw === '// комментарий'));
     assert.ok(generateQueryDocument(lineResult.document).startsWith('// комментарий\nВЫБРАТЬ'));
 
+    // Блочных комментариев в языке запросов 1С нет: такой литерал не распознаётся как запрос.
     const blockComment = 'Текст = "/* комментарий */ ВЫБРАТЬ А ИЗ Т";';
-    const blockResult = expectOk(
-      locateQueryLiteralTarget(blockComment, blockComment.indexOf('ВЫБРАТЬ'), blockComment.indexOf('ВЫБРАТЬ'))
+    assert.strictEqual(
+      locateQueryLiteralTarget(blockComment, blockComment.indexOf('ВЫБРАТЬ'), blockComment.indexOf('ВЫБРАТЬ')).kind,
+      'not-found'
     );
-    assert.ok(blockResult.document.statements[0].comments?.some((comment) => comment.raw === '/* комментарий */'));
-    assert.ok(generateQueryDocument(blockResult.document).startsWith('/* комментарий */\nВЫБРАТЬ'));
 
     const packet = 'Текст = "ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Т; ВЫБРАТЬ * ИЗ Вт; УНИЧТОЖИТЬ Вт;";';
     const packetResult = expectOk(locateQueryLiteralTarget(packet, 10, 10));
@@ -257,7 +257,7 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     const packetQuery = [
       '// пакет',
       'ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Валюты КАК В2;',
-      '/* разделитель */',
+      '// разделитель',
       'ВЫБРАТЬ * ИЗ Вт;',
       'УНИЧТОЖИТЬ Вт;',
     ].join('\n');
@@ -269,7 +269,7 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.ok(crlf.document.statements.every((statement) => statement.terminated));
     assert.ok(crlf.document.statements[0].comments?.some((comment) => comment.raw === '// пакет'));
     const generated = generateQueryDocument(crlf.document);
-    assert.ok(generated.includes('/* разделитель */'));
+    assert.ok(generated.includes('// разделитель'));
     assert.strictEqual(generated.match(/;/g)?.length, 3);
 
     const edit = renderQueryLiteralEdit(crlf.target, generated);
@@ -289,7 +289,7 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(renderQueryLiteralEdit(lf.target, 'ВЫБРАТЬ 1').newText, '"ВЫБРАТЬ 1"');
   });
 
-  test('кавычки, апострофы и блочные комментарии внутри строки не режут литерал', () => {
+  test('кавычки, апострофы и символы комментария внутри строки не режут литерал', () => {
     const query = 'ВЫБРАТЬ "Он сказал ""да"" и \'апостроф\' /* не блок */ // не строка" КАК Текст, \'дата\' КАК Дата ИЗ Справочник.Валюты';
     const literal = encodeBslStringLiteral(query, '', '\n');
     const source = `Текст = ${literal};`;

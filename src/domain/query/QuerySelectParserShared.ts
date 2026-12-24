@@ -103,6 +103,11 @@ export interface StopRules {
 export const CLAUSE_STOP: StopRules = { keywords: CLAUSE_KEYWORDS, comma: false };
 export const CLAUSE_STOP_COMMA: StopRules = { keywords: CLAUSE_KEYWORDS, comma: true };
 export const NO_KEYWORD_STOP_COMMA: StopRules = { keywords: new Set<string>(), comma: true };
+/** Элемент ИТОГИ — выражение с необязательным псевдонимом перед `ПО`. */
+export const TOTALS_ITEM_STOP: StopRules = {
+  keywords: new Set<string>(['ПО', 'КАК']),
+  comma: true,
+};
 export const TOTALS_GROUP_STOP: StopRules = {
   keywords: CLAUSE_KEYWORDS,
   comma: true,

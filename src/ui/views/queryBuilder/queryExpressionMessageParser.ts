@@ -149,17 +149,51 @@ function parseBinaryExpression(
   depth: number,
   host: ExpressionMessageParseHost
 ): QueryExpression | undefined {
-  if (!hasOnlyKeys(obj, ['kind', 'operator', 'left', 'right', 'comments'])) {
+  // Плоская левая цепочка `1 + 1 + …` строится парсером циклом, поэтому
+  // разбираем её итеративно и не увеличиваем синтаксическую глубину.
+  const chain: {
+    readonly operator: BinaryOperator;
+    readonly right: unknown;
+    readonly comments: readonly QueryComment[] | undefined;
+  }[] = [];
+  let current: unknown = obj;
+  let base: QueryExpression | undefined;
+  for (;;) {
+    const node = asRecord(current);
+    if (node === undefined) {
+      return undefined;
+    }
+    if (node.kind !== 'binary') {
+      base = parseExpressionMessage(current, depth, host);
+      break;
+    }
+    if (!hasOnlyKeys(node, ['kind', 'operator', 'left', 'right', 'comments'])) {
+      return undefined;
+    }
+    const operator = parseEnum<BinaryOperator>(node.operator, BINARY_OPERATORS);
+    const comments = parseExpressionComments(node, depth);
+    if (operator === undefined || comments === null) {
+      return undefined;
+    }
+    chain.push({ operator, right: node.right, comments });
+    current = node.left;
+  }
+  if (base === undefined) {
     return undefined;
   }
-  const operator = parseEnum<BinaryOperator>(obj.operator, BINARY_OPERATORS);
-  const left = parseExpressionMessage(obj.left, depth + 1, host);
-  const right = parseExpressionMessage(obj.right, depth + 1, host);
-  const comments = parseExpressionComments(obj, depth);
-  if (operator === undefined || left === undefined || right === undefined || comments === null) {
-    return undefined;
+  let expression = base;
+  for (let index = chain.length - 1; index >= 0; index--) {
+    const node = chain[index];
+    const right = parseExpressionMessage(node.right, depth + 1, host);
+    if (right === undefined) {
+      return undefined;
+    }
+    expression = withOptionalComments(
+      { kind: 'binary', operator: node.operator, left: expression, right },
+      node.comments
+    );
   }
-  return withOptionalComments({ kind: 'binary', operator, left, right }, comments);
+  return expression;
 }
 
 function parseBetweenExpression(

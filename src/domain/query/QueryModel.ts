@@ -16,7 +16,8 @@ export const QUERY_AGGREGATE_FUNCTIONS: readonly QueryAggregateFunction[] = [
 ];
 
 export interface QueryComment {
-  readonly kind: 'line' | 'block';
+  /** В языке запросов 1С комментарии только однострочные `//`. */
+  readonly kind: 'line';
   readonly raw: string;
 }
 
@@ -38,8 +39,8 @@ export interface QueryOrderItem {
 }
 
 export interface QueryTotalItem {
-  readonly aggregate: QueryAggregateFunction;
   readonly expression: QueryExpression;
+  readonly alias?: string;
   readonly comments?: readonly QueryComment[];
 }
 
@@ -61,7 +62,8 @@ export type QueryTotalsGroup =
 export interface QueryTableSource {
   readonly kind: 'table';
   readonly table: string;
-  readonly parameters?: readonly QueryExpression[];
+  /** Позиционные параметры; `null` — пропущенный слот (например, `Таблица(, Условие = &У)`). */
+  readonly parameters?: readonly (QueryExpression | null)[];
   readonly alias?: string;
   readonly comments?: readonly QueryComment[];
 }

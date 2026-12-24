@@ -58,16 +58,18 @@ export function getObjectLocationFromXml(xmlPath: string): ObjectLocation {
  * к модулю; своего словаря «тип → папка» здесь нет, поэтому функция работает и
  * для папок, которых нет в реестре.
  */
+export function getObjectXmlCandidates(configRoot: string, folderName: string, objectName: string): string[] {
+  return [
+    path.join(configRoot, folderName, objectName, `${objectName}.xml`),
+    path.join(configRoot, folderName, `${objectName}.xml`),
+  ];
+}
+
 export function findObjectXmlInFolder(configRoot: string, folderName: string, objectName: string): string | null {
-  const deepPath = path.join(configRoot, folderName, objectName, `${objectName}.xml`);
-  if (fs.existsSync(deepPath)) {
-    return deepPath;
+  for (const candidate of getObjectXmlCandidates(configRoot, folderName, objectName)) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
   }
-
-  const flatPath = path.join(configRoot, folderName, `${objectName}.xml`);
-  if (fs.existsSync(flatPath)) {
-    return flatPath;
-  }
-
   return null;
 }

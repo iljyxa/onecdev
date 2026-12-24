@@ -29,15 +29,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { QueryExpression } from '../../../../src/domain/query/QueryModel';
-import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  clearQueryBuilderExpressionError,
+  setQueryBuilderExpressionError,
+  type QueryBuilderFieldOption,
+} from '../../../../src/domain/query/QueryBuilderUiState';
 import { formatQueryExpression } from '../../../../src/domain/query/QueryExpressionFormatter';
 import { parseQueryExpressionEditorText } from '../../../../src/domain/query/QueryExpressionEditor';
 import {
   applyQueryExpressionSuggestion,
   findQueryExpressionAutocomplete,
 } from '../../../../src/domain/query/QueryExpressionSuggestions';
+import {
+  nextQueryExpressionInputId,
+  QUERY_BUILDER_UI_KEY,
+} from '../context';
 
 const props = withDefaults(defineProps<{
   modelValue: QueryExpression;
@@ -56,11 +64,20 @@ const emit = defineEmits<{
   (event: 'update:modelValue', value: QueryExpression): void;
 }>();
 
+const ui = inject(QUERY_BUILDER_UI_KEY, null);
+const instanceId = nextQueryExpressionInputId();
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const text = ref(formatQueryExpression(props.modelValue));
 const localError = ref('');
 const focused = ref(false);
 const caretPosition = ref(text.value.length);
+
+function setError(message: string): void {
+  localError.value = message;
+  if (ui !== null) {
+    setQueryBuilderExpressionError(ui, instanceId, message);
+  }
+}
 
 const autocomplete = computed(() =>
   findQueryExpressionAutocomplete(text.value, caretPosition.value, props.availableFields)
@@ -75,7 +92,7 @@ watch(
     if (!focused.value) {
       text.value = formatQueryExpression(value);
       caretPosition.value = text.value.length;
-      localError.value = '';
+      setError('');
     }
   }
 );
@@ -83,13 +100,12 @@ watch(
 function commit(): void {
   const parsed = parseQueryExpressionEditorText(text.value, {
     allowStar: props.allowStar,
-    previous: props.modelValue,
   });
   if (!parsed.ok) {
-    localError.value = parsed.reason;
+    setError(parsed.reason);
     return;
   }
-  localError.value = '';
+  setError('');
   emit('update:modelValue', parsed.expression);
 }
 
@@ -131,4 +147,10 @@ function applySuggestion(field: QueryBuilderFieldOption): void {
     }
   });
 }
+
+onUnmounted(() => {
+  if (ui !== null) {
+    clearQueryBuilderExpressionError(ui, instanceId);
+  }
+});
 </script>

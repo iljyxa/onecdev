@@ -1,7 +1,6 @@
 /**
- * Разбор текста из поля редактора выражения: поддерживает многострочные
- * комментарии (в том числе перед выражением) и звёздочку списка выбора.
- * Чистый домен: без vscode/fs/path.
+ * Разбор текста из поля редактора выражения: поддерживает комментарии `//`
+ * и звёздочку списка выбора. Чистый домен: без vscode/fs/path.
  */
 import type { QueryComment, QueryExpression } from './QueryModel';
 import { mapComments } from './QueryExpressionComments';
@@ -10,7 +9,6 @@ import { tokenizeQueryStream } from './QueryTokenizer';
 
 export interface QueryExpressionEditorOptions {
   readonly allowStar?: boolean;
-  readonly previous?: QueryExpression;
 }
 
 export type QueryExpressionEditorResult =
@@ -27,17 +25,10 @@ export function parseQueryExpressionEditorText(
   if (options.allowStar === true) {
     const star = parseStarExpression(text);
     if (star !== undefined) {
-      return { ok: true, expression: withPreservedComments(options.previous, star) };
+      return { ok: true, expression: star };
     }
   }
-  const parsed = parseQueryExpression(text);
-  if (!parsed.ok) {
-    return parsed;
-  }
-  return {
-    ok: true,
-    expression: withPreservedComments(options.previous, parsed.expression),
-  };
+  return parseQueryExpression(text);
 }
 
 function parseStarExpression(source: string): QueryExpression | undefined {
@@ -74,19 +65,4 @@ function parseStarExpression(source: string): QueryExpression | undefined {
     parts,
     ...(comments.length === 0 ? {} : { comments }),
   };
-}
-
-function withPreservedComments(
-  previous: QueryExpression | undefined,
-  next: QueryExpression
-): QueryExpression {
-  const preserved = previous?.comments;
-  if (
-    preserved === undefined ||
-    preserved.length === 0 ||
-    next.comments !== undefined
-  ) {
-    return next;
-  }
-  return { ...next, comments: preserved };
 }

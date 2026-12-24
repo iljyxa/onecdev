@@ -14,6 +14,7 @@ import {
 import {
   collectQueryMetadataTables,
   resolveQueryDocumentFields,
+  type QueryResolvedSource,
 } from './QueryFieldResolver';
 import type {
   QueryBuilderHostMessage,
@@ -27,6 +28,15 @@ export interface QueryBuilderFieldOption {
   readonly label: string;
 }
 
+export interface QueryBuilderAvailableFields {
+  /** Поля основной ветви активной инструкции. */
+  readonly head: readonly QueryBuilderFieldOption[];
+  /** Поля ветвей ОБЪЕДИНИТЬ по индексу ветви. */
+  readonly unions: readonly (readonly QueryBuilderFieldOption[])[];
+  /** Объединённый список для секций уровня инструкции: УПОРЯДОЧИТЬ ПО, ИТОГИ. */
+  readonly statement: readonly QueryBuilderFieldOption[];
+}
+
 export interface QueryBuilderUiState {
   state: QueryBuilderStateDto;
   document: QueryDocument;
@@ -34,6 +44,8 @@ export interface QueryBuilderUiState {
   selectedField: string;
   statusMessage: string;
   statusKind: QueryBuilderStatusKind;
+  /** Ошибки разбора выражений в открытых редакторах: id экземпляра → текст ошибки. */
+  expressionErrors: Record<string, string>;
 }
 
 export interface QueryBuilderUiSink {
@@ -69,7 +81,47 @@ export function createQueryBuilderUiState(initialState: QueryBuilderStateDto): Q
     selectedField: '',
     statusMessage: '',
     statusKind: 'idle',
+    expressionErrors: {},
   };
+}
+
+export function setQueryBuilderExpressionError(
+  ui: QueryBuilderUiState,
+  id: string,
+  message: string
+): void {
+  if (message === '') {
+    clearQueryBuilderExpressionError(ui, id);
+    return;
+  }
+  if (ui.expressionErrors[id] === message) {
+    return;
+  }
+  ui.expressionErrors = { ...ui.expressionErrors, [id]: message };
+}
+
+export function clearQueryBuilderExpressionError(
+  ui: QueryBuilderUiState,
+  id: string
+): void {
+  if (!(id in ui.expressionErrors)) {
+    return;
+  }
+  const next: Record<string, string> = {};
+  for (const [key, message] of Object.entries(ui.expressionErrors)) {
+    if (key !== id) {
+      next[key] = message;
+    }
+  }
+  ui.expressionErrors = next;
+}
+
+export function queryBuilderExpressionErrors(ui: QueryBuilderUiState): readonly string[] {
+  return Object.values(ui.expressionErrors);
+}
+
+export function hasQueryBuilderExpressionErrors(ui: QueryBuilderUiState): boolean {
+  return Object.keys(ui.expressionErrors).length > 0;
 }
 
 export function cloneQueryDocument(document: QueryDocument): QueryDocument {
@@ -271,15 +323,9 @@ export function moveQueryBuilderStatement(
   applyQueryBuilderDocument(ui, sink, { ...ui.document, statements });
 }
 
-export function availableQueryBuilderFields(ui: QueryBuilderUiState): readonly QueryBuilderFieldOption[] {
-  const statement = activeQueryStatement(ui);
-  if (statement?.kind !== 'select') {
-    return [];
-  }
-  const resolved = resolveQueryDocumentFields(ui.document, {
-    metadataFields: ui.state.fields,
-  });
-  const sources = resolved.statementSources[ui.activeStatementIndex];
+function buildQueryBuilderFieldOptions(
+  sources: readonly QueryResolvedSource[]
+): readonly QueryBuilderFieldOption[] {
   const options: QueryBuilderFieldOption[] = [];
   const seen = new Set<string>();
   for (const source of sources) {
@@ -296,6 +342,24 @@ export function availableQueryBuilderFields(ui: QueryBuilderUiState): readonly Q
     }
   }
   return options;
+}
+
+export function availableQueryBuilderFields(ui: QueryBuilderUiState): QueryBuilderAvailableFields {
+  const statement = activeQueryStatement(ui);
+  if (statement?.kind !== 'select') {
+    return { head: [], unions: [], statement: [] };
+  }
+  const resolved = resolveQueryDocumentFields(ui.document, {
+    metadataFields: ui.state.fields,
+  });
+  const sources = resolved.statementSources[ui.activeStatementIndex];
+  const head = buildQueryBuilderFieldOptions(sources.head);
+  const unions = sources.unions.map((branch) => buildQueryBuilderFieldOptions(branch));
+  const statementFields = buildQueryBuilderFieldOptions([
+    ...sources.head,
+    ...sources.unions.flat(),
+  ]);
+  return { head, unions, statement: statementFields };
 }
 
 export function requestQueryBuilderTableFields(sink: QueryBuilderUiSink, table: string): void {

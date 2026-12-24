@@ -9,19 +9,20 @@
       />
     </label>
 
-    <div class="section-title">Агрегаты</div>
+    <div class="section-title">Выражения итогов</div>
     <div v-for="(item, index) in totals.aggregates" :key="`aggregate-${index}`" class="item-row">
-      <select :value="item.aggregate" @change="setAggregate(index, $event)">
-        <option v-for="aggregate in aggregateOptions" :key="aggregate" :value="aggregate">
-          {{ aggregate }}
-        </option>
-      </select>
       <QueryExpressionInput
         :model-value="item.expression"
         :available-fields="availableFields"
         allow-star
         @update:modelValue="setAggregateExpression(index, $event)"
       />
+      <label>Псевдоним
+        <input
+          :value="item.alias ?? ''"
+          @change="setAggregateAlias(index, ($event.target as HTMLInputElement).value)"
+        />
+      </label>
       <button type="button" class="secondary" @click="removeAggregate(index)">Удалить</button>
       <label class="comments-label">Комментарии
         <textarea
@@ -31,7 +32,7 @@
         />
       </label>
     </div>
-    <button type="button" class="secondary" @click="addAggregate">Добавить агрегат</button>
+    <button type="button" class="secondary" @click="addAggregate">Добавить выражение</button>
 
     <div class="section-title">Группировки ПО</div>
     <div v-for="(group, index) in totals.groupBy" :key="`group-${index}`" class="item-row">
@@ -69,12 +70,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
-import {
-  QUERY_AGGREGATE_FUNCTIONS,
-  type QueryExpression,
-  type QueryTotalItem,
-  type QueryTotals,
-  type QueryTotalsGroup,
+import type {
+  QueryExpression,
+  QueryTotalItem,
+  QueryTotals,
+  QueryTotalsGroup,
 } from '../../../../src/domain/query/QueryModel';
 import { commentsToText, withComments } from '../comments';
 import QueryExpressionInput from './QueryExpressionInput.vue';
@@ -90,7 +90,6 @@ const emit = defineEmits<{
 
 const totals = computed(() => props.totals);
 const commentsText = computed(() => commentsToText(totals.value.comments));
-const aggregateOptions = QUERY_AGGREGATE_FUNCTIONS;
 
 function updateTotals(update: (current: QueryTotals) => QueryTotals): void {
   emit('update:totals', update(totals.value));
@@ -108,17 +107,20 @@ function setComments(value: string): void {
   updateTotals((current) => withComments(current, value));
 }
 
-function setAggregate(index: number, event: Event): void {
-  const value = (event.target as HTMLSelectElement).value;
-  const aggregate = aggregateOptions.find((item) => item === value);
-  if (aggregate === undefined) {
-    return;
-  }
-  setAggregateUpdate(index, (item) => ({ ...item, aggregate }));
-}
-
 function setAggregateExpression(index: number, expression: QueryExpression): void {
   setAggregateUpdate(index, (item) => ({ ...item, expression }));
+}
+
+function setAggregateAlias(index: number, value: string): void {
+  const alias = value.trim();
+  setAggregateUpdate(index, (item) => {
+    if (alias === '') {
+      const rest = { ...item };
+      Reflect.deleteProperty(rest, 'alias');
+      return rest;
+    }
+    return { ...item, alias };
+  });
 }
 
 function setAggregateComments(index: number, text: string): void {
@@ -142,7 +144,15 @@ function addAggregate(): void {
     ...current,
     aggregates: [
       ...current.aggregates,
-      { aggregate: 'СУММА', expression: { kind: 'name', parts: ['Поле'] } },
+      {
+        expression: {
+          kind: 'call',
+          name: 'СУММА',
+          distinct: false,
+          star: false,
+          arguments: [{ kind: 'name', parts: ['Поле'] }],
+        },
+      },
     ],
   }));
 }

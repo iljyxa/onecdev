@@ -119,7 +119,8 @@ suite('Конструктор запросов 1С: ключевые слова 
       ['NUMBER', 'ЧИСЛО'],
       ['DATE', 'ДАТА'],
       ['BOOLEAN', 'БУЛЕВО'],
-      ['ROUND', 'ОКРУГЛ'],
+      ['ROUND', 'ОКР'],
+      ['ОКР', 'ОКР'],
       ['INT', 'ЦЕЛ'],
       ['MOD', 'МОД'],
       ['CAST', 'ВЫРАЗИТЬ'],
@@ -164,7 +165,7 @@ suite('Конструктор запросов 1С: ключевые слова 
   });
 
   test('лексер потока: значимые токены, комментарии-тривия и хвостовые комментарии', () => {
-    const source = '/* блок */ // строка\r\nА = 1 // хвост';
+    const source = '// первая\r\n// вторая\nА = 1 // хвост';
     const stream = tokenizeQueryStream(source);
     assert.deepStrictEqual(stream.tokens.map((item) => item.raw), ['А', '=', '1']);
     const leading = stream.tokens[0].leadingComments;
@@ -173,15 +174,15 @@ suite('Конструктор запросов 1С: ключевые слова 
     assert.deepStrictEqual(
       leading.map((comment) => [comment.kind, comment.raw]),
       [
-        ['block', '/* блок */'],
-        ['line', '// строка'],
+        ['line', '// первая'],
+        ['line', '// вторая'],
       ]
     );
     for (const comment of leading) {
       assert.strictEqual(source.slice(comment.start, comment.end), comment.raw);
     }
     assert.strictEqual(leading[0].start, 0);
-    assert.strictEqual(leading[0].end, '/* блок */'.length);
+    assert.strictEqual(leading[0].end, '// первая'.length);
     assert.strictEqual(stream.tokens[1].leadingComments, undefined);
     assert.strictEqual(stream.tokens[2].leadingComments, undefined);
     assert.deepStrictEqual(
@@ -190,35 +191,29 @@ suite('Конструктор запросов 1С: ключевые слова 
     );
     assert.strictEqual(source.slice(stream.trailingComments[0].start, stream.trailingComments[0].end), '// хвост');
 
-    const between = tokenizeQueryStream('А /*1*/ /*2*/\nБ //хвост');
+    const between = tokenizeQueryStream('А\n//1\n//2\nБ //хвост');
     assert.deepStrictEqual(between.tokens.map((item) => item.raw), ['А', 'Б']);
     assert.strictEqual(between.tokens[0].leadingComments, undefined);
     assert.deepStrictEqual(
       between.tokens[1].leadingComments?.map((comment) => [comment.kind, comment.raw]),
       [
-        ['block', '/*1*/'],
-        ['block', '/*2*/'],
+        ['line', '//1'],
+        ['line', '//2'],
       ]
     );
     assert.deepStrictEqual(between.trailingComments.map((comment) => comment.raw), ['//хвост']);
 
-    const multiline = tokenizeQueryStream('А /* много\nстрок */ Б');
-    assert.deepStrictEqual(multiline.tokens.map((item) => item.raw), ['А', 'Б']);
-    const multilineComments = multiline.tokens[1].leadingComments;
-    assert.ok(multilineComments !== undefined);
-    assert.strictEqual(multilineComments[0].kind, 'block');
-    assert.strictEqual(multilineComments[0].raw, '/* много\nстрок */');
+    // Блочных комментариев в 1С нет: `/*` — обычные символы `/` и `*`.
+    const notComment = tokenizeQueryStream('А /* не блок */ Б');
+    assert.deepStrictEqual(notComment.tokens.map((item) => item.raw), [
+      'А', '/', '*', 'не', 'блок', '*', '/', 'Б',
+    ]);
+    assert.ok(notComment.tokens.every((token) => token.leadingComments === undefined));
+    assert.deepStrictEqual(notComment.trailingComments, []);
 
     const onlyComment = tokenizeQueryStream('// только комментарий');
     assert.deepStrictEqual(onlyComment.tokens, []);
     assert.deepStrictEqual(onlyComment.trailingComments.map((comment) => comment.raw), ['// только комментарий']);
-
-    const openBlock = tokenizeQueryStream('А /* открытый');
-    assert.deepStrictEqual(openBlock.tokens.map((item) => item.raw), ['А']);
-    assert.deepStrictEqual(
-      openBlock.trailingComments.map((comment) => [comment.kind, comment.raw]),
-      [['block', '/* открытый']]
-    );
 
     const empty = tokenizeQueryStream(' \r\n\t');
     assert.deepStrictEqual(empty.tokens, []);
@@ -291,17 +286,12 @@ suite('Конструктор запросов 1С: ключевые слова 
 
   test('прежний tokenizeQuery сохраняет комментарии токенами и не добавляет leadingComments', () => {
     const tokens = tokenizeQuery(
-      'А = &Параметр; & "Строка ""с"" кавычками" \'дата\' 1 2.5 1. <= >= <> != + - * / % \\ // строка\r\n/* блок */ /* открытый'
+      'А = &Параметр; & "Строка ""с"" кавычками" \'дата\' 1 2.5 1. <= >= <> != + - * / % \\ // строка\r\n/* не блок */'
     );
     const kinds = tokens.map((item) => item.kind);
     assert.ok(kinds.includes('comment'));
     const comments = tokens.filter((item) => item.kind === 'comment');
-    assert.strictEqual(comments.length, 3);
-    assert.deepStrictEqual(comments.map((item) => item.raw), [
-      '// строка',
-      '/* блок */',
-      '/* открытый',
-    ]);
+    assert.deepStrictEqual(comments.map((item) => item.raw), ['// строка']);
     assert.strictEqual(comments[0].upper, '// СТРОКА');
     assert.ok(tokens.every((item) => !('leadingComments' in item)));
     assert.ok(tokens.some((item) => item.kind === 'string' && item.raw.includes('""')));
@@ -310,14 +300,15 @@ suite('Конструктор запросов 1С: ключевые слова 
     assert.ok(tokens.some((item) => item.kind === 'number' && item.raw === '2.5'));
     assert.ok(tokens.some((item) => item.kind === 'symbol' && item.raw === '<='));
     assert.ok(tokens.some((item) => item.kind === 'symbol' && item.raw === '&'));
+    assert.ok(tokens.some((item) => item.kind === 'symbol' && item.raw === '*'));
 
     const lineComment = tokenizeQuery('А // без перевода строки');
     assert.strictEqual(lineComment.length, 2);
     assert.deepStrictEqual(lineComment.map((item) => item.kind), ['word', 'comment']);
     assert.strictEqual(lineComment[1].raw, '// без перевода строки');
 
-    const mixed = tokenizeQuery('А /*c*/ Б //d\nВ');
-    assert.deepStrictEqual(mixed.map((item) => item.raw), ['А', '/*c*/', 'Б', '//d', 'В']);
+    const mixed = tokenizeQuery('А\n//d\nБ //e\nВ');
+    assert.deepStrictEqual(mixed.map((item) => item.raw), ['А', '//d', 'Б', '//e', 'В']);
     assert.strictEqual('closed' in mixed[0], false);
     assert.strictEqual('closed' in mixed[1], false);
 

@@ -3,27 +3,25 @@
  * итоги) из сообщений webview. Выражения делегируются отдельному модулю
  * через хост разбора подзапросов, чтобы не было циклического импорта.
  */
-import {
-  QUERY_AGGREGATE_FUNCTIONS,
-  type QueryAggregateFunction,
-  type QueryDocument,
-  type QueryDropStatement,
-  type QueryExpression,
-  type QueryFromClause,
-  type QueryJoin,
-  type QueryOrderItem,
-  type QuerySelectBranch,
-  type QuerySelectItem,
-  type QuerySelectQuery,
-  type QuerySelectStatement,
-  type QuerySource,
-  type QueryStatement,
-  type QueryTableSource,
-  type QueryTopClause,
-  type QueryTotalItem,
-  type QueryTotals,
-  type QueryTotalsGroup,
-  type QueryUnionBranch,
+import type {
+  QueryDocument,
+  QueryDropStatement,
+  QueryExpression,
+  QueryFromClause,
+  QueryJoin,
+  QueryOrderItem,
+  QuerySelectBranch,
+  QuerySelectItem,
+  QuerySelectQuery,
+  QuerySelectStatement,
+  QuerySource,
+  QueryStatement,
+  QueryTableSource,
+  QueryTopClause,
+  QueryTotalItem,
+  QueryTotals,
+  QueryTotalsGroup,
+  QueryUnionBranch,
 } from '../../../domain/query/QueryModel';
 import {
   parseExpressionMessage,
@@ -44,6 +42,7 @@ import {
   parseRequiredString,
   withOptionalComments,
   withinDepth,
+  withinDocumentSize,
   type HierarchyKind,
 } from './queryMessageParserPrimitives';
 
@@ -80,6 +79,9 @@ function parseSelectQuery(raw: unknown, depth: number): QuerySelectQuery | undef
 }
 
 export function parseQueryDocumentDto(raw: unknown): QueryDocument | undefined {
+  if (!withinDocumentSize(raw)) {
+    return undefined;
+  }
   return parseDocument(raw, 0);
 }
 
@@ -342,9 +344,14 @@ function parseTableSource(obj: Record<string, unknown>, depth: number): QueryTab
   if (table === undefined || alias === undefined || comments === null) {
     return undefined;
   }
-  let parameters: readonly QueryExpression[] | undefined;
+  let parameters: readonly (QueryExpression | null)[] | undefined;
   if (obj.parameters !== undefined) {
-    parameters = parseList(obj.parameters, depth, parseExpressionItem);
+    parameters = parseList<QueryExpression | null>(
+      obj.parameters,
+      depth,
+      (item, itemDepth) =>
+        item === null ? null : parseExpressionMessage(item, itemDepth, expressionHost)
+    );
     if (parameters === undefined) {
       return undefined;
     }
@@ -373,16 +380,16 @@ function parseSubquerySource(obj: Record<string, unknown>, depth: number): Query
 
 function parseTotalItem(raw: unknown, depth: number): QueryTotalItem | undefined {
   const obj = asRecord(raw);
-  if (obj === undefined || !hasOnlyKeys(obj, ['aggregate', 'expression', 'comments'])) {
+  if (obj === undefined || !hasOnlyKeys(obj, ['expression', 'alias', 'comments'])) {
     return undefined;
   }
-  const aggregate = parseEnum<QueryAggregateFunction>(obj.aggregate, QUERY_AGGREGATE_FUNCTIONS);
   const expression = parseExpressionMessage(obj.expression, depth + 1, expressionHost);
+  const alias = parseNullableAlias(obj);
   const comments = parseOptionalComments(obj.comments, depth);
-  if (aggregate === undefined || expression === undefined || comments === null) {
+  if (expression === undefined || alias === undefined || comments === null) {
     return undefined;
   }
-  return withOptionalComments({ aggregate, expression }, comments);
+  return withOptionalComments({ expression, ...alias }, comments);
 }
 
 function parseTotals(raw: unknown, depth: number): QueryTotals | undefined {

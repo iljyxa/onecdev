@@ -197,7 +197,7 @@ function astComments(value: unknown): string[] {
     const record = node as Record<string, unknown>;
     if (
       typeof record.raw === 'string' &&
-      (record.kind === 'line' || record.kind === 'block')
+      record.kind === 'line'
     ) {
       result.push(record.raw);
       return;
@@ -273,6 +273,7 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('', 'invalid', 'пуст');
     parseFail('   \n\t  ', 'invalid', 'пуст');
     parseFail('// только комментарий', 'invalid');
+    // Блочных комментариев в 1С нет: `/*` — обычные символы и синтаксическая ошибка.
     parseFail('/* только комментарий */', 'invalid');
     parseFail(';', 'invalid');
     parseFail('; ВЫБРАТЬ 1', 'invalid', 'Пустая инструкция');
@@ -357,8 +358,13 @@ suite('Конструктор запросов 1С: парсер докумен�
     assert.strictEqual(query.autoOrder, true);
     const totals = totalsOf(query);
     assert.strictEqual(totals.aggregates.length, 2);
-    assert.strictEqual(totals.aggregates[0].aggregate, 'СУММА');
-    assert.strictEqual(totals.aggregates[1].aggregate, 'КОЛИЧЕСТВО');
+    const firstTotal = totals.aggregates[0].expression;
+    const secondTotal = totals.aggregates[1].expression;
+    assert.strictEqual(firstTotal.kind, 'call');
+    assert.strictEqual(firstTotal.name, 'СУММА');
+    assert.strictEqual(secondTotal.kind, 'call');
+    assert.strictEqual(secondTotal.name, 'КОЛИЧЕСТВО');
+    assert.strictEqual(secondTotal.star, true);
     assert.strictEqual(totals.groupBy.length, 3);
     assert.strictEqual(asFieldGroup(totals.groupBy[0]).hierarchy, 'hierarchy');
     assert.strictEqual(asFieldGroup(totals.groupBy[1]).hierarchy, 'onlyHierarchy');
@@ -543,20 +549,20 @@ suite('Конструктор запросов 1С: парсер докумен�
       'Справочник.У'
     );
     const commaComments = parseOk(
-      'ВЫБРАТЬ 1 ИЗ Справочник.Т /* до запятой */, /* после запятой */ Справочник.У'
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т // до запятой\n, // после запятой\nСправочник.У'
     );
     const commentsFrom = fromOf(asSelect(commaComments));
-    assert.deepStrictEqual(commentsFrom.source.comments, [{ kind: 'block', raw: '/* до запятой */' }]);
-    assert.deepStrictEqual(commentsFrom.joins[0].source.comments, [{ kind: 'block', raw: '/* после запятой */' }]);
+    assert.deepStrictEqual(commentsFrom.source.comments, [{ kind: 'line', raw: '// до запятой' }]);
+    assert.deepStrictEqual(commentsFrom.joins[0].source.comments, [{ kind: 'line', raw: '// после запятой' }]);
 
     const repeatedCommaSource =
-      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т, Справочник.У КАК У /* перед второй запятой */, Справочник.Z КАК Z';
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т, Справочник.У КАК У // перед второй запятой\n, Справочник.Z КАК Z';
     const repeatedComma = parseOk(repeatedCommaSource);
     assertCommentsPreserved(repeatedCommaSource, repeatedComma);
     const repeatedFrom = fromOf(asSelect(repeatedComma));
     assert.strictEqual(repeatedFrom.joins.length, 2);
     assert.deepStrictEqual(repeatedFrom.joins[0].source.comments, [
-      { kind: 'block', raw: '/* перед второй запятой */' },
+      { kind: 'line', raw: '// перед второй запятой' },
     ]);
 
     parseFail('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1)', 'invalid', 'псевдоним');
@@ -565,16 +571,71 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 ИЗ Таблица КАК', 'invalid', 'псевдоним');
     parseFail('ВЫБРАТЬ 1 ИЗ Таблица КАК ВЫБРАТЬ', 'invalid', 'псевдоним');
     parseFail('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт) КАК П', 'invalid', 'ПОМЕСТИТЬ');
-    parseFail('ВЫБРАТЬ 1 ИЗ Регистр.Т.Остатки(1, ) КАК Р', 'invalid');
+  });
+
+  test('пропущенные позиционные параметры таблицы: начало, середина и конец списка', () => {
+    const document = parseOk(
+      'ВЫБРАТЬ QuantityBalance ИЗ AccumulationRegister.Inventory.Balance(, Item = &Item)'
+    );
+    const table = asTable(fromOf(asSelect(document)).source);
+    assert.strictEqual(table.table, 'AccumulationRegister.Inventory.Balance');
+    const parameters = table.parameters;
+    assert.ok(parameters !== undefined);
+    assert.strictEqual(parameters.length, 2);
+    assert.strictEqual(parameters[0], null);
+    assert.strictEqual(parameters[1]?.kind, 'binary');
+    const generated = generateQueryDocument(document);
+    assert.ok(generated.includes('Balance(, Item = &Item)'), generated);
+    assert.deepStrictEqual(parseOk(generated), document);
+    assert.strictEqual(generateQueryDocument(parseOk(generated)), generated);
+
+    const cases: readonly [string, readonly (string | null)[]][] = [
+      ['ВЫБРАТЬ 1 ИЗ Функция(, 2) КАК Ф', [null, '2']],
+      ['ВЫБРАТЬ 1 ИЗ Функция(1, , 3) КАК Ф', ['1', null, '3']],
+      ['ВЫБРАТЬ 1 ИЗ Функция(1, ) КАК Ф', ['1', null]],
+      ['ВЫБРАТЬ 1 ИЗ Функция(,) КАК Ф', [null, null]],
+    ];
+    for (const [source, expectedKinds] of cases) {
+      const parsed = parseOk(source);
+      const src = asTable(fromOf(asSelect(parsed)).source);
+      assert.deepStrictEqual(
+        src.parameters?.map((parameter) =>
+          parameter === null ? null : parameter.kind === 'literal' && parameter.literalKind === 'number'
+            ? parameter.raw
+            : parameter.kind
+        ),
+        expectedKinds,
+        source
+      );
+      const text = generateQueryDocument(parsed);
+      const reparsed = parseOk(text);
+      assert.deepStrictEqual(reparsed, parsed, text);
+      assert.strictEqual(generateQueryDocument(reparsed), text, text);
+    }
+
+    for (const source of [
+      'ВЫБРАТЬ 1 ИЗ Функция(//c\n, 2) КАК Ф',
+      'ВЫБРАТЬ 1 ИЗ Функция(1, //c\n) КАК Ф',
+      'ВЫБРАТЬ 1 ИЗ Функция(//c\n, //d\n) КАК Ф',
+      'ВЫБРАТЬ 1 ИЗ Функция(1 //c\n) КАК Ф',
+      'ВЫБРАТЬ 1 ИЗ Функция(1 //c\n, 2) КАК Ф',
+    ]) {
+      const parsed = parseOk(source);
+      assertCommentsPreserved(source, parsed);
+      const text = generateQueryDocument(parsed);
+      assert.deepStrictEqual(parseOk(text), parsed, text);
+      assert.strictEqual(generateQueryDocument(parseOk(text)), text);
+    }
   });
 
   test('явное соединение с источником через запятую и комментарием перед запятой', () => {
-    for (const separator of ['/* перед запятой */', '// перед запятой\n']) {
+    {
       const source = [
         'ВЫБРАТЬ 1',
         'ИЗ Справочник.Т КАК Т',
         'ЛЕВОЕ СОЕДИНЕНИЕ Справочник.У КАК У ПО Т.А = У.А',
-        `${separator}, Справочник.Z КАК Z`,
+        '// перед запятой',
+        ', Справочник.Z КАК Z',
       ].join('\n');
       const document = parseOk(source);
       const from = fromOf(asSelect(document));
@@ -652,105 +713,119 @@ suite('Конструктор запросов 1С: парсер докумен�
     assert.ok(elapsed < 5000, `разбор и генерация заняли ${String(elapsed)} мс`);
   });
 
-  test('комментарии // и /* */ во всех позициях сохраняются без потерь', () => {
+  test('комментарии // во всех позициях сохраняются без потерь', () => {
     const source = [
       '// ведущий',
-      'ВЫБРАТЬ /* после выбрать */',
-      '\t/* перед полем */ Т.А КАК А, // после поля',
+      'ВЫБРАТЬ // после выбрать',
+      '\t// перед полем',
+      '\tТ.А КАК А, // после поля',
       '\tТ.Б',
-      'ИЗ /* перед источником */',
-      '\tСправочник.Т /* перед как */ КАК Т',
-      '\tЛЕВОЕ /* внутри соединения */ СОЕДИНЕНИЕ',
-      '\t\t(ВЫБРАТЬ Т2.А ИЗ Справочник.Т2 КАК Т2 /* перед закрытием */) КАК С',
-      '\t\tПО Т.А = С.А /* после условия */',
-      'ГДЕ Т.Б > 0 /* перед группировкой */',
-      'СГРУППИРОВАТЬ ПО /* перед полем группы */ Т.А',
+      'ИЗ // перед источником',
+      '\tСправочник.Т // перед как',
+      '\tКАК Т',
+      '\tЛЕВОЕ // внутри соединения',
+      '\tСОЕДИНЕНИЕ',
+      '\t\t(ВЫБРАТЬ Т2.А ИЗ Справочник.Т2 КАК Т2 // перед закрытием',
+      '\t\t) КАК С',
+      '\t\tПО Т.А = С.А // после условия',
+      'ГДЕ Т.Б > 0 // перед группировкой',
+      'СГРУППИРОВАТЬ ПО // перед полем группы',
+      '\tТ.А',
       'ИМЕЮЩИЕ СУММА(Т.Б) > 0',
-      'УПОРЯДОЧИТЬ ПО /* перед порядком */ Т.А УБЫВ /* после направления */',
-      'АВТОУПОРЯДОЧИВАНИЕ /* перед итогами */',
-      'ИТОГИ СУММА(/* внутри суммы */ Т.Б), /* перед вторым агрегатом */ КОЛИЧЕСТВО(*)',
-      'ПО /* перед группой */ ОБЩИЕ, /* перед полем итога */ Т.А ИЕРАРХИЯ',
+      'УПОРЯДОЧИТЬ ПО // перед порядком',
+      '\tТ.А УБЫВ // после направления',
+      'АВТОУПОРЯДОЧИВАНИЕ // перед итогами',
+      'ИТОГИ СУММА(// внутри суммы',
+      '\tТ.Б), // перед вторым агрегатом',
+      '\tКОЛИЧЕСТВО(*)',
+      'ПО // перед группой',
+      '\tОБЩИЕ, // перед полем итога',
+      '\tТ.А ИЕРАРХИЯ',
       '; // после точки с запятой',
       'ВЫБРАТЬ 1;',
       '// хвост',
-      '/* конец */',
+      '// конец',
     ].join('\n');
     const document = parseOk(source);
     assertCommentsPreserved(source, document);
     const first = asSelect(document, 0);
     assert.strictEqual(first.comments?.[0].raw, '// ведущий');
     assert.ok(document.trailingComments?.some((comment) => comment.raw === '// хвост'));
-    assert.ok(document.trailingComments?.some((comment) => comment.raw === '/* конец */'));
+    assert.ok(document.trailingComments?.some((comment) => comment.raw === '// конец'));
     const second = asSelect(document, 1);
     assert.ok(second.comments?.some((comment) => comment.raw === '// после точки с запятой'));
     assert.strictEqual(document.statements.length, 2);
 
     const unionSource = [
-      'ВЫБРАТЬ 1 /* до объединения */',
-      'ОБЪЕДИНИТЬ /* между объединением и все */ ВСЕ /* перед ветвью */ ВЫБРАТЬ 2',
+      'ВЫБРАТЬ 1 // до объединения',
+      'ОБЪЕДИНИТЬ // между объединением и все',
+      'ВСЕ // перед ветвью',
+      'ВЫБРАТЬ 2',
     ].join('\n');
     const unionDocument = parseOk(unionSource);
     assertCommentsPreserved(unionSource, unionDocument);
     const union = asSelect(unionDocument).query.unions[0];
     assert.deepStrictEqual(union.comments?.map((comment) => comment.raw), [
-      '/* до объединения */',
-      '/* между объединением и все */',
+      '// до объединения',
+      '// между объединением и все',
     ]);
     assert.deepStrictEqual(union.branch.comments?.map((comment) => comment.raw), [
-      '/* перед ветвью */',
+      '// перед ветвью',
     ]);
 
-    const onlyCommentsInside = parseOk('ВЫБРАТЬ /*а*/ 1 /*б*/');
-    assertCommentsPreserved('ВЫБРАТЬ /*а*/ 1 /*б*/', onlyCommentsInside);
+    const onlyCommentsInside = parseOk('ВЫБРАТЬ //а\n1 //б');
+    assertCommentsPreserved('ВЫБРАТЬ //а\n1 //б', onlyCommentsInside);
     const lineInExpression = 'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А = // строка\n 1';
     assertCommentsPreserved(lineInExpression, parseOk(lineInExpression));
   });
 
   test('комментарии перед ключевыми словами секций и после последней инструкции', () => {
     const cases = [
-      'ВЫБРАТЬ 1 /*c*/ ИЗ Т',
-      'ВЫБРАТЬ 1 ИЗ Т /*c*/ ГДЕ Т.А = 1',
-      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А = 1 /*c*/ СГРУППИРОВАТЬ ПО Т.А',
-      'ВЫБРАТЬ 1 ИЗ Т СГРУППИРОВАТЬ ПО Т.А /*c*/ ИМЕЮЩИЕ СУММА(Т.А) > 0',
-      'ВЫБРАТЬ 1 ИЗ Т УПОРЯДОЧИТЬ ПО Т.А /*c*/ УБЫВ',
-      'ВЫБРАТЬ 1 ИЗ Т УПОРЯДОЧИТЬ ПО Т.А /*c*/ АВТОУПОРЯДОЧИВАНИЕ',
-      'ВЫБРАТЬ 1 ИЗ Т УПОРЯДОЧИТЬ ПО Т.А /*c*/ ИТОГИ СУММА(Т.А) ПО ОБЩИЕ',
-      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(Т.А) ПО Т.А /*c*/ ТОЛЬКО ИЕРАРХИЯ',
-      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(Т.А) ПО /*c*/ ОБЩИЕ',
-      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ /*c*/ СОЕДИНЕНИЕ У КАК У ПО Т.А = У.А',
-      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У /*c*/ ПО Т.А = У.А',
-      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У ПО /*c*/ Т.А = У.А',
-      'ВЫБРАТЬ 1 ИЗ Т КАК /*c*/ Т',
-      'ВЫБРАТЬ 1 /*c*/ ПОМЕСТИТЬ Вт',
-      'ВЫБРАТЬ 1 ПОМЕСТИТЬ /*c*/ Вт',
-      'ВЫБРАТЬ 1 /*c*/ ПОМЕСТИТЬ /*d*/ Вт',
-      'ВЫБРАТЬ 1 ИЗ Функция /*c*/ (1, /*c2*/ 2 /*c3*/) КАК Ф',
-      'ВЫБРАТЬ /*c*/ РАЗЛИЧНЫЕ 1',
-      'ВЫБРАТЬ РАЗЛИЧНЫЕ /*c*/ ПЕРВЫЕ 5 1',
-      'ВЫБРАТЬ ПЕРВЫЕ /*c*/ 5 1',
-      'ВЫБРАТЬ 1 КАК /*c*/ А',
-      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А В (1 /*c*/, /*c2*/ 2)',
-      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А В (ВЫБРАТЬ 1 /*c*/)',
-      'ВЫБРАТЬ 1 FROM T LEFT JOIN U AS Uc ON /*c*/ T.A = Uc.A',
-      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А, /*c*/ ОБЩИЕ',
-      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А /*c*/ ИЕРАРХИЯ',
-      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО ОБЩИЕ /*c*/;',
-      'ВЫБРАТЬ 1 /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ Т /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А = 1 /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А В (1 /*c*/);',
-      'ВЫБРАТЬ 1 ИЗ Т СГРУППИРОВАТЬ ПО Т.А /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ Т СГРУППИРОВАТЬ ПО Т.А ИМЕЮЩИЕ СУММА(Т.А) > 0 /*c*/;',
-      'ВЫБРАТЬ (ВЫБРАТЬ 1) /*c*/;',
-      'ВЫБРАТЬ 1 ГДЕ Т.А В (ВЫБРАТЬ 1) /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У ПО Т.А = У.А /*c*/;',
-      'ВЫБРАТЬ 1 ИЗ Функция() КАК /*c*/ Ф',
-      'ВЫБРАТЬ 1 ИЗ Функция(1) КАК /*c*/ Ф',
-      'ВЫБРАТЬ 1 ИЗ Функция(1) КАК Ф /*c*/;',
-      'ВЫБРАТЬ 1 УПОРЯДОЧИТЬ ПО 1 /*c*/;',
-      'ВЫБРАТЬ 1 /*c*/ АВТОУПОРЯДОЧИВАНИЕ',
-      'УНИЧТОЖИТЬ /*c*/ Вт /*d*/;',
+      'ВЫБРАТЬ 1 //c\n ИЗ Т',
+      'ВЫБРАТЬ 1 ИЗ Т //c\n ГДЕ Т.А = 1',
+      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А = 1 //c\n СГРУППИРОВАТЬ ПО Т.А',
+      'ВЫБРАТЬ 1 ИЗ Т СГРУППИРОВАТЬ ПО Т.А //c\n ИМЕЮЩИЕ СУММА(Т.А) > 0',
+      'ВЫБРАТЬ 1 ИЗ Т УПОРЯДОЧИТЬ ПО Т.А //c\n УБЫВ',
+      'ВЫБРАТЬ 1 ИЗ Т УПОРЯДОЧИТЬ ПО Т.А //c\n АВТОУПОРЯДОЧИВАНИЕ',
+      'ВЫБРАТЬ 1 ИЗ Т УПОРЯДОЧИТЬ ПО Т.А //c\n ИТОГИ СУММА(Т.А) ПО ОБЩИЕ',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(Т.А) ПО Т.А //c\n ТОЛЬКО ИЕРАРХИЯ',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(Т.А) ПО //c\n ОБЩИЕ',
+      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ //c\n СОЕДИНЕНИЕ У КАК У ПО Т.А = У.А',
+      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У //c\n ПО Т.А = У.А',
+      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У ПО //c\n Т.А = У.А',
+      'ВЫБРАТЬ 1 ИЗ Т КАК //c\n Т',
+      'ВЫБРАТЬ 1 //c\n ПОМЕСТИТЬ Вт',
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ //c\n Вт',
+      'ВЫБРАТЬ 1 //c\n ПОМЕСТИТЬ //d\n Вт',
+      'ВЫБРАТЬ 1 ИЗ Функция //c\n (1, //c2\n 2 //c3\n) КАК Ф',
+      'ВЫБРАТЬ //c\n РАЗЛИЧНЫЕ 1',
+      'ВЫБРАТЬ РАЗЛИЧНЫЕ //c\n ПЕРВЫЕ 5 1',
+      'ВЫБРАТЬ ПЕРВЫЕ //c\n 5 1',
+      'ВЫБРАТЬ 1 КАК //c\n А',
+      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А В (1 //c\n, //c2\n 2)',
+      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А В (ВЫБРАТЬ 1 //c\n)',
+      'ВЫБРАТЬ 1 FROM T LEFT JOIN U AS Uc ON //c\n T.A = Uc.A',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А, //c\n ОБЩИЕ',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А //c\n ИЕРАРХИЯ',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО ОБЩИЕ //c\n;',
+      'ВЫБРАТЬ 1 //c\n;',
+      'ВЫБРАТЬ 1 ИЗ Т //c\n;',
+      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А = 1 //c\n;',
+      'ВЫБРАТЬ 1 ИЗ Т ГДЕ Т.А В (1 //c\n);',
+      'ВЫБРАТЬ 1 ИЗ Т СГРУППИРОВАТЬ ПО Т.А //c\n;',
+      'ВЫБРАТЬ 1 ИЗ Т СГРУППИРОВАТЬ ПО Т.А ИМЕЮЩИЕ СУММА(Т.А) > 0 //c\n;',
+      'ВЫБРАТЬ (ВЫБРАТЬ 1) //c\n;',
+      'ВЫБРАТЬ 1 ГДЕ Т.А В (ВЫБРАТЬ 1) //c\n;',
+      'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П //c\n;',
+      'ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У ПО Т.А = У.А //c\n;',
+      'ВЫБРАТЬ 1 ИЗ Функция() КАК //c\n Ф',
+      'ВЫБРАТЬ 1 ИЗ Функция(1) КАК //c\n Ф',
+      'ВЫБРАТЬ 1 ИЗ Функция(1) КАК Ф //c\n;',
+      'ВЫБРАТЬ 1 УПОРЯДОЧИТЬ ПО 1 //c\n;',
+      'ВЫБРАТЬ 1 //c\n АВТОУПОРЯДОЧИВАНИЕ',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) //c\n КАК //d\n Итог ПО ОБЩИЕ',
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) //c\n, //d\n СУММА(2) ПО ОБЩИЕ',
+      'УНИЧТОЖИТЬ //c\n Вт //d\n;',
       '// до\nВЫБРАТЬ 1\n// после',
     ];
     for (const source of cases) {
@@ -763,8 +838,9 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1)', 'invalid', 'скоб');
     parseFail('ВЫБРАТЬ 1 ИЗ Т ГДЕ (Т.А = 1', 'invalid', 'скоб');
     parseFail('ВЫБРАТЬ "незакрыта', 'invalid', 'строк');
-    parseFail('ВЫБРАТЬ 1 /* незакрыт', 'invalid', 'комментар');
-    parseFail('ВЫБРАТЬ 1 // строка\n/* незакрыт', 'invalid', 'комментар');
+    // Блочных комментариев в языке запросов нет: `/* ... */` — синтаксическая ошибка.
+    parseFail('ВЫБРАТЬ 1 /* не комментарий */', 'invalid');
+    parseFail('ВЫБРАТЬ 1 // строка\n/* не комментарий */', 'invalid');
     parseFail('ВЫБРАТЬ', 'invalid', 'выбор');
     parseFail('ВЫБРАТЬ ;', 'invalid', 'выбор');
     parseFail('ВЫБРАТЬ ИЗ Т', 'invalid', 'выбор');
@@ -787,8 +863,14 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО 1,', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА() ПО ОБЩИЕ', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СРЕДНЕЕ(1, 2) ПО ОБЩИЕ', 'invalid');
-    parseFail('ВЫБРАТЬ 1 ИТОГИ НЕИЗВЕСТНО(1) ПО ОБЩИЕ', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1), ПО ОБЩИЕ', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ , ПО ОБЩИЕ', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) КАК 2 ПО ОБЩИЕ', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) КАК ГДЕ ПО ОБЩИЕ', 'invalid');
+    const customTotal = parseOk('ВЫБРАТЬ 1 ИТОГИ НЕИЗВЕСТНО(1) / 2 КАК Итог ПО ОБЩИЕ');
+    const customItem = totalsOf(asSelect(customTotal).query).aggregates[0];
+    assert.strictEqual(customItem.alias, 'Итог');
+    assert.strictEqual(customItem.expression.kind, 'binary');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ТОЛЬКО', 'invalid', 'ИЕРАРХИЯ');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А,', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У', 'invalid', 'ПО');
@@ -810,8 +892,8 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ; ) КАК П', 'invalid', 'скоб');
     parseFail('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ) КАК П', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИЗ Функция(1;)', 'invalid', 'скоб');
-    parseFail('ВЫБРАТЬ 1 ИЗ Функция(1,)', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИЗ Функция(1', 'invalid', 'скоб');
+    parseFail('ВЫБРАТЬ 1 ИЗ Функция(;)', 'invalid', 'параметр');
     parseFail('ВЫБРАТЬ 1 ИЗ Таблица КАК 2', 'invalid', 'псевдоним');
     parseFail('ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ 2', 'invalid');
     parseFail(
@@ -823,7 +905,7 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА 1 ПО ОБЩИЕ', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1;) ПО ОБЩИЕ', 'invalid');
-    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ОБЩИЕ', 'invalid', 'ПО');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ОБЩИЕ', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ КОЛИЧЕСТВО(*, 1) ПО ОБЩИЕ', 'invalid');
     parseFail('ВЫБРАТЬ 1 ОБЪЕДИНИТЬ', 'invalid', 'Ожидается ВЫБРАТЬ');
     parseFail('ВЫБРАТЬ 1 ОБЪЕДИНИТЬ 2', 'invalid', 'Ожидается ВЫБРАТЬ');
@@ -846,8 +928,8 @@ suite('Конструктор запросов 1С: парсер докумен�
     const subqueryOnly = asSubqueryExpression(parseExprOk('(ВЫБРАТЬ 1)'));
     assert.strictEqual(subqueryOnly.query.head.select.length, 1);
 
-    assert.ok(astComments(parseExprOk('Т.А В (ВЫБРАТЬ 1 /*c*/)')).includes('/*c*/'));
-    assert.ok(astComments(parseExprOk('1 /*хвост*/')).includes('/*хвост*/'));
+    assert.ok(astComments(parseExprOk('Т.А В (ВЫБРАТЬ 1 //c\n)')).includes('//c'));
+    assert.ok(astComments(parseExprOk('1 //хвост')).includes('//хвост'));
 
     const nestedReason = parseExprFail('Т.А В (ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ))');
     assert.ok(nestedReason.length > 0);
@@ -862,39 +944,42 @@ suite('Конструктор запросов 1С: парсер докумен�
 
   test('комментарии в star-агрегате ИТОГИ и хвосте объединения, cross-соединения и ИТОГИ по полю', () => {
     const starAggregateSource =
-      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ КОЛИЧЕСТВО(/* до звёздочки */ *) ПО Т.А';
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ КОЛИЧЕСТВО(// до звёздочки\n *) ПО Т.А';
     const starAggregateDocument = parseOk(starAggregateSource);
     assertCommentsPreserved(starAggregateSource, starAggregateDocument);
     const starAggregate = totalsOf(asSelect(starAggregateDocument).query).aggregates[0];
     assert.deepStrictEqual(starAggregate.expression, {
-      kind: 'name',
-      parts: ['*'],
-      comments: [{ kind: 'block', raw: '/* до звёздочки */' }],
+      kind: 'call',
+      name: 'КОЛИЧЕСТВО',
+      distinct: false,
+      star: true,
+      arguments: [],
+      comments: [{ kind: 'line', raw: '// до звёздочки' }],
     });
 
     const unionSource =
-      'ВЫБРАТЬ 1 /* до объединения */ ОБЪЕДИНИТЬ ВЫБРАТЬ 2 /* хвост объединения */;';
+      'ВЫБРАТЬ 1 // до объединения\nОБЪЕДИНИТЬ ВЫБРАТЬ 2 // хвост объединения\n;';
     const unionDocument = parseOk(unionSource);
     assertCommentsPreserved(unionSource, unionDocument);
     const unionQuery = asSelect(unionDocument).query;
     assert.strictEqual(unionQuery.unions.length, 1);
     assert.deepStrictEqual(astComments(unionQuery.unions[0].branch.select[0].expression), [
-      '/* хвост объединения */',
+      '// хвост объединения',
     ]);
 
     const crossSource =
-      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т, Справочник.У КАК У /* хвост соединения */;';
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т, Справочник.У КАК У // хвост соединения\n;';
     const crossDocument = parseOk(crossSource);
     assertCommentsPreserved(crossSource, crossDocument);
     const crossJoin = fromOf(asSelect(crossDocument)).joins[0];
     assert.strictEqual(crossJoin.kind, 'cross');
-    assert.deepStrictEqual(astComments(crossJoin.source), ['/* хвост соединения */']);
+    assert.deepStrictEqual(astComments(crossJoin.source), ['// хвост соединения']);
 
-    const totalsSource = 'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А /* хвост итогов */;';
+    const totalsSource = 'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А // хвост итогов\n;';
     const totalsDocument = parseOk(totalsSource);
     assertCommentsPreserved(totalsSource, totalsDocument);
     const totalsGroup = asFieldGroup(totalsOf(asSelect(totalsDocument).query).groupBy[0]);
-    assert.deepStrictEqual(astComments(totalsGroup.expression), ['/* хвост итогов */']);
+    assert.deepStrictEqual(astComments(totalsGroup.expression), ['// хвост итогов']);
   });
 
   test('звёздочка списка выбора: комментарии и завершение перед запятой, ; и )', () => {
@@ -916,17 +1001,17 @@ suite('Конструктор запросов 1С: парсер докумен�
       parts: ['*'],
     });
 
-    const commentedStar = parseOk('ВЫБРАТЬ /* перед звездой */ *');
+    const commentedStar = parseOk('ВЫБРАТЬ // перед звездой\n *');
     const starExpression = asSelect(commentedStar).query.head.select[0].expression;
-    assert.deepStrictEqual(astComments(starExpression), ['/* перед звездой */']);
-    const commentedQualified = parseOk('ВЫБРАТЬ Т /* до точки */ . /* перед звездой */ * ИЗ Т');
+    assert.deepStrictEqual(astComments(starExpression), ['// перед звездой']);
+    const commentedQualified = parseOk('ВЫБРАТЬ Т // до точки\n . // перед звездой\n * ИЗ Т');
     const qualifiedExpression = asSelect(commentedQualified).query.head.select[0].expression;
     assert.deepStrictEqual(qualifiedExpression, {
       kind: 'name',
       parts: ['Т', '*'],
       comments: [
-        { kind: 'block', raw: '/* до точки */' },
-        { kind: 'block', raw: '/* перед звездой */' },
+        { kind: 'line', raw: '// до точки' },
+        { kind: 'line', raw: '// перед звездой' },
       ],
     });
   });
@@ -963,7 +1048,7 @@ suite('Конструктор запросов 1С: парсер докумен�
   });
 
   test('вспомогательные привязки комментариев: пустые цели и краевые структуры', () => {
-    const comment: QueryComment = { kind: 'block', raw: '/*c*/' };
+    const comment: QueryComment = { kind: 'line', raw: '//c' };
     const literal: QueryExpression = { kind: 'literal', literalKind: 'number', raw: '1' };
     const emptyQuery: QuerySelectQuery = {
       head: { distinct: false, select: [{ expression: literal }], from: null, groupBy: [] },
@@ -992,6 +1077,28 @@ suite('Конструктор запросов 1С: парсер докумен�
       kind: 'table',
       table: 'Т',
       parameters: [{ ...literal, comments: [comment] }],
+    });
+    const tableWithTrailingNulls: QueryTableSource = {
+      kind: 'table',
+      table: 'Т',
+      parameters: [literal, null, null],
+    };
+    assert.deepStrictEqual(appendSourceComments(tableWithTrailingNulls, [comment]), {
+      kind: 'table',
+      table: 'Т',
+      parameters: [{ ...literal, comments: [comment] }, null, null],
+    });
+    const tableWithAllNulls: QueryTableSource = {
+      kind: 'table',
+      table: 'Т',
+      parameters: [null, null],
+      comments: [{ kind: 'line', raw: '//old' }],
+    };
+    assert.deepStrictEqual(appendSourceComments(tableWithAllNulls, [comment]), {
+      kind: 'table',
+      table: 'Т',
+      parameters: [null, null],
+      comments: [{ kind: 'line', raw: '//old' }, comment],
     });
     const subquerySource: QuerySubquerySource = {
       kind: 'subquery',

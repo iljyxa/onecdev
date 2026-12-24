@@ -159,7 +159,7 @@ function fullQuery(): QuerySelectQuery {
       source: {
         kind: 'table',
         table: 'Справочник.Источник',
-        parameters: [subquery('Справочник.Парам')],
+        parameters: [null, subquery('Справочник.Парам')],
         alias: 'И',
       },
       joins: [
@@ -189,7 +189,17 @@ function fullQuery(): QuerySelectQuery {
     orderBy: [{ expression: subquery('Справочник.Сортировка') }],
     autoOrder: false,
     totals: {
-      aggregates: [{ aggregate: 'СУММА', expression: subquery('Справочник.ИтогАгр') }],
+      aggregates: [
+        {
+          expression: {
+            kind: 'call',
+            name: 'СУММА',
+            distinct: false,
+            star: false,
+            arguments: [subquery('Справочник.ИтогАгр')],
+          },
+        },
+      ],
       groupBy: [
         { kind: 'overall' },
         { kind: 'field', expression: subquery('Справочник.ИтогГрупп'), hierarchy: 'none' },
@@ -326,7 +336,13 @@ suite('Конструктор запросов 1С: резолвер полей 
         },
         { metadataFields }
       ),
-      { tempTables: {}, statementSources: [[], []] }
+      {
+        tempTables: {},
+        statementSources: [
+          { head: [], unions: [] },
+          { head: [], unions: [] },
+        ],
+      }
     );
   });
 
@@ -360,54 +376,60 @@ suite('Конструктор запросов 1С: резолвер полей 
       ],
     });
     assert.strictEqual(result.statementSources.length, 3);
-    assert.deepStrictEqual(result.statementSources[2], []);
-    assert.deepStrictEqual(result.statementSources[0], [
-      {
-        alias: 'Т',
-        table: 'Справочник.Товары',
-        fields: [
-          {
-            name: 'Код',
-            synonym: 'Код товара',
-            type: 'Строка',
-            qualifiedName: 'Т.Код',
-            origin: 'metadata',
-          },
-          { name: 'Наименование', qualifiedName: 'Т.Наименование', origin: 'metadata' },
-        ],
-      },
-      {
-        alias: 'Ск',
-        table: 'Справочник.Склады',
-        fields: [
-          { name: 'Товар', qualifiedName: 'Ск.Товар', origin: 'metadata' },
-          { name: 'Поле', type: 'Число', qualifiedName: 'Ск.Поле', origin: 'metadata' },
-        ],
-      },
-    ]);
-    assert.deepStrictEqual(result.statementSources[1], [
-      {
-        alias: 'Вр',
-        table: 'Вт',
-        fields: [
-          {
-            name: 'Код',
-            synonym: 'Код товара',
-            type: 'Строка',
-            qualifiedName: 'Вр.Код',
-            origin: 'temp',
-          },
-          { name: 'Наименование', qualifiedName: 'Вр.Наименование', origin: 'temp' },
-          { name: 'Кол', qualifiedName: 'Вр.Кол', origin: 'temp' },
-          { name: 'Стр', qualifiedName: 'Вр.Стр', origin: 'temp' },
-        ],
-      },
-      {
-        alias: 'П',
-        table: '',
-        fields: [{ name: 'Поле', type: 'Число', qualifiedName: 'П.Поле', origin: 'subquery' }],
-      },
-    ]);
+    assert.deepStrictEqual(result.statementSources[2], { head: [], unions: [] });
+    assert.deepStrictEqual(result.statementSources[0], {
+      head: [
+        {
+          alias: 'Т',
+          table: 'Справочник.Товары',
+          fields: [
+            {
+              name: 'Код',
+              synonym: 'Код товара',
+              type: 'Строка',
+              qualifiedName: 'Т.Код',
+              origin: 'metadata',
+            },
+            { name: 'Наименование', qualifiedName: 'Т.Наименование', origin: 'metadata' },
+          ],
+        },
+        {
+          alias: 'Ск',
+          table: 'Справочник.Склады',
+          fields: [
+            { name: 'Товар', qualifiedName: 'Ск.Товар', origin: 'metadata' },
+            { name: 'Поле', type: 'Число', qualifiedName: 'Ск.Поле', origin: 'metadata' },
+          ],
+        },
+      ],
+      unions: [],
+    });
+    assert.deepStrictEqual(result.statementSources[1], {
+      head: [
+        {
+          alias: 'Вр',
+          table: 'Вт',
+          fields: [
+            {
+              name: 'Код',
+              synonym: 'Код товара',
+              type: 'Строка',
+              qualifiedName: 'Вр.Код',
+              origin: 'temp',
+            },
+            { name: 'Наименование', qualifiedName: 'Вр.Наименование', origin: 'temp' },
+            { name: 'Кол', qualifiedName: 'Вр.Кол', origin: 'temp' },
+            { name: 'Стр', qualifiedName: 'Вр.Стр', origin: 'temp' },
+          ],
+        },
+        {
+          alias: 'П',
+          table: '',
+          fields: [{ name: 'Поле', type: 'Число', qualifiedName: 'П.Поле', origin: 'subquery' }],
+        },
+      ],
+      unions: [],
+    });
   });
 
   test('раскрытие * по известным и неизвестным полям, квалифицированная звёздочка и подзапрос', () => {
@@ -426,7 +448,7 @@ suite('Конструктор запросов 1С: резолвер полей 
     ]);
     assert.deepStrictEqual(result.tempTables['ВтЧасть'], [{ name: 'Товар' }, { name: 'Поле', type: 'Число' }]);
     assert.deepStrictEqual(result.tempTables['ВтНеизвестная'], [{ name: '*' }]);
-    assert.deepStrictEqual(result.statementSources[1], [
+    assert.deepStrictEqual(result.statementSources[1].head, [
       {
         alias: 'Вр',
         table: 'ВтЗвёзды',
@@ -442,7 +464,7 @@ suite('Конструктор запросов 1С: резолвер полей 
         ],
       },
     ]);
-    assert.deepStrictEqual(result.statementSources[4], [
+    assert.deepStrictEqual(result.statementSources[4].head, [
       {
         alias: 'П',
         table: '',
@@ -452,7 +474,7 @@ suite('Конструктор запросов 1С: резолвер полей 
         ],
       },
     ]);
-    assert.deepStrictEqual(result.statementSources[5], [
+    assert.deepStrictEqual(result.statementSources[5].head, [
       { alias: 'ПустойПодзапрос', table: '', fields: [] },
     ]);
   });
@@ -462,7 +484,7 @@ suite('Конструктор запросов 1С: резолвер полей 
       'ВЫБРАТЬ П.Поле',
       'ИЗ (ВЫБРАТЬ П2.Поле ИЗ (ВЫБРАТЬ Т.Код КАК Поле ИЗ Справочник.Товары КАК Т) КАК П2) КАК П',
     ].join('\n'));
-    assert.deepStrictEqual(resolveQueryDocumentFields(nested, { metadataFields }).statementSources[0], [
+    assert.deepStrictEqual(resolveQueryDocumentFields(nested, { metadataFields }).statementSources[0].head, [
       {
         alias: 'П',
         table: '',
@@ -490,11 +512,22 @@ suite('Конструктор запросов 1С: резолвер полей 
       { name: 'Код', synonym: 'Код товара', type: 'Строка' },
     ]);
     assert.deepStrictEqual(
-      unionResult.statementSources[0].map((source) => [source.alias, source.table]),
-      [['Т', 'Справочник.Товары'], ['Ск', 'Справочник.Склады']]
+      unionResult.statementSources[0].head.map((source) => [source.alias, source.table]),
+      [['Т', 'Справочник.Товары']]
     );
     assert.deepStrictEqual(
-      unionResult.statementSources[2].map((source) => [source.alias, source.table]),
+      unionResult.statementSources[0].unions.map((branch) =>
+        branch.map((source) => [source.alias, source.table])
+      ),
+      [[['Ск', 'Справочник.Склады']]]
+    );
+    assert.deepStrictEqual(
+      unionResult.statementSources[1].head.map((source) => [source.alias, source.table]),
+      [['ВтИзОбъединения', 'ВтИзОбъединения']]
+    );
+    assert.deepStrictEqual(unionResult.statementSources[1].unions, []);
+    assert.deepStrictEqual(
+      unionResult.statementSources[2].head.map((source) => [source.alias, source.table]),
       [['О', 'Справочник.Прочее']]
     );
 
@@ -526,7 +559,40 @@ suite('Конструктор запросов 1С: резолвер полей 
         },
       ],
     };
-    assert.deepStrictEqual(resolveQueryDocumentFields(manual, { metadataFields }).statementSources, [[]]);
+    assert.deepStrictEqual(resolveQueryDocumentFields(manual, { metadataFields }).statementSources, [
+      { head: [], unions: [] },
+    ]);
+  });
+
+  test('источники отдельно по ветвям объединения сохраняют контекст ранее созданных ВТ', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК Код ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      'ВЫБРАТЬ Вр.Код ИЗ Вт КАК Вр',
+      'ОБЪЕДИНИТЬ ВСЕ',
+      'ВЫБРАТЬ Ск.Поле ИЗ Справочник.Склады КАК Ск',
+      'ОБЪЕДИНИТЬ',
+      'ВЫБРАТЬ Пр.В ИЗ Справочник.Прочее КАК Пр',
+    ].join('\n'));
+    const statement = resolveQueryDocumentFields(document, { metadataFields }).statementSources[1];
+    assert.strictEqual(statement.head.length, 1);
+    assert.strictEqual(statement.head[0].alias, 'Вр');
+    assert.strictEqual(statement.head[0].table, 'Вт');
+    assert.deepStrictEqual(statement.head[0].fields.map((field) => field.qualifiedName), [
+      'Вр.Код',
+    ]);
+    assert.strictEqual(statement.head[0].fields[0].origin, 'temp');
+    assert.deepStrictEqual(
+      statement.unions.map((branch) => branch.map((source) => source.alias)),
+      [['Ск'], ['Пр']]
+    );
+    assert.deepStrictEqual(
+      statement.unions[0][0].fields.map((field) => field.qualifiedName),
+      ['Ск.Товар', 'Ск.Поле']
+    );
+    assert.deepStrictEqual(
+      statement.unions[1][0].fields.map((field) => field.qualifiedName),
+      ['Пр.В']
+    );
   });
 
   test('неизвестные поля и звёздочки, пустые имена, табличная часть и выражения без имени', () => {
@@ -557,7 +623,7 @@ suite('Конструктор запросов 1С: резолвер полей 
       { name: 'Поле' },
       { name: 'Синоним' },
     ]);
-    assert.deepStrictEqual(result.statementSources[3], [
+    assert.deepStrictEqual(result.statementSources[3].head, [
       {
         alias: 'ТЧ',
         table: 'Справочник.Товары.ТЧ',
@@ -615,7 +681,7 @@ suite('Конструктор запросов 1С: резолвер полей 
     assert.deepStrictEqual(weirdResult.tempTables, {
       ВтСтранная: [{ name: 'Псевдоним' }, { name: 'ПустойПсевдоним' }, { name: 'СУММА' }],
     });
-    assert.deepStrictEqual(weirdResult.statementSources[0], []);
+    assert.deepStrictEqual(weirdResult.statementSources[0], { head: [], unions: [] });
   });
 
   test('УНИЧТОЖИТЬ убирает ВТ из доступных полей последующих инструкций', () => {
@@ -625,7 +691,7 @@ suite('Конструктор запросов 1С: резолвер полей 
       'ВЫБРАТЬ * ИЗ Вт КАК Вр',
     ].join('\n'));
     const result = resolveQueryDocumentFields(document, { metadataFields });
-    assert.deepStrictEqual(result.statementSources[2], [
+    assert.deepStrictEqual(result.statementSources[2].head, [
       { alias: 'Вр', table: 'Вт', fields: [] },
     ]);
   });
@@ -637,7 +703,7 @@ suite('Конструктор запросов 1С: резолвер полей 
       'ВНУТРЕННЕЕ СОЕДИНЕНИЕ РегистрСведений.Курсы.СрезПоследних КАК КурсТ ПО 1 = 1',
     ].join('\n'));
     const result = resolveQueryDocumentFields(document, { metadataFields });
-    assert.deepStrictEqual(result.statementSources[0], [
+    assert.deepStrictEqual(result.statementSources[0].head, [
       {
         alias: 'справочник.товары',
         table: 'справочник.товары',

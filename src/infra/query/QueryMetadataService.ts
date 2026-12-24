@@ -72,7 +72,8 @@ interface CachedConfig {
 
 interface CachedTables {
   readonly fingerprint: string;
-  readonly objectFingerprints: ReadonlyMap<string, string>;
+  /** `undefined` — файл отсутствовал на момент построения кэша; появление даёт инвалидацию. */
+  readonly objectFingerprints: ReadonlyMap<string, string | undefined>;
   readonly tables: readonly QueryMetadataTable[];
 }
 
@@ -137,13 +138,19 @@ export class QueryMetadataService {
     ) {
       return { tables: cached.tables };
     }
-    const objectFingerprints = new Map<string, string>();
+    const objectFingerprints = new Map<string, string | undefined>();
     const tables: QueryMetadataTable[] = [];
     for (const entry of TABLE_PREFIXES) {
       const names = config.info.childObjects.get(entry.kind) ?? [];
       for (const name of names) {
         const files = this.resolveObjectFiles(configRoot, entry, name);
         if (files === undefined) {
+          // Отсутствующий XML тоже должен попасть в отпечатки: иначе после
+          // восстановления файла без правки Configuration.xml кэш останется
+          // «валидным» и не вернёт объект в список таблиц.
+          for (const candidate of this.pathResolver.resolveXmlCandidates(configRoot, entry.kind, name)) {
+            objectFingerprints.set(candidate, undefined);
+          }
           continue;
         }
         // Отпечаток объекта входит в ключ кэша таблиц: новая табличная часть
@@ -367,7 +374,7 @@ export class QueryMetadataService {
     };
   }
 
-  private objectFingerprintsMatch(expected: ReadonlyMap<string, string>): boolean {
+  private objectFingerprintsMatch(expected: ReadonlyMap<string, string | undefined>): boolean {
     for (const [xmlPath, fingerprint] of expected) {
       if (fileFingerprint(xmlPath) !== fingerprint) {
         return false;

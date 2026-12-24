@@ -8,7 +8,7 @@
 export type QueryTokenKind = 'word' | 'parameter' | 'string' | 'number' | 'symbol' | 'comment';
 
 export interface QueryCommentTrivia {
-  readonly kind: 'line' | 'block';
+  readonly kind: 'line';
   readonly raw: string;
   readonly start: number;
   readonly end: number;
@@ -85,17 +85,6 @@ export function tokenizeQueryStream(text: string): QueryTokenStream {
       index = lineCommentEnd(text, index + 2);
       pendingComments.push({
         kind: 'line',
-        raw: text.slice(start, index),
-        start,
-        end: index,
-      });
-      continue;
-    }
-    if (text.startsWith('/*', index)) {
-      const blockEnd = text.indexOf('*/', index + 2);
-      index = blockEnd === -1 ? text.length : blockEnd + 2;
-      pendingComments.push({
-        kind: 'block',
         raw: text.slice(start, index),
         start,
         end: index,

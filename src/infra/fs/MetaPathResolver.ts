@@ -5,7 +5,12 @@ import { CONFIGURATION_MODULE_FILES } from '../../domain/CanonicalNames';
 import { type MetaKind, getMetaFolder, getMetaLabel, isModuleSlotValid } from '../../domain/MetaTypes';
 import type { ModuleSlot } from '../../domain/ModuleSlot';
 import { pathKey } from './PathKey';
-import { type ObjectLocation, findObjectXmlInFolder, getObjectLocationFromXml } from './ObjectLocation';
+import {
+  type ObjectLocation,
+  findObjectXmlInFolder,
+  getObjectLocationFromXml,
+  getObjectXmlCandidates,
+} from './ObjectLocation';
 
 export { getObjectLocationFromXml } from './ObjectLocation';
 
@@ -40,6 +45,20 @@ export class MetaPathResolver {
     }
 
     return findObjectXmlInFolder(configRoot, folder, name);
+  }
+
+  /**
+   * Оба возможных пути XML объекта (глубокая и плоская выгрузка) независимо
+   * от существования файла — нужны кэшу метаданных, чтобы отследить появление
+   * ранее отсутствовавшего объекта.
+   */
+  resolveXmlCandidates(configRoot: string, kind: MetaKind, name: string): string[] {
+    const folder = getMetaFolder(kind);
+    /* c8 ignore next 3 -- вызывается только для видов QueryTableCatalog, у которых папка выгрузки задана */
+    if (!folder) {
+      return [];
+    }
+    return getObjectXmlCandidates(configRoot, folder, name);
   }
 
   /** Разбор пути к объекту: корень, папка категории, имя, каталог объекта */

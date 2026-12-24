@@ -92,18 +92,22 @@
       <div v-if="state.validationErrors.length > 0" class="errors">
         <div v-for="error in state.validationErrors" :key="error" class="error">{{ error }}</div>
       </div>
+      <div v-if="hasExpressionErrors" class="errors">
+        <div class="error">Подтверждение недоступно: исправьте ошибки в выражениях.</div>
+        <div v-for="(message, index) in expressionErrors" :key="index" class="error">{{ message }}</div>
+      </div>
       <div v-if="statusMessage" class="status" :class="statusKind">{{ statusMessage }}</div>
     </section>
 
     <footer class="buttons">
-      <vscode-button @click="confirm">Вставить в документ</vscode-button>
+      <vscode-button :disabled="hasExpressionErrors" @click="confirm">Вставить в документ</vscode-button>
       <vscode-button appearance="secondary" @click="cancel">Отмена</vscode-button>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, toRefs } from 'vue';
+import { computed, onMounted, onUnmounted, provide, reactive, toRefs } from 'vue';
 import { MessageBus } from '@ui-shared/api/messageBus';
 import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type { QueryBuilderStateDto } from '@ui-shared/types/queryBuilder';
@@ -121,7 +125,9 @@ import {
   availableQueryBuilderFields,
   cloneQueryDocument,
   createQueryBuilderUiState,
+  hasQueryBuilderExpressionErrors,
   moveQueryBuilderStatement,
+  queryBuilderExpressionErrors,
   removeQueryBuilderStatement,
   requestInitialQueryBuilderFields,
   requestQueryBuilderTableFields,
@@ -130,6 +136,7 @@ import {
   updateQueryBuilderStatement,
 } from '../../../src/domain/query/QueryBuilderUiState';
 import { commentsToText, withComments } from './comments';
+import { QUERY_BUILDER_UI_KEY } from './context';
 import QuerySelectStatementEditor from './components/QuerySelectStatementEditor.vue';
 
 const props = defineProps<{
@@ -142,9 +149,12 @@ if (!props.initialState) {
 }
 
 const ui = reactive(createQueryBuilderUiState(props.initialState));
+provide(QUERY_BUILDER_UI_KEY, ui);
 const { state, document, activeStatementIndex, statusMessage, statusKind } = toRefs(ui);
 
 const availableFields = computed(() => availableQueryBuilderFields(ui));
+const expressionErrors = computed(() => queryBuilderExpressionErrors(ui));
+const hasExpressionErrors = computed(() => hasQueryBuilderExpressionErrors(ui));
 const activeStatement = computed<QueryStatement | undefined>(() => activeQueryStatement(ui));
 const lastTerminated = computed(() => {
   const statements = document.value.statements;
@@ -213,6 +223,11 @@ function onRequestTableFields(table: string): void {
 }
 
 function confirm(): void {
+  if (hasQueryBuilderExpressionErrors(ui)) {
+    ui.statusKind = 'error';
+    ui.statusMessage = 'Исправьте ошибки в выражениях перед подтверждением.';
+    return;
+  }
   props.messageBus.send({
     type: 'confirm',
     document: cloneQueryDocument(ui.document),

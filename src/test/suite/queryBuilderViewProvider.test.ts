@@ -787,6 +787,28 @@ suite('Конструктор запросов 1С: панель и правки
     }
   });
 
+  test('отсутствующий Configuration.xml: подтверждение запроса без проверки каталога применяет правку', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-no-config-confirm-'));
+    try {
+      const content = 'Текст = ';
+      const editor = await openEditor(content);
+      editor.selection = new vscode.Selection(0, content.length, 0, content.length);
+      provider.create(editor, [{ rootPath: temp, kind: 'cf' as const }]);
+      assert.ok(warnings.some((message) => message.includes('Configuration.xml')));
+      const panel = panels.panels[0];
+      assert.deepStrictEqual(stateOf(panel).tables, []);
+      const query = parseOk('ВЫБРАТЬ Код ИЗ Справочник.Валюты');
+      panel.receive({ type: 'update', document: query });
+      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      panel.receive({ type: 'confirm', document: query });
+      await waitFor(() => panel.isDisposed(), 'панель закрыта после подтверждения без каталога');
+      assert.ok(editor.document.getText().includes('Справочник.Валюты'));
+      assert.strictEqual(editor.document.getText().startsWith('Текст = "ВЫБРАТЬ'), true);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   test('отсутствующий Configuration.xml: предупреждение и пустой список без исключения', async () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-no-config-'));
     try {
@@ -863,15 +885,23 @@ suite('Конструктор запросов 1С: панель и правки
     assert.ok(lastStatus(panel).message.includes('отсутствует в метаданных'));
     panel.posted.length = 0;
 
+    const turnoverDocument = parseOk(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Дата) КАК О'
+    );
+    panel.receive({ type: 'update', document: turnoverDocument });
+    assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+
     panel.receive({
       type: 'confirm',
-      document: parseOk('ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Дата) КАК О'),
+      document: parseOk(
+        'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(, , , , , &Лишний) КАК О'
+      ),
     });
     await waitFor(
       () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
       'ошибка количества параметров виртуальной таблицы'
     );
-    assert.ok(lastStatus(panel).message.includes('не менее 2 параметров'));
+    assert.ok(lastStatus(panel).message.includes('не более 5 параметров'));
     assert.strictEqual(panel.isDisposed(), false);
     panel.receive({ type: 'cancel' });
   });

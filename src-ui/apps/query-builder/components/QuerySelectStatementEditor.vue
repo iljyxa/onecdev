@@ -1,6 +1,6 @@
 <template>
   <div class="statement-editor">
-    <label class="comments-label">Комментарии инструкции
+    <label v-if="showComments" class="comments-label">Комментарии инструкции
       <textarea
         rows="2"
         :value="commentsToText(statement.comments)"
@@ -31,7 +31,7 @@
     <QuerySelectBranchEditor
       :branch="statement.query.head"
       :tables="tables"
-      :available-fields="availableFields"
+      :available-fields="availableFields.head"
       @update:branch="setHead"
       @request-table-fields="requestTableFields"
     />
@@ -66,7 +66,7 @@
         <QuerySelectBranchEditor
           :branch="union.branch"
           :tables="tables"
-          :available-fields="availableFields"
+          :available-fields="availableFields.unions[index] ?? availableFields.statement"
           @update:branch="setUnionBranch(index, $event)"
           @request-table-fields="requestTableFields"
         />
@@ -83,7 +83,7 @@
       >
         <QueryExpressionInput
           :model-value="item.expression"
-          :available-fields="availableFields"
+          :available-fields="availableFields.statement"
           @update:modelValue="setOrderExpression(index, $event)"
         />
         <select :value="item.direction ?? ''" @change="setOrderDirection(index, $event)">
@@ -108,7 +108,7 @@
       <template v-if="statement.query.totals">
         <QueryTotalsEditor
           :totals="statement.query.totals"
-          :available-fields="availableFields"
+          :available-fields="availableFields.statement"
           @update:totals="setTotals"
         />
         <button type="button" class="secondary" @click="removeTotals">Убрать ИТОГИ</button>
@@ -121,7 +121,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
-import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import type { QueryBuilderAvailableFields } from '../../../../src/domain/query/QueryBuilderUiState';
 import type {
   QueryExpression,
   QueryOrderItem,
@@ -139,10 +139,12 @@ import QueryTotalsEditor from './QueryTotalsEditor.vue';
 const props = withDefaults(defineProps<{
   statement: QuerySelectStatement;
   tables: readonly QueryMetadataTableDto[];
-  availableFields: readonly QueryBuilderFieldOption[];
+  availableFields: QueryBuilderAvailableFields;
   allowInto?: boolean;
+  showComments?: boolean;
 }>(), {
   allowInto: true,
+  showComments: true,
 });
 
 const emit = defineEmits<{
@@ -283,7 +285,15 @@ function addTotals(): void {
     ...current,
     totals: {
       aggregates: [
-        { aggregate: 'СУММА', expression: { kind: 'name', parts: ['Поле'] } },
+        {
+          expression: {
+            kind: 'call',
+            name: 'СУММА',
+            distinct: false,
+            star: false,
+            arguments: [{ kind: 'name', parts: ['Поле'] }],
+          },
+        },
       ],
       groupBy: [{ kind: 'overall' }],
     },

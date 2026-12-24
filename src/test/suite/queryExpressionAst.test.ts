@@ -19,14 +19,11 @@ import {
   parseExpressionRange,
   type QueryExpressionParserHost,
 } from '../../domain/query/QueryExpressionParser';
+import { QuerySubqueryHost } from '../../domain/query/QuerySelectQueryParser';
 import { tokenizeQueryStream } from '../../domain/query/QueryTokenizer';
 
 function comment(kind: QueryComment['kind'], raw: string): QueryComment {
   return { kind, raw };
-}
-
-function block(raw: string): QueryComment {
-  return comment('block', raw);
 }
 
 function nameExpr(...parts: string[]): QueryNameExpression {
@@ -135,35 +132,22 @@ function createQuery(headComments?: readonly QueryComment[]): QuerySelectQuery {
   };
 }
 
-interface SubqueryHostOptions {
-  readonly failReason?: string;
-  readonly nextOffset?: number;
-  readonly query?: () => QuerySelectQuery;
-}
+type SubqueryHostOptions =
+  | { readonly failReason: string }
+  | { readonly nextOffset: number };
 
-function createSubqueryHost(options?: SubqueryHostOptions): QueryExpressionParserHost {
+/**
+ * Заглушка нужна только для граничных сценариев, которые реальный
+ * QuerySubqueryHost не воспроизводит: отказ хоста и некорректный next.
+ * Успешные подзапросы проверяются настоящим QuerySubqueryHost.
+ */
+function createSubqueryHost(options: SubqueryHostOptions): QueryExpressionParserHost {
   return {
-    parseSubquery(tokens, openParenIndex) {
-      if (options?.failReason !== undefined) {
+    parseSubquery(_tokens, openParenIndex) {
+      if ('failReason' in options) {
         return { ok: false, reason: options.failReason };
       }
-      const query = options?.query === undefined ? createQuery() : options.query();
-      if (options?.nextOffset !== undefined) {
-        return { ok: true, value: query, next: openParenIndex + options.nextOffset };
-      }
-      let depth = 0;
-      for (let index = openParenIndex; index < tokens.length; index++) {
-        const token = tokens[index];
-        if (token.raw === '(') {
-          depth++;
-        } else if (token.raw === ')') {
-          depth--;
-          if (depth === 0) {
-            return { ok: true, value: query, next: index + 1 };
-          }
-        }
-      }
-      return { ok: true, value: query, next: tokens.length };
+      return { ok: true, value: createQuery(), next: openParenIndex + options.nextOffset };
     },
   };
 }
@@ -191,15 +175,15 @@ suite('Конструктор запросов 1С: AST и разбор выра
       kind: 'paren',
       expression: literalExpr('number', '1'),
     });
-    assert.deepStrictEqual(parseOk('/* блок */ А'), withComments(nameExpr('А'), [block('/* блок */')]));
+    assert.deepStrictEqual(parseOk('// блок\n А'), withComments(nameExpr('А'), [comment('line', '// блок')]));
     assert.deepStrictEqual(parseOk('// строка\nА'), withComments(nameExpr('А'), [comment('line', '// строка')]));
-    assert.deepStrictEqual(parseOk('/*c*/ 1'), withComments(literalExpr('number', '1'), [block('/*c*/')]));
-    assert.deepStrictEqual(parseOk('/*c*/ &П'), withComments(paramExpr('П'), [block('/*c*/')]));
+    assert.deepStrictEqual(parseOk('//c\n 1'), withComments(literalExpr('number', '1'), [comment('line', '//c')]));
+    assert.deepStrictEqual(parseOk('//c\n &П'), withComments(paramExpr('П'), [comment('line', '//c')]));
 
-    const qualifiedComments = parseOk('Т /*a*/ . /*b*/ Поле');
+    const qualifiedComments = parseOk('Т //a\n . //b\n Поле');
     assert.deepStrictEqual(
       qualifiedComments,
-      withComments(nameExpr('Т', 'Поле'), [block('/*a*/'), block('/*b*/')])
+      withComments(nameExpr('Т', 'Поле'), [comment('line', '//a'), comment('line', '//b')])
     );
     assertRoundtrip(qualifiedComments);
 
@@ -756,53 +740,53 @@ suite('Конструктор запросов 1С: AST и разбор выра
   });
 
   test('комментарии внутри выражений сохраняются в AST и при форматировании', () => {
-    const rootComments = parseOk('/* блок */ // строка\nА + 1');
+    const rootComments = parseOk('// блок\n // строка\nА + 1');
     assert.deepStrictEqual(
       rootComments,
       binaryExpr(
         '+',
-        withComments(nameExpr('А'), [block('/* блок */'), comment('line', '// строка')]),
+        withComments(nameExpr('А'), [comment('line', '// блок'), comment('line', '// строка')]),
         literalExpr('number', '1')
       )
     );
     assertRoundtrip(rootComments);
 
-    const operatorComments = parseOk('А /* до + */ + /* после + */ Б');
+    const operatorComments = parseOk('А // до +\n + // после +\n Б');
     assert.deepStrictEqual(
       operatorComments,
       binaryExpr(
         '+',
         nameExpr('А'),
-        withComments(nameExpr('Б'), [block('/* до + */'), block('/* после + */')])
+        withComments(nameExpr('Б'), [comment('line', '// до +'), comment('line', '// после +')])
       )
     );
     assertRoundtrip(operatorComments);
 
-    const compositePrepend = parseOk('А + /*c*/ Б * Г');
+    const compositePrepend = parseOk('А + //c\n Б * Г');
     assert.deepStrictEqual(
       compositePrepend,
       binaryExpr(
         '+',
         nameExpr('А'),
-        binaryExpr('*', withComments(nameExpr('Б'), [block('/*c*/')]), nameExpr('Г'))
+        binaryExpr('*', withComments(nameExpr('Б'), [comment('line', '//c')]), nameExpr('Г'))
       )
     );
     assertRoundtrip(compositePrepend);
 
-    const functionComments = parseOk('Ф(/*c0*/ А + Б)');
+    const functionComments = parseOk('Ф(//c0\n А + Б)');
     assert.deepStrictEqual(functionComments, {
       kind: 'call',
       name: 'Ф',
       distinct: false,
       star: false,
       arguments: [
-        binaryExpr('+', withComments(nameExpr('А'), [block('/*c0*/')]), nameExpr('Б')),
+        binaryExpr('+', withComments(nameExpr('А'), [comment('line', '//c0')]), nameExpr('Б')),
       ],
     });
     assertRoundtrip(functionComments);
 
     const commaPrepend = parseOk(
-      'Ф(0 /*b*/, А МЕЖДУ 1 И 2, 0 /*i*/, Б В (1), 0 /*l*/, Г ПОДОБНО "%", 0 /*n*/, Д ЕСТЬ NULL)'
+      'Ф(0 //b\n, А МЕЖДУ 1 И 2, 0 //i\n, Б В (1), 0 //l\n, Г ПОДОБНО "%", 0 //n\n, Д ЕСТЬ NULL)'
     );
     assert.deepStrictEqual(commaPrepend, {
       kind: 'call',
@@ -813,7 +797,7 @@ suite('Конструктор запросов 1С: AST и разбор выра
         literalExpr('number', '0'),
         {
           kind: 'between',
-          value: withComments(nameExpr('А'), [block('/*b*/')]),
+          value: withComments(nameExpr('А'), [comment('line', '//b')]),
           low: literalExpr('number', '1'),
           high: literalExpr('number', '2'),
           negated: false,
@@ -821,7 +805,7 @@ suite('Конструктор запросов 1С: AST и разбор выра
         literalExpr('number', '0'),
         {
           kind: 'in',
-          value: withComments(nameExpr('Б'), [block('/*i*/')]),
+          value: withComments(nameExpr('Б'), [comment('line', '//i')]),
           target: { items: [literalExpr('number', '1')] },
           hierarchy: false,
           negated: false,
@@ -829,31 +813,31 @@ suite('Конструктор запросов 1С: AST и разбор выра
         literalExpr('number', '0'),
         {
           kind: 'like',
-          value: withComments(nameExpr('Г'), [block('/*l*/')]),
+          value: withComments(nameExpr('Г'), [comment('line', '//l')]),
           pattern: literalExpr('string', '"%"'),
           negated: false,
         },
         literalExpr('number', '0'),
         {
           kind: 'isNull',
-          value: withComments(nameExpr('Д'), [block('/*n*/')]),
+          value: withComments(nameExpr('Д'), [comment('line', '//n')]),
           negated: false,
         },
       ],
     });
     assertRoundtrip(commaPrepend);
 
-    const closeComment = parseOk('Ф(А, Б /*close*/)');
+    const closeComment = parseOk('Ф(А, Б //close\n)');
     assert.deepStrictEqual(closeComment, {
       kind: 'call',
       name: 'Ф',
       distinct: false,
       star: false,
-      arguments: [nameExpr('А'), withComments(nameExpr('Б'), [block('/*close*/')])],
+      arguments: [nameExpr('А'), withComments(nameExpr('Б'), [comment('line', '//close')])],
     });
     assertRoundtrip(closeComment);
 
-    const aggregateComments = parseOk('СУММА /*open*/ (РАЗЛИЧНЫЕ /*dist*/ Т.А /*close*/)');
+    const aggregateComments = parseOk('СУММА //open\n (РАЗЛИЧНЫЕ //dist\n Т.А //close\n)');
     assert.deepStrictEqual(aggregateComments, {
       kind: 'call',
       name: 'СУММА',
@@ -861,88 +845,88 @@ suite('Конструктор запросов 1С: AST и разбор выра
       star: false,
       arguments: [
         withComments(nameExpr('Т', 'А'), [
-          block('/*open*/'),
-          block('/*dist*/'),
-          block('/*close*/'),
+          comment('line', '//open'),
+          comment('line', '//dist'),
+          comment('line', '//close'),
         ]),
       ],
     });
     assertRoundtrip(aggregateComments);
 
-    const emptyCallComment = parseOk('Ф(/*c*/)');
+    const emptyCallComment = parseOk('Ф(//c\n)');
     assert.deepStrictEqual(emptyCallComment, {
       kind: 'call',
       name: 'Ф',
       distinct: false,
       star: false,
       arguments: [],
-      comments: [block('/*c*/')],
+      comments: [comment('line', '//c')],
     });
     assertRoundtrip(emptyCallComment);
 
-    const starComment = parseOk('КОЛИЧЕСТВО(/*c*/ *)');
+    const starComment = parseOk('КОЛИЧЕСТВО(//c\n *)');
     assert.deepStrictEqual(starComment, {
       kind: 'call',
       name: 'КОЛИЧЕСТВО',
       distinct: false,
       star: true,
       arguments: [],
-      comments: [block('/*c*/')],
+      comments: [comment('line', '//c')],
     });
     assertRoundtrip(starComment);
 
-    const castComments = parseOk('ВЫРАЗИТЬ /*open*/ (/*val*/ А + 1 КАК /*type*/ СТРОКА /*close*/)');
+    const castComments = parseOk('ВЫРАЗИТЬ //open\n (//val\n А + 1 КАК //type\n СТРОКА //close\n)');
     assert.deepStrictEqual(castComments, {
       kind: 'cast',
       value: binaryExpr(
         '+',
-        withComments(nameExpr('А'), [block('/*open*/'), block('/*val*/')]),
+        withComments(nameExpr('А'), [comment('line', '//open'), comment('line', '//val')]),
         literalExpr('number', '1')
       ),
-      type: { parts: ['СТРОКА'], comments: [block('/*type*/'), block('/*close*/')] },
+      type: { parts: ['СТРОКА'], comments: [comment('line', '//type'), comment('line', '//close')] },
     });
     assertRoundtrip(castComments);
 
-    const castAsComment = parseOk('ВЫРАЗИТЬ(А /*k*/ КАК СТРОКА)');
+    const castAsComment = parseOk('ВЫРАЗИТЬ(А //k\n КАК СТРОКА)');
     assert.deepStrictEqual(castAsComment, {
       kind: 'cast',
       value: nameExpr('А'),
-      type: { parts: ['СТРОКА'], comments: [block('/*k*/')] },
+      type: { parts: ['СТРОКА'], comments: [comment('line', '//k')] },
     });
     assertRoundtrip(castAsComment);
 
-    const castCloseComment = parseOk('ВЫРАЗИТЬ(А КАК СТРОКА /*c*/)');
+    const castCloseComment = parseOk('ВЫРАЗИТЬ(А КАК СТРОКА //c\n)');
     assert.deepStrictEqual(castCloseComment, {
       kind: 'cast',
       value: nameExpr('А'),
-      type: { parts: ['СТРОКА'], comments: [block('/*c*/')] },
+      type: { parts: ['СТРОКА'], comments: [comment('line', '//c')] },
     });
     assertRoundtrip(castCloseComment);
 
-    const inCloseComment = parseOk('А В (1 /*c*/)');
+    const inCloseComment = parseOk('А В (1 //c\n)');
     assert.deepStrictEqual(inCloseComment, {
       kind: 'in',
       value: nameExpr('А'),
-      target: { items: [withComments(literalExpr('number', '1'), [block('/*c*/')])] },
+      target: { items: [withComments(literalExpr('number', '1'), [comment('line', '//c')])] },
       hierarchy: false,
       negated: false,
     });
     assertRoundtrip(inCloseComment);
 
-    const isNullComments = parseOk('А /*c1*/ ЕСТЬ /*c2*/ НЕ /*c3*/ NULL');
+    const isNullComments = parseOk('А //c1\n ЕСТЬ //c2\n НЕ //c3\n NULL');
     assert.deepStrictEqual(isNullComments, {
       kind: 'isNull',
       value: withComments(nameExpr('А'), [
-        block('/*c1*/'),
-        block('/*c2*/'),
-        block('/*c3*/'),
+        comment('line', '//c1'),
+        comment('line', '//c2'),
+        comment('line', '//c3'),
       ]),
       negated: true,
     });
     assertRoundtrip(isNullComments);
 
     const typeComments = parseOk(
-      'ВЫРАЗИТЬ(А КАК /*t*/ Справочник /*dot*/ . /*part*/ Номенклатура /*params*/ (/*p1*/ 10 /*p2*/ , 2 /*p3*/) /*close*/)'
+      'ВЫРАЗИТЬ(А КАК //t\n Справочник //dot\n . //part\n Номенклатура //params\n (//p1\n 10 //p2\n , 2 //p3\n) //close\n)'
     );
     assert.deepStrictEqual(typeComments, {
       kind: 'cast',
@@ -951,48 +935,48 @@ suite('Конструктор запросов 1С: AST и разбор выра
         parts: ['Справочник', 'Номенклатура'],
         parameters: ['10', '2'],
         comments: [
-          block('/*t*/'),
-          block('/*dot*/'),
-          block('/*part*/'),
-          block('/*params*/'),
-          block('/*p1*/'),
-          block('/*p2*/'),
-          block('/*p3*/'),
-          block('/*close*/'),
+          comment('line', '//t'),
+          comment('line', '//dot'),
+          comment('line', '//part'),
+          comment('line', '//params'),
+          comment('line', '//p1'),
+          comment('line', '//p2'),
+          comment('line', '//p3'),
+          comment('line', '//close'),
         ],
       },
     });
     assertRoundtrip(typeComments);
 
-    const caseLeadAndBranch = parseOk('/*lead*/ ВЫБОР /*br*/ КОГДА А = 1 ТОГДА 1 ИНАЧЕ 2 КОНЕЦ');
+    const caseLeadAndBranch = parseOk('//lead\n ВЫБОР //br\n КОГДА А = 1 ТОГДА 1 ИНАЧЕ 2 КОНЕЦ');
     assert.deepStrictEqual(caseLeadAndBranch, {
       kind: 'case',
-      comments: [block('/*lead*/')],
+      comments: [comment('line', '//lead')],
       branches: [
         {
           when: binaryExpr('=', nameExpr('А'), literalExpr('number', '1')),
           then: literalExpr('number', '1'),
-          comments: [block('/*br*/')],
+          comments: [comment('line', '//br')],
         },
       ],
       otherwise: literalExpr('number', '2'),
     });
     assertRoundtrip(caseLeadAndBranch);
 
-    const caseOperandAndThen = parseOk('ВЫБОР /*op*/ Т.А КОГДА /*w*/ 1 /*th*/ ТОГДА /*then*/ 2 КОНЕЦ');
+    const caseOperandAndThen = parseOk('ВЫБОР //op\n Т.А КОГДА //w\n 1 //th\n ТОГДА //then\n 2 КОНЕЦ');
     assert.deepStrictEqual(caseOperandAndThen, {
       kind: 'case',
-      operand: withComments(nameExpr('Т', 'А'), [block('/*op*/')]),
+      operand: withComments(nameExpr('Т', 'А'), [comment('line', '//op')]),
       branches: [
         {
-          when: withComments(literalExpr('number', '1'), [block('/*w*/')]),
-          then: withComments(literalExpr('number', '2'), [block('/*th*/'), block('/*then*/')]),
+          when: withComments(literalExpr('number', '1'), [comment('line', '//w')]),
+          then: withComments(literalExpr('number', '2'), [comment('line', '//th'), comment('line', '//then')]),
         },
       ],
     });
     assertRoundtrip(caseOperandAndThen);
 
-    const caseElse = parseOk('ВЫБОР КОГДА А = 1 ТОГДА 1 /*el*/ ИНАЧЕ /*oth*/ 2 КОНЕЦ');
+    const caseElse = parseOk('ВЫБОР КОГДА А = 1 ТОГДА 1 //el\n ИНАЧЕ //oth\n 2 КОНЕЦ');
     assert.deepStrictEqual(caseElse, {
       kind: 'case',
       branches: [
@@ -1001,40 +985,40 @@ suite('Конструктор запросов 1С: AST и разбор выра
           then: literalExpr('number', '1'),
         },
       ],
-      otherwise: withComments(literalExpr('number', '2'), [block('/*el*/'), block('/*oth*/')]),
+      otherwise: withComments(literalExpr('number', '2'), [comment('line', '//el'), comment('line', '//oth')]),
     });
     assertRoundtrip(caseElse);
 
     const trailingCases: readonly [string, QueryExpression][] = [
       [
-        '(А + Б /*c*/)',
+        '(А + Б //c\n)',
         {
           kind: 'paren',
-          expression: binaryExpr('+', nameExpr('А'), withComments(nameExpr('Б'), [block('/*c*/')])),
+          expression: binaryExpr('+', nameExpr('А'), withComments(nameExpr('Б'), [comment('line', '//c')])),
         },
       ],
       [
-        '(А МЕЖДУ 1 И 2 /*c*/)',
+        '(А МЕЖДУ 1 И 2 //c\n)',
         {
           kind: 'paren',
           expression: {
             kind: 'between',
             value: nameExpr('А'),
             low: literalExpr('number', '1'),
-            high: withComments(literalExpr('number', '2'), [block('/*c*/')]),
+            high: withComments(literalExpr('number', '2'), [comment('line', '//c')]),
             negated: false,
           },
         },
       ],
       [
-        '(А В (1, 2) /*c*/)',
+        '(А В (1, 2) //c\n)',
         {
           kind: 'paren',
           expression: {
             kind: 'in',
             value: nameExpr('А'),
             target: {
-              items: [literalExpr('number', '1'), withComments(literalExpr('number', '2'), [block('/*c*/')])],
+              items: [literalExpr('number', '1'), withComments(literalExpr('number', '2'), [comment('line', '//c')])],
             },
             hierarchy: false,
             negated: false,
@@ -1042,48 +1026,48 @@ suite('Конструктор запросов 1С: AST и разбор выра
         },
       ],
       [
-        '(А ПОДОБНО "%" /*c*/)',
+        '(А ПОДОБНО "%" //c\n)',
         {
           kind: 'paren',
           expression: {
             kind: 'like',
             value: nameExpr('А'),
-            pattern: withComments(literalExpr('string', '"%"'), [block('/*c*/')]),
+            pattern: withComments(literalExpr('string', '"%"'), [comment('line', '//c')]),
             negated: false,
           },
         },
       ],
       [
-        '(А ЕСТЬ NULL /*c*/)',
+        '(А ЕСТЬ NULL //c\n)',
         {
           kind: 'paren',
           expression: {
             kind: 'isNull',
-            value: withComments(nameExpr('А'), [block('/*c*/')]),
+            value: withComments(nameExpr('А'), [comment('line', '//c')]),
             negated: false,
           },
         },
       ],
       [
-        '(ВЫРАЗИТЬ(А КАК СТРОКА) /*c*/)',
+        '(ВЫРАЗИТЬ(А КАК СТРОКА) //c\n)',
         {
           kind: 'paren',
           expression: {
             kind: 'cast',
             value: nameExpr('А'),
-            type: { parts: ['СТРОКА'], comments: [block('/*c*/')] },
+            type: { parts: ['СТРОКА'], comments: [comment('line', '//c')] },
           },
         },
       ],
       [
-        '(НЕ А /*c*/)',
+        '(НЕ А //c\n)',
         {
           kind: 'paren',
-          expression: unaryExpr('NOT', withComments(nameExpr('А'), [block('/*c*/')])),
+          expression: unaryExpr('NOT', withComments(nameExpr('А'), [comment('line', '//c')])),
         },
       ],
       [
-        '(Ф(А) /*c*/)',
+        '(Ф(А) //c\n)',
         {
           kind: 'paren',
           expression: {
@@ -1091,12 +1075,12 @@ suite('Конструктор запросов 1С: AST и разбор выра
             name: 'Ф',
             distinct: false,
             star: false,
-            arguments: [withComments(nameExpr('А'), [block('/*c*/')])],
+            arguments: [withComments(nameExpr('А'), [comment('line', '//c')])],
           },
         },
       ],
       [
-        '(Ф() /*c*/)',
+        '(Ф() //c\n)',
         {
           kind: 'paren',
           expression: {
@@ -1105,44 +1089,29 @@ suite('Конструктор запросов 1С: AST и разбор выра
             distinct: false,
             star: false,
             arguments: [],
-            comments: [block('/*c*/')],
+            comments: [comment('line', '//c')],
           },
         },
       ],
       [
-        '((А) /*c*/)',
+        '((А) //c\n)',
         {
           kind: 'paren',
           expression: {
             kind: 'paren',
-            expression: withComments(nameExpr('А'), [block('/*c*/')]),
+            expression: withComments(nameExpr('А'), [comment('line', '//c')]),
           },
         },
       ],
       [
-        '(/*x*/ А /*c*/)',
+        '(//x\n А //c\n)',
         {
           kind: 'paren',
-          expression: withComments(nameExpr('А'), [block('/*x*/'), block('/*c*/')]),
+          expression: withComments(nameExpr('А'), [comment('line', '//x'), comment('line', '//c')]),
         },
       ],
       [
-        '(ВЫБОР КОГДА А = 1 ТОГДА 1 /*c*/ КОНЕЦ)',
-        {
-          kind: 'paren',
-          expression: {
-            kind: 'case',
-            branches: [
-              {
-                when: binaryExpr('=', nameExpr('А'), literalExpr('number', '1')),
-                then: withComments(literalExpr('number', '1'), [block('/*c*/')]),
-              },
-            ],
-          },
-        },
-      ],
-      [
-        '(ВЫБОР КОГДА А = 1 ТОГДА 1 ИНАЧЕ 2 /*c*/ КОНЕЦ)',
+        '(ВЫБОР КОГДА А = 1 ТОГДА 1 //c\n КОНЕЦ)',
         {
           kind: 'paren',
           expression: {
@@ -1150,30 +1119,14 @@ suite('Конструктор запросов 1С: AST и разбор выра
             branches: [
               {
                 when: binaryExpr('=', nameExpr('А'), literalExpr('number', '1')),
-                then: literalExpr('number', '1'),
-              },
-            ],
-            otherwise: withComments(literalExpr('number', '2'), [block('/*c*/')]),
-          },
-        },
-      ],
-      [
-        '(ВЫБОР КОГДА А = 1 ТОГДА 1 КОНЕЦ /*c*/)',
-        {
-          kind: 'paren',
-          expression: {
-            kind: 'case',
-            branches: [
-              {
-                when: binaryExpr('=', nameExpr('А'), literalExpr('number', '1')),
-                then: withComments(literalExpr('number', '1'), [block('/*c*/')]),
+                then: withComments(literalExpr('number', '1'), [comment('line', '//c')]),
               },
             ],
           },
         },
       ],
       [
-        '(ВЫБОР КОГДА А = 1 ТОГДА 1 ИНАЧЕ 2 КОНЕЦ /*c*/)',
+        '(ВЫБОР КОГДА А = 1 ТОГДА 1 ИНАЧЕ 2 //c\n КОНЕЦ)',
         {
           kind: 'paren',
           expression: {
@@ -1184,7 +1137,38 @@ suite('Конструктор запросов 1С: AST и разбор выра
                 then: literalExpr('number', '1'),
               },
             ],
-            otherwise: withComments(literalExpr('number', '2'), [block('/*c*/')]),
+            otherwise: withComments(literalExpr('number', '2'), [comment('line', '//c')]),
+          },
+        },
+      ],
+      [
+        '(ВЫБОР КОГДА А = 1 ТОГДА 1 КОНЕЦ //c\n)',
+        {
+          kind: 'paren',
+          expression: {
+            kind: 'case',
+            branches: [
+              {
+                when: binaryExpr('=', nameExpr('А'), literalExpr('number', '1')),
+                then: withComments(literalExpr('number', '1'), [comment('line', '//c')]),
+              },
+            ],
+          },
+        },
+      ],
+      [
+        '(ВЫБОР КОГДА А = 1 ТОГДА 1 ИНАЧЕ 2 КОНЕЦ //c\n)',
+        {
+          kind: 'paren',
+          expression: {
+            kind: 'case',
+            branches: [
+              {
+                when: binaryExpr('=', nameExpr('А'), literalExpr('number', '1')),
+                then: literalExpr('number', '1'),
+              },
+            ],
+            otherwise: withComments(literalExpr('number', '2'), [comment('line', '//c')]),
           },
         },
       ],
@@ -1197,14 +1181,25 @@ suite('Конструктор запросов 1С: AST и разбор выра
   });
 
   test('подзапросы разбираются через хост, комментарии и ошибки хоста обрабатываются', () => {
-    const host = createSubqueryHost();
+    const host = new QuerySubqueryHost();
+    const tableQuery = (field: string, table: string): QuerySelectQuery => ({
+      head: {
+        distinct: false,
+        select: [{ expression: nameExpr(field) }],
+        from: { source: { kind: 'table', table }, joins: [] },
+        groupBy: [],
+      },
+      unions: [],
+      orderBy: [],
+      autoOrder: false,
+    });
     assert.deepStrictEqual(parseOk('(ВЫБРАТЬ А ИЗ Т)', host), {
       kind: 'subquery',
-      query: createQuery(),
+      query: tableQuery('А', 'Т'),
     });
     assert.deepStrictEqual(parseOk('(SELECT A FROM T)', host), {
       kind: 'subquery',
-      query: createQuery(),
+      query: tableQuery('A', 'T'),
     });
     assertRoundtrip(parseOk('(ВЫБРАТЬ А ИЗ Т)', host), host);
 
@@ -1221,89 +1216,75 @@ suite('Конструктор запросов 1С: AST и разбор выра
     });
     assert.strictEqual(called, false);
 
-    const calls: { open: number; count: number }[] = [];
-    const trackingHost: QueryExpressionParserHost = {
-      parseSubquery(tokens, openParenIndex) {
-        calls.push({ open: openParenIndex, count: tokens.length });
-        let depth = 0;
-        for (let index = openParenIndex; index < tokens.length; index++) {
-          if (tokens[index].raw === '(') {
-            depth++;
-          } else if (tokens[index].raw === ')') {
-            depth--;
-            if (depth === 0) {
-              return { ok: true, value: createQuery(), next: index + 1 };
-            }
-          }
-        }
-        return { ok: true, value: createQuery(), next: tokens.length };
-      },
-    };
-    const withComment = parseOk('/*c*/ (ВЫБРАТЬ А ИЗ Т)', trackingHost);
-    assert.deepStrictEqual(calls, [{ open: 0, count: 6 }]);
+    const withComment = parseOk('//c\n (ВЫБРАТЬ А ИЗ Т)', host);
     assert.deepStrictEqual(withComment, {
       kind: 'subquery',
-      query: createQuery(),
-      comments: [block('/*c*/')],
+      query: tableQuery('А', 'Т'),
+      comments: [comment('line', '//c')],
     });
-    assertRoundtrip(withComment, trackingHost);
+    assertRoundtrip(withComment, host);
 
     const inSubquery = parseOk('Т.А В (ВЫБРАТЬ Б ИЗ Т)', host);
     assert.deepStrictEqual(inSubquery, {
       kind: 'in',
       value: nameExpr('Т', 'А'),
-      target: createQuery(),
+      target: tableQuery('Б', 'Т'),
       hierarchy: false,
       negated: false,
     });
     assertRoundtrip(inSubquery, host);
 
-    const inSubqueryComments = parseOk('А /*c1*/ В /*c2*/ (ВЫБРАТЬ Б ИЗ Т)', host);
+    const inSubqueryComments = parseOk('А //c1\n В //c2\n (ВЫБРАТЬ Б ИЗ Т)', host);
     const inExpr = asIn(inSubqueryComments);
     assert.deepStrictEqual(asQueryTarget(inExpr.target).head.comments, [
-      block('/*c1*/'),
-      block('/*c2*/'),
+      comment('line', '//c1'),
+      comment('line', '//c2'),
     ]);
-    const existingHeadHost = createSubqueryHost({ query: () => createQuery([block('/*head*/')]) });
-    const inSubqueryExistingHead = parseOk('А /*c*/ В (ВЫБРАТЬ Б ИЗ Т)', existingHeadHost);
+    const inSubqueryExistingHead = parseOk('А //c\n В (//head\n ВЫБРАТЬ Б ИЗ Т)', host);
     assert.deepStrictEqual(asQueryTarget(asIn(inSubqueryExistingHead).target).head.comments, [
-      block('/*c*/'),
-      block('/*head*/'),
+      comment('line', '//c'),
+      comment('line', '//head'),
     ]);
 
-    const inListOpenComment = parseOk('А В /*c*/ (1)');
+    const inListOpenComment = parseOk('А В //c\n (1)');
     assert.deepStrictEqual(inListOpenComment, {
       kind: 'in',
       value: nameExpr('А'),
-      target: { items: [withComments(literalExpr('number', '1'), [block('/*c*/')])] },
+      target: { items: [withComments(literalExpr('number', '1'), [comment('line', '//c')])] },
       hierarchy: false,
       negated: false,
     });
     assertRoundtrip(inListOpenComment);
-    const inHierarchyComment = parseOk('А В /*h*/ ИЕРАРХИИ (1)');
+    const inHierarchyComment = parseOk('А В //h\n ИЕРАРХИИ (1)');
     assert.deepStrictEqual(inHierarchyComment, {
       kind: 'in',
       value: nameExpr('А'),
-      target: { items: [withComments(literalExpr('number', '1'), [block('/*h*/')])] },
+      target: { items: [withComments(literalExpr('number', '1'), [comment('line', '//h')])] },
       hierarchy: true,
       negated: false,
     });
     assertRoundtrip(inHierarchyComment);
 
     const trailingSubquery = asSubquery(
-      asParen(parseOk('((ВЫБРАТЬ А ИЗ Т) /*c*/)', host)).expression
+      asParen(parseOk('((ВЫБРАТЬ А ИЗ Т) //c\n)', host)).expression
     );
-    assert.deepStrictEqual(trailingSubquery.query.head.comments, [block('/*c*/')]);
+    const trailingSubquerySource = trailingSubquery.query.head.from?.source;
+    assert.strictEqual(trailingSubquerySource?.kind, 'table');
+    assert.deepStrictEqual(trailingSubquerySource.comments, [comment('line', '//c')]);
     const trailingInSubquery = asIn(
-      asParen(parseOk('(А В (ВЫБРАТЬ Б ИЗ Т) /*c*/)', host)).expression
+      asParen(parseOk('(А В (ВЫБРАТЬ Б ИЗ Т) //c\n)', host)).expression
     );
-    assert.deepStrictEqual(asQueryTarget(trailingInSubquery.target).head.comments, [block('/*c*/')]);
+    const trailingInTarget = asQueryTarget(trailingInSubquery.target);
+    const trailingInSource = trailingInTarget.head.from?.source;
+    assert.strictEqual(trailingInSource?.kind, 'table');
+    assert.deepStrictEqual(trailingInSource.comments, [comment('line', '//c')]);
     const trailingInExistingHead = asIn(
-      asParen(parseOk('(А В (ВЫБРАТЬ Б ИЗ Т) /*c*/)', existingHeadHost)).expression
+      asParen(parseOk('(А В (//head\n ВЫБРАТЬ Б ИЗ Т) //c\n)', host)).expression
     );
-    assert.deepStrictEqual(asQueryTarget(trailingInExistingHead.target).head.comments, [
-      block('/*head*/'),
-      block('/*c*/'),
+    const trailingExistingTarget = asQueryTarget(trailingInExistingHead.target);
+    assert.deepStrictEqual(trailingExistingTarget.head.comments, [comment('line', '//head')]);
+    assert.deepStrictEqual(trailingExistingTarget.head.from?.source.comments, [
+      comment('line', '//c'),
     ]);
 
     const failHost = createSubqueryHost({ failReason: 'битый подзапрос' });
@@ -1317,6 +1298,71 @@ suite('Конструктор запросов 1С: AST и разбор выра
     parseFail('(ВЫБРАТЬ А ИЗ Т)', largeHost, 'Некорректный диапазон');
     parseFail('А В (ВЫБРАТЬ Б ИЗ Т)', smallHost, 'Некорректный диапазон');
     parseFail('А В (ВЫБРАТЬ Б ИЗ Т)', largeHost, 'Некорректный диапазон');
+  });
+
+  test('форматирование расставляет скобки по приоритетам и сохраняет явные скобки', () => {
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('*', binaryExpr('+', nameExpr('А'), nameExpr('Б')), nameExpr('Г'))
+      ),
+      '(А + Б) * Г'
+    );
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('-', nameExpr('А'), binaryExpr('-', nameExpr('Б'), nameExpr('Г')))
+      ),
+      'А - (Б - Г)'
+    );
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('-', binaryExpr('-', nameExpr('А'), nameExpr('Б')), nameExpr('Г'))
+      ),
+      'А - Б - Г'
+    );
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('=', binaryExpr('=', nameExpr('А'), nameExpr('Б')), nameExpr('Г'))
+      ),
+      '(А = Б) = Г'
+    );
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('=', nameExpr('А'), binaryExpr('=', nameExpr('Б'), nameExpr('Г')))
+      ),
+      'А = (Б = Г)'
+    );
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('AND', binaryExpr('OR', nameExpr('А'), nameExpr('Б')), nameExpr('Г'))
+      ),
+      '(А ИЛИ Б) И Г'
+    );
+    assert.strictEqual(
+      formatQueryExpression(
+        binaryExpr('OR', nameExpr('А'), binaryExpr('AND', nameExpr('Б'), nameExpr('Г')))
+      ),
+      'А ИЛИ Б И Г'
+    );
+    assert.strictEqual(
+      formatQueryExpression(unaryExpr('-', binaryExpr('+', nameExpr('А'), nameExpr('Б')))),
+      '- (А + Б)'
+    );
+    assert.strictEqual(
+      formatQueryExpression(unaryExpr('-', unaryExpr('-', nameExpr('А')))),
+      '- - А'
+    );
+    assert.strictEqual(
+      formatQueryExpression(unaryExpr('NOT', binaryExpr('AND', nameExpr('А'), nameExpr('Б')))),
+      'НЕ (А И Б)'
+    );
+    assert.strictEqual(
+      formatQueryExpression(parseOk('(А + Б) * Г')),
+      '(А + Б) * Г'
+    );
+    assert.strictEqual(
+      formatQueryExpression(parseOk('((А + Б))')),
+      '((А + Б))'
+    );
   });
 
   test('форматирование подзапросов и полного запроса в выражении', () => {
@@ -1353,7 +1399,7 @@ suite('Конструктор запросов 1С: AST и разбор выра
               joins: [
                 {
                   kind: 'cross',
-                  source: { kind: 'table', table: 'У', comments: [block('/*cross*/')] },
+                  source: { kind: 'table', table: 'У', comments: [comment('line', '//cross')] },
                 },
               ],
             },
@@ -1364,7 +1410,7 @@ suite('Конструктор запросов 1С: AST и разбор выра
           autoOrder: false,
         },
       }),
-      '(ВЫБРАТЬ 1 ИЗ Т, /*cross*/ У)'
+      '(ВЫБРАТЬ 1 ИЗ Т, //cross\nУ)'
     );
 
     const fullQuery: QuerySelectQuery = {
@@ -1372,16 +1418,16 @@ suite('Конструктор запросов 1С: AST и разбор выра
         distinct: true,
         top: { count: '10', comments: [comment('line', '// top')] },
         select: [
-          { expression: nameExpr('Т', 'Поле'), alias: 'Поле', comments: [block('/*sel*/')] },
+          { expression: nameExpr('Т', 'Поле'), alias: 'Поле', comments: [comment('line', '//sel')] },
           { expression: literalExpr('number', '2') },
         ],
         from: {
           source: {
             kind: 'table',
             table: 'РегистрНакопления.Товары.Остатки',
-            parameters: [nameExpr('Дата'), literalExpr('boolean', 'ИСТИНА')],
+            parameters: [nameExpr('Дата'), null, literalExpr('boolean', 'ИСТИНА')],
             alias: 'Т',
-            comments: [block('/*src*/')],
+            comments: [comment('line', '//src')],
           },
           joins: [
             {
@@ -1390,10 +1436,10 @@ suite('Конструктор запросов 1С: AST и разбор выра
                 kind: 'subquery',
                 query: createQuery(),
                 alias: 'П',
-                comments: [block('/*sub*/')],
+                comments: [comment('line', '//sub')],
               },
               condition: binaryExpr('=', nameExpr('Т', 'Поле'), nameExpr('П', 'Поле')),
-              comments: [block('/*join*/')],
+              comments: [comment('line', '//join')],
             },
             {
               kind: 'inner',
@@ -1415,13 +1461,13 @@ suite('Конструктор запросов 1С: AST и разбор выра
           },
           literalExpr('number', '0')
         ),
-        comments: [block('/*head*/')],
+        comments: [comment('line', '//head')],
       },
       unions: [
         {
           all: true,
           branch: { distinct: false, select: [{ expression: literalExpr('number', '3') }], from: null, groupBy: [] },
-          comments: [block('/*union*/')],
+          comments: [comment('line', '//union')],
         },
         {
           all: false,
@@ -1429,47 +1475,65 @@ suite('Конструктор запросов 1С: AST и разбор выра
         },
       ],
       orderBy: [
-        { expression: nameExpr('Т', 'Поле'), direction: 'asc', comments: [block('/*ord*/')] },
+        { expression: nameExpr('Т', 'Поле'), direction: 'asc', comments: [comment('line', '//ord')] },
         { expression: nameExpr('Т', 'Поле'), direction: 'desc' },
         { expression: nameExpr('Т', 'Поле') },
       ],
       autoOrder: true,
       totals: {
-        comments: [block('/*tot*/')],
+        comments: [comment('line', '//tot')],
         aggregates: [
-          { aggregate: 'СУММА', expression: nameExpr('Т', 'Сумма'), comments: [block('/*agg*/')] },
-          { aggregate: 'КОЛИЧЕСТВО', expression: nameExpr('Т', 'Поле') },
+          {
+            expression: {
+              kind: 'call',
+              name: 'СУММА',
+              distinct: false,
+              star: false,
+              arguments: [nameExpr('Т', 'Сумма')],
+            },
+            comments: [comment('line', '//agg')],
+          },
+          {
+            expression: {
+              kind: 'call',
+              name: 'КОЛИЧЕСТВО',
+              distinct: false,
+              star: false,
+              arguments: [nameExpr('Т', 'Поле')],
+            },
+            alias: 'Кол',
+          },
         ],
         groupBy: [
-          { kind: 'overall', comments: [block('/*overall*/')] },
+          { kind: 'overall', comments: [comment('line', '//overall')] },
           { kind: 'field', expression: nameExpr('Т', 'Поле'), hierarchy: 'none' },
-          { kind: 'field', expression: nameExpr('Т', 'Поле'), hierarchy: 'hierarchy', comments: [block('/*grp*/')] },
+          { kind: 'field', expression: nameExpr('Т', 'Поле'), hierarchy: 'hierarchy', comments: [comment('line', '//grp')] },
           { kind: 'field', expression: nameExpr('Т', 'Поле'), hierarchy: 'onlyHierarchy' },
         ],
       },
     };
     const fullText = formatQueryExpression({ kind: 'subquery', query: fullQuery });
     for (const fragment of [
-      '/*head*/ ВЫБРАТЬ РАЗЛИЧНЫЕ ПЕРВЫЕ // top\n10',
-      '/*sel*/ Т.Поле КАК Поле',
-      '/*src*/ РегистрНакопления.Товары.Остатки(Дата, ИСТИНА) КАК Т',
-      '/*join*/ ЛЕВОЕ СОЕДИНЕНИЕ',
-      '/*sub*/ (ВЫБРАТЬ 1) КАК П',
+      '//head\nВЫБРАТЬ РАЗЛИЧНЫЕ ПЕРВЫЕ // top\n10',
+      '//sel\nТ.Поле КАК Поле',
+      '//src\nРегистрНакопления.Товары.Остатки(Дата, , ИСТИНА) КАК Т',
+      ' //join\nЛЕВОЕ СОЕДИНЕНИЕ',
+      ' //sub\n(ВЫБРАТЬ 1) КАК П',
       'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.Номенклатура ПО ИСТИНА',
       ' ГДЕ ИСТИНА',
       'СГРУППИРОВАТЬ ПО Т.Поле',
       'ИМЕЮЩИЕ СУММА(Т.Сумма) > 0',
-      '/*union*/ ОБЪЕДИНИТЬ ВСЕ',
+      ' //union\nОБЪЕДИНИТЬ ВСЕ',
       ' ОБЪЕДИНИТЬ ВЫБРАТЬ 4',
-      '/*ord*/ Т.Поле ВОЗР',
+      'УПОРЯДОЧИТЬ ПО //ord\nТ.Поле ВОЗР',
       'Т.Поле УБЫВ',
       'Т.Поле',
       'АВТОУПОРЯДОЧИВАНИЕ',
-      '/*tot*/ ИТОГИ',
-      '/*agg*/ СУММА(Т.Сумма)',
-      'КОЛИЧЕСТВО(Т.Поле) ПО',
-      '/*overall*/ ОБЩИЕ',
-      '/*grp*/ Т.Поле ИЕРАРХИЯ',
+      ' //tot\nИТОГИ',
+      ' //agg\nСУММА(Т.Сумма)',
+      'КОЛИЧЕСТВО(Т.Поле) КАК Кол ПО',
+      ' //overall\nОБЩИЕ',
+      ' //grp\nТ.Поле ИЕРАРХИЯ',
       'Т.Поле ТОЛЬКО ИЕРАРХИЯ',
     ]) {
       assert.ok(fullText.includes(fragment), `${fragment} не найден в ${fullText}`);

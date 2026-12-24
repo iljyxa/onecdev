@@ -124,7 +124,8 @@ const FUNCTION_GROUPS: readonly FunctionGroup[] = [
   { canonical: 'ЧИСЛО', aliases: ['NUMBER'] },
   { canonical: 'ДАТА', aliases: ['DATE'] },
   { canonical: 'БУЛЕВО', aliases: ['BOOLEAN'] },
-  { canonical: 'ОКРУГЛ', aliases: ['ROUND'] },
+  // В языке запросов 1С функция называется ОКР (в BSL — Окр).
+  { canonical: 'ОКР', aliases: ['ROUND'] },
   { canonical: 'ЦЕЛ', aliases: ['INT'] },
   { canonical: 'МОД', aliases: ['MOD'] },
   { canonical: 'ВЫРАЗИТЬ', aliases: ['CAST'] },

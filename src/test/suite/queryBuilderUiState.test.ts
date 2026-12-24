@@ -8,15 +8,19 @@ import {
   applyQueryBuilderHostState,
   applyQueryBuilderHostStatus,
   availableQueryBuilderFields,
+  clearQueryBuilderExpressionError,
   cloneQueryDocument,
   createQueryBuilderUiState,
+  hasQueryBuilderExpressionErrors,
   moveQueryBuilderStatement,
+  queryBuilderExpressionErrors,
   removeQueryBuilderStatement,
   requestInitialQueryBuilderFields,
   requestQueryBuilderTableFields,
   selectQueryBuilderStatement,
   setQueryBuilderAutoOrder,
   setQueryBuilderDistinct,
+  setQueryBuilderExpressionError,
   setQueryBuilderTop,
   setQueryBuilderTrailingSemicolon,
   updateQueryBuilderStatement,
@@ -45,7 +49,7 @@ function parseOk(source: string): QueryDocument {
 function initialState(
   document: QueryDocument = createEmptyQueryDocument(),
   activeStatementIndex = 0,
-  fields: Readonly<Record<string, readonly { name: string; synonym?: string }[]>> = {}
+  fields: Readonly<Record<string, readonly { name: string; synonym?: string; type?: string }[]>> = {}
 ): QueryBuilderStateDto {
   return {
     mode: 'create',
@@ -92,6 +96,7 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assert.strictEqual(ui.selectedField, '');
     assert.strictEqual(ui.statusMessage, '');
     assert.strictEqual(ui.statusKind, 'idle');
+    assert.deepStrictEqual(ui.expressionErrors, {});
 
     const empty = createQueryBuilderUiState(initialState({ statements: [] }, -5));
     assert.strictEqual(empty.activeStatementIndex, 0);
@@ -361,24 +366,30 @@ suite('Конструктор запросов 1С: чистая UI-логика
       }),
     };
     const ui = createQueryBuilderUiState(state);
-    assert.deepStrictEqual(availableQueryBuilderFields(ui), [
+    const headFields = [
       { value: 'Т.Код', label: 'Т.Код — Код' },
       { value: 'Т.Наименование', label: 'Т.Наименование — Наименование' },
       { value: 'У.Код', label: 'У.Код' },
       { value: 'У.Сумма', label: 'У.Сумма — Сумма' },
       { value: 'Справочник.Пробел.Код', label: 'Справочник.Пробел.Код — Код пробел' },
-    ]);
+    ];
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), {
+      head: headFields,
+      unions: [],
+      statement: headFields,
+    });
 
+    const emptyFields = { head: [], unions: [], statement: [] };
     const noFrom = parseOk('ВЫБРАТЬ 1');
     const noFromUi = createQueryBuilderUiState({ ...state, document: noFrom });
-    assert.deepStrictEqual(availableQueryBuilderFields(noFromUi), []);
+    assert.deepStrictEqual(availableQueryBuilderFields(noFromUi), emptyFields);
     const dropUi = createQueryBuilderUiState({ ...state, document: parseOk('УНИЧТОЖИТЬ Вт') });
-    assert.deepStrictEqual(availableQueryBuilderFields(dropUi), []);
+    assert.deepStrictEqual(availableQueryBuilderFields(dropUi), emptyFields);
     const emptyUi = createQueryBuilderUiState({ ...state, document: { statements: [] } });
-    assert.deepStrictEqual(availableQueryBuilderFields(emptyUi), []);
+    assert.deepStrictEqual(availableQueryBuilderFields(emptyUi), emptyFields);
     const subquery = parseOk('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П');
     const subqueryUi = createQueryBuilderUiState({ ...state, document: subquery });
-    assert.deepStrictEqual(availableQueryBuilderFields(subqueryUi), []);
+    assert.deepStrictEqual(availableQueryBuilderFields(subqueryUi), emptyFields);
   });
 
   test('availableFields не дублирует одинаковые поля источников', () => {
@@ -390,7 +401,12 @@ suite('Конструктор запросов 1С: чистая UI-логика
     const ui = createQueryBuilderUiState(
       initialState(document, 0, { 'Справочник.Т': [{ name: 'Код' }] })
     );
-    assert.deepStrictEqual(availableQueryBuilderFields(ui), [{ value: 'Т.Код', label: 'Т.Код' }]);
+    const fields = [{ value: 'Т.Код', label: 'Т.Код' }];
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), {
+      head: fields,
+      unions: [],
+      statement: fields,
+    });
   });
 
   test('запрос полей: таблицы, нормализация и рекурсивный сбор по всему документу', () => {
@@ -510,17 +526,87 @@ suite('Конструктор запросов 1С: чистая UI-логика
       ],
     };
     const ui = createQueryBuilderUiState(initialState(document, 1, fields));
-    assert.deepStrictEqual(availableQueryBuilderFields(ui), [
+    const secondFields = [
       { value: 'Вр.Код', label: 'Вр.Код — Код товара' },
       { value: 'Вр.Наим', label: 'Вр.Наим — Наименование товара' },
       { value: 'П.Поле', label: 'П.Поле — Поле склада' },
-    ]);
+    ];
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), {
+      head: secondFields,
+      unions: [],
+      statement: secondFields,
+    });
     selectQueryBuilderStatement(ui, 2);
-    assert.deepStrictEqual(availableQueryBuilderFields(ui), [
-      { value: 'Ос.Количество', label: 'Ос.Количество — Количество остаток' },
-    ]);
+    const thirdFields = [{ value: 'Ос.Количество', label: 'Ос.Количество — Количество остаток' }];
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), {
+      head: thirdFields,
+      unions: [],
+      statement: thirdFields,
+    });
     selectQueryBuilderStatement(ui, 3);
-    assert.deepStrictEqual(availableQueryBuilderFields(ui), []);
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), { head: [], unions: [], statement: [] });
+  });
+
+  test('availableFields разделяет ветви ОБЪЕДИНИТЬ и сохраняет контекст ВТ в объединённом списке', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК Код ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      'ВЫБРАТЬ Вр.Код ИЗ Вт КАК Вр',
+      'ОБЪЕДИНИТЬ ВСЕ',
+      'ВЫБРАТЬ Ск.Поле ИЗ Справочник.Склады КАК Ск',
+      'ОБЪЕДИНИТЬ',
+      'ВЫБРАТЬ Пр.В ИЗ Справочник.Прочее КАК Пр',
+    ].join('\n'));
+    const ui = createQueryBuilderUiState(
+      initialState(document, 1, {
+        'Справочник.Товары': [
+          { name: 'Код', synonym: 'Код товара', type: 'Строка' },
+          { name: 'Наименование', synonym: 'Наименование товара' },
+        ],
+        'Справочник.Склады': [{ name: 'Поле', synonym: 'Поле склада', type: 'Число' }],
+        'Справочник.Прочее': [{ name: 'В' }],
+      })
+    );
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), {
+      head: [{ value: 'Вр.Код', label: 'Вр.Код — Код товара' }],
+      unions: [
+        [{ value: 'Ск.Поле', label: 'Ск.Поле — Поле склада' }],
+        [{ value: 'Пр.В', label: 'Пр.В' }],
+      ],
+      statement: [
+        { value: 'Вр.Код', label: 'Вр.Код — Код товара' },
+        { value: 'Ск.Поле', label: 'Ск.Поле — Поле склада' },
+        { value: 'Пр.В', label: 'Пр.В' },
+      ],
+    });
+  });
+
+  test('реестр ошибок выражений: установка, повтор, сообщения и очистка', () => {
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    assert.strictEqual(hasQueryBuilderExpressionErrors(ui), false);
+    assert.deepStrictEqual(queryBuilderExpressionErrors(ui), []);
+
+    setQueryBuilderExpressionError(ui, 'expression-1', 'Ожидалось выражение.');
+    assert.strictEqual(hasQueryBuilderExpressionErrors(ui), true);
+    assert.deepStrictEqual(queryBuilderExpressionErrors(ui), ['Ожидалось выражение.']);
+    const firstState = ui.expressionErrors;
+    setQueryBuilderExpressionError(ui, 'expression-1', 'Ожидалось выражение.');
+    assert.strictEqual(ui.expressionErrors, firstState);
+
+    setQueryBuilderExpressionError(ui, 'expression-1', 'Не хватает операнда.');
+    setQueryBuilderExpressionError(ui, 'expression-2', 'Неверный оператор.');
+    assert.deepStrictEqual(queryBuilderExpressionErrors(ui), [
+      'Не хватает операнда.',
+      'Неверный оператор.',
+    ]);
+    setQueryBuilderExpressionError(ui, 'expression-1', '');
+    assert.deepStrictEqual(queryBuilderExpressionErrors(ui), ['Неверный оператор.']);
+
+    clearQueryBuilderExpressionError(ui, 'missing');
+    setQueryBuilderExpressionError(ui, 'missing', '');
+    assert.deepStrictEqual(queryBuilderExpressionErrors(ui), ['Неверный оператор.']);
+    clearQueryBuilderExpressionError(ui, 'expression-2');
+    assert.strictEqual(hasQueryBuilderExpressionErrors(ui), false);
+    assert.deepStrictEqual(queryBuilderExpressionErrors(ui), []);
   });
 
   test('добавление, удаление и перемещение сохраняют комментарии и завершающие ;', () => {

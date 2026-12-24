@@ -526,8 +526,8 @@ suite('Конструктор запросов 1С: метаданные и вы
         .getVirtualTableParameters(CF_ROOT, 'РегистрРасчета.Начисления', 'БазовыеДанные')
         .map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
       [
-        ['НачалоПериода', false, false],
-        ['КонецПериода', false, false],
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
         ['ВидРасчета', true, true],
         ['Условие', true, false],
       ]
@@ -847,6 +847,55 @@ suite('Конструктор запросов 1С: метаданные и вы
       assert.deepStrictEqual(service.getTableFields(root, 'Справочник.Объект'), []);
       assert.strictEqual(service.getTableSchema(root, 'Справочник.Объект'), undefined);
       assert.deepStrictEqual(service.getTableFieldGroups(root, 'Справочник.Объект'), undefined);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('кэш таблиц замечает восстановление отсутствующего XML объекта', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-restore-'));
+    try {
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Объект</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      const objectXml = `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>Объект</Name></Properties>
+    <ChildObjects>
+      <Attribute>${typedProperty('Поле', ['xs:string'])}</Attribute>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      // Объект заявлен в Configuration.xml, но XML объекта ещё отсутствует.
+      assert.deepStrictEqual(service.listTables(root), []);
+      assert.deepStrictEqual(service.listTables(root), []);
+
+      const flatPath = path.join(root, 'Catalogs', 'Объект.xml');
+      fs.writeFileSync(flatPath, objectXml, 'utf-8');
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+      ]);
+
+      fs.rmSync(flatPath);
+      assert.deepStrictEqual(service.listTables(root), []);
+
+      const deepPath = path.join(root, 'Catalogs', 'Объект', 'Объект.xml');
+      fs.mkdirSync(path.dirname(deepPath), { recursive: true });
+      fs.writeFileSync(deepPath, objectXml, 'utf-8');
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+      ]);
+      assert.ok(service.getTableFields(root, 'Справочник.Объект').some((field) => field.name === 'Поле'));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

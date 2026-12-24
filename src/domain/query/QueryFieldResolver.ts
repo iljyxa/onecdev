@@ -30,9 +30,15 @@ export interface QueryFieldResolverContext {
   readonly metadataFields: Readonly<Record<string, readonly QueryMetadataFieldDto[]>>;
 }
 
+/** Источники ветвей одной инструкции: основная ветвь и ветви ОБЪЕДИНИТЬ по порядку. */
+export interface QueryStatementSources {
+  readonly head: readonly QueryResolvedSource[];
+  readonly unions: readonly (readonly QueryResolvedSource[])[];
+}
+
 export interface QueryDocumentFieldsResult {
   readonly tempTables: Readonly<Record<string, readonly QueryMetadataFieldDto[]>>;
-  readonly statementSources: readonly (readonly QueryResolvedSource[])[];
+  readonly statementSources: readonly QueryStatementSources[];
 }
 
 interface TempTableEntry {
@@ -150,7 +156,9 @@ export function collectQueryMetadataTables(document: QueryDocument): readonly st
     }
     addTable(source.table);
     for (const parameter of source.parameters ?? []) {
-      visitExpression(parameter);
+      if (parameter !== null) {
+        visitExpression(parameter);
+      }
     }
   };
   const visitQuery = (query: QuerySelectQuery): void => {
@@ -455,21 +463,22 @@ export function resolveQueryDocumentFields(
   const metadataIndex = buildMetadataIndex(context.metadataFields);
   const tempTables = new Map<string, TempTableEntry>();
   const tempTableResult: Record<string, readonly QueryMetadataFieldDto[]> = {};
-  const statementSources: (readonly QueryResolvedSource[])[] = [];
+  const statementSources: QueryStatementSources[] = [];
 
   for (const statement of document.statements) {
     if (statement.kind === 'drop') {
       tempTables.delete(statement.table.trim().toUpperCase());
-      statementSources.push([]);
+      statementSources.push({ head: [], unions: [] });
       continue;
     }
     const head = resolveBranch(statement.query.head, tempTables, metadataIndex);
-    const sources: QueryResolvedSource[] = head.sources.map((item) => item.resolved);
-    for (const union of statement.query.unions) {
-      const branch = resolveBranch(union.branch, tempTables, metadataIndex);
-      sources.push(...branch.sources.map((item) => item.resolved));
-    }
-    statementSources.push(sources);
+    const headSources = head.sources.map((item) => item.resolved);
+    // Ветви объединения резолвятся в том же контексте ВТ, созданных предыдущими
+    // инструкциями, но не видят ВТ текущего ПОМЕСТИТЬ до его завершения.
+    const unionSources = statement.query.unions.map((union) =>
+      resolveBranch(union.branch, tempTables, metadataIndex).sources.map((item) => item.resolved)
+    );
+    statementSources.push({ head: headSources, unions: unionSources });
 
     const into = statement.into?.trim() ?? '';
     if (into !== '') {

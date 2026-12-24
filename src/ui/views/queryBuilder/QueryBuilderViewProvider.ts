@@ -48,6 +48,8 @@ interface QueryBuilderSession {
   readonly configRoot: string;
   readonly documentModel: QueryDocument;
   readonly tables: readonly QueryMetadataTable[];
+  /** false — Configuration.xml не прочитан, пустой список таблиц не означает отсутствие таблиц. */
+  readonly tablesLoaded: boolean;
   readonly fields: ReadonlyMap<string, readonly QueryMetadataField[]>;
 }
 
@@ -99,6 +101,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       configRoot: config.rootPath,
       documentModel: createEmptyQueryDocument(),
       tables: tableResult.tables,
+      tablesLoaded: tableResult.error === undefined,
       fields: new Map(),
     };
     this.openPanel(session);
@@ -146,6 +149,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       configRoot: config.rootPath,
       documentModel: result.document,
       tables: tableResult.tables,
+      tablesLoaded: tableResult.error === undefined,
       fields,
     };
     this.openPanel(session);
@@ -368,6 +372,11 @@ function isTargetStillActual(source: string, target: QueryEditTarget): boolean {
 }
 
 function buildValidationOptions(session: QueryBuilderSession): QueryValidationOptions {
+  if (!session.tablesLoaded) {
+    // При недоступном Configuration.xml каталог пуст из-за ошибки чтения, а не
+    // из-за отсутствия таблиц: оставляем структурную проверку и контрольный roundtrip.
+    return {};
+  }
   const metadataTables = new Set<string>();
   const virtualTables: Record<string, readonly QueryVirtualTableParameter[]> = {};
   for (const table of session.tables) {

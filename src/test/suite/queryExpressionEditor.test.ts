@@ -41,32 +41,28 @@ suite('Конструктор запросов 1С: редактор выраж�
     assert.strictEqual(commentOnly.ok, false);
   });
 
-  test('комментарии предыдущего выражения сохраняются и заменяются новыми', () => {
-    const previous: QueryExpression = {
-      kind: 'name',
-      parts: ['Старое'],
-      comments: [LINE],
-    };
-    assert.deepStrictEqual(parseOk('Т.А', { previous }), {
+  test('разобранный текст — единственный источник комментариев: дописывание и удаление', () => {
+    const appended = parseOk('// комментарий\nТ.А + 1');
+    assert.deepStrictEqual(appended, {
+      kind: 'binary',
+      operator: '+',
+      left: { kind: 'name', parts: ['Т', 'А'], comments: [LINE] },
+      right: { kind: 'literal', literalKind: 'number', raw: '1' },
+    });
+    assert.strictEqual(
+      formatQueryExpression(appended),
+      '// комментарий\nТ.А + 1'
+    );
+
+    assert.deepStrictEqual(parseOk('Т.А'), {
       kind: 'name',
       parts: ['Т', 'А'],
-      comments: [LINE],
     });
-    assert.deepStrictEqual(parseOk('/* новый */ Т.А', { previous }), {
+    assert.deepStrictEqual(parseOk('// новый\nТ.А'), {
       kind: 'name',
       parts: ['Т', 'А'],
-      comments: [{ kind: 'block', raw: '/* новый */' }],
+      comments: [{ kind: 'line', raw: '// новый' }],
     });
-    assert.deepStrictEqual(
-      parseOk('Т.А', { previous: { kind: 'name', parts: ['БезКомментариев'] } }),
-      { kind: 'name', parts: ['Т', 'А'] }
-    );
-    assert.deepStrictEqual(
-      parseOk('Т.А', {
-        previous: { kind: 'name', parts: ['Пустые'], comments: [] },
-      }),
-      { kind: 'name', parts: ['Т', 'А'] }
-    );
   });
 
   test('звёздочка списка выбора с комментариями и без', () => {
@@ -87,23 +83,20 @@ suite('Конструктор запросов 1С: редактор выраж�
       parts: ['*'],
       comments: [{ kind: 'line', raw: '// перед' }],
     });
-    assert.deepStrictEqual(parseOk('/*c*/ Т.*', { allowStar: true }), {
+    assert.deepStrictEqual(parseOk('//c\nТ.*', { allowStar: true }), {
       kind: 'name',
       parts: ['Т', '*'],
-      comments: [{ kind: 'block', raw: '/*c*/' }],
+      comments: [{ kind: 'line', raw: '//c' }],
     });
     assert.deepStrictEqual(parseOk('* // хвост', { allowStar: true }), {
       kind: 'name',
       parts: ['*'],
       comments: [{ kind: 'line', raw: '// хвост' }],
     });
-    assert.deepStrictEqual(
-      parseOk('Т.*', {
-        allowStar: true,
-        previous: { kind: 'name', parts: ['Старое'], comments: [LINE] },
-      }),
-      { kind: 'name', parts: ['Т', '*'], comments: [LINE] }
-    );
+    assert.deepStrictEqual(parseOk('Т.*', { allowStar: true }), {
+      kind: 'name',
+      parts: ['Т', '*'],
+    });
 
     assert.strictEqual(parseQueryExpressionEditorText('*').ok, false);
     assert.deepStrictEqual(parseOk('1 + 2', { allowStar: true }), {
@@ -112,7 +105,7 @@ suite('Конструктор запросов 1С: редактор выраж�
       left: { kind: 'literal', literalKind: 'number', raw: '1' },
       right: { kind: 'literal', literalKind: 'number', raw: '2' },
     });
-    for (const invalidStar of ['Т*', '1.*', 'Т * *', 'Т + )']) {
+    for (const invalidStar of ['Т*', '1.*', 'Т * *', 'Т + )', 'Т.* /* не комментарий */']) {
       const result = parseQueryExpressionEditorText(invalidStar, { allowStar: true });
       assert.strictEqual(result.ok, false, invalidStar);
     }
