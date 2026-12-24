@@ -5,7 +5,11 @@ import type * as vscode from 'vscode';
 import type { ConfigurationDumpHandle, ConfigurationDumpRequest } from '../../../infra/agent';
 import { collectAllRelativeFiles } from '../../../infra/agent/DirectorySnapshot';
 import type { ProjectSecretStorage } from '../../../infra/environment';
-import { buildExportToTempCliArgs, configurationProcessPort, isAgentConfigurationOperationMode } from './ExtensionCommandRunner';
+import {
+  buildExportToTempCliArgs,
+  configurationProcessPort,
+  isAgentConfigurationOperationMode as isFolderAgentOperationMode,
+} from './ExtensionCommandRunner';
 
 export interface ConfigurationDumpTarget {
   readonly kind: 'cf' | 'cfe';
@@ -34,6 +38,7 @@ export async function dumpConfigurationToTemp(
   onProgress?: ReportProgress
 ): Promise<ConfigurationDumpResult> {
   const title = `Выгрузка «${target.name}» из базы во временный каталог`;
+  const isAgentConfigurationOperationMode = (): boolean => isFolderAgentOperationMode(workspaceFolder);
   if (isAgentConfigurationOperationMode()) {
     let handle: ConfigurationDumpHandle | undefined;
     const ok = await configurationProcessPort.runAgentConfigurationOperation(

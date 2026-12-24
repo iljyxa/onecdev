@@ -72,6 +72,9 @@ export interface BslAnalyzerMcpStatus {
 export interface AiMcpSnapshot {
   readonly settings: AiMcpRedactedSettings;
   readonly extensionStatus: ExtensionMcpStatus;
+  readonly extensionProjectPath: string;
+  readonly extensionProjectAvailable: boolean;
+  readonly extensionProjectUnavailableReason?: string;
   readonly bslAnalyzerStatus: BslAnalyzerMcpStatus;
   readonly extensionTools: readonly AiMcpToolInfo[];
   readonly bslAnalyzerTools: readonly AiMcpToolInfo[];

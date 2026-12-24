@@ -69,26 +69,40 @@ suite('ExtensionCommandRunner — закрытие только выбранно
     getConfiguration: typeof vscode.workspace.getConfiguration;
   };
   let originalGetConfiguration: typeof vscode.workspace.getConfiguration;
-  let currentPort: number;
+  let portA: number;
+  let portB: number;
+  let pendingPort: number;
   let parent: string;
-  let server: net.Server | undefined;
+  let serverA: net.Server | undefined;
+  let serverB: net.Server | undefined;
 
   setup(async () => {
     parent = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-agent-scope-'));
-    const listening = await listenOnLoopback();
-    server = listening.server;
-    currentPort = listening.port;
+    const listeningA = await listenOnLoopback();
+    const listeningB = await listenOnLoopback();
+    serverA = listeningA.server;
+    serverB = listeningB.server;
+    portA = listeningA.port;
+    portB = listeningB.port;
+    pendingPort = portB;
     originalGetConfiguration = workspaceRef.getConfiguration;
     workspaceRef.getConfiguration = ((section: string, scope?: vscode.ConfigurationScope | null) => {
       const config = originalGetConfiguration(section, scope);
       if (section !== 'onecdev.agent') {
         return config;
       }
+      const scopePath = scope instanceof vscode.Uri ? scope.fsPath : '';
+      const folderName = path.basename(scopePath);
+      const selectedPort = folderName === 'pending'
+        ? pendingPort
+        : folderName === 'project-b'
+          ? portB
+          : portA;
       return {
         ...config,
         get: (name: string, fallback?: unknown) => {
           if (name === 'host') { return '127.0.0.1'; }
-          if (name === 'port') { return currentPort; }
+          if (name === 'port') { return selectedPort; }
           return fallback;
         },
       };
@@ -98,8 +112,10 @@ suite('ExtensionCommandRunner — закрытие только выбранно
   teardown(async () => {
     workspaceRef.getConfiguration = originalGetConfiguration;
     await disposeCachedAgentOperationServices();
-    await closeServer(server);
-    server = undefined;
+    await closeServer(serverA);
+    await closeServer(serverB);
+    serverA = undefined;
+    serverB = undefined;
     fs.rmSync(parent, { recursive: true, force: true });
   });
 
@@ -158,7 +174,7 @@ suite('ExtensionCommandRunner — закрытие только выбранно
     assert.ok(neighbor, lines.join('\n'));
     const cachedNeighbor = getCachedAgentOperationService(folderA);
 
-    currentPort = await reserveClosedPort();
+    pendingPort = await reserveClosedPort();
     const pending = getAgentOperationServiceForInteractiveDesigner(folderPending, output, secretsPending);
     const disposing = disposeCachedAgentOperationServices(rootPending);
     let disposeSettled = false;
@@ -177,5 +193,40 @@ suite('ExtensionCommandRunner — закрытие только выбранно
     assert.strictEqual(disposeSettled, true);
     assert.strictEqual(getCachedAgentOperationService(folderPending), undefined);
     assert.strictEqual(getCachedAgentOperationService(folderA), cachedNeighbor);
+  });
+
+  test('совпадающий SSH-порт двух папок отклоняется до подключения с сообщением о владельце', async () => {
+    const rootA = path.join(parent, 'project-a');
+    const rootConflict = path.join(parent, 'conflict');
+    writeAgentProject(rootA);
+    writeAgentProject(rootConflict);
+    const folderA = workspaceFolderOf(rootA);
+    const folderConflict = workspaceFolderOf(rootConflict);
+    const lines: string[] = [];
+    const output = createOutputChannel(lines);
+
+    const first = await getAgentOperationServiceForInteractiveDesigner(
+      folderA,
+      output,
+      createTestProjectSecretStorage(rootA)
+    );
+    assert.ok(first, lines.join('\n'));
+
+    await assert.rejects(
+      () => getAgentOperationServiceForInteractiveDesigner(
+        folderConflict,
+        output,
+        createTestProjectSecretStorage(rootConflict)
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /project-a/);
+        assert.match(error.message, /conflict/);
+        assert.match(error.message, /batch/);
+        return true;
+      }
+    );
+    assert.ok(lines.some((line) => line.includes('[agent][error]') && line.includes('SSH-порт')));
+    assert.strictEqual(getCachedAgentOperationService(folderConflict), undefined);
   });
 });

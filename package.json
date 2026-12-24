@@ -1207,6 +1207,7 @@
           },
           "onecdev.configuration.operationMode": {
             "type": "string",
+            "scope": "resource",
             "enum": [
               "batch",
               "agent"
@@ -1340,51 +1341,61 @@
         "properties": {
           "onecdev.agent.host": {
             "type": "string",
+            "scope": "resource",
             "default": "localhost",
             "description": "Адрес SSH-сервера конфигуратора в режиме агента"
           },
           "onecdev.agent.listenAddress": {
             "type": "string",
+            "scope": "resource",
             "default": "127.0.0.1",
             "description": "Локальный адрес, на котором конфигуратор слушает SSH-подключения в режиме агента"
           },
           "onecdev.agent.port": {
             "type": "number",
+            "scope": "resource",
             "default": 1543,
             "description": "Порт SSH-сервера конфигуратора в режиме агента"
           },
           "onecdev.agent.user": {
             "type": "string",
+            "scope": "resource",
             "default": "",
             "description": "Пользователь SSH для подключения к конфигуратору в режиме агента. Если пусто, используется --db-user из env.json"
           },
           "onecdev.agent.privateKeyPath": {
             "type": "string",
+            "scope": "resource",
             "default": "",
             "description": "Путь к приватному SSH-ключу для подключения к конфигуратору в режиме агента"
           },
           "onecdev.agent.autoStart": {
             "type": "boolean",
+            "scope": "resource",
             "default": true,
             "description": "Автоматически запускать конфигуратор с параметром /AgentMode перед операциями с конфигурацией"
           },
           "onecdev.agent.visible": {
             "type": "boolean",
+            "scope": "resource",
             "default": false,
             "description": "Запускать конфигуратор в режиме агента с параметром /Visible"
           },
           "onecdev.agent.agentModeArgs": {
             "type": "string",
+            "scope": "resource",
             "default": "",
             "description": "Дополнительные параметры запуска конфигуратора после /AgentMode"
           },
           "onecdev.agent.progressInterval": {
             "type": "number",
+            "scope": "resource",
             "default": 0.5,
             "description": "Интервал сообщений прогресса агента конфигуратора в секундах"
           },
           "onecdev.agent.startupTimeoutMs": {
             "type": "number",
+            "scope": "resource",
             "default": 15000,
             "description": "Максимальное время ожидания открытия SSH-порта после запуска конфигуратора в режиме агента, в миллисекундах"
           }
@@ -1459,6 +1470,7 @@
     "pretest": "npm run typecheck && npm run build:node && npm run build:webview && npm run test:compile",
     "pretest:e2e": "npm run build && npm run test:compile",
     "test:e2e": "node ./out/test/e2e/runE2ETests.js",
+    "test:e2e:multi-root": "npm run pretest:e2e && node ./out/test/e2e/runMultiRootE2ETests.js",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

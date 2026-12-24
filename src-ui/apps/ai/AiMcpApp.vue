@@ -10,6 +10,13 @@
             </span>
           </div>
           <div class="endpoint">{{ state.extensionStatus.endpoint || 'Endpoint не активен' }}</div>
+          <div class="pinned-project">
+            <strong>Закреплённый проект:</strong>
+            <code>{{ state.extensionProjectPath }}</code>
+          </div>
+          <div v-if="!state.extensionProjectAvailable" class="error">
+            {{ state.extensionProjectUnavailableReason || 'Закреплённый проект недоступен.' }}
+          </div>
           <div class="settings-grid compact">
             <label class="check">
               <input v-model="draft.extensionAutoStart" type="checkbox">
@@ -29,7 +36,7 @@
             </label>
           </div>
           <div class="buttons">
-            <vscode-button appearance="secondary" @click="send('startExtensionMcp')">Запустить</vscode-button>
+            <vscode-button appearance="secondary" :disabled="!state.extensionProjectAvailable" @click="send('startExtensionMcp')">Запустить</vscode-button>
             <vscode-button appearance="secondary" @click="send('stopExtensionMcp')">Остановить</vscode-button>
           </div>
         </section>

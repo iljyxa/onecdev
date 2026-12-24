@@ -32,8 +32,15 @@ import { RepositoryHistoryViewProvider } from './ui/views/repositoryHistory/Repo
 import { ProjectEnvironmentViewProvider } from './ui/views/environment/ProjectEnvironmentViewProvider';
 import { StandaloneServerViewProvider } from './ui/views/standalone/StandaloneServerViewProvider';
 import { UniversalPanelViewProvider } from './ui/views/universal/UniversalPanelViewProvider';
-import { V8McpServer, type V8McpServerOptions, type McpStartResult } from './ui/mcp/V8McpServer';
+import { V8McpServer, type V8McpServerOptions } from './ui/mcp/V8McpServer';
+import { McpWindowCoordinator } from './ui/mcp/McpWindowCoordinator';
 import { buildMcpConflictPrompt, resolveMcpConflictAction } from './infra/mcp/McpConflictPrompt';
+import {
+  MCP_PINNED_PROJECT_STATE_KEY,
+  describeMcpProjectBinding,
+  resolveMcpPinnedProjectPath,
+  type McpProjectBindingState,
+} from './infra/mcp/McpProjectPin';
 import { BslAnalyzerMcpService } from './ui/mcp/BslAnalyzerMcpService';
 import { AiMcpViewProvider } from './ui/views/ai/AiMcpViewProvider';
 import { AiSecretStorage } from './infra/ai/AiSecretStorage';
@@ -69,8 +76,11 @@ export class Container {
   private readonly routingCommandServices: CommandServices;
   private primaryContext: ProjectContextRuntime | undefined;
   private selectedProjectId: string | undefined;
+  private workspaceFolderUpdateChain: Promise<void> = Promise.resolve();
+  private lspServedProjectId: string | undefined;
   private readonly selectedProjectChanged = new vscode.EventEmitter<void>();
   private readonly selectedProjectTreeChanged = new vscode.EventEmitter<void>();
+  private readonly workspaceProjectsChanged = new vscode.EventEmitter<void>();
   private static readonly selectedProjectStateKey = 'onecdev.workspaceProjects.selected';
 
   private gitMetadataDecorationProvider!: GitMetadataDecorationProvider;
@@ -90,10 +100,12 @@ export class Container {
   private treeSearchViewProvider!: TreeSearchViewProvider;
   private universalPanelViewProvider!: UniversalPanelViewProvider;
   private mcpServerValue: V8McpServer | undefined;
+  private mcpCoordinator: McpWindowCoordinator | undefined;
+  private mcpPinnedPath: string | undefined;
   private bslAnalyzerMcpServiceValue: BslAnalyzerMcpService | undefined;
   private aiMcpViewProviderValue: AiMcpViewProvider | undefined;
   private lspManagerValue: LspManager | undefined;
-  private readonly bslAnalyzerRootTracker = new BslAnalyzerRootTracker();
+  private bslAnalyzerRootTracker = new BslAnalyzerRootTracker();
   private closed = false;
 
   private constructor(private readonly context: vscode.ExtensionContext) {
@@ -240,7 +252,23 @@ export class Container {
 
   private async start(folders: readonly vscode.WorkspaceFolder[]): Promise<void> {
     void this.sweepStaleOnecParamFiles();
-    await this.workspaceProjects.updateFolders(folders);
+    const initialFolderPaths = folders
+      .filter((folder) => folder.uri.scheme === 'file')
+      .map((folder) => folder.uri.fsPath);
+    const pin = resolveMcpPinnedProjectPath(
+      this.context.workspaceState.get<string>(MCP_PINNED_PROJECT_STATE_KEY),
+      initialFolderPaths
+    );
+    this.mcpPinnedPath = pin.path;
+    if (pin.persist && pin.path) {
+      await this.context.workspaceState.update(MCP_PINNED_PROJECT_STATE_KEY, pin.path);
+    }
+    this.context.subscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        void this.scheduleWorkspaceFoldersUpdate(vscode.workspace.workspaceFolders ?? []);
+      })
+    );
+    await this.applyWorkspaceFolders(folders, true);
     const primary = this.primaryContext;
     if (!primary) {
       this.wireCommandsWithoutProject();
@@ -260,16 +288,211 @@ export class Container {
     this.wireMetadataChangesView();
     this.wireFileCompareContext();
     this.wireConfigurationOperationContext();
+    this.wireMcp(primary);
     await primary.ready;
     if (this.closed) {
       return;
     }
     primary.debugSessionController.register(this.context);
+    const pinned = this.mcpPinnedContext();
+    if (pinned && pinned !== primary) {
+      await pinned.ready;
+      if (this.isClosed()) {
+        return;
+      }
+    }
     this.wireCommands();
     this.wireMcpConfigurationWatcher();
     this.startMcpServer();
     this.wireLsp();
     this.startBslAnalyzerMcpServers();
+  }
+
+  private scheduleWorkspaceFoldersUpdate(folders: readonly vscode.WorkspaceFolder[]): Promise<void> {
+    this.onWorkspaceTopologyWillChange(folders);
+    const run = this.workspaceFolderUpdateChain.then(() => this.applyWorkspaceFolders(folders, false));
+    this.workspaceFolderUpdateChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async applyWorkspaceFolders(
+    folders: readonly vscode.WorkspaceFolder[],
+    initial: boolean
+  ): Promise<void> {
+    const previousIds = new Set(this.workspaceProjects.list().map((context) => context.id));
+    await this.workspaceProjects.updateFolders(folders);
+    if (this.closed) {
+      return;
+    }
+    if (initial) {
+      return;
+    }
+    const active = this.workspaceProjects.list().filter((context) => !context.closing);
+    const kept = active
+      .filter((context) => previousIds.has(context.id))
+      .map((context) => context as ProjectContextRuntime);
+    const selectedBefore = this.selectedProjectId;
+    const selected = this.selectedProjectId ? this.workspaceProjects.get(this.selectedProjectId) : undefined;
+    if (!selected || selected.closing) {
+      const fallback = active[0] as ProjectContextRuntime | undefined;
+      this.selectedProjectId = fallback?.id;
+      if (fallback) {
+        void this.context.workspaceState.update(
+          Container.selectedProjectStateKey,
+          pathKey(fallback.folder.uri.fsPath)
+        );
+      }
+    }
+    await Promise.allSettled(kept.map((context) => context.reloadEntries()));
+    if (this.isClosed()) {
+      return;
+    }
+    this.handleLspServedProjectTopology();
+    this.onWorkspaceTopologyChanged();
+    if (selectedBefore !== this.selectedProjectId) {
+      this.selectedProjectChanged.fire();
+      this.selectedProjectTreeChanged.fire();
+    }
+    this.workspaceProjectsChanged.fire();
+    this.universalPanelViewProvider.refresh();
+    this.metadataChangesViewProvider.refresh();
+  }
+
+  private isClosed(): boolean {
+    return this.closed;
+  }
+
+  private onWorkspaceTopologyWillChange(folders: readonly vscode.WorkspaceFolder[]): void {
+    const openRoots = folders
+      .filter((folder) => folder.uri.scheme === 'file')
+      .map((folder) => folder.uri.fsPath);
+    const state = describeMcpProjectBinding(this.mcpPinnedPath, openRoots);
+    this.mcpCoordinator?.beginTopologyChange(!state.bindingAllowed);
+  }
+
+  private onWorkspaceTopologyChanged(): void {
+    const state = this.mcpBindingState();
+    void this.mcpCoordinator?.endTopologyChange(state.bindingAllowed);
+    this.aiMcpViewProviderValue?.refresh();
+  }
+
+  private mcpBindingState(): McpProjectBindingState {
+    return describeMcpProjectBinding(
+      this.mcpPinnedPath,
+      this.workspaceProjects.list()
+        .filter((context) => !context.closing)
+        .map((context) => context.folder.uri.fsPath)
+    );
+  }
+
+  private mcpProjectInfo(): { path: string; available: boolean; reason?: string } {
+    const state = this.mcpBindingState();
+    return {
+      path: state.pinnedPath ?? this.mcpPinnedPath ?? this.primaryContext?.folder.uri.fsPath ?? '',
+      available: state.bindingAllowed,
+      reason: state.reason,
+    };
+  }
+
+  private mcpPinnedContext(): ProjectContextRuntime | undefined {
+    if (!this.mcpPinnedPath) {
+      return undefined;
+    }
+    const key = pathKey(this.mcpPinnedPath);
+    const found = this.workspaceProjects.list().find(
+      (context) => !context.closing && pathKey(context.folder.uri.fsPath) === key
+    );
+    return found as ProjectContextRuntime | undefined;
+  }
+
+  private wireMcp(runtime: ProjectContextRuntime): void {
+    const target = this.mcpPinnedContext() ?? runtime;
+    const extensionPackageJson = this.context.extension.packageJSON as { version?: string };
+    const mcpServer = new V8McpServer(
+      target.services,
+      target.configurationXmlEditor,
+      this.mcpPinnedPath ?? target.folder.uri.fsPath,
+      typeof extensionPackageJson.version === 'string' ? extensionPackageJson.version : '0.0.0',
+      target.debugSessionController
+    );
+    this.mcpServerValue = mcpServer;
+    const lspManager = this.requireLspManager();
+    const bslAnalyzerMcpService = new BslAnalyzerMcpService(
+      this.outputChannel,
+      () => lspManager.ensureAnalyzerBinary(),
+      () => lspManager.getAnalyzerExecutablePath()
+    );
+    this.bslAnalyzerMcpServiceValue = bslAnalyzerMcpService;
+    const aiMcpViewProvider = new AiMcpViewProvider(
+      this.context.extensionUri,
+      target.folder,
+      this.outputChannel,
+      mcpServer,
+      bslAnalyzerMcpService,
+      new AiSecretStorage(this.context.secrets),
+      () => { void this.mcpCoordinator?.requestStart(true); },
+      () => this.mcpCoordinator?.requestStop() ?? Promise.resolve(),
+      () => this.mcpProjectInfo()
+    );
+    this.aiMcpViewProviderValue = aiMcpViewProvider;
+    this.mcpCoordinator = new McpWindowCoordinator({
+      getOptions: () => this.currentMcpOptions(),
+      isAutoStartEnabled: () => vscode.workspace.getConfiguration('onecdev').get<boolean>('mcp.enabled', true),
+      isBindingAllowed: () => this.mcpBindingState().bindingAllowed,
+      bindingUnavailableReason: () => this.mcpBindingState().reason,
+      startServer: (options, guard) => mcpServer.start(options, guard),
+      forceRestartServer: (options, guard) => mcpServer.forceRestart(options, guard),
+      stopServer: () => mcpServer.stop(),
+      askConflictAction: async (result, options, isCurrent) => {
+        if (!isCurrent()) {
+          return undefined;
+        }
+        const prompt = buildMcpConflictPrompt(result, options.port);
+        const picked = await vscode.window.showWarningMessage(prompt.message, ...prompt.actions);
+        return resolveMcpConflictAction(picked);
+      },
+      openSettings: async () => {
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'onecdev.mcp.port');
+      },
+      log: (line) => this.outputChannel.appendLine(line),
+      onStateChanged: () => this.aiMcpViewProviderValue?.refresh(),
+    });
+    for (const context of this.workspaceProjects.list()) {
+      (context as ProjectContextRuntime).bindSharedServices(
+        this.sharedServicesFor(context as ProjectContextRuntime)
+      );
+    }
+    this.context.subscriptions.push(
+      mcpServer,
+      bslAnalyzerMcpService,
+      aiMcpViewProvider
+    );
+  }
+
+  private handleLspServedProjectTopology(): void {
+    const served = this.lspServedProjectId
+      ? this.workspaceProjects.get(this.lspServedProjectId)
+      : undefined;
+    if (served && !served.closing) {
+      return;
+    }
+    const next = this.selectedProject();
+    this.lspServedProjectId = next?.id;
+    this.bslAnalyzerRootTracker = new BslAnalyzerRootTracker();
+    const manager = this.lspManagerValue;
+    if (!manager) {
+      return;
+    }
+    if (!next) {
+      void manager.stop().catch((error: unknown) => {
+        this.outputChannel.appendLine(`[lsp] Не удалось остановить прежний клиент: ${String(error)}`);
+      });
+      return;
+    }
+    void manager.restart().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      this.outputChannel.appendLine(`[lsp] Не удалось перезапустить bsl-analyzer на новом корне: ${message}`);
+    });
   }
 
   private createProjectContext(folder: vscode.WorkspaceFolder, id: string): ProjectContextRuntime {
@@ -351,7 +574,9 @@ export class Container {
         });
       },
       onEntriesReloaded: (entries) => {
-        this.restartLspOnRootsChange(entries);
+        if (this.lspServedProjectId === runtimeId) {
+          this.restartLspOnRootsChange(entries);
+        }
       },
       onGitRootChanged: (gitRoot) => {
         const current = this.selectedProject();
@@ -543,7 +768,10 @@ export class Container {
           })),
         activeId: () => activeRuntime().id,
         select: (projectId) => this.selectProject(projectId),
-        onDidChange: (listener) => this.selectedProjectChanged.event(listener),
+        onDidChange: (listener) => vscode.Disposable.from(
+          this.selectedProjectChanged.event(listener),
+          this.workspaceProjectsChanged.event(listener)
+        ),
         executeCommand: async (projectId, command, node, options) => {
           const project = this.workspaceProjects.get(projectId);
           // Пока сообщение шло, выбор уже мог смениться — устаревшее действие не выполняем.
@@ -571,10 +799,12 @@ export class Container {
       this.standaloneServerViewProvider
     );
 
+    this.lspServedProjectId = runtime.id;
     const lspManager = new LspManager(this.context, this.outputChannel, async (binary) => {
-      const result = await runtime.bslAnalyzerConfigService.prepareForStart({
+      const served = this.selectedLspServedProject(runtime);
+      const result = await served.bslAnalyzerConfigService.prepareForStart({
         ...binary,
-        projectInitialized: runtime.isProjectInitialized(),
+        projectInitialized: served.isProjectInitialized(),
       });
       const line = formatServiceExcludeLog(result);
       if (line) {
@@ -582,38 +812,8 @@ export class Container {
       }
     });
     this.lspManagerValue = lspManager;
-    const extensionPackageJson = this.context.extension.packageJSON as { version?: string };
-    runtime.bindSharedServices(this.sharedServicesFor(runtime));
-    const mcpServer = new V8McpServer(
-      runtime.services,
-      runtime.configurationXmlEditor,
-      runtime.folder.uri.fsPath,
-      typeof extensionPackageJson.version === 'string' ? extensionPackageJson.version : '0.0.0',
-      runtime.debugSessionController
-    );
-    this.mcpServerValue = mcpServer;
-    const bslAnalyzerMcpService = new BslAnalyzerMcpService(
-      this.outputChannel,
-      () => lspManager.ensureAnalyzerBinary(),
-      () => lspManager.getAnalyzerExecutablePath()
-    );
-    this.bslAnalyzerMcpServiceValue = bslAnalyzerMcpService;
-    const aiMcpViewProvider = new AiMcpViewProvider(
-      this.context.extensionUri,
-      runtime.folder,
-      this.outputChannel,
-      mcpServer,
-      bslAnalyzerMcpService,
-      new AiSecretStorage(this.context.secrets),
-      () => this.startMcpServer(true),
-      () => mcpServer.stop()
-    );
-    this.aiMcpViewProviderValue = aiMcpViewProvider;
     runtime.bindSharedServices(this.sharedServicesFor(runtime));
     this.context.subscriptions.push(
-      mcpServer,
-      bslAnalyzerMcpService,
-      aiMcpViewProvider,
       vscode.window.registerFileDecorationProvider(this.gitMetadataDecorationProvider),
       this.gitMetadataDecorationProvider
     );
@@ -624,6 +824,16 @@ export class Container {
       throw new Error('Контекст проекта не создан');
     }
     return this.primaryContext;
+  }
+
+  private selectedLspServedProject(fallback: ProjectContextRuntime): ProjectContextRuntime {
+    const served = this.lspServedProjectId
+      ? this.workspaceProjects.get(this.lspServedProjectId)
+      : undefined;
+    if (served && !served.closing) {
+      return served as ProjectContextRuntime;
+    }
+    return fallback;
   }
 
   private async loadGitApi(): Promise<GitApiLike | undefined> {
@@ -664,12 +874,14 @@ export class Container {
     this.closed = true;
     this.selectedProjectChanged.dispose();
     this.selectedProjectTreeChanged.dispose();
+    this.workspaceProjectsChanged.dispose();
     // Статус-бар хранилища создаётся лениво и не попадает в subscriptions —
     // диспозим его явно, наравне с disposeCachedAgentOperationServices.
     disposeRepositoryCommandStatusBar();
+    await this.workspaceFolderUpdateChain;
     await Promise.allSettled([
       this.workspaceProjects.close(),
-      this.mcpServerValue?.stop(),
+      this.mcpCoordinator ? this.mcpCoordinator.deactivate() : this.mcpServerValue?.stop(),
       this.bslAnalyzerMcpServiceValue?.stopAll(),
       disposeCachedAgentOperationServices(),
       this.lspManagerValue?.stop(),
@@ -843,14 +1055,7 @@ export class Container {
           return;
         }
         if (event.affectsConfiguration('onecdev.mcp')) {
-          this.mcpServer.stop()
-            .then(() => this.startMcpServer())
-            .catch((error: unknown) => {
-              /* c8 ignore next 3 */
-              this.outputChannel.appendLine(
-                `[mcp][error] не удалось перезапустить MCP-сервер: ${error instanceof Error ? error.message : String(error)}`
-              );
-            });
+          void this.mcpCoordinator?.requestSettingsChange();
         }
         if (event.affectsConfiguration('onecdev.aiMcp')) {
           this.startBslAnalyzerMcpServers();
@@ -860,46 +1065,21 @@ export class Container {
     );
   }
 
-  private startMcpServer(force = false): void {
+  private currentMcpOptions(): V8McpServerOptions {
     const config = vscode.workspace.getConfiguration('onecdev');
-    if (!force && !config.get<boolean>('mcp.enabled', true)) {
-      this.outputChannel.appendLine('[mcp] Автозапуск отключён настройкой onecdev.mcp.enabled');
-      return;
-    }
     const host = config.get<string>('mcp.host', '127.0.0.1');
     if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
       this.outputChannel.appendLine(`[mcp][warn] Небезопасный адрес "${host}" отклонён, используется 127.0.0.1.`);
     }
     const port = config.get<number>('mcp.port', 38481);
-    const options: V8McpServerOptions = {
+    return {
       host: host === '127.0.0.1' || host === 'localhost' || host === '::1' ? host : '127.0.0.1',
       port,
     };
-    void this.requireMcpServer().start(options)
-      .then((result) => this.handleMcpStartResult(result, options))
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        this.outputChannel.appendLine(`[mcp][error] ${message}`);
-      });
   }
 
-  private async handleMcpStartResult(result: McpStartResult, options: V8McpServerOptions): Promise<void> {
-    if (result.kind === 'started' || result.kind === 'reuse') {
-      return;
-    }
-    const prompt = buildMcpConflictPrompt(result, options.port);
-    /* c8 ignore start — чисто-диалоговый vscode-путь */
-    const picked = await vscode.window.showWarningMessage(prompt.message, ...prompt.actions);
-    const action = resolveMcpConflictAction(picked);
-    if (action === 'force-restart') {
-      const restarted = await this.mcpServer.forceRestart(options);
-      await this.handleMcpStartResult(restarted, options);
-      return;
-    }
-    if (action === 'change-port') {
-      await vscode.commands.executeCommand('workbench.action.openSettings', 'onecdev.mcp.port');
-    }
-    /* c8 ignore stop */
+  private startMcpServer(force = false): void {
+    void this.mcpCoordinator?.requestStart(force);
   }
 
   private startBslAnalyzerMcpServers(): void {
