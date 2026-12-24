@@ -160,6 +160,21 @@ suite('OnecParamFile — временный файл и права', function ()
     paramFile.dispose();
   });
 
+  test('удаляет временный каталог, если сериализация аргумента завершилась ошибкой', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-param-cleanup-'));
+    const prefix = path.relative(os.tmpdir(), path.join(root, 'params-'));
+    const invalidArg = {
+      key: '/P',
+      get value(): string { throw new Error('Параметр недоступен'); },
+    };
+    try {
+      assert.throws(() => createOnecParamFile(['DESIGNER', invalidArg], prefix), /Параметр недоступен/);
+      assert.deepStrictEqual(fs.readdirSync(root), []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('withOnecParamFile удаляет файл и при исключении', async () => {
     let createdPath = '';
     await assert.rejects(

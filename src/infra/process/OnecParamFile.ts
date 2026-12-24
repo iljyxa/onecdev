@@ -120,10 +120,8 @@ export function createOnecParamFile(
       },
     };
   } catch (error) {
-    /* c8 ignore start -- защита от утечки каталога при отказе ФС; штатная запись сюда не попадает. */
     removeParamFileDirectory(dirPath);
     throw error;
-    /* c8 ignore stop */
   }
 }
 
