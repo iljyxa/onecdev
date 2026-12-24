@@ -223,5 +223,43 @@ suite('Запуск конфигуратора с параметрами хра�
 
       assert.deepStrictEqual(args, ['ENTERPRISE', '/F', infoBasePath, '/NАдмин', '/Pпароль-базы']);
     });
+
+    test('в агентском режиме проверка запущенного агента получает секреты своей папки', async () => {
+      let secretReads = 0;
+      const agentSecrets = new ProjectSecretStorage({
+        get: () => {
+          secretReads += 1;
+          if (secretReads === 1) {
+            return Promise.resolve(undefined);
+          }
+          return Promise.reject(new Error('секрет-агента'));
+        },
+        store: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      }, workspaceRoot);
+      const originalGetConfiguration = vscode.workspace.getConfiguration;
+      vscode.workspace.getConfiguration = ((section: string, scope?: vscode.ConfigurationScope | null) => {
+        const config = originalGetConfiguration(section, scope);
+        if (section !== 'onecdev.configuration') {
+          return config;
+        }
+        return { ...config, get: () => 'agent' };
+      }) as typeof vscode.workspace.getConfiguration;
+      try {
+        await runDbClientFromWorkspace(
+          { uri: vscode.Uri.file(workspaceRoot), name: 'designer-repo', index: 0 },
+          { appendLine: (line: string) => { outputLines.push(line); } } as unknown as vscode.OutputChannel,
+          agentSecrets,
+          { mode: 'DESIGNER', repository: null }
+        );
+        const args = await designer.waitForArgs();
+
+        assert.deepStrictEqual(args, ['DESIGNER', '/F', infoBasePath, '/NАдмин', '/Pпароль-базы']);
+        assert.strictEqual(secretReads, 2);
+        assert.ok(outputLines.some((line) => line.includes('[agent][warn]') && line.includes('секрет-агента')), outputLines.join('\n'));
+      } finally {
+        vscode.workspace.getConfiguration = originalGetConfiguration;
+      }
+    });
   });
 });

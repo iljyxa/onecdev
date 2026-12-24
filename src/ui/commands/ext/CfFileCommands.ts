@@ -62,6 +62,7 @@ async function dumpConfigurationToCf(services: CommandServices, node?: NodeArg):
     await runDumpConfigurationToCf({
       workspaceFolder: services.workspaceFolder,
       outputChannel: services.outputChannel,
+      secrets: services.projectSecretStorage,
       outputFile,
       extensionName: target.extensionName,
       // Перезапись уже подтверждена самим showSaveDialog.
@@ -105,6 +106,7 @@ async function loadConfigurationFromCf(services: CommandServices, node?: NodeArg
     loaded = await runLoadConfigurationFromCf({
       workspaceFolder: services.workspaceFolder,
       outputChannel: services.outputChannel,
+      secrets: services.projectSecretStorage,
       inputFile,
       extensionName: target.extensionName,
     });
@@ -155,6 +157,7 @@ async function offerPostLoadSteps(services: CommandServices, extensionName: stri
           buildCfApplyTarget(services.workspaceFolder.uri.fsPath, extensionName),
           services.workspaceFolder,
           services.outputChannel,
+          services.projectSecretStorage,
           true
         );
       } catch (error) {
@@ -190,7 +193,11 @@ async function pickDumpTarget(services: CommandServices): Promise<CfFileTarget |
   // Имя расширения берём ТОЛЬКО из базы: выгрузить можно лишь то расширение,
   // которое в базе реально есть, а ручной ввод дал бы ошибку платформы уже
   // после спавна Конфигуратора.
-  const extensions = await listConnectedDatabaseExtensions(services.workspaceFolder, services.outputChannel);
+  const extensions = await listConnectedDatabaseExtensions(
+    services.workspaceFolder,
+    services.outputChannel,
+    services.projectSecretStorage
+  );
   if (!extensions) {
     void vscode.window.showErrorMessage(
       'Не удалось получить список расширений базы: проверьте параметры подключения (env.json) и доступность платформы.'
@@ -218,7 +225,11 @@ async function pickLoadTarget(services: CommandServices): Promise<CfFileTarget |
     return { extensionName: '' };
   }
 
-  const extensions = await listConnectedDatabaseExtensions(services.workspaceFolder, services.outputChannel);
+  const extensions = await listConnectedDatabaseExtensions(
+    services.workspaceFolder,
+    services.outputChannel,
+    services.projectSecretStorage
+  );
   if (!extensions) {
     void vscode.window.showErrorMessage(
       'Не удалось получить список расширений базы: проверьте параметры подключения (env.json) и доступность платформы.'

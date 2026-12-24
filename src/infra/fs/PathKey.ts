@@ -24,3 +24,25 @@ export function pathKey(filePath: string, platform: NodeJS.Platform = process.pl
 export function slashPathKey(filePath: string, platform: NodeJS.Platform = process.platform): string {
   return pathKey(filePath, platform).split(/[\\/]/).join('/');
 }
+
+const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+
+/**
+ * Принадлежит ли путь корню проекта: сам корень и его потомки. Сравнение по
+ * сегментам, а не по строковому префиксу: `/a/project-other` не потомок `/a/project`.
+ * Нормализация `..` и граница тома учитываются; регистр — по правилам платформы.
+ */
+export function isPathInsideRoot(
+  root: string,
+  candidate: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const pathImpl = platform === 'win32' || WINDOWS_ABSOLUTE_PATH.test(root) ? path.win32 : path.posix;
+  const rootKey = fileNameKey(pathImpl.resolve(root), platform);
+  const candidateKey = fileNameKey(pathImpl.resolve(candidate), platform);
+  if (rootKey === candidateKey) {
+    return true;
+  }
+  const prefix = rootKey.endsWith(pathImpl.sep) ? rootKey : `${rootKey}${pathImpl.sep}`;
+  return candidateKey.startsWith(prefix);
+}

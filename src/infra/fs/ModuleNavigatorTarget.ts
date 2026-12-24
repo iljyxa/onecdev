@@ -2,7 +2,7 @@ import * as path from 'path';
 import type { ConfigEntry } from '../../domain/Configuration';
 import { resolveFilePart } from '../git/MetadataChangeResolver';
 import { resolveConfigurationXmlByModule, resolveObjectXmlPath } from './MetaPathResolver';
-import { fileNameKey, pathKey, slashPathKey } from './PathKey';
+import { fileNameKey, isPathInsideRoot, pathKey } from './PathKey';
 
 interface ModuleNavigatorTarget {
   readonly rootPath: string;
@@ -16,9 +16,8 @@ export function resolveModuleNavigatorTarget(
   platform: NodeJS.Platform = process.platform,
 ): ModuleNavigatorTarget | undefined {
   if (path.extname(filePath).toLowerCase() !== '.bsl') {return undefined;}
-  const fileKey = slashPathKey(filePath, platform);
   const entry = entries
-    .filter(({ rootPath }) => fileKey.startsWith(`${slashPathKey(rootPath, platform).replace(/\/$/, '')}/`))
+    .filter(({ rootPath }) => isPathInsideRoot(rootPath, filePath, platform))
     .sort((a, b) => b.rootPath.length - a.rootPath.length)
     .at(0);
   if (!entry) {return undefined;}

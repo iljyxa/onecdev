@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { AgentConfigurationTarget } from '../../domain/agent';
+import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 
 export interface AgentWorkspacePaths {
@@ -86,11 +87,11 @@ export class AgentWorkspaceService {
   }
 
   toAgentPath(localPath: string): string {
-    const relative = path.relative(this.getAgentFileRoot(), localPath);
-    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    const root = this.getAgentFileRoot();
+    if (!isPathInsideRoot(root, localPath) || pathKey(localPath) === pathKey(root)) {
       throw new Error(`Путь агента должен находиться внутри проекта: ${localPath}`);
     }
-    return relative.split(path.sep).join('/');
+    return path.relative(root, localPath).split(path.sep).join('/');
   }
 }
 

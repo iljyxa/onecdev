@@ -4,6 +4,7 @@ import * as path from 'path';
 import type * as vscode from 'vscode';
 import type { ConfigurationDumpHandle, ConfigurationDumpRequest } from '../../../infra/agent';
 import { collectAllRelativeFiles } from '../../../infra/agent/DirectorySnapshot';
+import type { ProjectSecretStorage } from '../../../infra/environment';
 import { buildExportToTempCliArgs, configurationProcessPort, isAgentConfigurationOperationMode } from './ExtensionCommandRunner';
 
 export interface ConfigurationDumpTarget {
@@ -29,6 +30,7 @@ export async function dumpConfigurationToTemp(
   request: ConfigurationDumpRequest,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   onProgress?: ReportProgress
 ): Promise<ConfigurationDumpResult> {
   const title = `Выгрузка «${target.name}» из базы во временный каталог`;
@@ -43,6 +45,7 @@ export async function dumpConfigurationToTemp(
         showSuccessMessage: false,
         workspaceFolder,
         outputChannel,
+        secrets,
         rootPath: target.rootPath,
         hooks: { onProgress },
       },
@@ -63,7 +66,7 @@ export async function dumpConfigurationToTemp(
   let tempRoot: string | undefined;
   try {
     const settingsPath = configurationProcessPort.resolveSettingsPath(workspaceRoot, target.rootPath);
-    const connection = await configurationProcessPort.resolveConnectionFromSettings(settingsPath);
+    const connection = await configurationProcessPort.resolveConnectionFromSettings(settingsPath, secrets);
     tempRoot = configurationProcessPort.createWorkspaceTempDir(workspaceRoot, 'repository-dump-');
     const tempConfigDir = path.join(tempRoot, target.kind);
     fs.mkdirSync(tempConfigDir, { recursive: true });

@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { META_TYPES } from '../../../domain/MetaTypes';
 import type { ModuleSlot } from '../../../domain/ModuleSlot';
 import { getObjectLocationFromXml } from '../../../infra/fs/MetaPathResolver';
+import { isPathInsideRoot } from '../../../infra/fs/PathKey';
 import { parseConfigXml } from '../../../infra/xml';
 import type { ConfigEntry } from '../../../domain/Configuration';
 import type { MetadataNode } from '../../tree/TreeNode';
@@ -219,6 +220,5 @@ function readConfigName(entry: ConfigEntry): string {
 }
 
 function isInside(filePath: string, rootPath: string): boolean {
-  const rel = path.relative(path.resolve(rootPath), path.resolve(filePath));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return isPathInsideRoot(rootPath, filePath);
 }

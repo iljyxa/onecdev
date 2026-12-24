@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { planExtensionChoices } from '../../../infra/environment';
-import { pathKey } from '../../../infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../../../infra/fs/PathKey';
 import { describeFsError, removePathWithRetries } from '../../../infra/fs/PathRemoval';
 import type { CommandServices } from '../_shared';
 import type { listConnectedDatabaseExtensions, runDecompileExtension } from './ExtensionCommandRunner';
@@ -78,6 +78,7 @@ export async function connectExtension(
         extensionRoot,
         services.workspaceFolder,
         services.outputChannel,
+        services.projectSecretStorage,
         hooks
       );
     }
@@ -111,7 +112,7 @@ async function resolveExtensionNameToConnect(
   const workspaceRoot = services.workspaceFolder.uri.fsPath;
   let dbNames: string[] | undefined;
   try {
-    dbNames = await listDatabaseExtensions(services.workspaceFolder, services.outputChannel);
+    dbNames = await listDatabaseExtensions(services.workspaceFolder, services.outputChannel, services.projectSecretStorage);
   } catch (error) {
     showConfigurationCommandError('Не удалось получить список расширений из базы.', error, services);
     return failedOutcome([], { error });
@@ -156,10 +157,7 @@ function readConnectedExtensionFolderNames(workspaceRoot: string): string[] {
 }
 
 function isPathInside(filePath: string, rootPath: string): boolean {
-  const normalizedFilePath = pathKey(filePath);
-  const normalizedRootPath = pathKey(rootPath);
-  const relative = path.relative(normalizedRootPath, normalizedFilePath);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return pathKey(filePath) !== pathKey(rootPath) && isPathInsideRoot(rootPath, filePath);
 }
 
 function isDirectory(directoryPath: string): boolean {

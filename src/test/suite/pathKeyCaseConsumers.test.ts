@@ -421,7 +421,11 @@ suite('ExtensionCommandRunner — ключ кэша сервиса агента 
       const log: string[] = [];
       const folder = workspaceFolderOf(workspaceRoot);
 
-      const result = await getAgentOperationServiceForInteractiveDesigner(folder, createOutputChannel(log));
+      const result = await getAgentOperationServiceForInteractiveDesigner(
+        folder,
+        createOutputChannel(log),
+        new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot)
+      );
 
       assert.strictEqual(result, undefined);
       assert.ok(log.some((line) => line.startsWith('[agent][warn]') && line.includes('Не найден env.json')), log.join('\n'));

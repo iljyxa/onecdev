@@ -5,7 +5,7 @@ import type { ConfigEntry } from '../../domain/Configuration';
 import { META_TYPES, isModuleSlotValid } from '../../domain/MetaTypes';
 import { resolveFilePart } from '../git/MetadataChangeResolver';
 import { resolveConfigurationXmlByModule, resolveFormXmlByModule, resolveObjectXmlPath, resolveChildFormDescriptor } from '../fs/MetaPathResolver';
-import { pathKey } from '../fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { parseConfigXml } from '../xml';
 
 export interface DebugSources {
@@ -49,8 +49,7 @@ export async function resolveDebugSources(entries: readonly ConfigEntry[], activ
 }
 
 function contains(root: string, file: string): boolean {
-  const relative = path.relative(pathKey(root), pathKey(file));
-  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  return isPathInsideRoot(root, file);
 }
 
 function nearestRoot(roots: readonly DebugRoot[], file: string): DebugRoot | undefined {
