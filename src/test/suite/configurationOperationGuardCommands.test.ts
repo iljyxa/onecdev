@@ -1479,6 +1479,8 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     servicesBox.current = createServices({
       configurationOperationGuard: guard, repositoryService,
       markConfigurationsClean: () => undefined,
+      // Поток показывает прогресс операции; на медленном раннере таймер успевает его опубликовать.
+      setTreeProcessingState: () => undefined,
     });
     repositoryDepsBox.current = {
       ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
