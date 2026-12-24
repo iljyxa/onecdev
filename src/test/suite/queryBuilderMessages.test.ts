@@ -34,6 +34,10 @@ suite('Конструктор запросов 1С: протокол webview (#2
       parseQueryBuilderUiMessage({ type: 'expressionErrors', errors: [] }),
       { type: 'expressionErrors', errors: [] }
     );
+    assert.deepStrictEqual(
+      parseQueryBuilderUiMessage({ type: 'documentPending' }),
+      { type: 'documentPending' }
+    );
     const document = validDocument();
     const update = parseQueryBuilderUiMessage({ type: 'update', document });
     if (update?.type !== 'update') {
@@ -87,11 +91,18 @@ suite('Конструктор запросов 1С: протокол webview (#2
       { type: 'expressionErrors', errors: [''] },
       { type: 'expressionErrors', errors: ['   '] },
       { type: 'expressionErrors', errors: [], extra: true },
+      { type: 'documentPending', extra: true },
+      { type: 'documentPending', document: validDocument() },
+      { type: 'ready', extra: true },
+      { type: 'cancel', extra: true },
+      { type: 'requestTableFields', table: 'Т', extra: true },
       { type: 'update' },
       { type: 'update', document: null },
+      { type: 'update', document: validDocument(), extra: true },
       { type: 'update', document: { statements: 'нет' } },
       { type: 'confirm', document: null },
-      { type: 'confirm', document: [] },
+      { type: 'confirm', document: [], extra: true },
+      { type: 'confirm', document: validDocument(), extra: true },
     ]) {
       assert.strictEqual(parseQueryBuilderUiMessage(raw), undefined, JSON.stringify(raw));
     }

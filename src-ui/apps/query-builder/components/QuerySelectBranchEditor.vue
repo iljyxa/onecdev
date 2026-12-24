@@ -66,6 +66,29 @@
         />
       </label>
       <button type="button" class="secondary" @click="removeSelectItem(index)">Удалить</button>
+      <div v-if="item.nestedFields !== undefined" class="row nested-fields-row">
+        <label class="grow">Вложенные поля
+          <input
+            :value="nestedFieldsTextAt(index)"
+            placeholder="Поле1, Поле2 КАК П, *"
+            @focus="focusNestedFields(index)"
+            @blur="blurNestedFields(index)"
+            @input="setItemNestedFieldsText(index, ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+        <button type="button" class="secondary" @click="removeItemNestedFields(index)">
+          Убрать вложенные поля
+        </button>
+        <div v-if="nestedFieldsErrorAt(index)" class="field-error">
+          {{ nestedFieldsErrorAt(index) }}
+        </div>
+      </div>
+      <button
+        v-else
+        type="button"
+        class="secondary"
+        @click="addItemNestedFields(index)"
+      >Вложенные поля</button>
     </div>
     <div class="row">
       <button type="button" class="secondary" @click="addSelectItem">Добавить поле</button>
@@ -185,15 +208,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, toRaw, watch } from 'vue';
+import { computed, inject, onUnmounted, ref, toRaw, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
-import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  clearQueryBuilderExpressionError,
+  setQueryBuilderExpressionError,
+  type QueryBuilderFieldOption,
+} from '../../../../src/domain/query/QueryBuilderUiState';
 import {
   appendQueryBuilderRowKey,
   createQueryBuilderRowKeys,
   removeQueryBuilderRowKey,
   resetQueryBuilderRowKeys,
 } from '../../../../src/domain/query/QueryBuilderRowKeys';
+import {
+  formatQueryNestedFieldsText,
+  parseQueryNestedFieldsText,
+} from '../../../../src/domain/query/QueryExpressionListText';
 import type {
   QueryCommaJoin,
   QueryExplicitJoin,
@@ -206,6 +237,7 @@ import type {
   QuerySource,
 } from '../../../../src/domain/query/QueryModel';
 import { commentsToText, withComments } from '../comments';
+import { nextQueryExpressionInputId, QUERY_BUILDER_UI_KEY } from '../context';
 import QueryExpressionInput from './QueryExpressionInput.vue';
 import QuerySourceEditor from './QuerySourceEditor.vue';
 
@@ -220,13 +252,149 @@ const emit = defineEmits<{
   (event: 'requestTableFields', table: string): void;
 }>();
 
+const ui = inject(QUERY_BUILDER_UI_KEY, null);
 const branch = computed(() => props.branch);
 const selectKeys = ref(createQueryBuilderRowKeys(branch.value.select.length, 'select'));
 const joinKeys = ref(
   createQueryBuilderRowKeys(branch.value.from?.joins.length ?? 0, 'join')
 );
 const groupKeys = ref(createQueryBuilderRowKeys(branch.value.groupBy.length, 'group'));
+const nestedErrorBase = nextQueryExpressionInputId();
+const nestedDrafts = ref<Record<string, string>>({});
+const nestedErrors = ref<Record<string, string>>({});
 let lastLocalBranch: QuerySelectBranch | null = null;
+
+function nestedFieldsErrorId(key: string): string {
+  return `${nestedErrorBase}:${key}`;
+}
+
+function setNestedFieldsError(key: string, message: string): void {
+  const next = { ...nestedErrors.value };
+  if (message === '') {
+    delete next[key];
+  } else {
+    next[key] = message;
+  }
+  nestedErrors.value = next;
+  if (ui === null) {
+    return;
+  }
+  if (message === '') {
+    clearQueryBuilderExpressionError(ui, nestedFieldsErrorId(key));
+  } else {
+    setQueryBuilderExpressionError(ui, nestedFieldsErrorId(key), message);
+  }
+}
+
+function clearNestedDraft(key: string): void {
+  const next = { ...nestedDrafts.value };
+  delete next[key];
+  nestedDrafts.value = next;
+}
+
+function clearAllNestedFieldsErrors(): void {
+  for (const key of Object.keys(nestedErrors.value)) {
+    setNestedFieldsError(key, '');
+  }
+  nestedDrafts.value = {};
+}
+
+function nestedFieldsTextAt(index: number): string {
+  const key = selectKeys.value.keys[index];
+  if (key === undefined) {
+    return '';
+  }
+  const draft = nestedDrafts.value[key];
+  if (draft !== undefined) {
+    return draft;
+  }
+  const item = branch.value.select[index];
+  return formatQueryNestedFieldsText(item?.nestedFields ?? []);
+}
+
+function nestedFieldsErrorAt(index: number): string {
+  const key = selectKeys.value.keys[index];
+  return key === undefined ? '' : nestedErrors.value[key] ?? '';
+}
+
+function focusNestedFields(index: number): void {
+  const key = selectKeys.value.keys[index];
+  if (key === undefined) {
+    return;
+  }
+  nestedDrafts.value = {
+    ...nestedDrafts.value,
+    [key]: nestedFieldsTextAt(index),
+  };
+}
+
+function blurNestedFields(index: number): void {
+  const key = selectKeys.value.keys[index];
+  if (key === undefined || nestedErrors.value[key] !== undefined) {
+    return;
+  }
+  clearNestedDraft(key);
+}
+
+function commitNestedFields(key: string, text: string): void {
+  const index = selectKeys.value.keys.indexOf(key);
+  if (index < 0) {
+    return;
+  }
+  const item = branch.value.select[index];
+  const parsed = parseQueryNestedFieldsText(text, item?.nestedFields);
+  if (!parsed.ok) {
+    setNestedFieldsError(key, parsed.reason);
+    return;
+  }
+  setNestedFieldsError(key, '');
+  updateSelectItem(index, (current) => {
+    if (parsed.fields.length === 0) {
+      if (current.nestedFields === undefined) {
+        return current;
+      }
+      const rest = { ...current };
+      Reflect.deleteProperty(rest, 'nestedFields');
+      return rest;
+    }
+    return { ...current, nestedFields: parsed.fields };
+  });
+  if (parsed.fields.length === 0) {
+    clearNestedDraft(key);
+  }
+}
+
+function setItemNestedFieldsText(index: number, value: string): void {
+  const key = selectKeys.value.keys[index];
+  if (key === undefined) {
+    return;
+  }
+  nestedDrafts.value = { ...nestedDrafts.value, [key]: value };
+  commitNestedFields(key, value);
+}
+
+function addItemNestedFields(index: number): void {
+  updateSelectItem(index, (current) => ({
+    ...current,
+    nestedFields: [{ name: 'Поле' }],
+  }));
+}
+
+function removeItemNestedFields(index: number): void {
+  const key = selectKeys.value.keys[index];
+  if (key !== undefined) {
+    setNestedFieldsError(key, '');
+    clearNestedDraft(key);
+  }
+  updateSelectItem(index, (current) => {
+    if (current.nestedFields === undefined) {
+      return current;
+    }
+    const rest = { ...current };
+    Reflect.deleteProperty(rest, 'nestedFields');
+    return rest;
+  });
+}
 
 function updateBranch(update: (current: QuerySelectBranch) => QuerySelectBranch): void {
   const next = update(branch.value);
@@ -243,6 +411,7 @@ watch(
     if (toRaw(value) === toRaw(lastLocalBranch)) {
       return;
     }
+    clearAllNestedFieldsErrors();
     selectKeys.value = resetQueryBuilderRowKeys(selectKeys.value, value.select.length);
     joinKeys.value = resetQueryBuilderRowKeys(joinKeys.value, value.from?.joins.length ?? 0);
     groupKeys.value = resetQueryBuilderRowKeys(groupKeys.value, value.groupBy.length);
@@ -506,4 +675,8 @@ function removeHaving(): void {
 function requestTableFields(table: string): void {
   emit('requestTableFields', table);
 }
+
+onUnmounted(() => {
+  clearAllNestedFieldsErrors();
+});
 </script>

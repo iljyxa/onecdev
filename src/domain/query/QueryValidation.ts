@@ -197,6 +197,7 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
   if (into !== undefined && isRecord(query) && query.totals !== undefined) {
     ctx.errors.push(`${where}: ИТОГИ не допускаются в запросе с ПОМЕСТИТЬ.`);
   }
+  validateIndexBy(ctx, state, statement.indexBy, into !== undefined, number, where);
 
   validateSelectQuery(ctx, { number, state }, query, 0, where);
   // ВТ из ПОМЕСТИТЬ становится доступной только последующим инструкциям.
@@ -204,6 +205,33 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
     const normalized = normalizeQueryTempTableName(intoName);
     state.activeTempTables.add(normalized);
     state.destroyedTempTables.delete(normalized);
+  }
+}
+
+function validateIndexBy(
+  ctx: ValidationContext,
+  state: PackageState,
+  indexBy: unknown,
+  hasInto: boolean,
+  number: number,
+  where: string
+): void {
+  if (indexBy === undefined) {
+    return;
+  }
+  if (!hasInto) {
+    ctx.errors.push(
+      `${where}: ИНДЕКСИРОВАТЬ ПО допустимо только в инструкции с ПОМЕСТИТЬ.`
+    );
+  }
+  const items = asArray(indexBy);
+  if (items === undefined || items.length === 0) {
+    ctx.errors.push(`${where}: список полей ИНДЕКСИРОВАТЬ ПО пуст или имеет неверный вид.`);
+    return;
+  }
+  const stmt: StatementContext = { number, state };
+  for (const item of items) {
+    validateExpression(ctx, stmt, item, 0, `${where}: ИНДЕКСИРОВАТЬ ПО`, false);
   }
 }
 
@@ -352,6 +380,39 @@ function validateSelectItem(ctx: ValidationContext, stmt: StatementContext, item
   validateComments(ctx, item.comments, where);
   validateExpression(ctx, stmt, item.expression, depth, where, true);
   validateAlias(ctx, item.alias, `${where}: псевдоним`);
+  validateNestedFields(ctx, item.nestedFields, where);
+}
+
+function validateNestedFields(
+  ctx: ValidationContext,
+  nestedFields: unknown,
+  where: string
+): void {
+  if (nestedFields === undefined) {
+    return;
+  }
+  const fields = asArray(nestedFields);
+  if (fields === undefined || fields.length === 0) {
+    ctx.errors.push(`${where}: список полей вложенной таблицы пуст или имеет неверный вид.`);
+    return;
+  }
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    const fieldWhere = `${where}: поле вложенной таблицы ${String(index + 1)}`;
+    if (!isRecord(field)) {
+      ctx.errors.push(`${fieldWhere}: некорректная структура.`);
+      continue;
+    }
+    validateComments(ctx, field.comments, fieldWhere);
+    if (field.name !== '*') {
+      if (!isIdentifier(field.name)) {
+        ctx.errors.push(`${fieldWhere}: некорректное имя поля «${describeValue(field.name)}».`);
+      } else if (isReservedAliasWord(field.name)) {
+        ctx.errors.push(`${fieldWhere}: недопустимое имя поля «${field.name}».`);
+      }
+    }
+    validateAlias(ctx, field.alias, `${fieldWhere}: псевдоним`);
+  }
 }
 
 function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unknown, depth: number, where: string): void {

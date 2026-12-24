@@ -31,8 +31,17 @@ export interface QueryTopClause {
   readonly comments?: readonly QueryComment[];
 }
 
+/** Поле выборки вложенной таблицы: `Т.Товары.(Номенклатура КАК Н)`. */
+export interface QuerySelectNestedField {
+  readonly name: string;
+  readonly alias?: string;
+  readonly comments?: readonly QueryComment[];
+}
+
 export interface QuerySelectItem {
   readonly expression: QueryExpression;
+  /** Необязательный список полей вложенной таблицы после пути `Т.Товары.(...)`. */
+  readonly nestedFields?: readonly QuerySelectNestedField[];
   readonly alias?: string;
   readonly comments?: readonly QueryComment[];
 }
@@ -141,6 +150,8 @@ export interface QuerySelectStatement {
   readonly kind: 'select';
   readonly into?: string;
   readonly query: QuerySelectQuery;
+  /** Поля индекса временной таблицы: `ИНДЕКСИРОВАТЬ ПО ...` (только с ПОМЕСТИТЬ). */
+  readonly indexBy?: readonly QueryExpression[];
   readonly terminated: boolean;
   readonly comments?: readonly QueryComment[];
 }

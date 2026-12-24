@@ -17,6 +17,20 @@
         />
       </label>
     </div>
+    <template v-if="showIndexBy">
+      <div class="row">
+        <label class="grow">ИНДЕКСИРОВАТЬ ПО
+          <input
+            :value="indexByText"
+            placeholder="Т.Поле1, Т.Поле2"
+            @focus="indexByFocused = true"
+            @blur="indexByFocused = false"
+            @input="setIndexByText(($event.target as HTMLInputElement).value)"
+          />
+        </label>
+      </div>
+      <div v-if="indexByError" class="field-error">{{ indexByError }}</div>
+    </template>
     <div class="row">
       <label class="check">
         <input
@@ -119,15 +133,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, toRaw, watch } from 'vue';
+import { computed, inject, onUnmounted, ref, toRaw, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
-import type { QueryBuilderAvailableFields } from '../../../../src/domain/query/QueryBuilderUiState';
+import {
+  clearQueryBuilderExpressionError,
+  setQueryBuilderExpressionError,
+  type QueryBuilderAvailableFields,
+} from '../../../../src/domain/query/QueryBuilderUiState';
 import {
   appendQueryBuilderRowKey,
   createQueryBuilderRowKeys,
   removeQueryBuilderRowKey,
   resetQueryBuilderRowKeys,
 } from '../../../../src/domain/query/QueryBuilderRowKeys';
+import {
+  formatQueryExpressionListText,
+  parseQueryExpressionListText,
+} from '../../../../src/domain/query/QueryExpressionListText';
 import type {
   QueryExpression,
   QueryOrderItem,
@@ -138,6 +160,7 @@ import type {
   QueryUnionBranch,
 } from '../../../../src/domain/query/QueryModel';
 import { commentsToText, withComments } from '../comments';
+import { nextQueryExpressionInputId, QUERY_BUILDER_UI_KEY } from '../context';
 import QueryExpressionInput from './QueryExpressionInput.vue';
 import QuerySelectBranchEditor from './QuerySelectBranchEditor.vue';
 import QueryTotalsEditor from './QueryTotalsEditor.vue';
@@ -158,7 +181,18 @@ const emit = defineEmits<{
   (event: 'requestTableFields', table: string): void;
 }>();
 
+const ui = inject(QUERY_BUILDER_UI_KEY, null);
 const statement = computed(() => props.statement);
+const showIndexBy = computed(
+  () =>
+    props.allowInto &&
+    statement.value.into !== undefined &&
+    statement.value.into.trim() !== ''
+);
+const indexByText = ref(formatQueryExpressionListText(statement.value.indexBy ?? []));
+const indexByError = ref('');
+const indexByFocused = ref(false);
+const indexByErrorId = nextQueryExpressionInputId();
 const unionKeys = ref(
   createQueryBuilderRowKeys(statement.value.query.unions.length, 'union')
 );
@@ -171,6 +205,49 @@ function emitStatement(next: QuerySelectStatement): void {
   lastLocalQuery = next.query;
   emit('update:statement', next);
 }
+
+function setIndexByError(message: string): void {
+  indexByError.value = message;
+  if (ui === null) {
+    return;
+  }
+  if (message === '') {
+    clearQueryBuilderExpressionError(ui, indexByErrorId);
+  } else {
+    setQueryBuilderExpressionError(ui, indexByErrorId, message);
+  }
+}
+
+function setIndexByText(value: string): void {
+  indexByText.value = value;
+  const parsed = parseQueryExpressionListText(value);
+  if (!parsed.ok) {
+    setIndexByError(parsed.reason);
+    return;
+  }
+  setIndexByError('');
+  if (parsed.expressions.length === 0) {
+    if (statement.value.indexBy === undefined) {
+      return;
+    }
+    const rest = { ...statement.value };
+    Reflect.deleteProperty(rest, 'indexBy');
+    emitStatement(rest);
+    return;
+  }
+  emitStatement({ ...statement.value, indexBy: parsed.expressions });
+}
+
+watch(
+  () => props.statement.indexBy,
+  (value) => {
+    if (indexByFocused.value) {
+      return;
+    }
+    indexByText.value = formatQueryExpressionListText(value ?? []);
+    setIndexByError('');
+  }
+);
 
 watch(
   () => props.statement.query,
@@ -347,4 +424,10 @@ function removeTotals(): void {
 function requestTableFields(table: string): void {
   emit('requestTableFields', table);
 }
+
+onUnmounted(() => {
+  if (ui !== null) {
+    clearQueryBuilderExpressionError(ui, indexByErrorId);
+  }
+});
 </script>

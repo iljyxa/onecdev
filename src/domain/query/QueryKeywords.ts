@@ -28,6 +28,7 @@ const KEYWORD_GROUPS: readonly KeywordGroup[] = [
   { canonical: 'ОБЪЕДИНИТЬ', aliases: ['UNION'] },
   { canonical: 'ВСЕ', aliases: ['ALL'] },
   { canonical: 'ПОМЕСТИТЬ', aliases: ['INTO'] },
+  { canonical: 'ИНДЕКСИРОВАТЬ', aliases: ['INDEX'] },
   { canonical: 'УНИЧТОЖИТЬ', aliases: ['DROP'] },
   { canonical: 'ИТОГИ', aliases: ['TOTALS'] },
   { canonical: 'ОБЩИЕ', aliases: ['OVERALL'] },

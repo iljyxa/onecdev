@@ -58,56 +58,81 @@
     `generateQueryDocument`;
   - `QueryValidation.ts` (новый) — `validateQueryDocument` (структура, ВТ, псевдонимы, размещение секций,
     roundtrip);
-  - `QueryTableCatalog.ts` (новый) — декларативные сведения о видах таблиц и виртуальных таблицах по
-    `MetaKind` (префиксы не дублируются — берутся из `ONE_C_TYPE_NAMES`);
+  - `QueryTableCatalog.ts` (новый) — доменный каталог таблиц запросов поверх `MetaKind`: декларативные
+    сведения о видах таблиц и виртуальных таблицах (префиксы не дублируются — берутся из
+    `ONE_C_TYPE_NAMES`). Это не параллельный реестр типов метаданных: `META_TYPES` остаётся единым
+    реестром типов (новый вид метаданных — одна запись в нём), а `QUERY_TABLE_KIND_DEFS` перечисляет
+    только виды, у которых есть таблицы запросов; виды без таблиц запросов в каталоге не перечисляются;
   - `QueryFieldResolver.ts` (новый) — вычисление полей/псевдонимов ВТ, подзапросов и источников;
-  - `QueryBuilderProtocol.ts` — DTO и сообщения webview под `QueryDocument`, включая `expressionErrors`;
+  - `QueryBuilderProtocol.ts` — DTO и сообщения webview под `QueryDocument`, включая `expressionErrors`,
+    `nestedFields`/`QuerySelectNestedFieldDto`, `indexBy` (в `QuerySelectStatement`), `documentPending`;
   - `QueryBuilderUiState.ts` — чистая UI-логика пакета, активной инструкции, редактирования и
-    автодополнения; проверка бюджета DTO перед отправкой `update`/`confirm` (`confirmQueryBuilderDocument`);
+    автодополнения; проверка бюджета DTO перед отправкой `update`/`confirm` (`confirmQueryBuilderDocument`)
+    с отправкой `documentPending` при превышении; константы сообщений блокировки
+    (`QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE`, `QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE`) и
+    очистка статуса блокировки после исправления последней ошибки выражения;
   - `QueryBuilderRowKeys.ts` — стабильные ключи строк UI-списков (поля выбора, соединения, группировки,
     объединения, сортировка, параметры источника, агрегаты и группировки итогов), не зависящие от индекса;
+  - `QueryExpressionListText.ts` (новый) — разбор/форматирование текстовых списков конструктора:
+    `parseQueryExpressionListText`/`formatQueryExpressionListText` для `ИНДЕКСИРОВАТЬ ПО` и
+    `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText` для `nestedFields` (сохранение псевдонимов и
+    комментариев прежних полей по имени при правке списка);
   - `QueryDocumentBudget.ts` — общий бюджет DTO (`MAX_DOCUMENT_DEPTH = 512`, `MAX_DOCUMENT_NODES = 50_000`,
     `withinDocumentSize`, `withinDocumentDepth`, `queryDocumentBudgetViolation`) для строгого разбора
     сообщений webview, проверки в самом webview перед `update`/`confirm` и проверки запроса до открытия
-    панели.
-- `src/domain/MetaObject.ts` (аддитивно) — `MetaObjectProperties.periodicity`, `MetaChild.types` для
-  корректных типов полей/периодичности регистров; `src/infra/xml/ObjectXmlReader.ts` заполняет их без
-  regex-парсинга XML вне `infra/xml`.
+    панели; подсчёт глубины согласован с DTO-парсером: плоские цепочки `binary`/`fieldAccess` и
+    `comments` глубину не наращивают, чередование unary/binary и ветви `case` учитываются теми же
+    правилами.
+- `src/domain/MetaObject.ts` (аддитивно) — `MetaObjectProperties.periodicity`, `MetaObjectProperties.registerType`
+  (`<RegisterType>` регистра накопления: `Balance`/`Turnovers`), `MetaChild.types` для корректных типов
+  полей/периодичности/вида регистров; `src/infra/xml/ObjectXmlReader.ts` заполняет их без regex-парсинга
+  XML вне `infra/xml`.
 - `src/infra/query/`:
   - `QueryMetadataService.ts` — полный каталог таблиц, табличные части, виртуальные таблицы, параметры, поля,
     типы, кэш полей; использует `MetaPathResolver.resolveXml`, `parseConfigXml`, `parseObjectXml` и
-    `ONE_C_TYPE_NAMES`, без новых реестров префиксов;
+    `ONE_C_TYPE_NAMES`, без новых реестров префиксов; единая проверка доступности виртуальной таблицы
+    (`isVirtualTableAvailable`: `requiresPeriodicity` и `requiresBalanceRegister`) для списка таблиц, схемы,
+    параметров, групп полей и проверки дочерних таблиц;
   - `BslQueryLiteral.ts` — открытие/замена литерала с ведущими комментариями и пакетами; возвращает
     `QueryDocument`; `renderQueryLiteralEdit`/`renderQueryInsertion` и проверки конкатенации/шаблонов
     сохраняются;
   - `QueryConfigSelector.ts` — без изменений контракта.
 - `src/ui/views/queryBuilder/`:
-  - `QueryBuilderViewProvider.ts` — сессия хранит `QueryDocument`, собирает все таблицы документа рекурсивно
-    (пакет, объединения, подзапросы), валидирует и применяет правку с прежними guard'ами;
-  - `queryBuilderMessages.ts` — диспетчер входящих сообщений; строгий разбор документа выносится в
-    `queryDocumentMessageParser.ts` (без `any`, с ограничением глубины), чтобы не растить God-файл;
+  - `QueryBuilderViewProvider.ts` — сессия хранит `QueryDocument`, `configKind`, `expressionErrors`,
+    `lostDraft`, `pendingDocument`; собирает все таблицы документа рекурсивно (пакет, объединения,
+    подзапросы), валидирует и применяет правку с прежними guard'ами; каталог таблиц и параметры ВТ для
+    валидации перечитываются через `QueryMetadataService.readTables` при построении состояния,
+    предпросмотре и подтверждении (изменения XML после открытия панели подхватываются);
+  - `queryBuilderMessages.ts` — публичная точка входа входящих сообщений (реэкспорт строгого разбора
+    `parseQueryBuilderUiMessage`/`parseQueryDocumentDto` из `queryDocumentMessageParser.ts` без `any`,
+    с ограничением глубины), чтобы не растить God-файл;
   - `src/ui/commands/query/QueryBuilderCommands.ts` — контракт команд не меняется.
 - `src-ui/`:
   - `shared/types/queryBuilder.ts` — реэкспорт новых типов из `QueryBuilderProtocol.ts`;
   - `apps/query-builder/QueryBuilderApp.vue` — оболочка, список/вкладки инструкций, предпросмотр всего пакета,
     ошибки/статус; редакторы выносятся в `apps/query-builder/components/`:
-    `QuerySelectStatementEditor.vue`, `QuerySelectBranchEditor.vue`, `QuerySourceEditor.vue`,
-    `QueryTotalsEditor.vue`, `QueryExpressionInput.vue` (AST ↔ текст через `parseQueryExpression`/
-    `formatQueryExpression`), `styles.css`.
+    `QuerySelectStatementEditor.vue` (включая поле «ИНДЕКСИРОВАТЬ ПО», видимое при заполненном
+    `ПОМЕСТИТЬ`), `QuerySelectBranchEditor.vue` (включая «Вложенные поля» у элемента выбора),
+    `QuerySourceEditor.vue`, `QueryTotalsEditor.vue`, `QueryExpressionInput.vue` (AST ↔ текст через
+    `parseQueryExpression`/`formatQueryExpression`), `styles.css`.
 - Тесты (`src/test/suite/`): новые `queryKeywordsTokenizer.test.ts`, `queryExpressionAst.test.ts`,
   `queryDocumentParser.test.ts`, `queryDocumentGenerator.test.ts`, `queryTableCatalog.test.ts`,
-  `queryFieldResolver.test.ts`, `queryBuilderRowKeys.test.ts`; обновляются `queryEngine.test.ts`,
-  `queryMetadata.test.ts`,
+  `queryFieldResolver.test.ts`, `queryExpressionListText.test.ts`, `queryBuilderRowKeys.test.ts`;
+  обновляются `queryEngine.test.ts`, `queryMetadata.test.ts`,
   `bslQueryLiteral.test.ts`, `queryBuilderMessages.test.ts`, `queryBuilderUiState.test.ts`,
   `queryBuilderViewProvider.test.ts`, `queryBuilderCommands.test.ts`, `queryBuilderE2E.test.ts`.
 - Документация: `docs/bsl-language-support.md` (разделы «Конструктор запросов 1С» — этапы 7/documenter).
 
 ## Привязка к контрактам
 
-- **`META_TYPES`**: `QueryTableCatalog.ts` хранит декларации только для существующих `MetaKind`
+- **`META_TYPES`**: `META_TYPES` остаётся единым реестром типов метаданных (новый вид — одна запись в
+  нём), а `QUERY_TABLE_KIND_DEFS` — доменный каталог таблиц запросов поверх `MetaKind`, не параллельный
+  реестр типов метаданных: в нём перечислены только виды, у которых есть таблицы запросов.
+  `QueryTableCatalog.ts` хранит декларации только для существующих `MetaKind`
   (`Catalog`, `Document`, `DocumentJournal`, `Enum`, `Constant`, `InformationRegister`,
   `AccumulationRegister`, `AccountingRegister`, `CalculationRegister`, `ChartOfCharacteristicTypes`,
-  `ChartOfAccounts`, `ChartOfCalculationTypes`, `ExchangePlan`, `BusinessProcess`, `Task`). Тест фиксирует,
+  `ChartOfAccounts`, `ChartOfCalculationTypes`, `ExchangePlan`, `BusinessProcess`, `Task`); виды без
+  таблиц запросов в каталоге не перечисляются. Тест фиксирует,
   что каждый ключ каталога есть в `META_TYPES`, а русский префикс берётся из существующего
   `ONE_C_TYPE_NAMES` (`src/infra/repository/RepositoryObjectNames.ts`). Новый словарь `typeToPrefix` не
   заводится; для `Перечисление` и `Константа` используются уже имеющиеся записи `ONE_C_TYPE_NAMES`.
@@ -159,6 +184,7 @@ export interface QuerySelectStatement {
   readonly kind: 'select';
   readonly into?: string;              // ПОМЕСТИТЬ / INTO
   readonly query: QuerySelectQuery;
+  readonly indexBy?: readonly QueryExpression[]; // ИНДЕКСИРОВАТЬ ПО (только с ПОМЕСТИТЬ)
   readonly terminated: boolean;        // ; после инструкции
   readonly comments?: readonly QueryComment[];
 }
@@ -175,6 +201,11 @@ export interface QueryDropStatement {
 инструкции в этом порядке и ставит `;` между ними и после последней при `terminated: true`. Временная
 таблица из `ПОМЕСТИТЬ` хранится по имени `into` и в последующих источниках — как `QueryTableSource.table`
 без точек; принадлежность к ВТ определяет валидатор/резолвер по предыдущим инструкциям пакета.
+`ИНДЕКСИРОВАТЬ ПО <поля>` (`INDEX BY`) допустим только в конце инструкции с `ПОМЕСТИТЬ`: список
+выражений через запятую непустой, комментарии перед ключевым словом и первым полем сохраняются в
+первом выражении; генератор печатает `ИНДЕКСИРОВАТЬ ПО`, а каждое поле — с новой строки с отступом
+табуляцией и запятой у всех, кроме последнего. `ИНДЕКСИРОВАТЬ ПО` без `ПОМЕСТИТЬ`, без `ПО`, с пустым
+списком или пустым полем — ошибка `invalid`.
 
 ### Запрос, объединения, итоги и правила размещения
 
@@ -192,6 +223,7 @@ export interface QueryUnionBranch {
   readonly comments?: readonly QueryComment[];
 }
 export interface QuerySelectBranch {
+  readonly allowed?: boolean;           // РАЗРЕШЕННЫЕ / ALLOWED
   readonly distinct: boolean;
   readonly top?: QueryTopClause;
   readonly select: readonly QuerySelectItem[];
@@ -199,6 +231,17 @@ export interface QuerySelectBranch {
   readonly where?: QueryExpression;
   readonly groupBy: readonly QueryExpression[];
   readonly having?: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+export interface QuerySelectNestedField {
+  readonly name: string;               // имя поля или '*'
+  readonly alias?: string;             // Поле КАК Псевдоним
+  readonly comments?: readonly QueryComment[];
+}
+export interface QuerySelectItem {
+  readonly expression: QueryExpression;
+  readonly nestedFields?: readonly QuerySelectNestedField[]; // Т.Товары.(...)
+  readonly alias?: string;
   readonly comments?: readonly QueryComment[];
 }
 export interface QueryTotals {
@@ -223,6 +266,14 @@ export type QueryTotalsGroup =
 валидация/генератор не теряют его; по умолчанию порядок генерации: ветви/объединения → `УПОРЯДОЧИТЬ ПО`
 → `АВТОУПОРЯДОЧИВАНИЕ` → `ИТОГИ ... ПО ...`. Для недопустимого сочетания тест ожидает отказ без правки
 текста.
+
+Выборка вложенной таблицы в списке выбора: `Т.Товары.(Номенклатура, Количество КАК Кол) [КАК Строки]`,
+`Т.Товары.(*)` и `Т.Товары.*`. Для формы со скобками путь остаётся в `expression` (`QueryNameExpression`),
+а поля — в `nestedFields` (`{ name, alias?, comments? }`; `*` — `name: '*'`); `Т.Товары.*` разбирается как
+имя из трёх частей без `nestedFields`. Псевдоним элемента и полей, комментарии пути и полей сохраняются;
+генератор и форматтер печатают `Т.Товары.(Поле1, Поле2 КАК П)` и roundtrip сохраняет структуру. Пустой
+список, висячая запятая, число/оператор вместо имени, зарезервированное имя или псевдоним, незакрытая
+скобка — ошибка `invalid`; незавершённый `Т.Товары.` без списка полей отклоняет парсер выражений.
 
 ### Источники, соединения, подзапросы
 
@@ -324,7 +375,7 @@ export interface QueryExpressionList {
 interface QueryInExpressionBase {
   readonly kind: 'in';
   readonly target: QueryExpressionList | QuerySelectQuery;
-  readonly hierarchy: boolean;         // В [НЕ] В ИЕРАРХИИ
+  readonly hierarchy: boolean;         // [НЕ] В ИЕРАРХИИ
   readonly negated: boolean;
   readonly comments?: readonly QueryComment[];
 }
@@ -430,13 +481,18 @@ export interface QueryParenExpression {
 - виртуальные таблицы: `РегистрСведений` (`СрезПоследних`, `СрезПервых` только у периодического
   регистра — `requiresPeriodicity: true`; параметры `Период`, `Условие` по необходимости, поля —
   измерения/ресурсы/реквизиты + `Период`), `РегистрНакопления` (`Остатки`, `Обороты`,
-  `ОстаткиИОбороты`), `РегистрБухгалтерии` (`Остатки`, `Обороты`, `ОстаткиИОбороты`,
+  `ОстаткиИОбороты`; `Остатки` и `ОстаткиИОбороты` доступны только балансовому регистру —
+  `requiresBalanceRegister: true`, у оборотного `RegisterType = Turnovers` их нет, `Обороты` есть у
+  всех), `РегистрБухгалтерии` (`Остатки`, `Обороты`, `ОстаткиИОбороты`,
   `ДвиженияССубконто`, `ОборотыДтКт`), `РегистрРасчета` (`ДействияПериода`, `ДанныеГрафика`,
   `БазовыеДанные`, `ФактическиеДействия`), а также виртуальные таблицы планов/иных видов, где их
   предоставляет платформа (реестр расширяемый, тест сверяет состав ключей с `META_TYPES`).
-  `QueryMetadataService` (`listTables`, `getTableSchema`/`getTableFields`, `getVirtualTableParameters`,
-  `getTableFieldGroups`, проверка дочерних таблиц) скрывает виртуальные таблицы с
-  `requiresPeriodicity: true` у непериодического регистра. Канонические имена виртуальных таблиц —
+  `QueryMetadataService` (`listTables`/`readTables`, `getTableSchema`/`getTableFields`,
+  `getVirtualTableParameters`, `getTableFieldGroups`, проверка дочерних таблиц) через единую
+  `isVirtualTableAvailable` скрывает виртуальные таблицы с `requiresPeriodicity: true` у
+  непериодического регистра и с `requiresBalanceRegister: true` у регистра накопления с
+  `MetaObjectProperties.registerType = 'Turnovers'`; для `Balance` или регистра без тега доступны все
+  три таблицы. Канонические имена виртуальных таблиц —
   русские; английские имена платформы хранятся как `aliases` (`SliceLast`, `SliceFirst`, `Balance`,
   `Turnovers`, `BalanceAndTurnovers`, `RecordsWithSubconto`, `TurnoversDrCr`, `ActionPeriod`,
   `ScheduleData`, `BaseData`, `ActualActionPeriod`) и сводятся к русскому канону при
@@ -447,20 +503,24 @@ export interface QueryParenExpression {
   (`НачалоПериода`, `КонецПериода`, `Периодичность`, `МетодДополнения`, `Условие`); бухгалтерские
   `Остатки` — 4 (`Период`, `УсловиеСчета`, `Субконто`, `Условие`), `Обороты` — 8
   (`НачалоПериода`, `КонецПериода`, `Периодичность`, `УсловиеСчета`, `Субконто`, `Условие`,
-  `УсловиеКорСчета`, `КорСубконто`), `ОстаткиИОбороты` — 5 (как накопления, с оговоркой о возможном
-  отличии сигнатуры), `ОборотыДтКт` — 8 (`НачалоПериода`, `КонецПериода`, `Периодичность`,
-  `УсловиеСчетаДт`, `СубконтоДт`, `УсловиеСчетаКт`, `СубконтоКт`, `Условие`); все необязательны с
-  позиционными пропусками. Имена отборов `ОборотыДтКт` и сигнатура бухгалтерских `ОстаткиИОбороты`
-  требуют сверки с официальной справкой платформы. Для виртуальных таблиц задаются:
+  `УсловиеКорСчета`, `КорСубконто`), `ОстаткиИОбороты` — 7 (`НачалоПериода`, `КонецПериода`,
+  `Периодичность`, `МетодДополнения`, `УсловиеСчета`, `Субконто`, `Условие`), `ОборотыДтКт` — 8
+  (`НачалоПериода`, `КонецПериода`, `Периодичность`, `УсловиеСчетаДт`, `СубконтоДт`,
+  `УсловиеСчетаКт`, `СубконтоКт`, `Условие`); все необязательны с позиционными пропусками. Имена
+  отборов `ОборотыДтКт` и порядок 7 позиций бухгалтерских `ОстаткиИОбороты` требуют сверки с
+  официальной справкой платформы. Для виртуальных таблиц задаются:
   - параметры (`name`, `optional`, `repeatable`, `description`);
   - правила полей: поля объекта с ролью `dimensions|resources|attributes|all`, суффикс ресурса
     (`Остаток`, `Оборот`, `Приход`, `Расход`, `НачальныйОстаток`, `КонечныйОстаток`), статические поля
     (`Период`, `Счет`, `Субконто1..N`, `КорСчет`) и типы (`Строка`, `Число`, `Дата`, `Булево`,
     `Ссылка...`, `Составной`). Поля-ресурсы виртуальных таблиц получают корректные имена с суффиксами и
-    типы из XML/декларации.
+    типы из XML/декларации. У `ОстаткиИОбороты` (накопительных и бухгалтерских) ресурсы получают и поле
+    с суффиксом `Оборот` (`...Оборот`) в дополнение к `НачальныйОстаток`, `Приход`, `Расход`,
+    `КонечныйОстаток`; поле раскрывается через `*` и переносится в ВТ через `ПОМЕСТИТЬ` (резолвер).
 - `QueryMetadataFieldDto.type?: string` — тип поля; `MetaChild.types?: readonly string[]` (локальные
   имена `<Type>` из XML) заполняется `ObjectXmlReader.toMetaChild`; `MetaObjectProperties.periodicity?`
-  заполняется из `<InformationRegisterPeriodicity>`/`<Periodicity>` для периодических регистров.
+  заполняется из `<InformationRegisterPeriodicity>`/`<Periodicity>` для периодических регистров;
+  `MetaObjectProperties.registerType?` — из `<RegisterType>` регистра накопления (`Balance`/`Turnovers`).
 - `QueryMetadataService`:
   - `listTables`/`readTables` возвращают объекты, их табличные части и виртуальные таблицы (с
     `virtualTable?: string`, `parameters?: readonly QueryVirtualTableParameter[]`);
@@ -490,6 +550,13 @@ export interface QueryParenExpression {
   агрегатами — ошибка; проверка AST выражений (непустые списки `В`, `in.values` — массив из двух и
   более выражений, скобки, типы `ВЫРАЗИТЬ` и т.д. уже обеспечена парсером, но валидация проверяет
   структуру модели от webview);
+- `indexBy` (`ИНДЕКСИРОВАТЬ ПО`): допустим только у инструкции с `ПОМЕСТИТЬ` (иначе `ИНДЕКСИРОВАТЬ ПО
+  допустимо только в инструкции с ПОМЕСТИТЬ.`), должен быть непустым массивом выражений (иначе `список
+  полей ИНДЕКСИРОВАТЬ ПО пуст или имеет неверный вид.`), каждое выражение проверяется `validateExpression`;
+- `nestedFields` элемента выбора: непустой массив объектов `{ name, alias?, comments? }`; `name` —
+  идентификатор или `*` (зарезервированные слова запрещены), `alias` проходит `validateAlias`, комментарии
+  проверяются `validateComments`; не-массив, пустой список, `null`-элемент, некорректное имя/псевдоним —
+  ошибка;
 - правила размещения `УПОРЯДОЧИТЬ ПО`/`ИТОГИ` (см. выше), корректная структура `ИТОГИ` (не-массив
   агрегатов и пустые группировки — ошибка);
 - контрольный roundtrip: `generateQueryDocument(document)` разбирается `parseQueryDocument`; при ошибке
@@ -498,48 +565,72 @@ export interface QueryParenExpression {
 `QueryFieldResolver.ts` вычисляет автодополнение:
 
 - `collectQueryMetadataTables(document)` — все квалифицированные таблицы (обычные/виртуальные) из всех
-  инструкций, ветвей объединений, вложенных подзапросов и выражений (включая левые выражения и цель
-  группового `in.values`), без ВТ и дублей (для запроса полей хостом);
+  инструкций, ветвей объединений, вложенных подзапросов и выражений (включая левые выражения, цель
+  группового `in.values` и выражения `indexBy`), без ВТ и дублей (для запроса полей хостом);
 - `resolveQueryDocumentFields(document, context)` проходит инструкции по порядку, накапливает поля ВТ:
   псевдоним `КАК` → имя поля; имя `Т.Поле` → `Поле`; `*` раскрывается по полям источников (если они
-  известны, иначе помечается как неизвестный набор без отказа); для подзапроса в `ИЗ` поля берутся из
+  известны, иначе помечается как неизвестный набор без отказа); `nestedFields` дают имена полей или их
+  псевдонимы, `*` раскрывается в неизвестное поле `*`, раскрытие ограничено бюджетом
+  `MAX_QUERY_RESOLVED_FIELDS`; `inferQuerySelectItemName` для одного вложенного поля возвращает его
+  псевдоним/имя (`*`, несколько полей или пустое имя — `undefined`); для подзапроса в `ИЗ` поля берутся из
   его списка выбора; соединения добавляют поля своих источников; обходы выражения и документа
   итеративны. `statementTempTables` хранит ленивые снимки ВТ: версии операций создания/уничтожения
   материализуются только при чтении конкретного индекса (без полной копии словаря перед каждой
   инструкцией и квадратичного роста на длинном пакете);
 - `availableQueryBuilderFields(ui)` возвращает `{ value: 'Псевдоним.Поле', label }` для источников
   активной инструкции с учётом ВТ предыдущих инструкций и подзапросов; поля виртуальной таблицы берутся из
-  `state.fields[tableName]` (ключ — полное имя `РегистрНакопления.X.Остатки`).
+  `state.fields[tableName]` (ключ — полное имя `РегистрНакопления.X.Остатки`). Подсказки
+  (`QueryExpressionSuggestions`) не предлагают и не подставляют полное имя источника после точки,
+  следующей за `)` (скобка выражения, вызов функции, `ВЫРАЗИТЬ`): `(Т.Ссылка).Код` не превращается в
+  `(Т.Ссылка).Т.Код`, а обычная замена `Т.Ко` → `Т.Код` сохранена.
 
 ### UI и протокол
 
 `QueryBuilderStateDto` переходит с `model` на `document` и `activeStatementIndex`;
 `QueryBuilderUiMessage`/`QueryBuilderHostMessage` работают с `document`; webview также отправляет
-хосту `expressionErrors` со списком ошибок разбора выражений. Vue-оболочка показывает список
-инструкций пакета (вкладки с подписями «ВЫБРАТЬ … ПОМЕСТИТЬ Вт», «УНИЧТОЖИТЬ Вт»), кнопки
+хосту `expressionErrors` со списком ошибок разбора выражений и `documentPending` (без документа), когда
+локальный документ изменён, но не отправлен (например, сверх бюджета DTO). Vue-оболочка показывает
+список инструкций пакета (вкладки с подписями «ВЫБРАТЬ … ПОМЕСТИТЬ Вт», «УНИЧТОЖИТЬ Вт»), кнопки
 добавления/удаления/перемещения, выбор активной, редактор активной инструкции (поля/источники/соединения/
-ветви объединения/итоги/сортировка/параметры ВТ/подзапросы), предпросмотр всего пакета и ошибки.
+ветви объединения/итоги/сортировка/параметры ВТ/подзапросы, `ИНДЕКСИРОВАТЬ ПО` при заполненном
+`ПОМЕСТИТЬ`, «Вложенные поля» у элемента выбора), предпросмотр всего пакета и ошибки.
 Выражения редактируются как текст через `QueryExpressionInput.vue`: на blur/ввод текст разбирается
 `parseQueryExpression`, при ошибке показывается локальная ошибка без отправки некорректного AST, при
-успехе — обновляется AST с сохранением существующих `comments`. Комментарии модели показываются в
-редакторе и не теряются при структурных правках. Строковые списки редактируются со стабильными ключами
-из `QueryBuilderRowKeys` (поля выбора, соединения, группировки, объединения, сортировка, параметры
-источника, агрегаты и группировки итогов) вместо индексов; Vue-редакторы сравнивают `props` и
-локальный объект через `toRaw`, чтобы собственное обновление не сбрасывало ключи строк и не
-пересоздавало редакторы с черновиками, а внешняя замена модели пересоздаёт ключи
-(`resetQueryBuilderRowKeys`). При ошибках выражений переключение, добавление, удаление и перемещение
-инструкций блокируются с сообщением статуса. Webview проверяет документ общим бюджетом DTO
-(`QueryDocumentBudget.ts`: `MAX_DOCUMENT_NODES = 50_000`, `MAX_DOCUMENT_DEPTH = 512`) перед отправкой
-`update`/`confirm`: при превышении отправка не выполняется, локальный документ сохраняется, показывается
-понятное сообщение (`QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE`). Хост хранит в сессии `expressionErrors` и
-`lostDraft`: подтверждение блокируется, пока есть ошибки выражений; при перезагрузке webview (`ready`) с
-невалидным черновиком хост фиксирует потерю ввода (`lostDraft = true`), показывает сообщение и блокирует
-`confirm` до валидного `update` (который сбрасывает `lostDraft`). При открытии статического запроса до
-показа панели документ проверяется тем же разбором `parseQueryDocumentDto` и бюджетом DTO: при превышении
-показывается предупреждение, панель не открывается. Для модуля расширения (CFE) каталог таблиц
-расширения не считается полным каталогом доступных таблиц (`tablesLoaded`/`catalogLoaded = false`):
-проверка отсутствия таблицы в метаданных отключается, структурная валидация и контрольный roundtrip
-сохраняются; для основной конфигурации проверка остаётся (оба пути `create`/`open`).
+успехе — обновляется AST с сохранением существующих `comments`. Текстовые списки `ИНДЕКСИРОВАТЬ ПО` и
+«Вложенные поля» разбираются/форматируются `QueryExpressionListText.ts` (`parseQueryExpressionListText`/
+`formatQueryExpressionListText`, `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText`); невалидный
+ввод списка `ИНДЕКСИРОВАТЬ ПО` или вложенных полей показывает локальную ошибку и регистрируется в
+`ui.expressionErrors`, блокируя подтверждение; у вложенных полей псевдонимы и комментарии прежних полей
+сохраняются по имени поля. Комментарии модели показываются в редакторе и не теряются при структурных
+правках. Строковые списки редактируются со стабильными ключами из `QueryBuilderRowKeys` (поля выбора,
+соединения, группировки, объединения, сортировка, параметры источника, агрегаты и группировки итогов)
+вместо индексов; Vue-редакторы сравнивают `props` и локальный объект через `toRaw`, чтобы собственное
+обновление не сбрасывало ключи строк и не пересоздавало редакторы с черновиками, а внешняя замена модели
+пересоздаёт ключи (`resetQueryBuilderRowKeys`). При ошибках выражений переключение, добавление, удаление и
+перемещение инструкций блокируются с сообщением статуса
+(`QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE`); исправление последней ошибки выражения
+(`clearQueryBuilderExpressionError`) очищает такой статус и статус блокировки подтверждения
+(`QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE`), не затрагивая прочие сообщения (валидация, хост, бюджет).
+Webview проверяет документ общим бюджетом DTO (`QueryDocumentBudget.ts`: `MAX_DOCUMENT_NODES = 50_000`,
+`MAX_DOCUMENT_DEPTH = 512`) перед отправкой `update`/`confirm`: при превышении отправка не выполняется,
+отправляется `documentPending` без документа, локальный документ сохраняется, показывается понятное
+сообщение (`QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE`). Подсчёт глубины согласован с DTO-парсером: плоские
+цепочки `binary`/`fieldAccess` и `comments` глубину не наращивают (600+ слагаемых проходят `confirm`),
+а чередование unary/binary и вложенные `case` ограничиваются так же, как в парсере. Хост хранит в сессии
+`expressionErrors`, `lostDraft` и `pendingDocument`: подтверждение блокируется при `lostDraft` (приоритет),
+затем при `pendingDocument`, затем при ошибках выражений; при перезагрузке webview (`ready`) с
+`expressionErrors` или `pendingDocument` хост фиксирует потерю ввода (`lostDraft = true`, `pendingDocument`
+сохраняется), показывает сообщение и блокирует `confirm` до валидного `update`/`confirm` с документом
+(они сбрасывают `lostDraft` и `pendingDocument`); `documentPending` снимается только успешной
+синхронизацией. При открытии статического запроса до показа панели документ проверяется тем же разбором
+`parseQueryDocumentDto` и бюджетом DTO: при превышении показывается предупреждение, панель не открывается.
+Сессия хранит `configKind` выбранной конфигурации; для CFE (`kind !== 'cf'`) каталог таблиц расширения не
+считается полным каталогом доступных таблиц, поэтому проверка отсутствия таблицы в метаданных
+отключается, структурная валидация и контрольный roundtrip сохраняются; для основной конфигурации
+проверка остаётся (оба пути `create`/`open`). Каталог для валидации перечитывается через
+`QueryMetadataService.readTables` при построении состояния/предпросмотре и при подтверждении (сервис
+инвалидирует кэш по отпечаткам XML), поэтому таблица, добавленная в XML после открытия панели,
+подхватывается; при `error` или `incomplete` передаются только структурные опции.
 
 ### Безопасная замена BSL-литерала
 
@@ -615,6 +706,7 @@ export type QuerySource = QueryTableSource | QuerySubquerySource;
 export interface QueryTableSource /* ... */;
 export interface QuerySubquerySource /* ... */;
 export interface QueryJoin /* ... */;
+export interface QuerySelectNestedField /* ... */;
 export interface QuerySelectItem /* ... */;
 export interface QueryOrderItem /* ... */;
 export interface QueryTotalItem /* ... */;
@@ -688,6 +780,7 @@ export interface QueryVirtualTableDef {
   readonly name: string;
   readonly aliases: readonly string[];
   readonly requiresPeriodicity: boolean;
+  readonly requiresBalanceRegister?: boolean;
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -752,6 +845,8 @@ export function resolveQueryDocumentFields(
 // src/domain/query/QueryBuilderProtocol.ts
 export type QueryDocumentDto = QueryDocument;
 export type QuerySelectStatementDto = QuerySelectStatement;
+export type QuerySelectItemDto = QuerySelectItem;
+export type QuerySelectNestedFieldDto = QuerySelectNestedField;
 export type QuerySourceDto = QuerySource;
 export type QueryJoinDto = QueryJoin;
 export type QueryExpressionDto = QueryExpression;
@@ -782,12 +877,18 @@ export type QueryBuilderUiMessage =
   | { readonly type: 'update'; readonly document: QueryDocument }
   | { readonly type: 'requestTableFields'; readonly table: string }
   | { readonly type: 'expressionErrors'; readonly errors: readonly string[] }
+  | { readonly type: 'documentPending' }
   | { readonly type: 'confirm'; readonly document: QueryDocument }
   | { readonly type: 'cancel' };
 export type QueryBuilderHostMessage =
   | { readonly type: 'queryBuilderState'; readonly state: QueryBuilderStateDto; readonly replaceDocument: boolean }
   | { readonly type: 'queryBuilderPreview'; readonly previewQuery: string; readonly validationErrors: readonly string[] }
   | { readonly type: 'queryBuilderStatus'; readonly kind: QueryBuilderStatusKind; readonly message: string };
+```
+
+```ts
+// src/ui/views/queryBuilder/queryBuilderMessages.ts
+// публичная точка входа: реэкспорт строгого разбора из queryDocumentMessageParser.ts
 export function parseQueryBuilderUiMessage(raw: unknown): QueryBuilderUiMessage | undefined;
 ```
 
@@ -805,7 +906,11 @@ export interface QueryBuilderUiState {
 }
 export interface QueryBuilderUiSink { send(message: QueryBuilderUiMessage): void; }
 export const QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE: string;
+export const QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE: string;
+export const QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE: string;
 export function createQueryBuilderUiState(initialState: QueryBuilderStateDto): QueryBuilderUiState;
+export function setQueryBuilderExpressionError(ui: QueryBuilderUiState, id: string, message: string): void;
+export function clearQueryBuilderExpressionError(ui: QueryBuilderUiState, id: string): void;
 export function cloneQueryDocument(document: QueryDocument): QueryDocument;
 export function activeQueryStatement(ui: QueryBuilderUiState): QueryStatement | undefined;
 export function selectQueryBuilderStatement(ui: QueryBuilderUiState, index: number): void;
@@ -839,8 +944,26 @@ export const MAX_DOCUMENT_DEPTH = 512;
 export const MAX_DOCUMENT_NODES = 50_000;
 export type QueryDocumentBudgetViolation = 'depth' | 'nodes';
 export function withinDocumentSize(raw: unknown): boolean;
+/** Глубина согласована с DTO-парсером: плоские binary/fieldAccess и comments не наращивают уровень. */
 export function withinDocumentDepth(raw: unknown): boolean;
 export function queryDocumentBudgetViolation(raw: unknown): QueryDocumentBudgetViolation | undefined;
+```
+
+```ts
+// src/domain/query/QueryExpressionListText.ts
+export type QueryExpressionListTextParseResult =
+  | { readonly ok: true; readonly expressions: readonly QueryExpression[] }
+  | { readonly ok: false; readonly reason: string };
+export type QueryNestedFieldsTextParseResult =
+  | { readonly ok: true; readonly fields: readonly QuerySelectNestedField[] }
+  | { readonly ok: false; readonly reason: string };
+export function formatQueryExpressionListText(expressions: readonly QueryExpression[]): string;
+export function parseQueryExpressionListText(text: string): QueryExpressionListTextParseResult;
+export function formatQueryNestedFieldsText(fields: readonly QuerySelectNestedField[]): string;
+export function parseQueryNestedFieldsText(
+  text: string,
+  previous?: readonly QuerySelectNestedField[]
+): QueryNestedFieldsTextParseResult;
 ```
 
 ```ts
@@ -881,6 +1004,7 @@ export interface MetaObjectProperties {
   readonly hierarchical?: boolean;
   readonly hasOwners?: boolean;
   readonly periodicity?: string;
+  readonly registerType?: string;
 }
 export interface MetaChild {
   // ... существующие поля ...
@@ -909,7 +1033,7 @@ export interface MetaChild {
     комментариев к следующему токену и trailing-комментарии; `/* */` не комментарии и токенизируется как
     символы `/` и `*`; прежний `tokenizeQuery` сохраняет комментарии как токены (регресс существующих тестов);
   - парсер выражений: все узлы AST, приоритеты `И/ИЛИ/НЕ`, арифметика, сравнения (`!=`→`<>`),
-    `МЕЖДУ [НЕ]`, `В [НЕ]`/`В ИЕРАРХИИ`, списки/подзапросы через реальный `QuerySubqueryHost`
+    `[НЕ] МЕЖДУ`, `[НЕ] В`/`[НЕ] В ИЕРАРХИИ`, списки/подзапросы через реальный `QuerySubqueryHost`
     (заглушка хоста — только для ошибок и некорректного диапазона),
     `ПОДОБНО`, `ЕСТЬ [НЕ] NULL`, `ВЫРАЗИТЬ` с типами/параметрами, `ВЫБОР` с операндом и без, вызовы с
     0..N аргументами, агрегаты с `РАЗЛИЧНЫЕ`/`*`, литералы `ИСТИНА/ЛОЖЬ/NULL/TRUE/FALSE`, имена после
@@ -934,7 +1058,13 @@ export interface MetaChild {
 - Тесты (таблица реальных запросов, без I/O):
   - пакеты: `ВЫБРАТЬ ... ПОМЕСТИТЬ Вт; ВЫБРАТЬ ... ИЗ Вт; УНИЧТОЖИТЬ Вт;`, `INTO`/`DROP`, несколько
     `ПОМЕСТИТЬ`/результатов, завершающая `;` и её отсутствие, пустые инструкции/двойная `;` — явная
-    ошибка;
+    ошибка; `ИНДЕКСИРОВАТЬ ПО ...`/`INDEX BY` в конце инструкции с `ПОМЕСТИТЬ`, поля-выражения и
+    комментарии, ошибки: без `ПОМЕСТИТЬ`, без `ПО`, пустой список/поле, висячая запятая; лишний токен
+    после инструкции `ВЫБРАТЬ` — отдельная причина без совета про `;`;
+  - выборка вложенной таблицы в списке выбора: `Т.Товары.(Номенклатура, Количество КАК Кол)`,
+    `Т.Товары.(*)`, `Т.Товары.*`, псевдонимы, комментарии пути/полей, круглые скобки; ошибки пустого
+    списка, висячей запятой, недопустимого имени/псевдонима, незакрытой скобки и незавершённого пути
+    `Т.Товары.`;
   - одиночный запрос: `РАЗЛИЧНЫЕ`, `ПЕРВЫЕ N`/`TOP`, все виды соединений (включая необязательное
     `ВНЕШНЕЕ`/`OUTER`), несколько соединений, соединения с подзапросом/ВТ/виртуальной таблицей,
     `ГДЕ`, `СГРУППИРОВАТЬ ПО`, `ИМЕЮЩИЕ`, `УПОРЯДОЧИТЬ ПО` с направлениями, `АВТОУПОРЯДОЧИВАНИЕ`,
@@ -971,13 +1101,16 @@ export interface MetaChild {
     `generate(parse(generate)) === generate`; отдельно корпус с комментариями — порядок и `raw` всех
     комментариев совпадают, включая ведущие/замыкающие и комментарии внутри выражений;
   - валидация: ошибки пустых инструкций/полей/группировок/итогов, неверных имён/псевдонимов, пустого
-    `ПО`, отсутствия псевдонима подзапроса; ссылки на ВТ: использование до `ПОМЕСТИТЬ`/чужое имя,
-    повторное использование после `УНИЧТОЖИТЬ` (ошибка/по правилам), `УНИЧТОЖИТЬ` несуществующей;
-    корректный пакет с ВТ — без ошибок; `metadataTables` — известная/неизвестная таблица; проверка
-    `*`/агрегатов; невалидный AST от webview (например, неизвестный `kind` через `as unknown` в тесте) —
-    ошибка без исключения; ошибка контрольного roundtrip недостижима для валидной модели (ветка
-    покрывается моделью, которая проходит структурные проверки, но ломает генерацию, либо помечается
-    `/* c8 ignore */` с обоснованием только если действительно недостижима).
+    `ПО`, отсутствия псевдонима подзапроса, `indexBy` без `ПОМЕСТИТЬ`/пустого списка, некорректных
+    `nestedFields`; ссылки на ВТ: использование внешней ВТ до `ПОМЕСТИТЬ` (имя без точки, которого нет
+    среди локальных), ссылка на имя из общего `МенеджерВременныхТаблиц` и `УНИЧТОЖИТЬ` неизвестной
+    локально таблицы — допустимы; использование ВТ после локального `УНИЧТОЖИТЬ` и повторное
+    уничтожение — ошибки; корректный пакет с ВТ — без ошибок; `metadataTables` —
+    известная/неизвестная таблица; проверка `*`/агрегатов; невалидный AST от webview (например,
+    неизвестный `kind` через `as unknown` в тесте) — ошибка без исключения; ошибка контрольного
+    roundtrip недостижима для валидной модели (ветка покрывается моделью, которая проходит структурные
+    проверки, но ломает генерацию, либо помечается `/* c8 ignore */` с обоснованием только если
+    действительно недостижима).
   - 100% patch coverage по генератору/валидации: все варианты AST, комментарии, ошибки, пустой документ.
 - Готово, когда: compile/lint/тесты зелёные; старый `QueryParser`/`QueryGenerator` всё ещё работают для
   текущего UI.
@@ -1004,10 +1137,14 @@ export interface MetaChild {
     Document, DocumentJournal, Enum, Constant, InformationRegister с `InformationRegisterPeriodicity`,
     AccumulationRegister, AccountingRegister, CalculationRegister, ChartOf*, ExchangePlan, BusinessProcess,
     Task): список таблиц, поля `Перечисление` (`Ссылка`, `Порядок`), `Константа` (`Значение`), типы из
-    `types`; `periodicity` парсится `ObjectXmlReader` из XML и без блока;
+    `types`; `periodicity` и `registerType` парсятся `ObjectXmlReader` из XML и без блока;
   - виртуальные таблицы: `СрезПоследних`/`СрезПервых` (периодический/непериодический, `Период`),
-    `Остатки`/`Обороты`/`ОстаткиИОбороты` накопления (суффиксы ресурсов), бухгалтерии (счёт/субконто/
-    корсчёт), расчёта; параметры (обязательные/опциональные/повторяемые); неизвестная виртуальная
+    `Остатки`/`Обороты`/`ОстаткиИОбороты` накопления (суффиксы ресурсов, включая `Оборот` у
+    `ОстаткиИОбороты`), бухгалтерии (счёт/субконто/корсчёт; у `ОстаткиИОбороты` 7 позиций, у
+    накопительных — 5), расчёта; параметры (обязательные/опциональные/повторяемые); `RegisterType`:
+    у оборотного регистра накопления (`Turnovers`) доступна только `Обороты`, у балансового (`Balance`)
+    и регистра без тега — все три, ограничение единое для списка таблиц, схемы, параметров ВТ, групп
+    полей и дочерних таблиц; неизвестная виртуальная
     таблица/неизвестный объект/битый XML/отсутствующий `Configuration.xml` — пустой результат/ошибка без
     исключения; кэш таблиц и полей (повторный вызов не читает XML заново — проверить по mtime/смене
     файла и инвалидации);
@@ -1040,7 +1177,8 @@ export interface MetaChild {
     `queryBuilderMessages.test.ts`, `queryBuilderUiState.test.ts`, `queryBuilderViewProvider.test.ts`,
     `queryBuilderCommands.test.ts`, `queryBuilderE2E.test.ts`.
 - Сигнатуры: все из разделов `QueryBuilderProtocol`, `QueryBuilderUiState`, `BslQueryLiteral`; строгий
-  парсер сообщений `queryDocumentMessageParser.ts`:
+  парсер сообщений `queryDocumentMessageParser.ts` (публичная точка входа —
+  `queryBuilderMessages.ts`, см. раздел выше):
   ```ts
   export function parseQueryDocumentDto(raw: unknown): QueryDocument | undefined;
   export function parseQueryBuilderUiMessage(raw: unknown): QueryBuilderUiMessage | undefined;
@@ -1096,10 +1234,13 @@ export interface MetaChild {
   `addQueryBuilderDropStatement`, `removeQueryBuilderStatement`, `updateQueryBuilderStatement`.
 - Тесты:
   - резолвер полей: ВТ из `ПОМЕСТИТЬ` с псевдонимами (`КАК`), без псевдонима (`Т.Поле` → `Поле`),
-    `*` по известным/неизвестным полям, ВТ в последующих инструкциях, соединения с ВТ, подзапрос в `ИЗ`
+    `*` по известным/неизвестным полям, `nestedFields` и псевдонимы полей вложенной таблицы, бюджет
+    раскрытия `MAX_QUERY_RESOLVED_FIELDS`, ВТ в последующих инструкциях, соединения с ВТ, подзапрос в `ИЗ`
     (поля его `select`), вложенные подзапросы, объединения (поля последующих инструкций не смешиваются),
-    виртуальная таблица берёт поля из `metadataFields` по полному имени; пустой документ/источник без
-    псевдонима/пустая таблица; `inferQuerySelectItemName` для имени/квалифицированного имени/вызова;
+    виртуальная таблица берёт поля из `metadataFields` по полному имени (включая `...Оборот` у
+    `ОстаткиИОбороты`); пустой документ/источник без
+    псевдонима/пустая таблица; `inferQuerySelectItemName` для имени/квалифицированного имени/вызова/
+    одного вложенного поля; `collectQueryMetadataTables` обходит выражения `indexBy`;
   - UI-state: автодополнение полей ВТ, созданной предыдущей инструкцией, для активной инструкции;
     активная инструкция `УНИЧТОЖИТЬ` не даёт полей; смена активной; операции добавления/удаления/
     перемещения сохраняют комментарии и `terminated`; `trailingSemicolon` переключает завершение

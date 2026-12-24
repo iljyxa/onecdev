@@ -209,6 +209,11 @@
   flex: 1 1 180px;
 }
 
+.query-builder .nested-fields-row {
+  flex-basis: 100%;
+  margin-bottom: 0;
+}
+
 .query-builder .comments-label textarea {
   font-family: var(--vscode-editor-font-family, monospace);
 }

@@ -24,6 +24,7 @@ export type SelectQueryParseResult =
       readonly ok: true;
       readonly query: QuerySelectQuery;
       readonly into?: string;
+      readonly indexBy?: readonly QueryExpression[];
       readonly next: number;
     }
   | {
@@ -65,6 +66,7 @@ export const CLAUSE_KEYWORDS: ReadonlySet<string> = new Set([
   'ВЫБРАТЬ',
   'ИЗ',
   'ПОМЕСТИТЬ',
+  'ИНДЕКСИРОВАТЬ',
   'ГДЕ',
   'СГРУППИРОВАТЬ',
   'ПО',
@@ -90,6 +92,7 @@ export const CLAUSE_KEYWORDS: ReadonlySet<string> = new Set([
 export const SELECT_LIST_BOUNDARY_KEYWORDS: ReadonlySet<string> = new Set([
   'ИЗ',
   'ПОМЕСТИТЬ',
+  'ИНДЕКСИРОВАТЬ',
   'ГДЕ',
   'СГРУППИРОВАТЬ',
   'ИМЕЮЩИЕ',

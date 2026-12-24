@@ -13,6 +13,7 @@ import type {
   QueryOrderItem,
   QuerySelectBranch,
   QuerySelectItem,
+  QuerySelectNestedField,
   QuerySelectQuery,
   QuerySelectStatement,
   QuerySource,
@@ -111,7 +112,16 @@ function formatStatement(statement: QueryStatement): string[] {
 }
 
 function formatSelectStatement(statement: QuerySelectStatement): string[] {
-  return formatQuery(statement.query, 0, statement.into);
+  const lines = formatQuery(statement.query, 0, statement.into);
+  if (statement.indexBy !== undefined && statement.indexBy.length > 0) {
+    lines.push('ИНДЕКСИРОВАТЬ ПО');
+    for (let index = 0; index < statement.indexBy.length; index++) {
+      const item = statement.indexBy[index];
+      const comma = index < statement.indexBy.length - 1 ? ',' : '';
+      lines.push(`\t${formatExpressionAt(item, 1)}${comma}`);
+    }
+  }
+  return lines;
 }
 
 function formatQuery(query: QuerySelectQuery, level: number, into?: string): string[] {
@@ -202,7 +212,25 @@ function formatBranch(
 
 function formatSelectItem(item: QuerySelectItem, level: number): string {
   const alias = item.alias !== undefined ? ` КАК ${item.alias}` : '';
-  return `${formatInlineComments(item.comments, level)}${formatExpressionAt(item.expression, level)}${alias}`;
+  const expression =
+    item.nestedFields === undefined
+      ? formatExpressionAt(item.expression, level)
+      : formatNestedSelectItem(item, item.nestedFields, level);
+  return `${formatInlineComments(item.comments, level)}${expression}${alias}`;
+}
+
+function formatNestedSelectItem(
+  item: QuerySelectItem,
+  nestedFields: readonly QuerySelectNestedField[],
+  level: number
+): string {
+  const fields = nestedFields
+    .map((field) => {
+      const fieldAlias = field.alias !== undefined ? ` КАК ${field.alias}` : '';
+      return `${formatInlineComments(field.comments, level)}${field.name}${fieldAlias}`;
+    })
+    .join(', ');
+  return `${formatExpressionAt(item.expression, level)}.(${fields})`;
 }
 
 function formatOrderItem(item: QueryOrderItem, level: number): string {

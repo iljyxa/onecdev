@@ -14,6 +14,7 @@ import type {
   QueryOrderItem,
   QuerySelectBranch,
   QuerySelectItem,
+  QuerySelectNestedField,
   QuerySelectQuery,
   QuerySource,
   QueryTotalItem,
@@ -400,9 +401,26 @@ function formatSelectItem(
   item: QuerySelectItem,
   options: QueryExpressionFormatterOptions | undefined
 ): string {
-  const expression = formatExpression(item.expression, options);
+  const expression =
+    item.nestedFields === undefined
+      ? formatExpression(item.expression, options)
+      : formatNestedSelectItem(item, item.nestedFields, options);
   const alias = item.alias !== undefined ? ` КАК ${item.alias}` : '';
   return `${formatComments(item.comments, options)}${expression}${alias}`;
+}
+
+function formatNestedSelectItem(
+  item: QuerySelectItem,
+  nestedFields: readonly QuerySelectNestedField[],
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const fields = nestedFields
+    .map((field) => {
+      const fieldAlias = field.alias !== undefined ? ` КАК ${field.alias}` : '';
+      return `${formatComments(field.comments, options)}${field.name}${fieldAlias}`;
+    })
+    .join(', ');
+  return `${formatExpression(item.expression, options)}.(${fields})`;
 }
 
 function formatOrderItem(

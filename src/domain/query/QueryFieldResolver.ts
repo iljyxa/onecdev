@@ -9,6 +9,7 @@ import type {
   QueryExpression,
   QuerySelectBranch,
   QuerySelectItem,
+  QuerySelectNestedField,
   QuerySelectQuery,
   QuerySource,
   QueryStatement,
@@ -149,6 +150,12 @@ export function collectQueryMetadataTables(document: QueryDocument): readonly st
     switch (task.kind) {
       case 'statement':
         if (task.statement.kind === 'select') {
+          const indexBy = task.statement.indexBy;
+          if (indexBy !== undefined) {
+            for (let index = indexBy.length - 1; index >= 0; index--) {
+              stack.push({ kind: 'expression', expression: indexBy[index] });
+            }
+          }
           stack.push({ kind: 'query', query: task.statement.query });
         }
         break;
@@ -309,6 +316,18 @@ export function inferQuerySelectItemName(item: QuerySelectItem): string | undefi
   if (alias !== undefined && alias !== '') {
     return alias;
   }
+  if (item.nestedFields !== undefined) {
+    if (item.nestedFields.length !== 1) {
+      return undefined;
+    }
+    const field = item.nestedFields[0];
+    const fieldAlias = field.alias?.trim();
+    if (fieldAlias !== undefined && fieldAlias !== '') {
+      return fieldAlias;
+    }
+    const fieldName = field.name.trim();
+    return fieldName === '' || fieldName === '*' ? undefined : fieldName;
+  }
   const expression = item.expression;
   if (expression.kind === 'name') {
     const last = expression.parts.length === 0
@@ -424,6 +443,27 @@ function expandStar(
   return true;
 }
 
+function appendNestedSelectFields(
+  fields: readonly QuerySelectNestedField[],
+  result: QueryMetadataFieldDto[],
+  budget: FieldResolutionBudget
+): boolean {
+  for (const field of fields) {
+    const name = field.name.trim();
+    if (name === '*') {
+      result.push(unknownField());
+      continue;
+    }
+    if (!reserveFields(budget, 1)) {
+      result.push(unknownField());
+      return false;
+    }
+    const alias = field.alias?.trim() ?? '';
+    result.push({ name: alias === '' ? name : alias });
+  }
+  return true;
+}
+
 function computeSelectFields(
   select: readonly QuerySelectItem[],
   sources: readonly ResolvedSourceInternal[],
@@ -443,6 +483,12 @@ function computeSelectFields(
         : undefined;
       reserveFields(budget, 1);
       result.push(matched === undefined ? { name: alias } : toFieldDto(matched, alias));
+      continue;
+    }
+    if (item.nestedFields !== undefined) {
+      if (!appendNestedSelectFields(item.nestedFields, result, budget)) {
+        break;
+      }
       continue;
     }
     const expression = item.expression;

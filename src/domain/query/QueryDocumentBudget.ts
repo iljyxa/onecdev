@@ -39,6 +39,29 @@ interface DocumentDepthFrame {
   readonly depth: number;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isExpressionKind(value: unknown, kind: string): boolean {
+  return isRecord(value) && value.kind === kind;
+}
+
+function pushObjectChildren(
+  stack: DocumentDepthFrame[],
+  obj: Record<string, unknown>,
+  depth: number
+): void {
+  for (const [key, child] of Object.entries(obj)) {
+    // Комментарии DTO разбираются без ограничения глубины и всегда плоские;
+    // их проверяет строгий парсер сообщений, а не бюджет.
+    if (key === 'comments') {
+      continue;
+    }
+    stack.push({ value: child, depth });
+  }
+}
+
 /** Итеративная проверка глубины вложенности значений DTO без рекурсии. */
 export function withinDocumentDepth(raw: unknown): boolean {
   const stack: DocumentDepthFrame[] = [{ value: raw, depth: 0 }];
@@ -51,15 +74,96 @@ export function withinDocumentDepth(raw: unknown): boolean {
     if (typeof value !== 'object' || value === null) {
       continue;
     }
-    const isArray = Array.isArray(value);
-    const children = isArray ? value : Object.values(value);
-    // Массивы — техническая обёртка списка: DTO-парсер расходует уровень
-    // глубины на переход к элементу списка, а не на сам массив, поэтому
-    // элементы наследуют глубину массива.
-    const childDepth = isArray ? frame.depth : frame.depth + 1;
-    for (const child of children) {
-      stack.push({ value: child, depth: childDepth });
+    if (Array.isArray(value)) {
+      // Массивы — техническая обёртка списка: DTO-парсер расходует уровень
+      // глубины на элемент списка, а не на сам массив, поэтому элементы
+      // наследуют глубину массива.
+      for (const child of value) {
+        stack.push({ value: child, depth: frame.depth });
+      }
+      continue;
     }
+    const obj = value as Record<string, unknown>;
+    // Плоские цепочки DTO-парсер разбирает циклами и не наращивает глубину
+    // за каждый узел цепочки. Подсчёт обязан совпадать, иначе документ,
+    // принятый парсером и доменом (600 слагаемых), блокируется бюджетом.
+    if (obj.kind === 'binary') {
+      const left = obj.left;
+      const leftDepth = isExpressionKind(left, 'unary') ? frame.depth + 1 : frame.depth;
+      for (const [key, child] of Object.entries(obj)) {
+        if (key === 'comments') {
+          continue;
+        }
+        stack.push({
+          value: child,
+          depth: key === 'left' ? leftDepth : frame.depth + 1,
+        });
+      }
+      continue;
+    }
+    if (obj.kind === 'unary') {
+      const operand = obj.operand;
+      const operandDepth = isExpressionKind(operand, 'binary')
+        ? frame.depth + 1
+        : frame.depth;
+      for (const [key, child] of Object.entries(obj)) {
+        if (key === 'comments') {
+          continue;
+        }
+        stack.push({
+          value: child,
+          depth: key === 'operand' ? operandDepth : frame.depth + 1,
+        });
+      }
+      continue;
+    }
+    if (obj.kind === 'fieldAccess') {
+      const base = obj.value;
+      const baseDepth = isExpressionKind(base, 'fieldAccess')
+        ? frame.depth
+        : frame.depth + 1;
+      for (const [key, child] of Object.entries(obj)) {
+        if (key === 'comments') {
+          continue;
+        }
+        stack.push({
+          value: child,
+          depth: key === 'value' ? baseDepth : frame.depth + 1,
+        });
+      }
+      continue;
+    }
+    if (obj.kind === 'case' && Array.isArray(obj.branches)) {
+      for (const [key, child] of Object.entries(obj)) {
+        if (key === 'comments') {
+          continue;
+        }
+        if (key === 'branches') {
+          for (const branch of child as unknown[]) {
+            if (!isRecord(branch)) {
+              stack.push({ value: branch, depth: frame.depth + 1 });
+              continue;
+            }
+            for (const [branchKey, branchValue] of Object.entries(branch)) {
+              if (branchKey === 'comments') {
+                continue;
+              }
+              stack.push({
+                value: branchValue,
+                depth:
+                  branchKey === 'when' || branchKey === 'then'
+                    ? frame.depth + 1
+                    : frame.depth + 2,
+              });
+            }
+          }
+          continue;
+        }
+        stack.push({ value: child, depth: frame.depth + 1 });
+      }
+      continue;
+    }
+    pushObjectChildren(stack, obj, frame.depth + 1);
   }
   return true;
 }

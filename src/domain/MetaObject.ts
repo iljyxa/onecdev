@@ -28,6 +28,8 @@ export interface MetaObjectProperties {
   readonly hasOwners?: boolean;
   /** Периодичность регистра (`InformationRegisterPeriodicity` или `Periodicity`). */
   readonly periodicity?: string;
+  /** Вид регистра накопления (`RegisterType`: `Balance` или `Turnovers`). */
+  readonly registerType?: string;
 }
 
 /**

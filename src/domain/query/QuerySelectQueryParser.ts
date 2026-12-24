@@ -10,6 +10,7 @@ import type {
   QueryJoin,
   QuerySelectBranch,
   QuerySelectItem,
+  QuerySelectNestedField,
   QuerySelectQuery,
   QueryTopClause,
   QueryUnionBranch,
@@ -51,6 +52,12 @@ interface BranchResult {
   readonly into?: string;
 }
 
+interface NestedSelectParse {
+  readonly expression: QueryExpression;
+  readonly nestedFields: readonly QuerySelectNestedField[];
+  readonly next: number;
+}
+
 export class QuerySubqueryHost implements QueryExpressionParserHost {
   parseSubquery(
     tokens: readonly QueryToken[],
@@ -83,6 +90,7 @@ export class SelectQueryParser extends SelectQueryStructureParser {
         ok: true,
         query: result.query,
         ...(result.into === undefined ? {} : { into: result.into }),
+        ...(result.indexBy === undefined ? {} : { indexBy: result.indexBy }),
         next: this.index,
       };
     } catch (error) {
@@ -102,7 +110,11 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     }).parse();
   }
 
-  private parseQuery(): { query: QuerySelectQuery; into?: string } {
+  private parseQuery(): {
+    query: QuerySelectQuery;
+    into?: string;
+    indexBy?: readonly QueryExpression[];
+  } {
     const headResult = this.parseBranch(
       this.options.allowInto,
       this.options.captureHeadComments
@@ -151,6 +163,14 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       query = { ...query, totals };
     }
 
+    let indexBy: readonly QueryExpression[] | undefined;
+    if (this.isKeywordHere('ИНДЕКСИРОВАТЬ')) {
+      if (headResult.into === undefined) {
+        throw fail('ИНДЕКСИРОВАТЬ ПО допустимо только в инструкции с ПОМЕСТИТЬ.');
+      }
+      indexBy = this.parseIndexBy();
+    }
+
     const leftover = this.currentKeyword();
     if (leftover === 'ОБЪЕДИНИТЬ') {
       throw fail('ОБЪЕДИНИТЬ должно идти до УПОРЯДОЧИТЬ ПО, АВТОУПОРЯДОЧИВАНИЕ и ИТОГИ.');
@@ -168,7 +188,24 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     return {
       query,
       ...(headResult.into === undefined ? {} : { into: headResult.into }),
+      ...(indexBy === undefined ? {} : { indexBy }),
     };
+  }
+
+  private parseIndexBy(): readonly QueryExpression[] {
+    const keywordComments = commentsOf(this.current());
+    this.index++;
+    if (!this.isKeywordHere('ПО')) {
+      throw fail('после ИНДЕКСИРОВАТЬ ожидается ПО.');
+    }
+    keywordComments.push(...commentsOf(this.current()));
+    this.index++;
+    return this.parseExpressionList(
+      CLAUSE_STOP_COMMA,
+      'Пустой список индексирования.',
+      'Пустое поле индексирования.',
+      keywordComments
+    );
   }
 
   private parseBranch(allowInto: boolean, captureHeadComments: boolean): BranchResult {
@@ -375,6 +412,7 @@ export class SelectQueryParser extends SelectQueryStructureParser {
   private parseSelectItem(pendingComments: readonly QueryComment[]): QuerySelectItem {
     const star = this.tryParseStarItem();
     let expression: QueryExpression;
+    let nestedFields: readonly QuerySelectNestedField[] | undefined;
 
     if (star !== undefined) {
       const allComments = [...pendingComments, ...star.comments];
@@ -384,14 +422,21 @@ export class SelectQueryParser extends SelectQueryStructureParser {
         ...(allComments.length === 0 ? {} : { comments: allComments }),
       };
     } else {
-      const start = this.index;
-      const end = this.scanExpressionEnd(start, CLAUSE_STOP_COMMA);
-      if (end === start) {
-        throw fail('Пустое поле выбора.');
+      const nested = this.tryParseNestedSelectItem();
+      if (nested !== undefined) {
+        expression = applyPrepend(nested.expression, pendingComments);
+        nestedFields = nested.nestedFields;
+        this.index = nested.next;
+      } else {
+        const start = this.index;
+        const end = this.scanExpressionEnd(start, CLAUSE_STOP_COMMA);
+        if (end === start) {
+          throw fail('Пустое поле выбора.');
+        }
+        expression = this.parseExpressionRangeWithContext(start, end, 'поле выбора');
+        this.index = end;
+        expression = applyPrepend(expression, pendingComments);
       }
-      expression = this.parseExpressionRangeWithContext(start, end, 'поле выбора');
-      this.index = end;
-      expression = applyPrepend(expression, pendingComments);
     }
 
     let alias: string | undefined;
@@ -412,8 +457,136 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     }
     return {
       expression,
+      ...(nestedFields === undefined ? {} : { nestedFields }),
       ...(alias === undefined ? {} : { alias }),
     };
+  }
+
+  /**
+   * Выборка полей вложенной таблицы `Т.Товары.(Поле1, Поле2)`.
+   * Парсер выражений не принимает `(` после точки, поэтому путь и список
+   * полей разбираются здесь до его вызова. Комментарии пути остаются в
+   * выражении-имени, комментарии полей — в самих полях.
+   */
+  private tryParseNestedSelectItem(): NestedSelectParse | undefined {
+    const start = this.index;
+    const first = this.tokenAt(start);
+    if (first?.kind !== 'word') {
+      return undefined;
+    }
+    const parts = [first.raw];
+    const pathComments = commentsOf(first);
+    let cursor = start + 1;
+    for (;;) {
+      const dot = this.tokenAt(cursor);
+      if (dot?.raw !== '.') {
+        return undefined;
+      }
+      const next = this.tokenAt(cursor + 1);
+      if (next?.kind === 'word') {
+        pathComments.push(...commentsOf(dot), ...commentsOf(next));
+        parts.push(next.raw);
+        cursor += 2;
+        continue;
+      }
+      if (next?.kind === 'symbol' && next.raw === '(') {
+        pathComments.push(...commentsOf(dot), ...commentsOf(next));
+        cursor += 2;
+        const nestedFields = this.parseNestedFieldList(cursor);
+        cursor = nestedFields.next;
+        return {
+          expression: {
+            kind: 'name',
+            parts,
+            ...(pathComments.length === 0 ? {} : { comments: pathComments }),
+          },
+          nestedFields: nestedFields.fields,
+          next: cursor,
+        };
+      }
+      return undefined;
+    }
+  }
+
+  private parseNestedFieldList(start: number): {
+    readonly fields: readonly QuerySelectNestedField[];
+    readonly next: number;
+  } {
+    let cursor = start;
+    const fields: QuerySelectNestedField[] = [];
+    if (this.tokenAt(cursor)?.raw === ')') {
+      throw fail('Пустой список полей вложенной таблицы.');
+    }
+    let pendingComments: QueryComment[] = [];
+    for (;;) {
+      const token = this.tokenAt(cursor);
+      if (token === undefined) {
+        throw fail('Не закрыта скобка полей вложенной таблицы.');
+      }
+      const fieldComments = [...pendingComments, ...commentsOf(token)];
+      let name: string;
+      if (token.kind === 'word') {
+        name = token.raw;
+        cursor++;
+      } else if (token.kind === 'symbol' && token.raw === '*') {
+        name = '*';
+        cursor++;
+      } else {
+        throw fail(
+          fields.length === 0
+            ? 'Пустое поле списка полей вложенной таблицы.'
+            : 'ожидается имя поля вложенной таблицы.'
+        );
+      }
+      let alias: string | undefined;
+      if (keywordOf(this.tokenAt(cursor)) === 'КАК') {
+        fieldComments.push(...commentsOf(this.tokenAt(cursor)));
+        cursor++;
+        const aliasToken = this.tokenAt(cursor);
+        if (aliasToken?.kind !== 'word') {
+          throw fail('после КАК ожидается псевдоним.');
+        }
+        if (isReservedAliasWord(aliasToken.raw)) {
+          throw fail(`Недопустимый псевдоним «${aliasToken.raw}».`);
+        }
+        fieldComments.push(...commentsOf(aliasToken));
+        cursor++;
+        alias = aliasToken.raw;
+      }
+      fields.push({
+        name,
+        ...(alias === undefined ? {} : { alias }),
+        ...(fieldComments.length === 0 ? {} : { comments: fieldComments }),
+      });
+      const separator = this.tokenAt(cursor);
+      if (separator?.kind === 'symbol' && separator.raw === ',') {
+        pendingComments = commentsOf(separator);
+        cursor++;
+        if (this.tokenAt(cursor)?.raw === ')') {
+          throw fail('Пустое поле списка полей вложенной таблицы.');
+        }
+        continue;
+      }
+      if (separator?.kind === 'symbol' && separator.raw === ')') {
+        const closeComments = commentsOf(separator);
+        if (closeComments.length > 0) {
+          const last = fields[fields.length - 1];
+          fields[fields.length - 1] = {
+            ...last,
+            comments: [...(last.comments ?? []), ...closeComments],
+          };
+        }
+        cursor++;
+        break;
+      }
+      if (separator === undefined) {
+        throw fail('Не закрыта скобка полей вложенной таблицы.');
+      }
+      throw fail(
+        `в списке полей вложенной таблицы ожидается «,» или «)», найдено «${separator.raw}».`
+      );
+    }
+    return { fields, next: cursor };
   }
 
   private tryParseStarItem():

@@ -1137,4 +1137,103 @@ suite('Конструктор запросов 1С: панель и правки
     await waitFor(() => panel.isDisposed(), 'панель закрыта после исправления');
     assert.ok(editor.document.getText().includes('Справочник.Валюты'));
   });
+
+  test('несинхронизированный документ сверх бюджета блокирует confirm после перезагрузки до update', async () => {
+    const content = 'Исходный;';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, 0, 0, 0);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+
+    panel.receive({ type: 'update', document: SIMPLE_DOCUMENT });
+    assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    panel.receive({ type: 'documentPending' });
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    const pendingStatus = lastStatus(panel);
+    assert.strictEqual(pendingStatus.kind, 'error');
+    assert.ok(pendingStatus.message.includes('синхронизирован'), pendingStatus.message);
+    assert.strictEqual(panel.isDisposed(), false);
+    assert.strictEqual(editor.document.getText(), content);
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'ready' });
+    const reloadedState = panel.posted[0] as { type?: string };
+    assert.strictEqual(reloadedState.type, 'queryBuilderState');
+    const lostStatus = lastStatus(panel);
+    assert.strictEqual(lostStatus.kind, 'error');
+    assert.ok(lostStatus.message.includes('потерян'), lostStatus.message);
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    const blockedStatus = lastStatus(panel);
+    assert.strictEqual(blockedStatus.kind, 'error');
+    assert.ok(blockedStatus.message.includes('потерян'), blockedStatus.message);
+    assert.strictEqual(panel.isDisposed(), false);
+    assert.strictEqual(editor.document.getText(), content);
+
+    const fixed = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
+    panel.receive({ type: 'update', document: fixed });
+    assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    panel.receive({ type: 'confirm', document: fixed });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после синхронизации');
+    assert.ok(editor.document.getText().includes('Справочник.Валюты'));
+  });
+
+  test('объект, добавленный в XML после открытия панели, проходит актуальную проверку каталога', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-fresh-catalog-'));
+    try {
+      fs.mkdirSync(path.join(temp, 'Catalogs'), { recursive: true });
+      const configXml = (names: readonly string[]): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>${names.map((name) => `<Catalog>${name}</Catalog>`).join('')}</ChildObjects>
+  </Configuration>
+</MetaDataObject>`;
+      const catalogXml = (name: string): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>${name}</Name></Properties>
+    <ChildObjects>
+      <Attribute><Properties><Name>Код</Name><Type><v8:Type>xs:string</v8:Type></Type></Properties></Attribute>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      const configPath = path.join(temp, 'Configuration.xml');
+      let stamp = Date.now() + 5000;
+      const writeWithTime = (file: string, content: string): void => {
+        fs.writeFileSync(file, content, 'utf-8');
+        const time = new Date((stamp += 1000));
+        fs.utimesSync(file, time, time);
+      };
+      writeWithTime(configPath, configXml(['Валюты']));
+      writeWithTime(path.join(temp, 'Catalogs', 'Валюты.xml'), catalogXml('Валюты'));
+
+      const content = 'Текст = ';
+      const editor = await openEditor(content);
+      editor.selection = new vscode.Selection(0, content.length, 0, content.length);
+      provider.create(editor, [{ rootPath: temp, kind: 'cf' as const }]);
+      const panel = panels.panels[0];
+      assert.deepStrictEqual(
+        stateOf(panel).tables.map((table) => table.name),
+        ['Справочник.Валюты']
+      );
+
+      // Объект появляется в выгрузке уже после снимка таблиц в сессии панели.
+      writeWithTime(configPath, configXml(['Валюты', 'Новый']));
+      writeWithTime(path.join(temp, 'Catalogs', 'Новый.xml'), catalogXml('Новый'));
+      const query = parseOk('ВЫБРАТЬ 1 ИЗ Справочник.Новый КАК Н');
+      panel.receive({ type: 'update', document: query });
+      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      panel.receive({ type: 'confirm', document: query });
+      await waitFor(() => panel.isDisposed(), 'панель закрыта после проверки свежего каталога');
+      assert.ok(editor.document.getText().includes('Справочник.Новый'));
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

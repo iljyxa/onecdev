@@ -59,6 +59,10 @@ export interface QueryBuilderUiSink {
 
 export const QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE =
   'Запрос слишком большой для конструктора: уменьшите количество элементов или вложенность, затем повторите.';
+export const QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE =
+  'Исправьте ошибки в выражениях перед переключением или изменением инструкций.';
+export const QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE =
+  'Исправьте ошибки в выражениях перед подтверждением.';
 
 export type QueryBuilderStateHostMessage = Extract<QueryBuilderHostMessage, { type: 'queryBuilderState' }>;
 export type QueryBuilderPreviewHostMessage = Extract<QueryBuilderHostMessage, { type: 'queryBuilderPreview' }>;
@@ -122,6 +126,16 @@ export function clearQueryBuilderExpressionError(
     }
   }
   ui.expressionErrors = next;
+  // Статус блокировки выставлялся только из-за ошибок выражений: как только
+  // исправлена последняя, он устарел. Чужие ошибки (валидация, хост, бюджет) не трогаем.
+  if (
+    Object.keys(next).length === 0 &&
+    (ui.statusMessage === QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE ||
+      ui.statusMessage === QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE)
+  ) {
+    ui.statusKind = 'idle';
+    ui.statusMessage = '';
+  }
 }
 
 export function queryBuilderExpressionErrors(ui: QueryBuilderUiState): readonly string[] {
@@ -151,7 +165,7 @@ function blockStatementMutationOnExpressionErrors(ui: QueryBuilderUiState): bool
     return false;
   }
   ui.statusKind = 'error';
-  ui.statusMessage = 'Исправьте ошибки в выражениях перед переключением или изменением инструкций.';
+  ui.statusMessage = QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE;
   return true;
 }
 
@@ -170,12 +184,18 @@ export function selectQueryBuilderStatement(ui: QueryBuilderUiState, index: numb
  * Блокируем отправку, но оставляем локальный документ, чтобы пользователь мог
  * уменьшить запрос и повторить отправку.
  */
-function blockQueryBuilderDocumentBudget(ui: QueryBuilderUiState): boolean {
+function blockQueryBuilderDocumentBudget(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink
+): boolean {
   if (queryDocumentBudgetViolation(ui.document) === undefined) {
     return false;
   }
   ui.statusKind = 'error';
   ui.statusMessage = QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE;
+  // Документ сверх бюджета не уходит хосту, но признак нужен, чтобы после
+  // перезагрузки панели хост не принял прежний валидный AST за актуальный.
+  sink.send({ type: 'documentPending' });
   return true;
 }
 
@@ -186,7 +206,7 @@ export function applyQueryBuilderDocument(
 ): void {
   ui.document = next;
   ui.activeStatementIndex = clampActiveIndex(next, ui.activeStatementIndex);
-  if (blockQueryBuilderDocumentBudget(ui)) {
+  if (blockQueryBuilderDocumentBudget(ui, sink)) {
     return;
   }
   if (
@@ -205,10 +225,10 @@ export function confirmQueryBuilderDocument(
 ): void {
   if (hasQueryBuilderExpressionErrors(ui)) {
     ui.statusKind = 'error';
-    ui.statusMessage = 'Исправьте ошибки в выражениях перед подтверждением.';
+    ui.statusMessage = QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE;
     return;
   }
-  if (blockQueryBuilderDocumentBudget(ui)) {
+  if (blockQueryBuilderDocumentBudget(ui, sink)) {
     return;
   }
   sink.send({ type: 'confirm', document: cloneQueryDocument(ui.document) });

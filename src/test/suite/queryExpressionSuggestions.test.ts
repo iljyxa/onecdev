@@ -266,4 +266,41 @@ suite('Конструктор запросов 1С: подсказки поле�
       caret: 2,
     });
   });
+
+  test('постфиксный доступ после скобок, вызова и ВЫРАЗИТЬ не предлагает полное имя источника', () => {
+    const sources = [
+      '(Т.Ссылка).Код',
+      '(Т.Ссылка).',
+      '(Т.Ссылка). ',
+      '(Т.Ссылка). //c\nКод',
+      '(Т.Ссылка).Поле.Код',
+      'Функция(Т.А).Код',
+      'ВЫРАЗИТЬ(Т.А КАК Строка).Код',
+    ];
+    for (const source of sources) {
+      const result = findQueryExpressionAutocomplete(source, source.length, FIELDS);
+      assert.deepStrictEqual(result.suggestions, [], source);
+      const applied = applyQueryExpressionSuggestion(source, result.fragment, 'Т.Код');
+      assert.strictEqual(applied.text, source, source);
+    }
+
+    // После точки от обычного токена (не закрывающей скобки) подсказка
+    // остаётся доступной, а обычное имя источника заменяется как раньше.
+    const normal = findQueryExpressionAutocomplete('Т.Ко', 4, FIELDS);
+    assert.deepStrictEqual(normal.suggestions.map((field) => field.value), ['Т.Код']);
+    assert.strictEqual(
+      applyQueryExpressionSuggestion('Т.Ко', normal.fragment, 'Т.Код').text,
+      'Т.Код'
+    );
+    const afterLiteral = findQueryExpressionAutocomplete('1 .Код', 6, FIELDS);
+    assert.deepStrictEqual(afterLiteral.fragment, { start: 3, end: 6, text: 'Код' });
+    assert.deepStrictEqual(afterLiteral.suggestions.map((field) => field.value), ['Т.Код']);
+
+    const emptyBeforeToken = findQueryExpressionAutocomplete('Т.А =  + 1', 6, FIELDS);
+    assert.deepStrictEqual(emptyBeforeToken.fragment, { start: 6, end: 6, text: '' });
+    assert.deepStrictEqual(
+      emptyBeforeToken.suggestions.map((field) => field.value),
+      FIELDS.map((field) => field.value)
+    );
+  });
 });

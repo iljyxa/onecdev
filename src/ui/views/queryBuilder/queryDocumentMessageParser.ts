@@ -59,6 +59,8 @@ export function parseQueryBuilderUiMessage(raw: unknown): QueryBuilderUiMessage 
       }
       return { type: 'expressionErrors', errors };
     }
+    case 'documentPending':
+      return hasOnlyKeys(message, ['type']) ? { type: 'documentPending' } : undefined;
     case 'update':
       return parseDocumentMessage(message, 'update');
     case 'confirm':

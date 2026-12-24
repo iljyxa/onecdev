@@ -12,6 +12,7 @@ import {
   parseQueryDocumentDto,
 } from '../../ui/views/queryBuilder/queryDocumentMessageParser';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { queryDocumentBudgetViolation } from '../../domain/query/QueryDocumentBudget';
 
 const LINE: { readonly kind: 'line'; readonly raw: string } = { kind: 'line', raw: '// комментарий' };
 const SECOND: { readonly kind: 'line'; readonly raw: string } = { kind: 'line', raw: '// второй' };
@@ -194,6 +195,15 @@ function buildFullDocument(): QueryDocument {
             comments: [SECOND],
           },
         },
+        {
+          expression: { kind: 'name', parts: ['Т', 'Товары'] },
+          nestedFields: [
+            { name: 'Номенклатура', alias: 'Номенклатура' },
+            { name: 'Количество', comments: [LINE] },
+          ],
+          alias: 'Строки',
+          comments: [SECOND],
+        },
       ],
       from: {
         source: {
@@ -266,6 +276,10 @@ function buildFullDocument(): QueryDocument {
     kind: 'select',
     into: 'Вт',
     query: selectQuery,
+    indexBy: [
+      { kind: 'name', parts: ['Поле'], comments: [LINE] },
+      { kind: 'name', parts: ['Т', 'Поле'] },
+    ],
     terminated: true,
     comments: [LINE],
   };
@@ -455,6 +469,9 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['select extra key', (d) => { statement(d).extra = 1; }],
       ['select into type', (d) => { statement(d).into = 1; }],
       ['select query null', (d) => { statement(d).query = null; }],
+      ['select indexBy type', (d) => { statement(d).indexBy = {}; }],
+      ['select indexBy null item', (d) => { asList(statement(d).indexBy)[0] = null; }],
+      ['select indexBy invalid expression', (d) => { asList(statement(d).indexBy)[0] = { kind: 'literal' }; }],
       ['select terminated type', (d) => { statement(d).terminated = 'да'; }],
       ['select comments type', (d) => { statement(d).comments = {}; }],
       ['select comments item null', (d) => { statement(d).comments = [null]; }],
@@ -521,6 +538,13 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['select item expression null', (d) => { itemOf(d, 0).expression = null; }],
       ['select item alias type', (d) => { itemOf(d, 0).alias = 1; }],
       ['select item comments type', (d) => { itemOf(d, 0).comments = 1; }],
+      ['select item nestedFields type', (d) => { itemOf(d, 19).nestedFields = {}; }],
+      ['select item nestedFields null item', (d) => { itemOf(d, 19).nestedFields = [null]; }],
+      ['select item nestedFields extra key', (d) => { asObj(asList(itemOf(d, 19).nestedFields)[0]).extra = 1; }],
+      ['select item nestedFields name type', (d) => { asObj(asList(itemOf(d, 19).nestedFields)[0]).name = 1; }],
+      ['select item nestedFields missing name', (d) => { delete asObj(asList(itemOf(d, 19).nestedFields)[0]).name; }],
+      ['select item nestedFields alias type', (d) => { asObj(asList(itemOf(d, 19).nestedFields)[0]).alias = 1; }],
+      ['select item nestedFields comments type', (d) => { asObj(asList(itemOf(d, 19).nestedFields)[0]).comments = 1; }],
       ['order item extra', (d) => { asObj(asList(queryOf(d).orderBy)[0]).extra = 1; }],
       ['order item expression null', (d) => { asObj(asList(queryOf(d).orderBy)[0]).expression = null; }],
       ['order item direction invalid', (d) => { asObj(asList(queryOf(d).orderBy)[0]).direction = 'вверх'; }],
@@ -715,6 +739,87 @@ suite('Конструктор запросов 1С: строгий разбор 
       assert.fail('ожидалось сообщение update');
     }
     assert.deepStrictEqual(message.document, result.document);
+  });
+
+  test('бюджет глубины совпадает с DTO-парсером на плоских цепочках и настоящей вложенности', () => {
+    const parsedDocument = parseQueryDocument(
+      `ВЫБРАТЬ ${Array.from({ length: 600 }, () => '1').join(' + ')}`
+    );
+    if (!parsedDocument.ok) {
+      assert.fail(parsedDocument.reason);
+    }
+    const raw = JSON.parse(JSON.stringify(parsedDocument.document)) as unknown;
+    assert.strictEqual(queryDocumentBudgetViolation(raw), undefined);
+    assert.deepStrictEqual(parseQueryDocumentDto(raw), parsedDocument.document);
+
+    const fieldAccessChain = (count: number): unknown => {
+      let expression: unknown = { kind: 'paren', expression: { kind: 'name', parts: ['А'] } };
+      for (let index = 0; index < count; index++) {
+        expression = { kind: 'fieldAccess', value: expression, field: `П${String(index)}` };
+      }
+      return expression;
+    };
+    const fieldAccessRaw = withMutation((doc) => {
+      itemOf(doc, 0).expression = fieldAccessChain(600);
+    });
+    assert.strictEqual(queryDocumentBudgetViolation(fieldAccessRaw), undefined);
+    assert.notStrictEqual(parseQueryDocumentDto(fieldAccessRaw), undefined);
+
+    const alternating = (levels: number): unknown => {
+      let expression: unknown = { kind: 'name', parts: ['А'] };
+      for (let index = 0; index < levels; index++) {
+        expression =
+          index % 2 === 0
+            ? { kind: 'unary', operator: '-', operand: expression }
+            : {
+                kind: 'binary',
+                operator: '+',
+                left: expression,
+                right: { kind: 'literal', literalKind: 'number', raw: '1' },
+              };
+      }
+      return expression;
+    };
+    const alternatingRaw = withMutation((doc) => {
+      itemOf(doc, 0).expression = alternating(600);
+    });
+    assert.strictEqual(queryDocumentBudgetViolation(alternatingRaw), 'depth');
+    assert.strictEqual(parseQueryDocumentDto(alternatingRaw), undefined);
+
+    let deep: unknown = { kind: 'name', parts: ['А'] };
+    for (let index = 0; index < 600; index++) {
+      deep = { kind: 'paren', expression: deep };
+    }
+    const deepRaw = withMutation((doc) => {
+      itemOf(doc, 0).expression = deep;
+    });
+    assert.strictEqual(queryDocumentBudgetViolation(deepRaw), 'depth');
+    assert.strictEqual(parseQueryDocumentDto(deepRaw), undefined);
+  });
+
+  test('бюджет глубины: ветви узлов случая, комментарии и нестандартные значения', () => {
+    assert.strictEqual(queryDocumentBudgetViolation(rawClone()), undefined);
+    const caseDoc = withMutation((doc) => {
+      itemOf(doc, 0).expression = {
+        kind: 'case',
+        operand: { kind: 'name', parts: ['А'] },
+        branches: [
+          {
+            when: { kind: 'binary', operator: '+', left: { kind: 'name', parts: ['А'] }, right: { kind: 'literal', literalKind: 'number', raw: '1' }, comments: [LINE] },
+            then: { kind: 'unary', operator: '-', operand: { kind: 'name', parts: ['А'] }, comments: [SECOND] },
+            comments: [LINE],
+            extra: { nested: true },
+          },
+          null,
+        ],
+        otherwise: { kind: 'fieldAccess', value: { kind: 'name', parts: ['А'] }, field: 'П', comments: [LINE] },
+      };
+    });
+    assert.strictEqual(queryDocumentBudgetViolation(caseDoc), undefined);
+    const nonArrayCase = withMutation((doc) => {
+      itemOf(doc, 0).expression = { kind: 'case', branches: {} };
+    });
+    assert.strictEqual(queryDocumentBudgetViolation(nonArrayCase), undefined);
   });
 
   test('чередование unary/binary ограничено глубиной DTO: 1000 и 4000 уровней дают undefined', () => {

@@ -1214,4 +1214,121 @@ suite('Конструктор запросов 1С: валидация доку�
     const errors = validateQueryDocument(doc);
     assert.ok(errors.some((message) => message.includes('разбор')), errors.join('\n'));
   });
+
+  test('ИНДЕКСИРОВАТЬ ПО: только с ПОМЕСТИТЬ, непустой список полей и корректные выражения', () => {
+    assertValid('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО Поле');
+    assertValid('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИЗ Т ИНДЕКСИРОВАТЬ ПО Поле1, Т.Поле2');
+
+    const base = parseOk('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО Поле');
+    const statement = base.statements[0];
+    assert.strictEqual(statement.kind, 'select');
+    const withStatement = (patch: Record<string, unknown>): QueryDocument => ({
+      statements: [{ ...statement, ...patch }],
+    });
+    const noInto = withStatement({ into: undefined });
+    assertInvalid(noInto, 'только в инструкции с ПОМЕСТИТЬ');
+    assertInvalid(withStatement({ indexBy: 'Поле' }), 'список полей ИНДЕКСИРОВАТЬ ПО');
+    assertInvalid(withStatement({ indexBy: [] }), 'список полей ИНДЕКСИРОВАТЬ ПО');
+    assertInvalid(withStatement({ indexBy: [{ kind: 'literal', literalKind: 'number', raw: '' }] }), 'литерал');
+    assertInvalid(
+      withStatement({
+        indexBy: [{ kind: 'name', parts: ['Поле'], comments: [{ kind: 'line', raw: 'без слэшей' }] }],
+      }),
+      'комментарии'
+    );
+  });
+
+  test('ОстаткиИОбороты: бухгалтерский список из 7 параметров, накопительный по-прежнему из 5', () => {
+    const accounting = findQueryVirtualTableDef('AccountingRegister', 'ОстаткиИОбороты');
+    assert.ok(accounting);
+    assert.deepStrictEqual(
+      accounting.parameters.map((parameter) => parameter.name),
+      [
+        'НачалоПериода',
+        'КонецПериода',
+        'Периодичность',
+        'МетодДополнения',
+        'УсловиеСчета',
+        'Субконто',
+        'Условие',
+      ]
+    );
+    const accountingOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрБухгалтерии.Хозрасчетный.ОстаткиИОбороты': accounting.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.ОстаткиИОбороты(1, 2, 3, 4, 5, 6) КАК О',
+      accountingOptions
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.ОстаткиИОбороты(1, 2, 3, 4, 5, 6, 7) КАК О',
+      accountingOptions
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.ОстаткиИОбороты(1, 2, 3, 4, 5, 6, 7, 8) КАК О',
+      'не более 7 параметров',
+      accountingOptions
+    );
+
+    const accumulation = findQueryVirtualTableDef('AccumulationRegister', 'ОстаткиИОбороты');
+    assert.ok(accumulation);
+    assert.strictEqual(accumulation.parameters.length, 5);
+    const accumulationOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты': accumulation.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты(1, 2, 3, 4, 5) КАК О',
+      accumulationOptions
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты(1, 2, 3, 4, 5, 6) КАК О',
+      'не более 5 параметров',
+      accumulationOptions
+    );
+  });
+
+  test('выборка вложенной таблицы в списке выбора: структура nestedFields', () => {
+    assertValid('ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол, *) ИЗ Документ.Заказ КАК Т');
+    assertValid('ВЫБРАТЬ Т.Товары.* ИЗ Документ.Заказ КАК Т');
+    assertValid('ВЫБРАТЬ Т.Товары.(Номенклатура) КАК Строки ИЗ Документ.Заказ КАК Т');
+
+    const make = (nestedFields: unknown): QueryDocument => ({
+      statements: [
+        {
+          kind: 'select',
+          terminated: false,
+          query: {
+            head: {
+              distinct: false,
+              select: [
+                {
+                  expression: { kind: 'name', parts: ['Т', 'Товары'] },
+                  nestedFields,
+                } as unknown as QuerySelectBranch['select'][number],
+              ],
+              from: { source: { kind: 'table', table: 'Документ.Заказ', alias: 'Т' }, joins: [] },
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+        },
+      ],
+    });
+    assertInvalid(make('нет'), 'список полей вложенной таблицы');
+    assertInvalid(make([]), 'список полей вложенной таблицы');
+    assertInvalid(make([null]), 'некорректная структура');
+    assertInvalid(make([{ name: 'Поле 1' }]), 'некорректное имя поля');
+    assertInvalid(make([{ name: 'ГДЕ' }]), 'недопустимое имя поля');
+    assertInvalid(make([{ name: 'Поле', alias: 'Плохой псевдоним' }]), 'псевдоним');
+    assertInvalid(
+      make([{ name: 'Поле', comments: [{ kind: 'line', raw: 'без слэшей' }] }]),
+      'комментарии'
+    );
+  });
 });

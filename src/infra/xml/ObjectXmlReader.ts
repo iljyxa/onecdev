@@ -165,7 +165,12 @@ export class ObjectXmlReader {
       return undefined;
     }
     const nodes = getElementChildren(propertiesNode);
-    const result: { hierarchical?: boolean; hasOwners?: boolean; periodicity?: string } = {};
+    const result: {
+      hierarchical?: boolean;
+      hasOwners?: boolean;
+      periodicity?: string;
+      registerType?: string;
+    } = {};
     const hierarchicalNode = findDirectChildren(nodes, 'Hierarchical').at(0);
     if (hierarchicalNode) {
       const value = collectDirectText(getElementChildren(hierarchicalNode));
@@ -186,6 +191,13 @@ export class ObjectXmlReader {
       const value = collectDirectText(getElementChildren(periodicityNode));
       if (value !== '') {
         result.periodicity = value;
+      }
+    }
+    const registerTypeNode = findDirectChildren(nodes, 'RegisterType').at(0);
+    if (registerTypeNode) {
+      const value = collectDirectText(getElementChildren(registerTypeNode));
+      if (value !== '') {
+        result.registerType = value;
       }
     }
     return Object.keys(result).length > 0 ? result : undefined;

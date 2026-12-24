@@ -15,6 +15,8 @@ import {
   confirmQueryBuilderDocument,
   createQueryBuilderUiState,
   QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE,
+  QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE,
+  QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE,
   hasQueryBuilderExpressionErrors,
   moveQueryBuilderStatement,
   queryBuilderExpressionErrors,
@@ -872,6 +874,8 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assertBlocked(() => moveQueryBuilderStatement(ui, sink, 0, 1));
 
     clearQueryBuilderExpressionError(ui, 'expression-1');
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
     selectQueryBuilderStatement(ui, 1);
     assert.strictEqual(ui.activeStatementIndex, 1);
     moveQueryBuilderStatement(ui, sink, 1, -1);
@@ -883,7 +887,53 @@ suite('Конструктор запросов 1С: чистая UI-логика
     removeQueryBuilderStatement(ui, sink, 4);
     assert.strictEqual(ui.document.statements.length, 4);
     assert.strictEqual(sink.messages.length, 4);
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
+  });
+
+  test('исправление последней ошибки выражения очищает статус блокировки, но не чужой статус', () => {
+    const ui = createQueryBuilderUiState(initialState(parseOk('ВЫБРАТЬ 1; ВЫБРАТЬ 2')));
+    const sink = createSink();
+
+    setQueryBuilderExpressionError(ui, 'expression-1', 'Ошибка 1.');
+    setQueryBuilderExpressionError(ui, 'expression-2', 'Ошибка 2.');
+    selectQueryBuilderStatement(ui, 1);
+    assert.strictEqual(ui.statusMessage, QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE);
+
+    clearQueryBuilderExpressionError(ui, 'expression-1');
     assert.strictEqual(ui.statusKind, 'error');
+    assert.strictEqual(ui.statusMessage, QUERY_BUILDER_EXPRESSION_STATEMENT_BLOCK_MESSAGE);
+
+    clearQueryBuilderExpressionError(ui, 'expression-2');
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
+
+    setQueryBuilderExpressionError(ui, 'confirm-1', 'Ошибка подтверждения.');
+    confirmQueryBuilderDocument(ui, sink);
+    assert.strictEqual(ui.statusMessage, QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE);
+    setQueryBuilderExpressionError(ui, 'confirm-1', '');
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
+
+    setQueryBuilderExpressionError(ui, 'other-1', 'Ошибка.');
+    applyQueryBuilderHostStatus(ui, {
+      type: 'queryBuilderStatus',
+      kind: 'error',
+      message: 'Ошибка валидации',
+    });
+    clearQueryBuilderExpressionError(ui, 'other-1');
+    assert.strictEqual(ui.statusKind, 'error');
+    assert.strictEqual(ui.statusMessage, 'Ошибка валидации');
+
+    applyQueryBuilderHostStatus(ui, {
+      type: 'queryBuilderStatus',
+      kind: 'success',
+      message: '',
+    });
+    setQueryBuilderExpressionError(ui, 'other-2', 'Ошибка.');
+    clearQueryBuilderExpressionError(ui, 'other-2');
+    assert.strictEqual(ui.statusKind, 'success');
+    assert.strictEqual(ui.statusMessage, '');
   });
 
   test('очистка параметра табличного источника оставляет null-слот без сдвига', () => {
@@ -977,11 +1027,12 @@ suite('Конструктор запросов 1С: чистая UI-логика
     ];
     for (const [document, violation] of cases) {
       assert.strictEqual(queryDocumentBudgetViolation(document), violation);
+      const before = sink.messages.length;
       applyQueryBuilderDocument(ui, sink, document);
       assert.strictEqual(ui.document, document);
       assert.strictEqual(ui.statusKind, 'error');
       assert.strictEqual(ui.statusMessage, QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE);
-      assert.strictEqual(sink.messages.length, 0);
+      assert.deepStrictEqual(sink.messages.slice(before), [{ type: 'documentPending' }]);
 
       ui.statusKind = 'idle';
       ui.statusMessage = '';
@@ -989,18 +1040,45 @@ suite('Конструктор запросов 1С: чистая UI-логика
       assert.strictEqual(ui.document, document);
       assert.strictEqual(ui.statusKind, 'error');
       assert.strictEqual(ui.statusMessage, QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE);
-      assert.strictEqual(sink.messages.length, 0);
+      assert.deepStrictEqual(sink.messages.slice(before + 1), [{ type: 'documentPending' }]);
     }
 
     const recovered = baseDocument();
     applyQueryBuilderDocument(ui, sink, recovered);
-    assert.strictEqual(sink.messages.length, 1);
+    assert.strictEqual(sink.messages.length, 5);
     assert.strictEqual(lastUpdate(sink.messages).statements[0].kind, 'select');
     assert.strictEqual(ui.statusKind, 'idle');
     assert.strictEqual(ui.statusMessage, '');
     confirmQueryBuilderDocument(ui, sink);
-    assert.strictEqual(sink.messages.length, 2);
-    assert.strictEqual(sink.messages[1].type, 'confirm');
+    assert.strictEqual(sink.messages.length, 6);
+    assert.strictEqual(sink.messages[5].type, 'confirm');
+    assert.deepStrictEqual(
+      sink.messages.map((message) => message.type),
+      [
+        'documentPending',
+        'documentPending',
+        'documentPending',
+        'documentPending',
+        'update',
+        'confirm',
+      ]
+    );
+  });
+
+  test('после блокировки бюджета валидный update не шлёт признак pending и снимает статус', () => {
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    const sink = createSink();
+    applyQueryBuilderDocument(ui, sink, exceedingDepthDocument());
+    assert.deepStrictEqual(sink.messages, [{ type: 'documentPending' }]);
+    const reduced = parseOk('ВЫБРАТЬ Т.Код, Т.Наименование ИЗ Справочник.Т КАК Т');
+    applyQueryBuilderDocument(ui, sink, reduced);
+    assert.deepStrictEqual(sink.messages.map((message) => message.type), [
+      'documentPending',
+      'update',
+    ]);
+    assert.strictEqual(lastUpdate(sink.messages).statements.length, 1);
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
   });
 
   test('queryDocumentBudgetViolation принимает плоские значения и null в пределах лимита', () => {
@@ -1018,6 +1096,19 @@ suite('Конструктор запросов 1С: чистая UI-логика
     );
   });
 
+  test('плоская цепочка из 600 слагаемых проходит бюджет и подтверждение', () => {
+    const terms = Array.from({ length: 600 }, () => '1').join(' + ');
+    const document = parseOk(`ВЫБРАТЬ ${terms}`);
+    assert.strictEqual(queryDocumentBudgetViolation(document), undefined);
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    const sink = createSink();
+    applyQueryBuilderDocument(ui, sink, document);
+    assert.strictEqual(sink.messages.length, 1);
+    confirmQueryBuilderDocument(ui, sink);
+    assert.strictEqual(sink.messages.length, 2);
+    assert.strictEqual(sink.messages[1].type, 'confirm');
+  });
+
   test('confirmQueryBuilderDocument блокируется при ошибках выражений', () => {
     const ui = createQueryBuilderUiState(initialState(baseDocument()));
     setQueryBuilderExpressionError(ui, 'expression-1', 'Не хватает операнда.');
@@ -1025,6 +1116,9 @@ suite('Конструктор запросов 1С: чистая UI-логика
     confirmQueryBuilderDocument(ui, sink);
     assert.strictEqual(sink.messages.length, 0);
     assert.strictEqual(ui.statusKind, 'error');
-    assert.strictEqual(ui.statusMessage, 'Исправьте ошибки в выражениях перед подтверждением.');
+    assert.strictEqual(ui.statusMessage, QUERY_BUILDER_EXPRESSION_CONFIRM_MESSAGE);
+    setQueryBuilderExpressionError(ui, 'expression-1', '');
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
   });
 });

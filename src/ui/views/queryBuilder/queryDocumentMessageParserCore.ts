@@ -12,6 +12,7 @@ import type {
   QueryOrderItem,
   QuerySelectBranch,
   QuerySelectItem,
+  QuerySelectNestedField,
   QuerySelectQuery,
   QuerySelectStatement,
   QuerySource,
@@ -117,7 +118,7 @@ function parseStatement(raw: unknown, depth: number): QueryStatement | undefined
 }
 
 function parseSelectStatement(obj: Record<string, unknown>, depth: number): QuerySelectStatement | undefined {
-  if (!hasOnlyKeys(obj, ['kind', 'into', 'query', 'terminated', 'comments'])) {
+  if (!hasOnlyKeys(obj, ['kind', 'into', 'query', 'indexBy', 'terminated', 'comments'])) {
     return undefined;
   }
   const into = parseOptionalString(obj, 'into');
@@ -125,6 +126,13 @@ function parseSelectStatement(obj: Record<string, unknown>, depth: number): Quer
     return undefined;
   }
   const query = parseSelectQuery(obj.query, depth + 1);
+  let indexBy: readonly QueryExpression[] | undefined;
+  if (obj.indexBy !== undefined) {
+    indexBy = parseList(obj.indexBy, depth, parseExpressionItem);
+    if (indexBy === undefined) {
+      return undefined;
+    }
+  }
   const terminated = asBoolean(obj.terminated);
   const comments = parseOptionalComments(obj.comments, depth);
   if (query === undefined || terminated === undefined || comments === null) {
@@ -134,6 +142,7 @@ function parseSelectStatement(obj: Record<string, unknown>, depth: number): Quer
     kind: 'select',
     ...(into === undefined ? {} : { into }),
     query,
+    ...(indexBy === undefined ? {} : { indexBy }),
     terminated,
   };
   return withOptionalComments(statement, comments);
@@ -262,16 +271,47 @@ function parseFromClause(raw: unknown, depth: number): QueryFromClause | null | 
 
 function parseSelectItem(raw: unknown, depth: number): QuerySelectItem | undefined {
   const obj = asRecord(raw);
-  if (obj === undefined || !hasOnlyKeys(obj, ['expression', 'alias', 'comments'])) {
+  if (
+    obj === undefined ||
+    !hasOnlyKeys(obj, ['expression', 'nestedFields', 'alias', 'comments'])
+  ) {
     return undefined;
   }
   const expression = parseExpressionMessage(obj.expression, depth + 1, expressionHost);
+  let nestedFields: readonly QuerySelectNestedField[] | undefined;
+  if (obj.nestedFields !== undefined) {
+    nestedFields = parseList(obj.nestedFields, depth, parseNestedField);
+    if (nestedFields === undefined) {
+      return undefined;
+    }
+  }
   const alias = parseNullableAlias(obj);
   const comments = parseOptionalComments(obj.comments, depth);
   if (expression === undefined || alias === undefined || comments === null) {
     return undefined;
   }
-  return withOptionalComments({ expression, ...alias }, comments);
+  return withOptionalComments(
+    {
+      expression,
+      ...(nestedFields === undefined ? {} : { nestedFields }),
+      ...alias,
+    },
+    comments
+  );
+}
+
+function parseNestedField(raw: unknown, depth: number): QuerySelectNestedField | undefined {
+  const obj = asRecord(raw);
+  if (obj === undefined || !hasOnlyKeys(obj, ['name', 'alias', 'comments'])) {
+    return undefined;
+  }
+  const name = parseRequiredString(obj, 'name');
+  const alias = parseNullableAlias(obj);
+  const comments = parseOptionalComments(obj.comments, depth);
+  if (name === undefined || alias === undefined || comments === null) {
+    return undefined;
+  }
+  return withOptionalComments({ name, ...alias }, comments);
 }
 
 function parseOrderItem(raw: unknown, depth: number): QueryOrderItem | undefined {

@@ -40,6 +40,12 @@ export interface QueryVirtualTableDef {
   readonly aliases: readonly string[];
   /** Виртуальная таблица доступна только у периодического регистра (срезы). */
   readonly requiresPeriodicity: boolean;
+  /**
+   * Таблица остатков (`Остатки`/`ОстаткиИОбороты`) недоступна оборотному
+   * регистру накопления (`RegisterType=Turnovers`); для `Balance` или
+   * отсутствующего тега доступны все три таблицы.
+   */
+  readonly requiresBalanceRegister?: boolean;
   readonly parameters: readonly QueryVirtualTableParameter[];
   readonly fields: readonly QueryVirtualFieldRule[];
   readonly conditionalFields?: readonly QueryVirtualConditionalFieldRule[];
@@ -104,14 +110,26 @@ const ACCUMULATION_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = 
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
 ];
 
-// У накопительных «ОстаткиИОбороты» четвёртая позиция — метод дополнения
-// групп записей, пятая — условие отбора; сигнатура бухгалтерских
-// «ОстаткиИОбороты» использует этот же список и требует сверки со справкой.
+// У накопительных «ОстаткиИОбороты» пять позиций: границы периода,
+// периодичность, метод дополнения групп записей и условие отбора.
 const BALANCE_AND_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
   parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
   parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
   parameter('МетодДополнения', true, false, 'Метод дополнения групп записей.'),
+  parameter('Условие', true, false, 'Условие отбора записей регистра.'),
+];
+
+// У бухгалтерских «ОстаткиИОбороты» семь позиций: к накопительным добавляются
+// условия отбора по счёту и субконто перед общим условием. Порядок позиций
+// требует сверки со справкой целевой версии платформы.
+const ACCOUNTING_BALANCE_AND_TURNOVER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
+  parameter('НачалоПериода', true, false, 'Начало периода оборотов.'),
+  parameter('КонецПериода', true, false, 'Конец периода оборотов.'),
+  parameter('Периодичность', true, false, 'Периодичность группировки оборотов.'),
+  parameter('МетодДополнения', true, false, 'Метод дополнения групп записей.'),
+  parameter('УсловиеСчета', true, false, 'Условие отбора оборотов по счету.'),
+  parameter('Субконто', true, false, 'Условие отбора оборотов по субконто.'),
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
 ];
 
@@ -188,6 +206,7 @@ const TURNOVER_FIELDS: readonly QueryVirtualFieldRule[] = [
 const BALANCE_AND_TURNOVER_FIELDS: readonly QueryVirtualFieldRule[] = [
   objectField('dimensions'),
   objectField('resources', 'НачальныйОстаток'),
+  objectField('resources', 'Оборот'),
   objectField('resources', 'Приход'),
   objectField('resources', 'Расход'),
   objectField('resources', 'КонечныйОстаток'),
@@ -260,6 +279,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
         name: 'Остатки',
         aliases: ['Balance'],
         requiresPeriodicity: false,
+        requiresBalanceRegister: true,
         parameters: PERIOD_PARAMETERS,
         fields: [
           objectField('dimensions'),
@@ -277,6 +297,7 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
         name: 'ОстаткиИОбороты',
         aliases: ['BalanceAndTurnovers'],
         requiresPeriodicity: false,
+        requiresBalanceRegister: true,
         parameters: BALANCE_AND_TURNOVER_PARAMETERS,
         fields: BALANCE_AND_TURNOVER_FIELDS,
       },
@@ -316,12 +337,13 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
         name: 'ОстаткиИОбороты',
         aliases: ['BalanceAndTurnovers'],
         requiresPeriodicity: false,
-        // Сигнатура бухгалтерских «ОстаткиИОбороты» может отличаться от
-        // накопительных; требует сверки с официальной справкой платформы.
-        parameters: BALANCE_AND_TURNOVER_PARAMETERS,
+        // Сигнатура бухгалтерских «ОстаткиИОбороты» отличается от накопительных:
+        // семь позиций, порядок которых требует сверки со справкой платформы.
+        parameters: ACCOUNTING_BALANCE_AND_TURNOVER_PARAMETERS,
         fields: [
           objectField('dimensions'),
           objectField('resources', 'НачальныйОстаток'),
+          objectField('resources', 'Оборот'),
           objectField('resources', 'Приход'),
           objectField('resources', 'Расход'),
           objectField('resources', 'КонечныйОстаток'),

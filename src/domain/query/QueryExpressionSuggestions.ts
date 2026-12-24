@@ -4,7 +4,9 @@
  * определяется токенизатором: внутри строк, комментариев `//` и параметров
  * `&Имя` поля не предлагаются и не заменяются. Если комментарий разделяет
  * части квалифицированного имени, подсказка отключается, чтобы не собрать
- * ссылку из трёх частей. Чистый домен.
+ * ссылку из трёх частей. После постфиксной точки (после `)`, вызова или
+ * `ВЫРАЗИТЬ`) полное имя источника не предлагается и не подставляется.
+ * Чистый домен.
  */
 import type { QueryBuilderFieldOption } from './QueryBuilderUiState';
 import { tokenizeQueryStream, type QueryToken } from './QueryTokenizer';
@@ -220,6 +222,51 @@ function isSplitQualifiedNameFragment(
   return false;
 }
 
+/**
+ * Точка после выражения в скобках, вызова функции или ВЫРАЗИТЬ открывает
+ * постфиксный доступ к полю результата (`(Т.Ссылка).Код`). Полное имя
+ * источника здесь недопустимо: после замены получилось бы лишнее звено
+ * `(Т.Ссылка).Т.Код`, поэтому подсказки после такой точки отключаются.
+ */
+function isPostfixFieldAccess(
+  text: string,
+  fragment: QueryExpressionSuggestionFragment
+): boolean {
+  const tokens = tokenizeQueryStream(text).tokens;
+  let anchor = -1;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.start >= fragment.end) {
+      break;
+    }
+    if (token.end > fragment.start) {
+      anchor = index;
+      break;
+    }
+  }
+  let dotIndex = -1;
+  if (anchor !== -1 && isDotToken(tokens[anchor])) {
+    dotIndex = anchor;
+  } else if (anchor > 0 && isDotToken(tokens[anchor - 1])) {
+    dotIndex = anchor - 1;
+  } else if (anchor === -1) {
+    for (let index = tokens.length - 1; index >= 0; index--) {
+      if (tokens[index].end <= fragment.start && isDotToken(tokens[index])) {
+        dotIndex = index;
+        break;
+      }
+      if (tokens[index].end <= fragment.start) {
+        break;
+      }
+    }
+  }
+  if (dotIndex <= 0) {
+    return false;
+  }
+  const beforeDot = tokens[dotIndex - 1];
+  return beforeDot.kind === 'symbol' && beforeDot.raw === ')';
+}
+
 export function findQueryExpressionAutocomplete(
   text: string,
   caret: number,
@@ -248,7 +295,11 @@ export function findQueryExpressionAutocomplete(
     end: fragmentEnd,
     text: fragmentText,
   };
-  if (isSuppressedAt(text, end) || isSplitQualifiedNameFragment(text, fragment)) {
+  if (
+    isSuppressedAt(text, end) ||
+    isSplitQualifiedNameFragment(text, fragment) ||
+    isPostfixFieldAccess(text, fragment)
+  ) {
     return { fragment, suggestions: [] };
   }
   // Фильтруем по части слева от курсора: курсор может стоять внутри
@@ -268,7 +319,8 @@ export function applyQueryExpressionSuggestion(
 ): { readonly text: string; readonly caret: number } {
   if (
     isSuppressedAt(text, fragment.start) ||
-    isSplitQualifiedNameFragment(text, fragment)
+    isSplitQualifiedNameFragment(text, fragment) ||
+    isPostfixFieldAccess(text, fragment)
   ) {
     return {
       text,

@@ -1316,4 +1316,136 @@ suite('Конструктор запросов 1С: парсер докумен�
     assert.strictEqual(expression.branches.length, branchCount);
     assert.strictEqual(expression.branches[branchCount - 1].then.kind, 'literal');
   });
+
+  test('ИНДЕКСИРОВАТЬ ПО с ПОМЕСТИТЬ: поля, псевдонимы, комментарии и отсутствие ; у последней инструкции', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ',
+      '\tТ.Код,',
+      '\tТ.Ссылка КАК Ссылка',
+      'ПОМЕСТИТЬ Вт',
+      'ИЗ',
+      '\tСправочник.Т КАК Т',
+      '// перед индексом',
+      'ИНДЕКСИРОВАТЬ ПО',
+      '\t// поле индекса',
+      '\tКод,',
+      '\tТ.Ссылка',
+    ].join('\n'));
+    const statement = asSelect(document, 0);
+    assert.strictEqual(statement.terminated, false);
+    const indexBy = statement.indexBy;
+    assert.ok(indexBy !== undefined);
+    assert.strictEqual(indexBy.length, 2);
+    const first = indexBy[0];
+    assert.ok(first.kind === 'name');
+    assert.deepStrictEqual(first.parts, ['Код']);
+    assert.deepStrictEqual(first.comments, [
+      { kind: 'line', raw: '// перед индексом' },
+      { kind: 'line', raw: '// поле индекса' },
+    ]);
+    const second = indexBy[1];
+    assert.ok(second.kind === 'name');
+    assert.deepStrictEqual(second.parts, ['Т', 'Ссылка']);
+
+    const english = parseOk(
+      'SELECT T.Code INTO Temp FROM Catalog.T AS T INDEX BY Code, T.Ref'
+    );
+    const englishStatement = asSelect(english);
+    assert.strictEqual(englishStatement.into, 'Temp');
+    assert.deepStrictEqual(
+      englishStatement.indexBy?.map((item) => (item.kind === 'name' ? item.parts : [])),
+      [['Code'], ['T', 'Ref']]
+    );
+    assert.strictEqual(englishStatement.terminated, false);
+
+    const lastWithoutSemicolon = parseOk('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО Поле');
+    assert.strictEqual(asSelect(lastWithoutSemicolon).terminated, false);
+
+    parseFail('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ Поле', 'invalid', 'ПО');
+    parseFail('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО', 'invalid', 'Пустой список');
+    parseFail('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО Поле,', 'invalid', 'Пустое поле');
+    parseFail('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО , Поле', 'invalid', 'Пустой список');
+    parseFail('ВЫБРАТЬ 1 ИНДЕКСИРОВАТЬ ПО Поле', 'invalid', 'ПОМЕСТИТЬ');
+    const trailing = parseFail('ВЫБРАТЬ 1 РАЗЛИЧНЫЕ', 'invalid', 'Лишний токен');
+    assert.ok(!trailing.reason.includes(';'), trailing.reason);
+  });
+
+  test('выборка вложенной таблицы Т.Товары.(...): поля, псевдонимы, * и комментарии', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ',
+      '\tТ.Товары.(Номенклатура, Количество КАК Кол) КАК Строки,',
+      '\tТ.Товары.(*),',
+      '\tТ.Товары.*',
+      'ИЗ Документ.Заказ КАК Т',
+    ].join('\n'));
+    const items = asSelect(document).query.head.select;
+    assert.strictEqual(items.length, 3);
+    const first = items[0];
+    assert.ok(first.expression.kind === 'name');
+    assert.deepStrictEqual(first.expression.parts, ['Т', 'Товары']);
+    assert.deepStrictEqual(first.nestedFields, [
+      { name: 'Номенклатура' },
+      { name: 'Количество', alias: 'Кол' },
+    ]);
+    assert.strictEqual(first.alias, 'Строки');
+    assert.deepStrictEqual(items[1].nestedFields, [{ name: '*' }]);
+    assert.ok(items[2].expression.kind === 'name');
+    assert.deepStrictEqual(items[2].expression.parts, ['Т', 'Товары', '*']);
+    assert.strictEqual(items[2].nestedFields, undefined);
+
+    const english = parseOk('SELECT T.Goods.(Name AS N, Qty) FROM Document.Order AS T');
+    const englishItem = asSelect(english).query.head.select[0];
+    assert.deepStrictEqual(englishItem.nestedFields, [
+      { name: 'Name', alias: 'N' },
+      { name: 'Qty' },
+    ]);
+
+    const withComments = parseOk(
+      'ВЫБРАТЬ Т. //a\nТовары.( //b\nНоменклатура КАК //c\nН, //d\nКоличество //e\n) ИЗ Документ.Заказ КАК Т'
+    );
+    const commentedItem = asSelect(withComments).query.head.select[0];
+    assert.ok(commentedItem.expression.kind === 'name');
+    assert.deepStrictEqual(commentedItem.expression.comments, [
+      { kind: 'line', raw: '//a' },
+    ]);
+    assert.deepStrictEqual(commentedItem.nestedFields, [
+      {
+        name: 'Номенклатура',
+        alias: 'Н',
+        comments: [{ kind: 'line', raw: '//b' }, { kind: 'line', raw: '//c' }],
+      },
+      { name: 'Количество', comments: [{ kind: 'line', raw: '//d' }, { kind: 'line', raw: '//e' }] },
+    ]);
+
+    const closeCommentOnly = parseOk(
+      'ВЫБРАТЬ Т.Товары.(Номенклатура //e\n) ИЗ Документ.Заказ КАК Т'
+    );
+    assert.deepStrictEqual(
+      asSelect(closeCommentOnly).query.head.select[0].nestedFields,
+      [{ name: 'Номенклатура', comments: [{ kind: 'line', raw: '//e' }] }]
+    );
+
+    parseFail('ВЫБРАТЬ Т.Товары.() ИЗ Документ.Заказ КАК Т', 'invalid', 'Пустой список');
+    parseFail('ВЫБРАТЬ Т.Товары.(Номенклатура,) ИЗ Документ.Заказ КАК Т', 'invalid', 'Пустое поле');
+    parseFail('ВЫБРАТЬ Т.Товары.(, Номенклатура) ИЗ Документ.Заказ КАК Т', 'invalid', 'Пустое поле');
+    parseFail('ВЫБРАТЬ Т.Товары.(Номенклатура, +) ИЗ Документ.Заказ КАК Т', 'invalid', 'ожидается имя поля вложенной таблицы');
+    parseFail('ВЫБРАТЬ Т.Товары.(Номенклатура +) ИЗ Документ.Заказ КАК Т', 'invalid', 'ожидается «,» или «)»');
+    parseFail('ВЫБРАТЬ Т.Товары.(Номенклатура КАК) ИЗ Документ.Заказ КАК Т', 'invalid', 'псевдоним');
+    parseFail('ВЫБРАТЬ Т.Товары.(Номенклатура КАК ГДЕ) ИЗ Документ.Заказ КАК Т', 'invalid', 'Недопустимый псевдоним');
+    parseFail('ВЫБРАТЬ Т.Товары.(Номенклатура', 'invalid');
+    // Незавершённый путь без списка полей уходит в парсер выражений.
+    parseFail('ВЫБРАТЬ Т.Товары.', 'invalid', 'точки');
+
+    // Без предпроверки баланса скобок парсер запроса сам сообщает о
+    // незакрытом списке полей вложенной таблицы.
+    for (const source of ['ВЫБРАТЬ Т.Товары.(', 'ВЫБРАТЬ Т.Товары.(Номенклатура']) {
+      const tokens = tokenizeQueryStream(source).tokens;
+      const parsed = new SelectQueryParser(tokens, new QuerySubqueryHost(), 0, {
+        allowInto: true,
+        captureHeadComments: false,
+      }).parse();
+      assert.ok(!parsed.ok, source);
+      assert.ok(parsed.reason.includes('Не закрыта скобка полей вложенной таблицы'), parsed.reason);
+    }
+  });
 });

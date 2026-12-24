@@ -191,6 +191,27 @@ suite('Конструктор запросов 1С: каталог таблиц 
         ['Условие', true, false],
       ]
     );
+    const accountingBalanceAndTurnover = findQueryVirtualTableDef(
+      'AccountingRegister',
+      'ОстаткиИОбороты'
+    );
+    assert.ok(accountingBalanceAndTurnover);
+    assert.deepStrictEqual(
+      accountingBalanceAndTurnover.parameters.map((parameter) => [
+        parameter.name,
+        parameter.optional,
+        parameter.repeatable,
+      ]),
+      [
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
+        ['Периодичность', true, false],
+        ['МетодДополнения', true, false],
+        ['УсловиеСчета', true, false],
+        ['Субконто', true, false],
+        ['Условие', true, false],
+      ]
+    );
     const turnoverOnly = findQueryVirtualTableDef('AccumulationRegister', 'Обороты');
     assert.ok(turnoverOnly);
     assert.deepStrictEqual(
@@ -385,6 +406,26 @@ suite('Конструктор запросов 1С: каталог таблиц 
       }),
       [{ name: 'БезТипа' }]
     );
+
+    for (const kind of ['AccumulationRegister', 'AccountingRegister'] as const) {
+      const balanceAndTurnover = findQueryVirtualTableDef(kind, 'ОстаткиИОбороты');
+      assert.ok(balanceAndTurnover, kind);
+      const fields = buildVirtualTableFields(balanceAndTurnover, groups);
+      const byName = new Map(fields.map((field) => [field.name, field]));
+      assert.deepStrictEqual(byName.get('КоличествоОборот'), {
+        name: 'КоличествоОборот',
+        synonym: 'КоличествоОборот',
+        type: 'Число',
+      });
+      const names = fields.map((field) => field.name);
+      assert.ok(
+        names.indexOf('КоличествоОборот') === names.indexOf('КоличествоНачальныйОстаток') + 1,
+        `${kind}: ${names.join(', ')}`
+      );
+      assert.ok(names.includes('КоличествоПриход'));
+      assert.ok(names.includes('КоличествоРасход'));
+      assert.ok(names.includes('КоличествоКонечныйОстаток'));
+    }
   });
 
   test('formatQueryFieldType переводит типы XML в имена типов запроса', () => {

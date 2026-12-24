@@ -6,7 +6,8 @@ import type {
   QuerySelectStatement,
 } from '../../domain/query/QueryModel';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
-import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { parseQueryDocument, parseQueryExpression } from '../../domain/query/QueryParser';
+import { formatQueryExpression } from '../../domain/query/QueryExpressionParser';
 import { tokenizeQueryStream } from '../../domain/query/QueryTokenizer';
 
 function parseOk(source: string): QueryDocument {
@@ -266,6 +267,23 @@ const ROUNDTRIP_CORPUS: readonly string[] = [
   'ВЫБРАТЬ 1 УПОРЯДОЧИТЬ ПО 1 //c\n;',
   'ВЫБРАТЬ 1 //c\nАВТОУПОРЯДОЧИВАНИЕ',
   'ВЫБРАТЬ 1 ИЗ Т ИТОГИ //a\nСУММА(1) КАК С ПО ОБЩИЕ',
+  [
+    'ВЫБРАТЬ',
+    '\tТ.Код,',
+    '\tТ.Ссылка КАК Ссылка',
+    'ПОМЕСТИТЬ Вт',
+    'ИЗ',
+    '\tСправочник.Т КАК Т',
+    '// перед индексом',
+    'ИНДЕКСИРОВАТЬ ПО',
+    '\t// поле индекса',
+    '\tКод,',
+    '\tТ.Ссылка;',
+  ].join('\n'),
+  'ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол) КАК Строки ИЗ Документ.Заказ КАК Т',
+  'ВЫБРАТЬ Т.Товары.(*) ИЗ Документ.Заказ КАК Т',
+  'ВЫБРАТЬ Т.Товары.* ИЗ Документ.Заказ КАК Т',
+  'ВЫБРАТЬ Т. //a\nТовары.( //b\nНоменклатура КАК //c\nН, //d\nКоличество //e\n) ИЗ Документ.Заказ КАК Т',
 ];
 
 suite('Конструктор запросов 1С: генератор документа (#328, этап 3)', () => {
@@ -474,5 +492,47 @@ suite('Конструктор запросов 1С: генератор доку�
     assert.ok(text.includes('// перед полем'));
     assert.ok(text.includes('// join'));
     assert.ok(text.includes('ВНУТРЕННЕЕ СОЕДИНЕНИЕ У'));
+  });
+
+  test('golden: ИНДЕКСИРОВАТЬ ПО и выборка полей вложенной таблицы', () => {
+    const indexed = parseOk(
+      'SELECT T.Code INTO Temp FROM Catalog.T AS T INDEX BY Code, T.Ref;'
+    );
+    assert.strictEqual(
+      generateQueryDocument(indexed),
+      [
+        'ВЫБРАТЬ',
+        '\tT.Code',
+        'ПОМЕСТИТЬ Temp',
+        'ИЗ',
+        '\tCatalog.T КАК T',
+        'ИНДЕКСИРОВАТЬ ПО',
+        '\tCode,',
+        '\tT.Ref;',
+      ].join('\n')
+    );
+    const nested = parseOk(
+      'ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол) КАК Строки ИЗ Документ.Заказ КАК Т'
+    );
+    assert.strictEqual(
+      generateQueryDocument(nested),
+      [
+        'ВЫБРАТЬ',
+        '\tТ.Товары.(Номенклатура, Количество КАК Кол) КАК Строки',
+        'ИЗ',
+        '\tДокумент.Заказ КАК Т',
+      ].join('\n')
+    );
+  });
+
+  test('formatQueryExpression форматирует подзапрос с вложенной таблицей и комментариями полей', () => {
+    const result = parseQueryExpression(
+      '(ВЫБРАТЬ Т.Товары.(Номенклатура КАК Н, //c\nКоличество) ИЗ Документ.Заказ КАК Т)'
+    );
+    if (!result.ok) {
+      assert.fail(result.reason);
+    }
+    const text = formatQueryExpression(result.expression);
+    assert.ok(text.includes('Т.Товары.(Номенклатура КАК Н, //c\nКоличество)'), text);
   });
 });

@@ -11,6 +11,7 @@ import type {
   QueryJoinKind,
   QueryOrderItem,
   QuerySelectItem,
+  QuerySelectNestedField,
   QuerySelectStatement,
   QuerySortDirection,
   QuerySource,
@@ -25,6 +26,7 @@ export type {
 export type QueryDocumentDto = QueryDocument;
 export type QuerySelectStatementDto = QuerySelectStatement;
 export type QuerySelectItemDto = QuerySelectItem;
+export type QuerySelectNestedFieldDto = QuerySelectNestedField;
 export type QuerySourceDto = QuerySource;
 export type QueryJoinDto = QueryJoin;
 export type QueryOrderItemDto = QueryOrderItem;
@@ -62,6 +64,8 @@ export type QueryBuilderUiMessage =
   | { readonly type: 'update'; readonly document: QueryDocument }
   | { readonly type: 'requestTableFields'; readonly table: string }
   | { readonly type: 'expressionErrors'; readonly errors: readonly string[] }
+  /** Локальный документ изменён, но не отправлен (например, сверх бюджета DTO). */
+  | { readonly type: 'documentPending' }
   | { readonly type: 'confirm'; readonly document: QueryDocument }
   | { readonly type: 'cancel' };
 

@@ -182,6 +182,7 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
       }
       let query: QuerySelectQuery = parsed.query;
       const into = parsed.into;
+      const indexBy = parsed.indexBy;
       if (into !== undefined && query.totals !== undefined) {
         return invalid('ИТОГИ не допускаются в запросе с ПОМЕСТИТЬ.');
       }
@@ -193,14 +194,21 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
         terminated = true;
         index++;
       } else if (index < tokens.length) {
+        const nextKeyword = keywordOf(tokens[index]);
+        if (nextKeyword === 'ВЫБРАТЬ' || nextKeyword === 'УНИЧТОЖИТЬ') {
+          return invalid(
+            `Ожидается «;» между инструкциями (найдено «${tokens[index].raw}»).`
+          );
+        }
         return invalid(
-          `Ожидается «;» между инструкциями (найдено «${tokens[index].raw}»).`
+          `Лишний токен «${tokens[index].raw}» после инструкции ВЫБРАТЬ.`
         );
       }
       const statement: QuerySelectStatement = {
         kind: 'select',
         ...(into === undefined ? {} : { into }),
         query,
+        ...(indexBy === undefined ? {} : { indexBy }),
         terminated,
         ...(leading.length === 0 ? {} : { comments: leading }),
       };

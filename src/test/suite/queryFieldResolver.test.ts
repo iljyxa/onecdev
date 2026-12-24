@@ -294,6 +294,11 @@ const metadataFields = {
     { name: 'Товар', type: 'Справочник.Товары' },
     { name: 'КоличествоОстаток', type: 'Число' },
   ],
+  'РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты': [
+    { name: 'Товар', type: 'Справочник.Товары' },
+    { name: 'КоличествоНачальныйОстаток', type: 'Число' },
+    { name: 'КоличествоОборот', type: 'Число' },
+  ],
   'РегистрСведений.Курсы.СрезПоследних': [{ name: 'Валюта' }, { name: 'Курс', type: 'Число' }],
 } as const;
 
@@ -1047,5 +1052,86 @@ suite('Конструктор запросов 1С: резолвер полей 
     assert.deepStrictEqual(lastSnapshot[`Вт${String(count - 1)}`], [{ name: 'X' }]);
     assert.strictEqual(resolved.statementTempTables[count - 1], lastSnapshot);
     assert.strictEqual(Object.keys(resolved.tempTables).length, count);
+  });
+
+  test('выборка вложенной таблицы: поля ВТ, псевдонимы полей, * и бюджет раскрытия', () => {
+    const document = parseOk(
+      'ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол, *) ПОМЕСТИТЬ ВтВложенная ИЗ Документ.Заказ КАК Т'
+    );
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    assert.deepStrictEqual(resolved.tempTables['ВтВложенная'], [
+      { name: 'Номенклатура' },
+      { name: 'Кол' },
+      { name: '*' },
+    ]);
+
+    const nestedName = (nestedFields: QuerySelectItem['nestedFields']): QuerySelectItem => ({
+      expression: { kind: 'name', parts: ['Т', 'Товары'] },
+      nestedFields,
+    });
+    assert.strictEqual(inferQuerySelectItemName(nestedName([{ name: 'Поле' }])), 'Поле');
+    assert.strictEqual(
+      inferQuerySelectItemName(nestedName([{ name: 'Поле', alias: ' А ' }])),
+      'А'
+    );
+    assert.strictEqual(inferQuerySelectItemName(nestedName([{ name: '*' }])), undefined);
+    assert.strictEqual(inferQuerySelectItemName(nestedName([{ name: 'А' }, { name: 'Б' }])), undefined);
+    assert.strictEqual(inferQuerySelectItemName(nestedName([{ name: '  ' }])), undefined);
+
+    const tooMany = Array.from(
+      { length: MAX_QUERY_RESOLVED_FIELDS + 2 },
+      (_, index) => ({ name: `П${String(index + 1)}` })
+    );
+    const budgetDocument: QueryDocument = {
+      statements: [
+        {
+          kind: 'select',
+          into: 'ВтБюджет',
+          terminated: false,
+          query: {
+            head: {
+              distinct: false,
+              select: [
+                {
+                  expression: { kind: 'name', parts: ['Т', 'Товары'] },
+                  nestedFields: tooMany,
+                },
+                { expression: { kind: 'literal', literalKind: 'number', raw: '1' } },
+              ],
+              from: { source: tableSource('Документ.Заказ', 'Т'), joins: [] },
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+        },
+      ],
+    };
+    const budgetResolved = resolveQueryDocumentFields(budgetDocument, { metadataFields });
+    const budgetFields = budgetResolved.tempTables['ВтБюджет'];
+    assert.strictEqual(budgetFields.length, MAX_QUERY_RESOLVED_FIELDS + 1);
+    assert.deepStrictEqual(budgetFields[budgetFields.length - 1], { name: '*' });
+  });
+
+  test('ОстаткиИОбороты: поле КоличествоОборот раскрывается через * и переносится в ВТ', () => {
+    const document = parseOk(
+      'ВЫБРАТЬ * ПОМЕСТИТЬ ВтОбороты ИЗ РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты КАК О'
+    );
+    const resolved = resolveQueryDocumentFields(document, { metadataFields });
+    assert.deepStrictEqual(resolved.tempTables['ВтОбороты'], [
+      { name: 'Товар', type: 'Справочник.Товары' },
+      { name: 'КоличествоНачальныйОстаток', type: 'Число' },
+      { name: 'КоличествоОборот', type: 'Число' },
+    ]);
+  });
+
+  test('ИНДЕКСИРОВАТЬ ПО: сбор таблиц обходит выражения индекса', () => {
+    assert.deepStrictEqual(
+      collectTablesOf(
+        'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т ИНДЕКСИРОВАТЬ ПО (ВЫБРАТЬ 1 ИЗ Справочник.Склады КАК С)'
+      ),
+      ['Справочник.Товары', 'Справочник.Склады']
+    );
   });
 });

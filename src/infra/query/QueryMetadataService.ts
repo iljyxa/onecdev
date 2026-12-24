@@ -514,6 +514,12 @@ function isPeriodicRegister(properties: MetaObjectProperties | undefined): boole
 }
 
 function isVirtualTableAvailable(def: QueryVirtualTableDef, objectInfo: MetaObject): boolean {
+  if (
+    def.requiresBalanceRegister === true &&
+    objectInfo.properties?.registerType === 'Turnovers'
+  ) {
+    return false;
+  }
   return !def.requiresPeriodicity || isPeriodicRegister(objectInfo.properties);
 }
 

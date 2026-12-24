@@ -29,7 +29,6 @@ import type {
   QueryMetadataField,
   QueryMetadataService,
   QueryMetadataTable,
-  QueryTablesResult,
 } from '../../../infra/query/QueryMetadataService';
 import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
 import { parseQueryBuilderUiMessage } from './queryBuilderMessages';
@@ -48,22 +47,25 @@ interface QueryBuilderSession {
   readonly mode: 'create' | 'edit';
   readonly target: QueryEditTarget;
   readonly configRoot: string;
+  /** Вид выбранной конфигурации: для CFE каталог таблиц заведомо неполон. */
+  readonly configKind: ConfigEntry['kind'];
   readonly documentModel: QueryDocument;
   readonly tables: readonly QueryMetadataTable[];
-  /**
-   * false — Configuration.xml не прочитан, каталог неполный или выбран корень
-   * расширения (CFE не содержит всех таблиц основной конфигурации): список
-   * неполон и не доказывает отсутствие таблицы.
-   */
-  readonly tablesLoaded: boolean;
   readonly fields: ReadonlyMap<string, readonly QueryMetadataField[]>;
   /** Ошибки разбора выражений, о которых сообщил текущий экземпляр webview. */
   readonly expressionErrors: readonly string[];
   /**
-   * Черновик с ошибкой выражения потерян при переинициализации webview:
-   * подтверждение последнего валидного AST блокируется до явного update.
+   * При переинициализации webview потерян несинхронизированный черновик:
+   * либо невалидное выражение, о котором сообщил webview, либо документ сверх
+   * бюджета DTO (`pendingDocument`). Подтверждение последнего валидного AST
+   * блокируется до валидного update/confirm.
    */
   readonly lostDraft: boolean;
+  /**
+   * Webview изменил документ, но не смог отправить его (например, сверх бюджета DTO).
+   * Снимается только успешной синхронизацией через валидный update/confirm.
+   */
+  readonly pendingDocument: boolean;
 }
 
 interface QueryBuilderPanelEntry {
@@ -75,13 +77,18 @@ interface QueryBuilderPanelEntry {
 const PANEL_TITLE = 'Конструктор запроса 1С';
 const PANEL_VIEW_TYPE = 'onecdevQueryBuilderPanel';
 const LOST_DRAFT_MESSAGE =
-  'Незавершённый ввод в редакторе выражения потерян при перезагрузке панели. Внесите изменение или исправьте запрос перед подтверждением.';
+  'Незавершённый черновик или несинхронизированные изменения запроса потеряны при перезагрузке панели. Внесите изменение или исправьте запрос перед подтверждением.';
+const PENDING_DOCUMENT_CONFIRM_MESSAGE =
+  'Подтверждение недоступно: изменения запроса ещё не синхронизированы. Внесите изменение перед подтверждением.';
 const EXPRESSION_ERRORS_CONFIRM_MESSAGE =
   'Подтверждение недоступно: исправьте ошибки в выражениях.';
 
 function confirmBlockReason(session: QueryBuilderSession): string | undefined {
   if (session.lostDraft) {
     return LOST_DRAFT_MESSAGE;
+  }
+  if (session.pendingDocument) {
+    return PENDING_DOCUMENT_CONFIRM_MESSAGE;
   }
   if (session.expressionErrors.length > 0) {
     return EXPRESSION_ERRORS_CONFIRM_MESSAGE;
@@ -126,12 +133,13 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       mode: 'create',
       target: withDocumentEol(createQueryInsertionTarget(source, offset), document),
       configRoot: config.rootPath,
+      configKind: config.kind,
       documentModel: createEmptyQueryDocument(),
       tables: tableResult.tables,
-      tablesLoaded: catalogLoaded(config, tableResult),
       fields: new Map(),
       expressionErrors: [],
       lostDraft: false,
+      pendingDocument: false,
     };
     this.openPanel(session);
   }
@@ -184,12 +192,13 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       mode: 'edit',
       target: withDocumentEol(result.target, document),
       configRoot: config.rootPath,
+      configKind: config.kind,
       documentModel: result.document,
       tables: tableResult.tables,
-      tablesLoaded: catalogLoaded(config, tableResult),
       fields,
       expressionErrors: [],
       lostDraft: false,
+      pendingDocument: false,
     };
     this.openPanel(session);
   }
@@ -250,7 +259,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       title: PANEL_TITLE,
       entry: 'query-builder',
       viewKind: 'query-builder',
-      initialState: buildState(session),
+      initialState: this.buildState(session),
       csp: { allowStyles: true },
     });
   }
@@ -270,7 +279,10 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       case 'ready': {
         // Перезагрузка контекста webview сбрасывает локальный текст выражений:
         // если там была ошибка, последний валидный AST уже не отражает ввод.
-        const next = session.expressionErrors.length > 0
+        // Несинхронизированный документ сверх бюджета при этом тоже потерян.
+        const lostChanges =
+          session.expressionErrors.length > 0 || session.pendingDocument;
+        const next = lostChanges
           ? { ...session, expressionErrors: [], lostDraft: true }
           : session;
         if (next !== session) {
@@ -284,6 +296,9 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       }
       case 'cancel':
         panel.dispose();
+        return;
+      case 'documentPending':
+        sessionRef.current = { ...session, pendingDocument: true };
         return;
       case 'requestTableFields': {
         if (!session.fields.has(message.table)) {
@@ -302,6 +317,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
           ...session,
           documentModel: message.document,
           lostDraft: false,
+          pendingDocument: false,
         };
         this.postPreview(panel, sessionRef.current);
         return;
@@ -311,7 +327,12 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
           this.postStatus(panel, 'error', blocked);
           return;
         }
-        sessionRef.current = { ...session, documentModel: message.document };
+        sessionRef.current = {
+          ...session,
+          documentModel: message.document,
+          lostDraft: false,
+          pendingDocument: false,
+        };
         void this.confirm(panel, sessionRef, message.document);
         return;
       }
@@ -324,7 +345,9 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     documentModel: QueryDocument
   ): Promise<void> {
     const session = sessionRef.current;
-    const errors = validateQueryDocument(documentModel, buildValidationOptions(session));
+    // Каталог перечитывается при подтверждении: XML мог измениться после
+    // открытия панели (сервис кэширует и сам инвалидирует по отпечаткам).
+    const errors = validateQueryDocument(documentModel, this.validationOptions(session));
     if (errors.length > 0) {
       this.postPreview(panel, session);
       this.postStatus(panel, 'error', errors[0]);
@@ -383,7 +406,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
   private postState(panel: vscode.WebviewPanel, session: QueryBuilderSession, replaceDocument: boolean): void {
     this.postMessage(panel, {
       type: 'queryBuilderState',
-      state: buildState(session),
+      state: this.buildState(session),
       replaceDocument,
     });
   }
@@ -393,8 +416,53 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     this.postMessage(panel, {
       type: 'queryBuilderPreview',
       previewQuery: generateQueryDocument(documentModel),
-      validationErrors: validateQueryDocument(documentModel, buildValidationOptions(session)),
+      validationErrors: validateQueryDocument(documentModel, this.validationOptions(session)),
     });
+  }
+
+  /**
+   * Актуальные таблицы и параметры ВТ для валидации: снимок session.tables
+   * нужен только для UI, а проверка обязана видеть изменения XML после
+   * открытия панели. Неполный каталог и CFE по-прежнему не доказывают
+   * отсутствие таблицы.
+   */
+  private validationOptions(session: QueryBuilderSession): QueryValidationOptions {
+    if (session.configKind !== 'cf') {
+      return {};
+    }
+    const tableResult = this.metadata.readTables(session.configRoot);
+    if (
+      tableResult.error !== undefined ||
+      tableResult.incomplete === true
+    ) {
+      return {};
+    }
+    const metadataTables = new Set<string>();
+    const virtualTables: Record<string, readonly QueryVirtualTableParameter[]> = {};
+    for (const table of tableResult.tables) {
+      metadataTables.add(table.name);
+      if (table.virtualTable !== undefined && table.parameters !== undefined) {
+        virtualTables[table.name] = table.parameters;
+      }
+    }
+    return { metadataTables, virtualTables };
+  }
+
+  private buildState(session: QueryBuilderSession): QueryBuilderStateDto {
+    const fields: Record<string, readonly QueryMetadataField[]> = {};
+    for (const [table, list] of session.fields) {
+      fields[table] = list;
+    }
+    const documentModel = session.documentModel;
+    return {
+      mode: session.mode,
+      document: documentModel,
+      activeStatementIndex: 0,
+      previewQuery: generateQueryDocument(documentModel),
+      validationErrors: validateQueryDocument(documentModel, this.validationOptions(session)),
+      tables: session.tables,
+      fields,
+    };
   }
 
   private postStatus(panel: vscode.WebviewPanel, kind: 'error' | 'success' | 'idle', message: string): void {
@@ -408,19 +476,6 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
 
 export function collectQueryTables(documentModel: QueryDocument): string[] {
   return [...collectQueryMetadataTables(documentModel)];
-}
-
-/**
- * Полный каталог таблиц даёт только основная конфигурация: у расширения
- * (CFE) в XML нет таблиц основной конфигурации, поэтому проверку отсутствия
- * таблиц для CFE отключаем, сохраняя структурную валидацию и roundtrip.
- */
-function catalogLoaded(config: ConfigEntry, tableResult: QueryTablesResult): boolean {
-  return (
-    config.kind === 'cf' &&
-    tableResult.error === undefined &&
-    tableResult.incomplete !== true
-  );
 }
 
 function withDocumentEol<T extends QueryEditTarget>(target: T, document: vscode.TextDocument): T {
@@ -448,37 +503,4 @@ function isTargetStillActual(source: string, target: QueryEditTarget): boolean {
   return target.offset >= 0 && target.offset <= source.length;
 }
 
-function buildValidationOptions(session: QueryBuilderSession): QueryValidationOptions {
-  if (!session.tablesLoaded) {
-    // При недоступном Configuration.xml, неполном каталоге или каталоге
-    // расширения (CFE) отсутствие таблицы в списке ещё не доказывает её
-    // отсутствия в конфигурации: оставляем структурную проверку и roundtrip.
-    return {};
-  }
-  const metadataTables = new Set<string>();
-  const virtualTables: Record<string, readonly QueryVirtualTableParameter[]> = {};
-  for (const table of session.tables) {
-    metadataTables.add(table.name);
-    if (table.virtualTable !== undefined && table.parameters !== undefined) {
-      virtualTables[table.name] = table.parameters;
-    }
-  }
-  return { metadataTables, virtualTables };
-}
 
-function buildState(session: QueryBuilderSession): QueryBuilderStateDto {
-  const fields: Record<string, readonly QueryMetadataField[]> = {};
-  for (const [table, list] of session.fields) {
-    fields[table] = list;
-  }
-  const documentModel = session.documentModel;
-  return {
-    mode: session.mode,
-    document: documentModel,
-    activeStatementIndex: 0,
-    previewQuery: generateQueryDocument(documentModel),
-    validationErrors: validateQueryDocument(documentModel, buildValidationOptions(session)),
-    tables: session.tables,
-    fields,
-  };
-}

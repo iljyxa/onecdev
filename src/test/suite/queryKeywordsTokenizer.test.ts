@@ -68,6 +68,8 @@ suite('Конструктор запросов 1С: ключевые слова 
       ['true', 'ИСТИНА'],
       ['false', 'ЛОЖЬ'],
       ['null', 'NULL'],
+      ['index', 'ИНДЕКСИРОВАТЬ'],
+      ['индексировать', 'ИНДЕКСИРОВАТЬ'],
     ];
     for (const [raw, canonical] of pairs) {
       assert.strictEqual(canonicalQueryKeyword(raw), canonical, raw);
@@ -141,7 +143,7 @@ suite('Конструктор запросов 1С: ключевые слова 
   });
 
   test('зарезервированные слова, направления сортировки и виды соединений', () => {
-    for (const word of ['из', 'SELECT', 'ИСТИНА', 'null', 'Выбор', 'left', 'ВСЕ', 'Только']) {
+    for (const word of ['из', 'SELECT', 'ИСТИНА', 'null', 'Выбор', 'left', 'ВСЕ', 'Только', 'INDEX', 'Индексировать']) {
       assert.strictEqual(isReservedAliasWord(word), true, word);
     }
     for (const word of ['Поле', 'Поле2', '', 'НеИзСловаря', 'Ссылка', 'ALLOWED', 'REFS', 'ESCAPE']) {
