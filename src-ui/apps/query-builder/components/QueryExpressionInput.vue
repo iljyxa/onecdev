@@ -219,7 +219,9 @@ function applySuggestion(field: QueryBuilderFieldOption): void {
   );
   text.value = applied.text;
   caretPosition.value = applied.caret;
-  dismissed.value = false;
+  // Точное совпадение после подстановки снова попадает в подсказки: закрываем
+  // список, чтобы следующий Tab перешёл к следующему полю, а не выбрал то же.
+  dismissed.value = true;
   commit();
   void nextTick(() => {
     const element = inputRef.value;

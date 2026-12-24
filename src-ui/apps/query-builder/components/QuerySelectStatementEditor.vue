@@ -119,7 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, toRaw, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
 import type { QueryBuilderAvailableFields } from '../../../../src/domain/query/QueryBuilderUiState';
 import {
@@ -175,7 +175,9 @@ function emitStatement(next: QuerySelectStatement): void {
 watch(
   () => props.statement.query,
   (query) => {
-    if (query === lastLocalQuery) {
+    // Сравнение через toRaw: props.statement.query — reactive-прокси, а
+    // lastLocalQuery — исходный объект того же локального обновления.
+    if (toRaw(query) === toRaw(lastLocalQuery)) {
       return;
     }
     unionKeys.value = resetQueryBuilderRowKeys(unionKeys.value, query.unions.length);

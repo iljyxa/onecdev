@@ -108,7 +108,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, reactive, ref, toRefs } from 'vue';
+import { computed, onMounted, onUnmounted, provide, reactive, ref, toRefs, watch } from 'vue';
 import { MessageBus } from '@ui-shared/api/messageBus';
 import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type { QueryBuilderStateDto } from '@ui-shared/types/queryBuilder';
@@ -124,7 +124,7 @@ import {
   applyQueryBuilderHostState,
   applyQueryBuilderHostStatus,
   availableQueryBuilderFields,
-  cloneQueryDocument,
+  confirmQueryBuilderDocument,
   createQueryBuilderUiState,
   hasQueryBuilderExpressionErrors,
   moveQueryBuilderStatement,
@@ -158,6 +158,15 @@ const statementSession = ref(0);
 const availableFields = computed(() => availableQueryBuilderFields(ui));
 const expressionErrors = computed(() => queryBuilderExpressionErrors(ui));
 const hasExpressionErrors = computed(() => hasQueryBuilderExpressionErrors(ui));
+// Host должен знать об ошибках выражений до перезагрузки webview: после
+// пересоздания контекста локальный черновик с ошибкой уже не восстановить.
+watch(
+  expressionErrors,
+  (errors) => {
+    props.messageBus.send({ type: 'expressionErrors', errors });
+  },
+  { flush: 'sync' }
+);
 const activeStatement = computed<QueryStatement | undefined>(() => activeQueryStatement(ui));
 const lastTerminated = computed(() => {
   const statements = document.value.statements;
@@ -226,15 +235,7 @@ function onRequestTableFields(table: string): void {
 }
 
 function confirm(): void {
-  if (hasQueryBuilderExpressionErrors(ui)) {
-    ui.statusKind = 'error';
-    ui.statusMessage = 'Исправьте ошибки в выражениях перед подтверждением.';
-    return;
-  }
-  props.messageBus.send({
-    type: 'confirm',
-    document: cloneQueryDocument(ui.document),
-  });
+  confirmQueryBuilderDocument(ui, props.messageBus);
 }
 
 function cancel(): void {

@@ -5,11 +5,18 @@
  * конец его запроса, а не голова `ВЫБРАТЬ`, чтобы не переставлять комментарии.
  */
 import type {
+  QueryBetweenExpression,
+  QueryBinaryExpression,
   QueryComment,
   QueryExpression,
+  QueryFieldAccessExpression,
   QueryFromClause,
+  QueryInExpression,
+  QueryIsNullExpression,
   QueryJoin,
+  QueryLikeExpression,
   QueryOrderItem,
+  QueryRefsExpression,
   QuerySelectBranch,
   QuerySelectItem,
   QuerySelectQuery,
@@ -40,28 +47,72 @@ export function addComments<T extends QueryExpression>(expression: T, comments: 
  * операнда: при печати он остаётся перед тем же первичным узлом и roundtrip
  * сохраняет структуру AST.
  */
+type LeftSpineNode =
+  | QueryBinaryExpression
+  | QueryBetweenExpression
+  | QueryLikeExpression
+  | QueryIsNullExpression
+  | QueryRefsExpression
+  | QueryFieldAccessExpression
+  | QueryInExpression;
+
+interface LeftmostStep {
+  readonly frame: LeftSpineNode;
+  readonly child: QueryExpression;
+}
+
+function leftmostStep(expression: QueryExpression): LeftmostStep | undefined {
+  switch (expression.kind) {
+    case 'binary':
+      return { frame: expression, child: expression.left };
+    case 'between':
+    case 'like':
+    case 'isNull':
+    case 'refs':
+    case 'fieldAccess':
+      return { frame: expression, child: expression.value };
+    case 'in':
+      return 'values' in expression
+        ? { frame: expression, child: expression.values[0] }
+        : { frame: expression, child: expression.value };
+    default:
+      return undefined;
+  }
+}
+
 export function prependComments(expression: QueryExpression, extra: readonly QueryComment[]): QueryExpression {
   if (extra.length === 0) {
     return expression;
   }
-  switch (expression.kind) {
-    case 'binary':
-      return { ...expression, left: prependComments(expression.left, extra) };
-    case 'between':
-      return { ...expression, value: prependComments(expression.value, extra) };
-    case 'in':
-      return { ...expression, value: prependComments(expression.value, extra) };
-    case 'like':
-      return { ...expression, value: prependComments(expression.value, extra) };
-    case 'isNull':
-      return { ...expression, value: prependComments(expression.value, extra) };
-    case 'refs':
-      return { ...expression, value: prependComments(expression.value, extra) };
-    case 'fieldAccess':
-      return { ...expression, value: prependComments(expression.value, extra) };
-    default:
-      return { ...expression, comments: [...extra, ...(expression.comments ?? [])] };
+  // Крайний левый узел ищем циклом: длинная цепочка fieldAccess или
+  // бинарных операторов не должна переполнять стек при комментарии перед ГДЕ.
+  const frames: LeftSpineNode[] = [];
+  let current = expression;
+  for (;;) {
+    const step = leftmostStep(current);
+    if (step === undefined) {
+      break;
+    }
+    frames.push(step.frame);
+    current = step.child;
   }
+  let result: QueryExpression = {
+    ...current,
+    comments: [...extra, ...(current.comments ?? [])],
+  };
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const node = frames[index];
+    if (node.kind === 'binary') {
+      result = { ...node, left: result };
+    } else if (node.kind === 'in') {
+      result = 'values' in node
+        ? { ...node, values: [result, ...node.values.slice(1)] }
+        : { ...node, value: result };
+    } else {
+      result = { ...node, value: result };
+    }
+  }
+  return result;
 }
 
 function appendToNode<T extends QueryExpression>(expression: T, extra: readonly QueryComment[]): T {

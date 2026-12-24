@@ -197,6 +197,9 @@ export class QueryMetadataService {
           }
         }
         for (const virtualTable of entry.def.virtualTables) {
+          if (!isVirtualTableAvailable(virtualTable, objectInfo)) {
+            continue;
+          }
           tables.push({
             name: `${tableName}.${virtualTable.name}`,
             kind: entry.kind,
@@ -240,7 +243,11 @@ export class QueryMetadataService {
     if (resolved === undefined) {
       return [];
     }
-    return findQueryVirtualTableDef(resolved.entry.kind, virtualTable)?.parameters ?? [];
+    const def = findQueryVirtualTableDef(resolved.entry.kind, virtualTable);
+    if (def === undefined || !isVirtualTableAvailable(def, resolved.objectInfo)) {
+      return [];
+    }
+    return def.parameters;
   }
 
   getTableSchema(configRoot: string, tableName: string): QueryTableSchema | undefined {
@@ -258,6 +265,9 @@ export class QueryMetadataService {
       const third = parsed.third;
       const virtualDef = findQueryVirtualTableDef(entry.kind, third);
       if (virtualDef !== undefined) {
+        if (!isVirtualTableAvailable(virtualDef, objectInfo)) {
+          return undefined;
+        }
         const table: QueryMetadataTable = {
           name: `${baseName}.${virtualDef.name}`,
           kind: entry.kind,
@@ -321,8 +331,9 @@ export class QueryMetadataService {
   }
 
   private hasChildTable(resolved: ResolvedObject, third: string): boolean {
-    if (findQueryVirtualTableDef(resolved.entry.kind, third) !== undefined) {
-      return true;
+    const virtualDef = findQueryVirtualTableDef(resolved.entry.kind, third);
+    if (virtualDef !== undefined) {
+      return isVirtualTableAvailable(virtualDef, resolved.objectInfo);
     }
     if (!resolved.entry.def.supportsTabularSections) {
       return false;
@@ -500,6 +511,10 @@ function fileFingerprint(filePath: string): string | undefined {
 function isPeriodicRegister(properties: MetaObjectProperties | undefined): boolean {
   const periodicity = properties?.periodicity;
   return periodicity !== undefined && periodicity !== 'Nonperiodical';
+}
+
+function isVirtualTableAvailable(def: QueryVirtualTableDef, objectInfo: MetaObject): boolean {
+  return !def.requiresPeriodicity || isPeriodicRegister(objectInfo.properties);
 }
 
 function buildObjectTableFields(

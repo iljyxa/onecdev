@@ -260,7 +260,10 @@ function formatSimpleExpression(
     case 'in': {
       const negated = expression.negated ? 'НЕ ' : '';
       const keyword = expression.hierarchy ? 'В ИЕРАРХИИ' : 'В';
-      return `${formatExpression(expression.value, options)} ${negated}${keyword} ${formatInTarget(expression.target, options)}`;
+      const left = 'values' in expression
+        ? `(${expression.values.map((item) => formatExpression(item, options)).join(', ')})`
+        : formatExpression(expression.value, options);
+      return `${left} ${negated}${keyword} ${formatInTarget(expression.target, options)}`;
     }
     case 'like': {
       const escape =
@@ -435,7 +438,8 @@ function formatTotals(
     .map((item) => formatTotalItem(item, options))
     .join(', ');
   const groups = totals.groupBy.map((group) => formatTotalsGroup(group, options)).join(', ');
-  return `${formatComments(totals.comments, options)}ИТОГИ ${aggregates} ПО ${groups}`;
+  const header = aggregates === '' ? 'ИТОГИ' : `ИТОГИ ${aggregates}`;
+  return `${formatComments(totals.comments, options)}${header} ПО ${groups}`;
 }
 
 function formatTotalItem(

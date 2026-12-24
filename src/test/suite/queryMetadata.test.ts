@@ -546,10 +546,31 @@ suite('Конструктор запросов 1С: метаданные и вы
       parseObjectXml(path.join(CF_ROOT, 'InformationRegisters', 'КонтактнаяИнформация.xml'))?.properties?.periodicity,
       'Nonperiodical'
     );
-    const nonPeriodicSlice = service
-      .getTableFields(CF_ROOT, 'РегистрСведений.КонтактнаяИнформация.СрезПоследних')
-      .map((field) => field.name);
-    assert.ok(!nonPeriodicSlice.includes('Период'));
+    assert.ok(!byName.has('РегистрСведений.КонтактнаяИнформация.СрезПоследних'));
+    assert.ok(!byName.has('РегистрСведений.КонтактнаяИнформация.СрезПервых'));
+    assert.deepStrictEqual(
+      service.getTableFields(CF_ROOT, 'РегистрСведений.КонтактнаяИнформация.СрезПоследних'),
+      []
+    );
+    assert.strictEqual(
+      service.getTableSchema(CF_ROOT, 'РегистрСведений.КонтактнаяИнформация.СрезПервых'),
+      undefined
+    );
+    assert.deepStrictEqual(
+      service.getVirtualTableParameters(
+        CF_ROOT,
+        'РегистрСведений.КонтактнаяИнформация',
+        'СрезПоследних'
+      ),
+      []
+    );
+    assert.strictEqual(
+      service.getTableFieldGroups(
+        CF_ROOT,
+        'РегистрСведений.КонтактнаяИнформация.СрезПоследних'
+      ),
+      undefined
+    );
 
     const balance = service.getTableFields(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах.Остатки');
     const balanceMap = new Map(balance.map((field) => [field.name, field]));
@@ -751,15 +772,47 @@ suite('Конструктор запросов 1С: метаданные и вы
 
       const nonPeriodicInfoXml = path.join(root, 'InformationRegisters', 'Непериодический.xml');
       assert.strictEqual(parseObjectXml(nonPeriodicInfoXml)?.properties, undefined);
-      const nonPeriodicSlice = service
-        .getTableFields(root, 'РегистрСведений.Непериодический.СрезПоследних')
-        .map((field) => field.name);
-      assert.ok(nonPeriodicSlice.includes('Номенклатура'));
-      assert.ok(!nonPeriodicSlice.includes('Период'));
-      const nonPeriodicFirst = service
-        .getTableFields(root, 'РегистрСведений.Непериодический.СрезПервых')
-        .map((field) => field.name);
-      assert.ok(!nonPeriodicFirst.includes('Период'));
+      const allNames = new Set(tables.map((table) => table.name));
+      assert.ok(!allNames.has('РегистрСведений.Непериодический.СрезПоследних'));
+      assert.ok(!allNames.has('РегистрСведений.Непериодический.СрезПервых'));
+      assert.deepStrictEqual(
+        service.getTableFields(root, 'РегистрСведений.Непериодический.СрезПоследних'),
+        []
+      );
+      assert.deepStrictEqual(
+        service.getTableFields(root, 'РегистрСведений.Непериодический.СрезПервых'),
+        []
+      );
+      assert.strictEqual(
+        service.getTableSchema(root, 'РегистрСведений.Непериодический.СрезПоследних'),
+        undefined
+      );
+      assert.strictEqual(
+        service.getTableSchema(root, 'РегистрСведений.Непериодический.СрезПервых'),
+        undefined
+      );
+      assert.deepStrictEqual(
+        service.getVirtualTableParameters(
+          root,
+          'РегистрСведений.Непериодический',
+          'СрезПоследних'
+        ),
+        []
+      );
+      assert.strictEqual(
+        service.getTableFieldGroups(
+          root,
+          'РегистрСведений.Непериодический.СрезПоследних'
+        ),
+        undefined
+      );
+      assert.strictEqual(
+        service.getTableFieldGroups(
+          root,
+          'РегистрСведений.Непериодический.СрезПервых'
+        ),
+        undefined
+      );
 
       const calculationXml = path.join(root, 'CalculationRegisters', 'Объект_CalculationRegister.xml');
       assert.strictEqual(parseObjectXml(calculationXml)?.properties?.periodicity, 'Month');

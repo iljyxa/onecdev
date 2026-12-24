@@ -65,10 +65,16 @@ function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | unde
   let notChain = 0;
   let unarySignChain = 0;
   let caseDepth = 0;
-  for (const token of tokens) {
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
     if (token.kind === 'word') {
+      // Часть квалифицированного имени (до или после точки) — обычное
+      // слово, даже если совпадает с ключевым словом вроде ВЫБОР/КОНЕЦ.
+      const previous = index > 0 ? tokens[index - 1] : undefined;
+      const next = index + 1 < tokens.length ? tokens[index + 1] : undefined;
+      const qualifiedPart = previous?.raw === '.' || next?.raw === '.';
       const keyword = canonicalQueryKeyword(token.raw);
-      if (keyword === 'НЕ') {
+      if (keyword === 'НЕ' && !qualifiedPart) {
         notChain++;
         if (notChain > MAX_QUERY_DEPTH) {
           return unsupported(`Превышен лимит вложенности цепочки НЕ (${String(MAX_QUERY_DEPTH)}).`);
@@ -76,14 +82,14 @@ function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | unde
       } else {
         notChain = 0;
       }
-      if (keyword === 'ВЫБОР') {
+      if (keyword === 'ВЫБОР' && !qualifiedPart) {
         caseDepth++;
         if (caseDepth > MAX_QUERY_DEPTH) {
           return unsupported(
             `Превышен лимит вложенности выражений ВЫБОР (${String(MAX_QUERY_DEPTH)}).`
           );
         }
-      } else if (keyword === 'КОНЕЦ') {
+      } else if (keyword === 'КОНЕЦ' && !qualifiedPart) {
         caseDepth = Math.max(0, caseDepth - 1);
       }
       unarySignChain = 0;

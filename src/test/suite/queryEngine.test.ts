@@ -240,7 +240,10 @@ suite('Конструктор запросов 1С: модель, разбор �
       [replaceHead({ select: [] }), 'список выбора пуст'],
       [replaceHead({ select: [{ expression: { kind: 'name', parts: ['Т', 'А'] }, alias: 'Поле один' }] }), 'псевдоним'],
       [replaceHead({ from: { source: { kind: 'table', table: 'Справочник.Т КАК Х' }, joins: [] } }), 'некорректное имя'],
-      [replaceHead({ from: { source: { kind: 'table', table: 'Т' }, joins: [] } }), 'не создана'],
+      [
+        parseOk('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт'),
+        'уже уничтожена',
+      ],
       [replaceHead({ select: [{ expression: { kind: 'binary', operator: '+', left: nameExpression('Т.А'), right: { kind: 'literal', literalKind: 'number', raw: '1' } } }] }), ''],
       [replaceHead({ from: { source: { kind: 'table', table: 'Справочник.Т' }, joins: [{ kind: 'left', source: { kind: 'table', table: 'Справочник.У' }, condition: { kind: 'name', parts: ['Т', 'А'] } }] } }), ''],
       [replaceHead({ select: [{ expression: { kind: 'literal', literalKind: 'number', raw: '' } }] }), 'пустой'],

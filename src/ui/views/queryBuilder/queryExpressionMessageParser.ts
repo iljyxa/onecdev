@@ -172,7 +172,10 @@ function parseUnaryExpression(
     chain.push({ operator, comments });
     current = node.operand;
   }
-  const base = parseExpressionMessage(current, depth, host);
+  // Переход unary → binary считается уровнем вложенности, иначе
+  // чередование unary/binary обходит лимит глубины и переполняет стек.
+  const baseDepth = asRecord(current)?.kind === 'binary' ? depth + 1 : depth;
+  const base = parseExpressionMessage(current, baseDepth, host);
   if (base === undefined) {
     return undefined;
   }
@@ -207,7 +210,9 @@ function parseBinaryExpression(
       return undefined;
     }
     if (node.kind !== 'binary') {
-      base = parseExpressionMessage(current, depth, host);
+      // Обратный переход binary → unary тоже расходует уровень вложенности.
+      const baseDepth = asRecord(current)?.kind === 'unary' ? depth + 1 : depth;
+      base = parseExpressionMessage(current, baseDepth, host);
       break;
     }
     if (!hasOnlyKeys(node, ['kind', 'operator', 'left', 'right', 'comments'])) {
@@ -272,21 +277,36 @@ function parseInExpression(
   depth: number,
   host: ExpressionMessageParseHost
 ): QueryExpression | undefined {
-  if (!hasOnlyKeys(obj, ['kind', 'value', 'target', 'hierarchy', 'negated', 'comments'])) {
+  if (!hasOnlyKeys(obj, ['kind', 'value', 'values', 'target', 'hierarchy', 'negated', 'comments'])) {
     return undefined;
   }
-  const value = parseExpressionMessage(obj.value, depth + 1, host);
+  if (obj.value !== undefined && obj.values !== undefined) {
+    return undefined;
+  }
   const target = parseInTarget(obj.target, depth + 1, host);
   const hierarchy = asBoolean(obj.hierarchy);
   const negated = asBoolean(obj.negated);
   const comments = parseExpressionComments(obj, depth);
   if (
-    value === undefined ||
     target === undefined ||
     hierarchy === undefined ||
     negated === undefined ||
     comments === null
   ) {
+    return undefined;
+  }
+  if (obj.values !== undefined) {
+    const values = parseList(obj.values, depth, (item, itemDepth) => parseExpressionMessage(item, itemDepth, host));
+    if (values === undefined || values.length < 2) {
+      return undefined;
+    }
+    return withOptionalComments(
+      { kind: 'in', values, target, hierarchy, negated },
+      comments
+    );
+  }
+  const value = parseExpressionMessage(obj.value, depth + 1, host);
+  if (value === undefined) {
     return undefined;
   }
   const expression: QueryInExpression = {
@@ -529,8 +549,10 @@ function parseCaseBranch(
   if (obj === undefined || !hasOnlyKeys(obj, ['when', 'then', 'comments'])) {
     return undefined;
   }
-  const when = parseExpressionMessage(obj.when, depth + 1, host);
-  const then = parseExpressionMessage(obj.then, depth + 1, host);
+  // parseList уже добавил уровень ветви: выражения КОГДА/ТОГДА считаем
+  // от него же, как доменный парсер считает один уровень для ВЫБОР.
+  const when = parseExpressionMessage(obj.when, depth, host);
+  const then = parseExpressionMessage(obj.then, depth, host);
   const comments = parseOptionalComments(obj.comments, depth);
   if (when === undefined || then === undefined || comments === null) {
     return undefined;

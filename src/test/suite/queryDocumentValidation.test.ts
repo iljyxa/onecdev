@@ -169,19 +169,25 @@ suite('Конструктор запросов 1С: валидация доку�
       'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 2 ПОМЕСТИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт'
     );
 
-    const before = assertInvalidSource(
-      'ВЫБРАТЬ 1 ИЗ Вт; ВЫБРАТЬ 2 ПОМЕСТИТЬ Вт',
-      'Вт'
-    );
-    assert.ok(before.some((message) => message.includes('Инструкция 1')));
-    assertInvalidSource('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИЗ Вт', 'не создана');
+    // Неизвестная таблица без точки может прийти из общего менеджера
+    // временных таблиц BSL-кода, поэтому чтение и уничтожение не блокируются.
+    assertValid('ВЫБРАТЬ 1 ИЗ Вт; ВЫБРАТЬ 2 ПОМЕСТИТЬ Вт');
+    assertValid('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИЗ Вт');
+    assertValid('УНИЧТОЖИТЬ Вт;');
+    assertValid('ВЫБРАТЬ 1 ИЗ Чужая КАК Ч');
     assertInvalidSource(
       'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт',
       'уничтожена'
     );
-    assertInvalidSource('УНИЧТОЖИТЬ Вт;', 'не существует');
+    assertInvalidSource(
+      'УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт',
+      'уничтожена'
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; УНИЧТОЖИТЬ Вт;',
+      'уже уничтожена'
+    );
     assertInvalidSource('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Справочник.Т;', 'временной таблицы');
-    assertInvalidSource('ВЫБРАТЬ 1 ИЗ Чужая КАК Ч', 'Чужая');
   });
 
   test('временные таблицы сравниваются без учёта регистра и не склеивают префиксы видов', () => {
@@ -199,9 +205,8 @@ suite('Конструктор запросов 1С: валидация доку�
       'ВЫБРАТЬ 1 ПОМЕСТИТЬ Справочник; ВЫБРАТЬ 1 ПОМЕСТИТЬ Catalog; УНИЧТОЖИТЬ справочник; ВЫБРАТЬ 1 ИЗ Справочник',
       'уничтожена'
     );
-    assertInvalidSource(
-      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Справочник; УНИЧТОЖИТЬ Catalog;',
-      'не существует'
+    assertValid(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Справочник; УНИЧТОЖИТЬ Catalog; ВЫБРАТЬ * ИЗ Справочник'
     );
   });
 
@@ -224,7 +229,8 @@ suite('Конструктор запросов 1С: валидация доку�
     });
 
     assertValid('ВЫБРАТЬ 1 ИЗ Функция(1) КАК Ф', { metadataTables: new Set() });
-    assertInvalidSource('ВЫБРАТЬ 1 ИЗ Temp', 'Temp', {
+    assertValid('ВЫБРАТЬ 1 ИЗ Temp', { metadataTables: new Set(['Temp']) });
+    assertInvalidSource('ВЫБРАТЬ 1 ИЗ Справочник.Temp', 'Temp', {
       metadataTables: new Set(['Temp']),
     });
 
@@ -422,6 +428,52 @@ suite('Конструктор запросов 1С: валидация доку�
       'не более 8 параметров',
       accountingOptions
     );
+
+    const accountingBalance = findQueryVirtualTableDef('AccountingRegister', 'Остатки');
+    assert.ok(accountingBalance);
+    const accountingBalanceOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрБухгалтерии.Хозрасчетный.Остатки': accountingBalance.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(&Дата, , , Измерение1 = &Значение) КАК О',
+      accountingBalanceOptions
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(&Дата, , , ) КАК О',
+      accountingBalanceOptions
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(1, 2, 3) КАК О',
+      accountingBalanceOptions
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(1, 2, 3, 4, 5) КАК О',
+      'не более 4 параметров',
+      accountingBalanceOptions
+    );
+
+    const dtkt = findQueryVirtualTableDef('AccountingRegister', 'ОборотыДтКт');
+    assert.ok(dtkt);
+    const dtktOptions: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт': dtkt.parameters,
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт(, , , УсловиеСчетаДт = &СчДт, , , , Условие = &Условие) КАК О',
+      dtktOptions
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт(1, 2, 3) КАК О',
+      dtktOptions
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт(1, 2, 3, 4, 5, 6, 7, 8, 9) КАК О',
+      'не более 8 параметров',
+      dtktOptions
+    );
   });
 
   test('проверка структуры документа, инструкций и запроса', () => {
@@ -582,7 +634,10 @@ suite('Конструктор запросов 1С: валидация доку�
 
     assertInvalid(noTotals(null), 'ИТОГИ');
     assertInvalid(noTotals({ aggregates: 'нет', groupBy: [{ kind: 'overall' }] }), 'агрегат');
-    assertInvalid(noTotals({ aggregates: [], groupBy: [{ kind: 'overall' }] }), 'агрегат');
+    assert.deepStrictEqual(
+      validateQueryDocument(noTotals({ aggregates: [], groupBy: [{ kind: 'overall' }] })),
+      []
+    );
     assertInvalid(noTotals({ aggregates: [{ expression: literal() }], groupBy: 'нет' }), 'группировок');
     assertInvalid(noTotals({ aggregates: [{ expression: literal() }], groupBy: [] }), 'группировок');
     assertInvalid(
@@ -903,6 +958,11 @@ suite('Конструктор запросов 1С: валидация доку�
       [{ kind: 'in', value: literal(), target: { items: null }, hierarchy: false, negated: false }, 'список В'],
       [{ kind: 'in', value: literal(), target: { items: [] }, hierarchy: false, negated: false }, 'список В'],
       [{ kind: 'in', value: literal(), target: { items: [null] }, hierarchy: false, negated: false }, 'выражение'],
+      [{ kind: 'in', values: null, target: { items: [literal()] }, hierarchy: false, negated: false }, 'список выражений'],
+      [{ kind: 'in', values: [], target: { items: [literal()] }, hierarchy: false, negated: false }, 'список выражений'],
+      [{ kind: 'in', values: [literal()], target: { items: [literal()] }, hierarchy: false, negated: false }, 'список выражений'],
+      [{ kind: 'in', values: [literal(), null], target: { items: [literal()] }, hierarchy: false, negated: false }, 'выражение'],
+      [{ kind: 'in', values: [literal(), literal()], target: null, hierarchy: false, negated: false }, 'выражение'],
       [{ kind: 'like', value: literal(), pattern: null, negated: false }, 'выражение'],
       [{ kind: 'isNull', value: null, negated: false }, 'выражение'],
       [{ kind: 'cast', value: literal(), type: null }, 'тип'],
@@ -955,6 +1015,7 @@ suite('Конструктор запросов 1С: валидация доку�
 
     const validExpressions: readonly unknown[] = [
       { kind: 'in', value: literal(), target: { items: [literal()] }, hierarchy: false, negated: false },
+      { kind: 'in', values: [literal(), literal()], target: { items: [literal()] }, hierarchy: false, negated: false },
       { kind: 'cast', value: literal(), type: { parts: ['СТРОКА'] } },
       { kind: 'cast', value: literal(), type: { parts: ['ЧИСЛО'], parameters: ['15', '2'] } },
       { kind: 'case', branches: [{ when: literal(), then: literal() }] },

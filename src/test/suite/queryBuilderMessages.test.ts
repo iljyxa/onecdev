@@ -26,6 +26,14 @@ suite('Конструктор запросов 1С: протокол webview (#2
       parseQueryBuilderUiMessage({ type: 'requestTableFields', table: 'Справочник.Т' }),
       { type: 'requestTableFields', table: 'Справочник.Т' }
     );
+    assert.deepStrictEqual(
+      parseQueryBuilderUiMessage({ type: 'expressionErrors', errors: ['Ожидалось выражение.'] }),
+      { type: 'expressionErrors', errors: ['Ожидалось выражение.'] }
+    );
+    assert.deepStrictEqual(
+      parseQueryBuilderUiMessage({ type: 'expressionErrors', errors: [] }),
+      { type: 'expressionErrors', errors: [] }
+    );
     const document = validDocument();
     const update = parseQueryBuilderUiMessage({ type: 'update', document });
     if (update?.type !== 'update') {
@@ -73,6 +81,12 @@ suite('Конструктор запросов 1С: протокол webview (#2
       { type: 'requestTableFields' },
       { type: 'requestTableFields', table: '   ' },
       { type: 'requestTableFields', table: 1 },
+      { type: 'expressionErrors' },
+      { type: 'expressionErrors', errors: 'нет' },
+      { type: 'expressionErrors', errors: [1] },
+      { type: 'expressionErrors', errors: [''] },
+      { type: 'expressionErrors', errors: ['   '] },
+      { type: 'expressionErrors', errors: [], extra: true },
       { type: 'update' },
       { type: 'update', document: null },
       { type: 'update', document: { statements: 'нет' } },

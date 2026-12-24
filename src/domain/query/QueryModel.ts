@@ -232,14 +232,24 @@ export interface QueryExpressionList {
   readonly items: readonly QueryExpression[];
 }
 
-export interface QueryInExpression {
+interface QueryInExpressionBase {
   readonly kind: 'in';
-  readonly value: QueryExpression;
   readonly target: QueryExpressionList | QuerySelectQuery;
   readonly hierarchy: boolean;
   readonly negated: boolean;
   readonly comments?: readonly QueryComment[];
 }
+
+export interface QueryInSingleExpression extends QueryInExpressionBase {
+  readonly value: QueryExpression;
+}
+
+/** Групповое вхождение `(Выражение 1, ..., Выражение N) В (...)`/`IN`. */
+export interface QueryInValuesExpression extends QueryInExpressionBase {
+  readonly values: readonly QueryExpression[];
+}
+
+export type QueryInExpression = QueryInSingleExpression | QueryInValuesExpression;
 
 export interface QueryLikeExpression {
   readonly kind: 'like';

@@ -470,43 +470,44 @@ export abstract class SelectQueryStructureParser {
     this.index++;
     const aggregates: QueryTotalItem[] = [];
     let pendingItemComments: QueryComment[] = [];
-    for (;;) {
-      if (this.isKeywordHere('ПО')) {
-        throw fail('Пустой список агрегатов ИТОГИ.');
-      }
-      const start = this.index;
-      const end = this.scanExpressionEnd(start, TOTALS_ITEM_STOP);
-      if (end === start) {
-        throw fail('в ИТОГИ ожидается выражение.');
-      }
-      let expression = this.parseExpressionRangeWithContext(start, end, 'ИТОГИ');
-      this.index = end;
-      expression = applyPrepend(expression, pendingItemComments);
-      let alias: string | undefined;
-      if (this.isKeywordHere('КАК')) {
-        const gapComments = commentsOf(this.current());
-        this.index++;
-        const aliasToken = this.current();
-        if (aliasToken?.kind !== 'word') {
-          throw fail('после КАК ожидается псевдоним.');
+    // Список агрегатов необязателен: платформа допускает `ИТОГИ ПО ...`
+    // с итоговыми полями из списка выбора.
+    if (!this.isKeywordHere('ПО')) {
+      for (;;) {
+        const start = this.index;
+        const end = this.scanExpressionEnd(start, TOTALS_ITEM_STOP);
+        if (end === start) {
+          throw fail('в ИТОГИ ожидается выражение.');
         }
-        if (isReservedAliasWord(aliasToken.raw)) {
-          throw fail(`Недопустимый псевдоним «${aliasToken.raw}».`);
+        let expression = this.parseExpressionRangeWithContext(start, end, 'ИТОГИ');
+        this.index = end;
+        expression = applyPrepend(expression, pendingItemComments);
+        let alias: string | undefined;
+        if (this.isKeywordHere('КАК')) {
+          const gapComments = commentsOf(this.current());
+          this.index++;
+          const aliasToken = this.current();
+          if (aliasToken?.kind !== 'word') {
+            throw fail('после КАК ожидается псевдоним.');
+          }
+          if (isReservedAliasWord(aliasToken.raw)) {
+            throw fail(`Недопустимый псевдоним «${aliasToken.raw}».`);
+          }
+          gapComments.push(...commentsOf(aliasToken));
+          this.index++;
+          expression = appendExpressionComments(expression, gapComments);
+          alias = aliasToken.raw;
         }
-        gapComments.push(...commentsOf(aliasToken));
+        aggregates.push({
+          expression,
+          ...(alias === undefined ? {} : { alias }),
+        });
+        if (this.currentRaw() !== ',') {
+          break;
+        }
+        pendingItemComments = commentsOf(this.current());
         this.index++;
-        expression = appendExpressionComments(expression, gapComments);
-        alias = aliasToken.raw;
       }
-      aggregates.push({
-        expression,
-        ...(alias === undefined ? {} : { alias }),
-      });
-      if (this.currentRaw() !== ',') {
-        break;
-      }
-      pendingItemComments = commentsOf(this.current());
-      this.index++;
     }
     if (!this.isKeywordHere('ПО')) {
       throw fail('в ИТОГИ ожидается ПО.');

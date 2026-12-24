@@ -113,19 +113,40 @@ suite('Конструктор запросов 1С: подсказки поле�
       'Т.Код',
     ]);
 
+    // Комментарий, разделяющий квалифицированное имя, отключает подсказку:
+    // замена части имени оставила бы лишние части или комментарий внутри имени.
     const commentInside = findQueryExpressionAutocomplete('Т. //c\nНа', 8, FIELDS);
     assert.deepStrictEqual(commentInside.fragment, { start: 7, end: 9, text: 'На' });
+    assert.deepStrictEqual(commentInside.suggestions, []);
     assert.deepStrictEqual(
-      commentInside.suggestions.map((field) => field.value),
-      ['Т.Наименование', 'К.Наименование']
+      applyQueryExpressionSuggestion('Т. //c\nНа', commentInside.fragment, 'Т.Наименование'),
+      { text: 'Т. //c\nНа', caret: 9 }
     );
 
     const commentRight = findQueryExpressionAutocomplete('Т. //c\nНа', 2, FIELDS);
     assert.deepStrictEqual(commentRight.fragment, { start: 0, end: 2, text: 'Т.' });
-    assert.deepStrictEqual(commentRight.suggestions.map((field) => field.value), [
-      'Т.Наименование',
-      'Т.Код',
-    ]);
+    assert.deepStrictEqual(commentRight.suggestions, []);
+    assert.deepStrictEqual(
+      applyQueryExpressionSuggestion('Т. //c\nНа', commentRight.fragment, 'Т.Код'),
+      { text: 'Т. //c\nНа', caret: 2 }
+    );
+
+    const commentBeforeDot = 'Т //c\n. На';
+    const commentBeforeDotResult = findQueryExpressionAutocomplete(
+      commentBeforeDot,
+      commentBeforeDot.length,
+      FIELDS
+    );
+    assert.deepStrictEqual(commentBeforeDotResult.fragment, {
+      start: commentBeforeDot.length - 2,
+      end: commentBeforeDot.length,
+      text: 'На',
+    });
+    assert.deepStrictEqual(commentBeforeDotResult.suggestions, []);
+    assert.strictEqual(
+      applyQueryExpressionSuggestion(commentBeforeDot, commentBeforeDotResult.fragment, 'Т.Наименование').text,
+      commentBeforeDot
+    );
 
     const gap = findQueryExpressionAutocomplete('Т  .  На', 2, FIELDS);
     assert.deepStrictEqual(gap.fragment, { start: 0, end: 8, text: 'Т  .  На' });
@@ -204,5 +225,45 @@ suite('Конструктор запросов 1С: подсказки поле�
     assert.deepStrictEqual(afterComment.suggestions.map((field) => field.value), ['Т.Код']);
     const afterParameter = findQueryExpressionAutocomplete('&На + Т.Ко', 11, FIELDS);
     assert.deepStrictEqual(afterParameter.suggestions.map((field) => field.value), ['Т.Код']);
+
+    const beforeComment = findQueryExpressionAutocomplete('// комментарий\nТ.Ко', 18, FIELDS);
+    assert.deepStrictEqual(beforeComment.suggestions.map((field) => field.value), ['Т.Код']);
+    assert.strictEqual(
+      applyQueryExpressionSuggestion('// комментарий\nТ.Ко', beforeComment.fragment, 'Т.Код').text,
+      '// комментарий\nТ.Код'
+    );
+
+    const emptyFragment = findQueryExpressionAutocomplete('Т.А = ', 6, FIELDS);
+    assert.deepStrictEqual(
+      applyQueryExpressionSuggestion('Т.А = ', emptyFragment.fragment, 'Т.Код'),
+      { text: 'Т.А = Т.Код', caret: 11 }
+    );
+  });
+
+  test('подстановка сохраняет комментарий вне разделённого имени и заменяет цельное имя', () => {
+    const source = 'Т. //c\nКод + Т.На';
+    const split = findQueryExpressionAutocomplete(source, 9, FIELDS);
+    assert.deepStrictEqual(split.fragment, { start: 7, end: 10, text: 'Код' });
+    assert.deepStrictEqual(split.suggestions, []);
+    assert.deepStrictEqual(applyQueryExpressionSuggestion(source, split.fragment, 'Т.Код'), {
+      text: source,
+      caret: 10,
+    });
+
+    const carrier = '1 + //c\nТ.На';
+    const carrierResult = findQueryExpressionAutocomplete(carrier, carrier.length, FIELDS);
+    assert.deepStrictEqual(carrierResult.suggestions.map((field) => field.value), ['Т.Наименование']);
+    assert.strictEqual(
+      applyQueryExpressionSuggestion(carrier, carrierResult.fragment, 'Т.Наименование').text,
+      '1 + //c\nТ.Наименование'
+    );
+
+    const fullChain = 'Т. //c\nНаименование + 1';
+    const chainResult = findQueryExpressionAutocomplete(fullChain, 2, FIELDS);
+    assert.deepStrictEqual(chainResult.suggestions, []);
+    assert.deepStrictEqual(applyQueryExpressionSuggestion(fullChain, chainResult.fragment, 'Т.Код'), {
+      text: fullChain,
+      caret: 2,
+    });
   });
 });

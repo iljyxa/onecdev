@@ -1012,4 +1012,40 @@ suite('Конструктор запросов 1С: резолвер полей 
     const resolved = resolveQueryDocumentFields(document, { metadataFields });
     assert.strictEqual(resolved.statementSources[0].head[0].alias, 'И');
   });
+
+  test('групповое вхождение: сбор таблиц и резолвер обходят левые выражения и цель', () => {
+    const source =
+      'ВЫБРАТЬ 1 ИЗ Справочник.Товары КАК Т ГДЕ (Т.Код, (ВЫБРАТЬ 1 ИЗ Справочник.Склады КАК С)) В (ВЫБРАТЬ 1 ИЗ Справочник.Контрагенты КАК К)';
+    assert.deepStrictEqual(collectTablesOf(source), [
+      'Справочник.Товары',
+      'Справочник.Склады',
+      'Справочник.Контрагенты',
+    ]);
+    const resolved = resolveQueryDocumentFields(parseOk(source), { metadataFields });
+    assert.strictEqual(resolved.statementSources[0].head[0].alias, 'Т');
+  });
+
+  test('снимки ВТ для 2000 инструкций хранятся лениво, без квадратичного раздувания', () => {
+    const count = 2000;
+    const source = Array.from(
+      { length: count },
+      (_, index) => `ВЫБРАТЬ 1 КАК X ПОМЕСТИТЬ Вт${String(index + 1)}`
+    ).join(';');
+    const resolved = resolveQueryDocumentFields(parseOk(source), { metadataFields });
+    assert.strictEqual(resolved.statementSources.length, count);
+    assert.strictEqual(resolved.statementTempTables.length, count);
+    // Снимок вычисляется только при чтении конкретного индекса.
+    assert.strictEqual(
+      typeof Object.getOwnPropertyDescriptor(resolved.statementTempTables, '0')?.get,
+      'function'
+    );
+    assert.deepStrictEqual(resolved.statementTempTables[0], {});
+    assert.deepStrictEqual(Object.keys(resolved.statementTempTables[0]), []);
+    const lastSnapshot = resolved.statementTempTables[count - 1];
+    assert.strictEqual(Object.keys(lastSnapshot).length, count - 1);
+    assert.deepStrictEqual(lastSnapshot['Вт1'], [{ name: 'X' }]);
+    assert.deepStrictEqual(lastSnapshot[`Вт${String(count - 1)}`], [{ name: 'X' }]);
+    assert.strictEqual(resolved.statementTempTables[count - 1], lastSnapshot);
+    assert.strictEqual(Object.keys(resolved.tempTables).length, count);
+  });
 });

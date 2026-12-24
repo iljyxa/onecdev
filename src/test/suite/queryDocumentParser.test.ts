@@ -522,6 +522,40 @@ suite('Конструктор запросов 1С: парсер докумен�
     const intoWithUnion = parseOk('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ОБЪЕДИНИТЬ ВЫБРАТЬ 2');
     assert.strictEqual(asSelect(intoWithUnion).into, 'Вт');
     assert.strictEqual(asSelect(intoWithUnion).query.unions.length, 1);
+
+    const totalsByOverall = parseOk('ВЫБРАТЬ 1 ИЗ Т ИТОГИ ПО ОБЩИЕ');
+    const overallTotals = totalsOf(asSelect(totalsByOverall).query);
+    assert.deepStrictEqual(overallTotals.aggregates, []);
+    assert.deepStrictEqual(overallTotals.groupBy, [{ kind: 'overall' }]);
+    assert.strictEqual(
+      generateQueryDocument(totalsByOverall),
+      ['ВЫБРАТЬ', '\t1', 'ИЗ', '\tТ', 'ИТОГИ', 'ПО', '\tОБЩИЕ'].join('\n')
+    );
+    assert.deepStrictEqual(parseOk(generateQueryDocument(totalsByOverall)), totalsByOverall);
+    assert.strictEqual(
+      generateQueryDocument(parseOk(generateQueryDocument(totalsByOverall))),
+      generateQueryDocument(totalsByOverall)
+    );
+
+    const totalsByFieldSource =
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ ПО // перед группировкой\n Т.А ИЕРАРХИЯ, ОБЩИЕ // хвост\n;';
+    const totalsByField = parseOk(totalsByFieldSource);
+    assertCommentsPreserved(totalsByFieldSource, totalsByField);
+    const fieldTotals = totalsOf(asSelect(totalsByField).query);
+    assert.deepStrictEqual(fieldTotals.aggregates, []);
+    assert.strictEqual(fieldTotals.groupBy.length, 2);
+    assert.strictEqual(asFieldGroup(fieldTotals.groupBy[0]).hierarchy, 'hierarchy');
+    assert.strictEqual(fieldTotals.groupBy[1].kind, 'overall');
+    const totalsByFieldGenerated = generateQueryDocument(totalsByField);
+    assert.deepStrictEqual(parseOk(totalsByFieldGenerated), totalsByField);
+    assert.strictEqual(generateQueryDocument(parseOk(totalsByFieldGenerated)), totalsByFieldGenerated);
+
+    const totalsInExpression = parseExprOk('(ВЫБРАТЬ 1 ИЗ Т ИТОГИ ПО ОБЩИЕ)');
+    assert.strictEqual(
+      formatQueryExpression(totalsInExpression),
+      '(ВЫБРАТЬ 1 ИЗ Т ИТОГИ ПО ОБЩИЕ)'
+    );
+    assert.deepStrictEqual(parseExprOk(formatQueryExpression(totalsInExpression)), totalsInExpression);
   });
 
   test('источники: подзапросы в ИЗ/ГДЕ/ИМЕЮЩИЕ/ПО/выборе/ВЫБОР, параметры и виртуальные таблицы', () => {
@@ -884,7 +918,7 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 УПОРЯДОЧИТЬ ПО', 'invalid', 'сортировк');
     parseFail('ВЫБРАТЬ 1 УПОРЯДОЧИТЬ ПО 1,', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ', 'invalid', 'ИТОГИ');
-    parseFail('ВЫБРАТЬ 1 ИТОГИ ПО ОБЩИЕ', 'invalid', 'ИТОГИ');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ ПО', 'invalid', 'ИТОГИ');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО', 'invalid', 'ИТОГИ');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО 1,', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА() ПО ОБЩИЕ', 'invalid');
@@ -1155,5 +1189,131 @@ suite('Конструктор запросов 1С: парсер докумен�
     assert.strictEqual(appendQueryTrailingComments(emptyQuery, []), emptyQuery);
     const withPreTotals = appendQueryPreTotalsComments(emptyQuery, [comment]);
     assert.ok(astComments(withPreTotals).includes(comment.raw));
+  });
+
+  test('групповое вхождение (Выражение 1, ...) В/IN: AST, подзапрос, комментарии и roundtrip', () => {
+    const source =
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ (Т.А, Т.Б) В (ВЫБРАТЬ 1 КАК А, 2 КАК Б)';
+    const document = parseOk(source);
+    const inExpression = asInExpression(asSelect(document).query.head.where);
+    assert.ok('values' in inExpression);
+    if (!('values' in inExpression)) {
+      assert.fail('ожидалось групповое вхождение');
+    }
+    assert.strictEqual(inExpression.values.length, 2);
+    assert.strictEqual(inExpression.hierarchy, false);
+    assert.strictEqual(inExpression.negated, false);
+    assert.ok('head' in inExpression.target);
+    if (!('head' in inExpression.target)) {
+      assert.fail('ожидался подзапрос справа от В');
+    }
+    assert.strictEqual(inExpression.target.head.select.length, 2);
+    const generated = generateQueryDocument(document);
+    assert.deepStrictEqual(parseOk(generated), document);
+    assert.strictEqual(generateQueryDocument(parseOk(generated)), generated);
+
+    const english = parseOk(
+      'SELECT 1 FROM Catalog.T AS T WHERE (T.A, T.B) NOT IN (SELECT 1 AS A, 2 AS B)'
+    );
+    const englishIn = asInExpression(asSelect(english).query.head.where);
+    assert.ok('values' in englishIn);
+    assert.strictEqual(englishIn.negated, true);
+    assert.strictEqual(generateQueryDocument(parseOk(generateQueryDocument(english))), generateQueryDocument(english));
+
+    const nestedThreeColumns = parseExprOk(
+      '(Т.А, Т.Б, Т.В) IN (SELECT 1 AS A, 2 AS B, 3 AS C)'
+    );
+    const threeIn = asInExpression(nestedThreeColumns);
+    assert.ok('values' in threeIn);
+    assert.strictEqual(threeIn.values.length, 3);
+    assert.ok('head' in threeIn.target);
+    assert.strictEqual(formatQueryExpression(parseExprOk(formatQueryExpression(nestedThreeColumns))), formatQueryExpression(nestedThreeColumns));
+
+    const hierarchyIn = asInExpression(parseExprOk('(Т.А, Т.Б) IN HIERARCHY (Т.В, Т.Г)'));
+    assert.ok('values' in hierarchyIn);
+    assert.strictEqual(hierarchyIn.hierarchy, true);
+
+    const commentSource = [
+      'ВЫБРАТЬ 1 ИЗ Т КАК Т ГДЕ',
+      '(Т.А, // после первого',
+      ' Т.Б // перед закрытием',
+      ') // перед В',
+      ' В // после В',
+      ' (1, 2)',
+    ].join('\n');
+    const commented = parseOk(commentSource);
+    assertCommentsPreserved(commentSource, commented);
+    const commentedGenerated = generateQueryDocument(commented);
+    assert.deepStrictEqual(parseOk(commentedGenerated), commented);
+    assert.strictEqual(generateQueryDocument(parseOk(commentedGenerated)), commentedGenerated);
+
+    for (const prependedSource of [
+      'ВЫБРАТЬ 1 ИЗ Т // перед ГДЕ\n ГДЕ (Т.А, Т.Б) В (1, 2)',
+      'ВЫБРАТЬ 1 ИЗ Т // перед ГДЕ\n ГДЕ Т.А В (1, 2)',
+    ]) {
+      const prepended = parseOk(prependedSource);
+      assertCommentsPreserved(prependedSource, prepended);
+      const prependedGenerated = generateQueryDocument(prepended);
+      assert.deepStrictEqual(parseOk(prependedGenerated), prepended);
+      assert.strictEqual(generateQueryDocument(parseOk(prependedGenerated)), prependedGenerated);
+    }
+
+    parseFail('ВЫБРАТЬ 1 ГДЕ () В (1)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (, 1) В (1)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, ) В (1)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, 2) (3)', 'invalid', 'В');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1 2) В (2, 3)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, 2 3) В (4, 5)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1 +, 2) В (3, 4)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, 2 +) В (3, 4)', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, 2) В ()', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, 2) В (1, )', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ГДЕ (1, 2) В (ВЫБРАТЬ 1', 'invalid');
+  });
+
+  test('ключевые слова после точки в квалифицированных именах не считаются ВЫБОР/КОНЕЦ', () => {
+    const fields = Array.from({ length: 65 }, () => 'Т.Выбор').join(', ');
+    const document = parseOk(`ВЫБРАТЬ ${fields} ИЗ Справочник.Т КАК Т`);
+    assert.strictEqual(asSelect(document).query.head.select.length, 65);
+    const withEnd = parseOk(
+      `ВЫБРАТЬ ${Array.from({ length: 65 }, () => 'Т.Конец').join(', ')} ИЗ Т КАК Т`
+    );
+    assert.strictEqual(asSelect(withEnd).query.head.select.length, 65);
+    const nestedCase: string = (() => {
+      let inner = '1';
+      for (let index = 0; index < 65; index++) {
+        inner = `ВЫБОР КОГДА 1 ТОГДА ${inner} ИНАЧЕ 0 КОНЕЦ`;
+      }
+      return inner;
+    })();
+    parseFail(`ВЫБРАТЬ ${nestedCase}`, 'unsupported', 'ВЫБОР');
+  });
+
+  test('длинная цепочка fieldAccess с комментарием перед ГДЕ не переполняет стек', () => {
+    const chain = `(А)${'.Б'.repeat(5000)}`;
+    for (const source of [
+      `ВЫБРАТЬ 1 ИЗ Т ГДЕ ${chain}`,
+      `ВЫБРАТЬ 1 ИЗ Т // перед ГДЕ\n ГДЕ ${chain}`,
+    ]) {
+      const parsed = parseQueryDocument(source);
+      if (!parsed.ok) {
+        assert.fail(`разбор упал: ${parsed.reason}`);
+      }
+      const generated = generateQueryDocument(parsed.document);
+      assert.ok(generated.includes('.Б'));
+      if (source.includes('// перед ГДЕ')) {
+        assert.ok(generated.includes('// перед ГДЕ'), generated.slice(0, 200));
+      }
+      const reparsed = parseQueryDocument(generated);
+      assert.strictEqual(reparsed.ok, true);
+    }
+  });
+
+  test('ВЫБОР с большим числом соседних ветвей КОГДА разбирается без квадратичного копирования', () => {
+    const branchCount = 5000;
+    const branches = Array.from({ length: branchCount }, (_, index) => `КОГДА ${String(index)} ТОГДА ${String(index)}`).join(' ');
+    const expression = asCaseExpression(parseExprOk(`ВЫБОР ${branches} КОНЕЦ`));
+    assert.strictEqual(expression.branches.length, branchCount);
+    assert.strictEqual(expression.branches[branchCount - 1].then.kind, 'literal');
   });
 });

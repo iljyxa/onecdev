@@ -12,7 +12,9 @@ import {
   clearQueryBuilderExpressionError,
   clearQueryTableSourceParameter,
   cloneQueryDocument,
+  confirmQueryBuilderDocument,
   createQueryBuilderUiState,
+  QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE,
   hasQueryBuilderExpressionErrors,
   moveQueryBuilderStatement,
   queryBuilderExpressionErrors,
@@ -38,11 +40,13 @@ import {
   createEmptyQueryDocument,
   createEmptySelectStatement,
   type QueryDocument,
+  type QueryExpression,
   type QueryStatement,
   type QueryTableSource,
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
+import { queryDocumentBudgetViolation } from '../../domain/query/QueryDocumentBudget';
 
 function parseOk(source: string): QueryDocument {
   const result = parseQueryDocument(source);
@@ -100,6 +104,60 @@ function tableSourceOf(document: QueryDocument, index = 0): QueryTableSource {
     assert.fail('Ожидался табличный источник');
   }
   return source;
+}
+
+function withSingleExpression(document: QueryDocument, expression: QueryExpression): QueryDocument {
+  const statement = document.statements[0];
+  if (statement.kind !== 'select') {
+    assert.fail('Ожидалась инструкция ВЫБРАТЬ');
+  }
+  return {
+    ...document,
+    statements: [
+      {
+        ...statement,
+        query: {
+          ...statement.query,
+          head: {
+            ...statement.query.head,
+            select: [{ expression }],
+          },
+        },
+      },
+    ],
+  };
+}
+
+function exceedingNodesDocument(): QueryDocument {
+  return {
+    statements: [
+      {
+        kind: 'select',
+        terminated: false,
+        query: {
+          head: {
+            distinct: false,
+            select: Array.from({ length: 12_000 }, () => ({
+              expression: { kind: 'literal' as const, literalKind: 'number' as const, raw: '1' },
+            })),
+            from: null,
+            groupBy: [],
+          },
+          unions: [],
+          orderBy: [],
+          autoOrder: false,
+        },
+      },
+    ],
+  };
+}
+
+function exceedingDepthDocument(): QueryDocument {
+  let expression: QueryExpression = { kind: 'name', parts: ['А'] };
+  for (let index = 0; index < 600; index++) {
+    expression = { kind: 'paren', expression };
+  }
+  return withSingleExpression(baseDocument(), expression);
 }
 
 function withTableSource(
@@ -908,5 +966,65 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assert.deepStrictEqual(ui.state.validationErrors, [
       'Инструкция 2: временная таблица «Вт» не существует.',
     ]);
+  });
+
+  test('бюджет DTO: превышение по узлам и глубине блокирует update и confirm, сохраняя документ', () => {
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    const sink = createSink();
+    const cases: readonly [QueryDocument, 'nodes' | 'depth'][] = [
+      [exceedingNodesDocument(), 'nodes'],
+      [exceedingDepthDocument(), 'depth'],
+    ];
+    for (const [document, violation] of cases) {
+      assert.strictEqual(queryDocumentBudgetViolation(document), violation);
+      applyQueryBuilderDocument(ui, sink, document);
+      assert.strictEqual(ui.document, document);
+      assert.strictEqual(ui.statusKind, 'error');
+      assert.strictEqual(ui.statusMessage, QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE);
+      assert.strictEqual(sink.messages.length, 0);
+
+      ui.statusKind = 'idle';
+      ui.statusMessage = '';
+      confirmQueryBuilderDocument(ui, sink);
+      assert.strictEqual(ui.document, document);
+      assert.strictEqual(ui.statusKind, 'error');
+      assert.strictEqual(ui.statusMessage, QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE);
+      assert.strictEqual(sink.messages.length, 0);
+    }
+
+    const recovered = baseDocument();
+    applyQueryBuilderDocument(ui, sink, recovered);
+    assert.strictEqual(sink.messages.length, 1);
+    assert.strictEqual(lastUpdate(sink.messages).statements[0].kind, 'select');
+    assert.strictEqual(ui.statusKind, 'idle');
+    assert.strictEqual(ui.statusMessage, '');
+    confirmQueryBuilderDocument(ui, sink);
+    assert.strictEqual(sink.messages.length, 2);
+    assert.strictEqual(sink.messages[1].type, 'confirm');
+  });
+
+  test('queryDocumentBudgetViolation принимает плоские значения и null в пределах лимита', () => {
+    assert.strictEqual(queryDocumentBudgetViolation(null), undefined);
+    assert.strictEqual(queryDocumentBudgetViolation({ statements: [], trailingComments: null }), undefined);
+    assert.strictEqual(queryDocumentBudgetViolation({ list: [1, 'а', false, null, {}] }), undefined);
+
+    let expression: QueryExpression = { kind: 'name', parts: ['А'] };
+    for (let index = 0; index < 500; index++) {
+      expression = { kind: 'paren', expression };
+    }
+    assert.strictEqual(
+      queryDocumentBudgetViolation(withSingleExpression(baseDocument(), expression)),
+      undefined
+    );
+  });
+
+  test('confirmQueryBuilderDocument блокируется при ошибках выражений', () => {
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    setQueryBuilderExpressionError(ui, 'expression-1', 'Не хватает операнда.');
+    const sink = createSink();
+    confirmQueryBuilderDocument(ui, sink);
+    assert.strictEqual(sink.messages.length, 0);
+    assert.strictEqual(ui.statusKind, 'error');
+    assert.strictEqual(ui.statusMessage, 'Исправьте ошибки в выражениях перед подтверждением.');
   });
 });

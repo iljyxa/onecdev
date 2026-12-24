@@ -84,6 +84,18 @@ const JOIN_DOCUMENT = parseOk([
 
 const SIMPLE_DOCUMENT = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
 
+/**
+ * Закрывает редакторы и удаляет временный каталог с реальными файлами.
+ * На Windows VS Code освобождает watcher-ы и дескрипторы асинхронно, поэтому
+ * синхронный rmSync сразу после closeAllEditors может упереться в EPERM:
+ * даём extension host обработать закрытие и только потом удаляем каталог.
+ */
+async function closeEditorsAndRemove(temp: string): Promise<void> {
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
 function stateOf(panel: FakeWebviewPanel): QueryBuilderStateDto {
   const initial = readInitialState(panel.htmlHistory[0]) as QueryBuilderStateDto;
   return initial;
@@ -517,10 +529,9 @@ suite('Конструктор запросов 1С: панель и правки
       },
     }));
     const emptySelect = withHead(JOIN_DOCUMENT, (head) => ({ ...head, select: [] }));
-    const missingTemp = withHead(JOIN_DOCUMENT, (head) => ({
-      ...head,
-      from: { source: { kind: 'table', table: 'Отсутствующая' }, joins: [] },
-    }));
+    const destroyedTemp = parseOk(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт'
+    );
     const invalidLiteral = withHead(JOIN_DOCUMENT, (head) => ({
       ...head,
       select: [{
@@ -531,7 +542,7 @@ suite('Конструктор запросов 1С: панель и правки
       [invalidAlias, 'псевдоним'],
       [invalidTable, 'некорректное имя'],
       [emptySelect, 'список выбора пуст'],
-      [missingTemp, 'не создана'],
+      [destroyedTemp, 'уже уничтожена'],
       [invalidLiteral, 'пустой или некорректный литерал'],
     ];
     for (const [document, expected] of cases) {
@@ -633,8 +644,7 @@ suite('Конструктор запросов 1С: панель и правки
       assert.strictEqual(externalPanel.isDisposed(), false);
       externalPanel.receive({ type: 'cancel' });
     } finally {
-      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await closeEditorsAndRemove(temp);
     }
   });
 
@@ -782,8 +792,7 @@ suite('Конструктор запросов 1С: панель и правки
       assert.strictEqual(deletedPanel.isDisposed(), false);
       deletedPanel.receive({ type: 'cancel' });
     } finally {
-      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await closeEditorsAndRemove(temp);
     }
   });
 
@@ -840,6 +849,61 @@ suite('Конструктор запросов 1С: панель и правки
       assert.ok(editor.document.getText().includes('Справочник.Валюты'));
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('расширение CFE: запрос к таблице основной конфигурации не блокируется неполным каталогом', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-cfe-catalog-'));
+    try {
+      fs.writeFileSync(
+        path.join(temp, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Расширение</Name></Properties>
+    <ChildObjects/>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      const entries = [
+        { rootPath: CF_ROOT, kind: 'cf' as const },
+        { rootPath: temp, kind: 'cfe' as const },
+      ];
+
+      const createModule = path.join(temp, 'Модуль.bsl');
+      const createContent = 'Текст = ';
+      fs.writeFileSync(createModule, createContent, 'utf-8');
+      const createDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(createModule));
+      const createEditor = await vscode.window.showTextDocument(createDocument);
+      createEditor.selection = new vscode.Selection(0, createContent.length, 0, createContent.length);
+      provider.create(createEditor, entries);
+      const createPanel = panels.panels[0];
+      assert.deepStrictEqual(stateOf(createPanel).tables, []);
+      const query = parseOk('ВЫБРАТЬ Код ИЗ Справочник.Валюты');
+      createPanel.receive({ type: 'update', document: query });
+      assert.deepStrictEqual(lastPreview(createPanel).validationErrors, []);
+      createPanel.receive({ type: 'confirm', document: query });
+      await waitFor(() => createPanel.isDisposed(), 'панель закрыта после подтверждения CFE create');
+      assert.ok(createEditor.document.getText().includes('Справочник.Валюты'));
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+      const openModule = path.join(temp, 'Модуль2.bsl');
+      const openQuery = 'ВЫБРАТЬ Код ИЗ Справочник.Валюты';
+      const openContent = `Текст = "${openQuery}";`;
+      fs.writeFileSync(openModule, openContent, 'utf-8');
+      const openDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(openModule));
+      const openEditor = await vscode.window.showTextDocument(openDocument);
+      const cursor = openDocument.positionAt(openContent.indexOf('ВЫБРАТЬ'));
+      openEditor.selection = new vscode.Selection(cursor, cursor);
+      provider.open(openEditor, entries);
+      const openPanel = panels.panels[1];
+      const openState = stateOf(openPanel);
+      assert.deepStrictEqual(openState.validationErrors, []);
+      openPanel.receive({ type: 'confirm', document: openState.document });
+      await waitFor(() => openPanel.isDisposed(), 'панель закрыта после подтверждения CFE open');
+      assert.ok(openEditor.document.getText().includes('Справочник.Валюты'));
+    } finally {
+      await closeEditorsAndRemove(temp);
     }
   });
 
@@ -1015,5 +1079,62 @@ suite('Конструктор запросов 1С: панель и правки
       'Справочник.Валюты',
       'Справочник.Контрагенты',
     ]);
+  });
+
+  test('повторная инициализация webview с невалидным черновиком блокирует confirm до update', async () => {
+    const content = 'Исходный;';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, 0, 0, 0);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+
+    panel.receive({ type: 'update', document: SIMPLE_DOCUMENT });
+    assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    panel.receive({ type: 'expressionErrors', errors: ['Ожидалось выражение.'] });
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    const errorsStatus = lastStatus(panel);
+    assert.strictEqual(errorsStatus.kind, 'error');
+    assert.ok(errorsStatus.message.includes('ошибк'), errorsStatus.message);
+    assert.strictEqual(panel.isDisposed(), false);
+    assert.strictEqual(editor.document.getText(), content);
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'ready' });
+    const reloadedState = panel.posted[0] as { type?: string };
+    assert.strictEqual(reloadedState.type, 'queryBuilderState');
+    const lostStatus = lastStatus(panel);
+    assert.strictEqual(lostStatus.kind, 'error');
+    assert.ok(lostStatus.message.includes('потерян'), lostStatus.message);
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    const blockedStatus = lastStatus(panel);
+    assert.strictEqual(blockedStatus.kind, 'error');
+    assert.ok(blockedStatus.message.includes('потерян'), blockedStatus.message);
+    assert.strictEqual(panel.isDisposed(), false);
+    assert.strictEqual(editor.document.getText(), content);
+
+    panel.posted.length = 0;
+    panel.receive({ type: 'ready' });
+    assert.strictEqual(lastStatus(panel).kind, 'error');
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    assert.strictEqual(lastStatus(panel).kind, 'error');
+    assert.strictEqual(editor.document.getText(), content);
+
+    panel.receive({ type: 'expressionErrors', errors: [] });
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    assert.strictEqual(lastStatus(panel).kind, 'error');
+    assert.strictEqual(panel.isDisposed(), false);
+
+    const fixed = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
+    panel.receive({ type: 'update', document: fixed });
+    assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    panel.receive({ type: 'confirm', document: fixed });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после исправления');
+    assert.ok(editor.document.getText().includes('Справочник.Валюты'));
   });
 });

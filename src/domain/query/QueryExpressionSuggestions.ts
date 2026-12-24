@@ -2,7 +2,9 @@
  * Подсказки полей для редактора выражения: находит текущий фрагмент имени
  * поля вокруг курсора и подставляет выбранное поле. Лексический контекст
  * определяется токенизатором: внутри строк, комментариев `//` и параметров
- * `&Имя` поля не предлагаются и не заменяются. Чистый домен.
+ * `&Имя` поля не предлагаются и не заменяются. Если комментарий разделяет
+ * части квалифицированного имени, подсказка отключается, чтобы не собрать
+ * ссылку из трёх частей. Чистый домен.
  */
 import type { QueryBuilderFieldOption } from './QueryBuilderUiState';
 import { tokenizeQueryStream, type QueryToken } from './QueryTokenizer';
@@ -168,6 +170,56 @@ function findQualifiedNameSpan(
   return { start: tokens[startIndex].start, end: tokens[endIndex].end };
 }
 
+/**
+ * Комментарий внутри квалифицированного имени (`Т. //c\nКод`) не даёт
+ * заменить его часть: иначе получится имя из лишних частей. Разрешаем
+ * подсказку только для цельного имени без комментария внутри цепочки.
+ */
+function isSplitQualifiedNameFragment(
+  text: string,
+  fragment: QueryExpressionSuggestionFragment
+): boolean {
+  const tokens = tokenizeQueryStream(text).tokens;
+  let anchor = -1;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (isChainToken(token) && token.start < fragment.end && token.end > fragment.start) {
+      anchor = index;
+      break;
+    }
+  }
+  if (anchor === -1) {
+    return false;
+  }
+  let left = anchor;
+  let right = anchor;
+  while (
+    left > 0 &&
+    isChainToken(tokens[left - 1]) &&
+    isAlternatingChainPair(tokens[left - 1], tokens[left])
+  ) {
+    left--;
+  }
+  while (
+    right + 1 < tokens.length &&
+    isChainToken(tokens[right + 1]) &&
+    isAlternatingChainPair(tokens[right], tokens[right + 1])
+  ) {
+    right++;
+  }
+  for (let index = left; index <= right; index++) {
+    const token = tokens[index];
+    if (
+      hasLeadingComments(token) &&
+      index > 0 &&
+      isAlternatingChainPair(tokens[index - 1], token)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function findQueryExpressionAutocomplete(
   text: string,
   caret: number,
@@ -196,7 +248,7 @@ export function findQueryExpressionAutocomplete(
     end: fragmentEnd,
     text: fragmentText,
   };
-  if (isSuppressedAt(text, end)) {
+  if (isSuppressedAt(text, end) || isSplitQualifiedNameFragment(text, fragment)) {
     return { fragment, suggestions: [] };
   }
   // Фильтруем по части слева от курсора: курсор может стоять внутри
@@ -214,7 +266,10 @@ export function applyQueryExpressionSuggestion(
   fragment: QueryExpressionSuggestionFragment,
   value: string
 ): { readonly text: string; readonly caret: number } {
-  if (isSuppressedAt(text, fragment.start)) {
+  if (
+    isSuppressedAt(text, fragment.start) ||
+    isSplitQualifiedNameFragment(text, fragment)
+  ) {
     return {
       text,
       caret: Math.max(0, Math.min(fragment.end, text.length)),

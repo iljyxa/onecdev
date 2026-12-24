@@ -63,6 +63,24 @@ function failure(reason: string, kind?: 'unsupported'): ParseFailure {
   return kind === undefined ? { ok: false, reason } : { ok: false, reason, kind };
 }
 
+function makeInExpression(
+  value: QueryExpression,
+  target: QueryExpressionList | QuerySelectQuery,
+  hierarchy: boolean,
+  negated: boolean
+): QueryExpression {
+  return { kind: 'in', value, target, hierarchy, negated };
+}
+
+function makeInValuesExpression(
+  values: readonly QueryExpression[],
+  target: QueryExpressionList | QuerySelectQuery,
+  hierarchy: boolean,
+  negated: boolean
+): QueryExpression {
+  return { kind: 'in', values, target, hierarchy, negated };
+}
+
 function ok<T>(value: T): Parsed<T> {
   return { ok: true, value };
 }
@@ -235,6 +253,20 @@ class ExpressionParser {
   }
 
   private parseComparison(): Parsed<QueryExpression> {
+    // Групповое вхождение начинается со списка в скобках; обычное выражение
+    // в скобках сюда не попадает, чтобы сохранить AST `(А) В (...)`.
+    if (this.isLeftInListAhead()) {
+      const valuesResult = this.parseLeftInValues();
+      if (!valuesResult.ok) {
+        return valuesResult;
+      }
+      const negatedComments = this.takeKeyword('НЕ');
+      const negated = negatedComments !== undefined;
+      if (this.keywordAt(this.index) !== 'В') {
+        return failure('после списка выражений ожидается В');
+      }
+      return this.parseInValues(valuesResult.value, negated, negatedComments ?? []);
+    }
     const valueResult = this.parseAdditive();
     if (!valueResult.ok) {
       return valueResult;
@@ -277,7 +309,107 @@ class ExpressionParser {
     return ok(value);
   }
 
+  private isLeftInListAhead(): boolean {
+    const open = this.peek();
+    if (open?.raw !== '(') {
+      return false;
+    }
+    const afterOpen = this.peekAt(1);
+    if (afterOpen?.kind === 'word' && canonicalQueryKeyword(afterOpen.raw) === 'ВЫБРАТЬ') {
+      return false;
+    }
+    if (afterOpen?.raw === ')') {
+      return true;
+    }
+    let depth = 0;
+    let hasComma = false;
+    for (let position = this.index; position < this.end; position++) {
+      const token = this.tokens[position];
+      if (token.raw === '(') {
+        depth++;
+        continue;
+      }
+      if (token.raw === ')') {
+        depth--;
+        if (depth !== 0) {
+          continue;
+        }
+        return hasComma;
+      }
+      if (depth === 1 && token.raw === ',') {
+        hasComma = true;
+      }
+    }
+    return false;
+  }
+
+  private parseLeftInValues(): Parsed<QueryExpression[]> {
+    const openToken = this.tokens[this.index];
+    const openComments = mapComments(openToken.leadingComments);
+    this.index++;
+    const firstToken = this.tokens[this.index];
+    if (firstToken.raw === ')' || firstToken.raw === ',') {
+      return failure('пустой список выражений слева от В');
+    }
+    const first = this.parseNestedOr();
+    if (!first.ok) {
+      return first;
+    }
+    const items: QueryExpression[] = [prependComments(first.value, openComments)];
+    for (;;) {
+      const commaToken = this.peek();
+      if (commaToken?.raw !== ',') {
+        break;
+      }
+      const commaComments = mapComments(commaToken.leadingComments);
+      this.index++;
+      const nextToken = this.tokens[this.index];
+      if (nextToken.raw === ')' || nextToken.raw === ',') {
+        return failure('ожидается выражение после запятой слева от В');
+      }
+      const next = this.parseNestedOr();
+      if (!next.ok) {
+        return next;
+      }
+      items.push(prependComments(next.value, commaComments));
+    }
+    const closeToken = this.tokens[this.index];
+    if (closeToken.raw !== ')') {
+      return failure('не закрыт список выражений слева от В');
+    }
+    const closeComments = mapComments(closeToken.leadingComments);
+    this.index++;
+    if (closeComments.length > 0) {
+      items[items.length - 1] = appendTrailingComments(items[items.length - 1], closeComments);
+    }
+    return ok(items);
+  }
+
   private parseIn(value: QueryExpression, negated: boolean, prefixComments: readonly QueryComment[]): Parsed<QueryExpression> {
+    return this.parseInCore(
+      prefixComments,
+      (target, hierarchy) => makeInExpression(value, target, hierarchy, negated)
+    );
+  }
+
+  private parseInValues(
+    values: readonly QueryExpression[],
+    negated: boolean,
+    prefixComments: readonly QueryComment[]
+  ): Parsed<QueryExpression> {
+    return this.parseInCore(
+      prefixComments,
+      (target, hierarchy) => makeInValuesExpression(values, target, hierarchy, negated)
+    );
+  }
+
+  private parseInCore(
+    prefixComments: readonly QueryComment[],
+    build: (
+      target: QueryExpressionList | QuerySelectQuery,
+      hierarchy: boolean
+    ) => QueryExpression
+  ): Parsed<QueryExpression> {
     const inComments = this.consumeKeyword('В');
     let keywordComments = [...prefixComments, ...inComments];
     let hierarchy = false;
@@ -293,7 +425,7 @@ class ExpressionParser {
     if (!target.ok) {
       return target;
     }
-    return ok<QueryExpression>({ kind: 'in', value, target: target.value, hierarchy, negated });
+    return ok(build(target.value, hierarchy));
   }
 
   private parseInTarget(keywordComments: readonly QueryComment[]): Parsed<QueryExpressionList | QuerySelectQuery> {
@@ -780,7 +912,7 @@ class ExpressionParser {
       }
       operand = operandResult.value;
     }
-    let branches: readonly QueryCaseBranch[] = [];
+    const branches: QueryCaseBranch[] = [];
     for (;;) {
       if (this.keywordAt(this.index) !== 'КОГДА') {
         break;
@@ -799,12 +931,11 @@ class ExpressionParser {
       if (!thenResult.ok) {
         return thenResult;
       }
-      const branch: QueryCaseBranch = {
+      branches.push({
         when: whenResult.value,
         then: prependComments(thenResult.value, thenKeywordComments),
         ...(whenComments.length === 0 ? {} : { comments: whenComments }),
-      };
-      branches = [...branches, branch];
+      });
     }
     if (branches.length === 0) {
       return failure('в ВЫБОР ожидается КОГДА');
@@ -829,8 +960,10 @@ class ExpressionParser {
         otherwise = appendTrailingComments(otherwise, endComments);
       } else {
         const last = branches[branches.length - 1];
-        const updated = { ...last, then: appendTrailingComments(last.then, endComments) };
-        branches = [...branches.slice(0, -1), updated];
+        branches[branches.length - 1] = {
+          ...last,
+          then: appendTrailingComments(last.then, endComments),
+        };
       }
     }
     const expression: QueryCaseExpression = {

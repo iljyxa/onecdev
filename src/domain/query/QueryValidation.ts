@@ -222,13 +222,15 @@ function validateDropStatement(ctx: ValidationContext, state: PackageState, stat
     return;
   }
   const normalized = normalizeQueryTempTableName(parts[0]);
-  if (!state.activeTempTables.has(normalized)) {
+  if (state.destroyedTempTables.has(normalized)) {
     ctx.errors.push(
-      `${where}: временная таблица «${table}» не существует.`
+      `${where}: временная таблица «${table}» уже уничтожена.`
     );
     return;
   }
-  state.activeTempTables.delete(normalized);
+  if (state.activeTempTables.has(normalized)) {
+    state.activeTempTables.delete(normalized);
+  }
   state.destroyedTempTables.add(normalized);
 }
 
@@ -465,11 +467,10 @@ function validateTableSource(ctx: ValidationContext, stmt: StatementContext, sou
       ctx.errors.push(
         `Инструкция ${String(stmt.number)}: временная таблица «${table}» уже уничтожена.`
       );
-    } else {
-      ctx.errors.push(
-        `Инструкция ${String(stmt.number)}: временная таблица «${table}» не создана в предыдущих инструкциях пакета.`
-      );
     }
+    // Неизвестная таблица без точки может прийти из общего
+    // МенеджераВременныхТаблиц, переданного BSL-кодом: её существование
+    // статически не проверить, поэтому это не ошибка валидации.
     return;
   }
   if (
@@ -525,8 +526,8 @@ function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: 
   }
   validateComments(ctx, totals.comments, `${where}: ИТОГИ`);
   const aggregates = asArray(totals.aggregates);
-  if (aggregates === undefined || aggregates.length === 0) {
-    ctx.errors.push(`${where}: список агрегатов ИТОГИ пуст.`);
+  if (aggregates === undefined) {
+    ctx.errors.push(`${where}: список агрегатов ИТОГИ имеет некорректный вид.`);
   } else {
     for (let index = 0; index < aggregates.length; index++) {
       const item = aggregates[index];
@@ -707,7 +708,19 @@ function validateNameExpression(ctx: ValidationContext, parts: unknown, allowSta
 }
 
 function validateInExpression(ctx: ValidationContext, stmt: StatementContext, expression: Record<string, unknown>, depth: number, where: string): void {
-  validateExpression(ctx, stmt, expression.value, depth, where, false);
+  if ('values' in expression) {
+    const values = asArray(expression.values);
+    if (values === undefined || values.length < 2) {
+      ctx.errors.push(`${where}: некорректный список выражений слева от В.`);
+    } else {
+      // Скобки группового вхождения — синтаксическое вложение.
+      for (const value of values) {
+        validateExpression(ctx, stmt, value, depth + 1, where, false);
+      }
+    }
+  } else {
+    validateExpression(ctx, stmt, expression.value, depth, where, false);
+  }
   const target = expression.target;
   if (!isRecord(target)) {
     ctx.errors.push(`${where}: некорректное выражение цели оператора В.`);

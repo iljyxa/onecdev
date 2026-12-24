@@ -26,6 +26,7 @@ import type {
   QueryBuilderStatusKind,
   QueryBuilderUiMessage,
 } from './QueryBuilderProtocol';
+import { queryDocumentBudgetViolation } from './QueryDocumentBudget';
 
 export interface QueryBuilderFieldOption {
   readonly value: string;
@@ -55,6 +56,9 @@ export interface QueryBuilderUiState {
 export interface QueryBuilderUiSink {
   send(message: QueryBuilderUiMessage): void;
 }
+
+export const QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE =
+  'Запрос слишком большой для конструктора: уменьшите количество элементов или вложенность, затем повторите.';
 
 export type QueryBuilderStateHostMessage = Extract<QueryBuilderHostMessage, { type: 'queryBuilderState' }>;
 export type QueryBuilderPreviewHostMessage = Extract<QueryBuilderHostMessage, { type: 'queryBuilderPreview' }>;
@@ -161,6 +165,20 @@ export function selectQueryBuilderStatement(ui: QueryBuilderUiState, index: numb
   ui.activeStatementIndex = index;
 }
 
+/**
+ * Документ сверх бюджета DTO host всё равно отклонит при разборе сообщения.
+ * Блокируем отправку, но оставляем локальный документ, чтобы пользователь мог
+ * уменьшить запрос и повторить отправку.
+ */
+function blockQueryBuilderDocumentBudget(ui: QueryBuilderUiState): boolean {
+  if (queryDocumentBudgetViolation(ui.document) === undefined) {
+    return false;
+  }
+  ui.statusKind = 'error';
+  ui.statusMessage = QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE;
+  return true;
+}
+
 export function applyQueryBuilderDocument(
   ui: QueryBuilderUiState,
   sink: QueryBuilderUiSink,
@@ -168,7 +186,32 @@ export function applyQueryBuilderDocument(
 ): void {
   ui.document = next;
   ui.activeStatementIndex = clampActiveIndex(next, ui.activeStatementIndex);
+  if (blockQueryBuilderDocumentBudget(ui)) {
+    return;
+  }
+  if (
+    ui.statusKind === 'error' &&
+    ui.statusMessage === QUERY_BUILDER_DOCUMENT_BUDGET_MESSAGE
+  ) {
+    ui.statusKind = 'idle';
+    ui.statusMessage = '';
+  }
   sink.send({ type: 'update', document: cloneQueryDocument(next) });
+}
+
+export function confirmQueryBuilderDocument(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink
+): void {
+  if (hasQueryBuilderExpressionErrors(ui)) {
+    ui.statusKind = 'error';
+    ui.statusMessage = 'Исправьте ошибки в выражениях перед подтверждением.';
+    return;
+  }
+  if (blockQueryBuilderDocumentBudget(ui)) {
+    return;
+  }
+  sink.send({ type: 'confirm', document: cloneQueryDocument(ui.document) });
 }
 
 export function updateQueryBuilderStatement(

@@ -76,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, toRaw, watch } from 'vue';
 import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
 import {
   appendQueryBuilderRowKey,
@@ -119,7 +119,9 @@ function updateTotals(update: (current: QueryTotals) => QueryTotals): void {
 watch(
   () => props.totals,
   (value) => {
-    if (value === lastLocalTotals) {
+    // props.totals — reactive-прокси, lastLocalTotals — сырой объект
+    // собственного emit: сравниваем нормализованные ссылки.
+    if (toRaw(value) === toRaw(lastLocalTotals)) {
       return;
     }
     aggregateKeys.value = resetQueryBuilderRowKeys(

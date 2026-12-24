@@ -29,6 +29,7 @@ import type {
   QueryMetadataField,
   QueryMetadataService,
   QueryMetadataTable,
+  QueryTablesResult,
 } from '../../../infra/query/QueryMetadataService';
 import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
 import { parseQueryBuilderUiMessage } from './queryBuilderMessages';
@@ -49,9 +50,20 @@ interface QueryBuilderSession {
   readonly configRoot: string;
   readonly documentModel: QueryDocument;
   readonly tables: readonly QueryMetadataTable[];
-  /** false — Configuration.xml не прочитан или каталог неполный: пустой/неполный список не означает отсутствие таблиц. */
+  /**
+   * false — Configuration.xml не прочитан, каталог неполный или выбран корень
+   * расширения (CFE не содержит всех таблиц основной конфигурации): список
+   * неполон и не доказывает отсутствие таблицы.
+   */
   readonly tablesLoaded: boolean;
   readonly fields: ReadonlyMap<string, readonly QueryMetadataField[]>;
+  /** Ошибки разбора выражений, о которых сообщил текущий экземпляр webview. */
+  readonly expressionErrors: readonly string[];
+  /**
+   * Черновик с ошибкой выражения потерян при переинициализации webview:
+   * подтверждение последнего валидного AST блокируется до явного update.
+   */
+  readonly lostDraft: boolean;
 }
 
 interface QueryBuilderPanelEntry {
@@ -62,6 +74,20 @@ interface QueryBuilderPanelEntry {
 
 const PANEL_TITLE = 'Конструктор запроса 1С';
 const PANEL_VIEW_TYPE = 'onecdevQueryBuilderPanel';
+const LOST_DRAFT_MESSAGE =
+  'Незавершённый ввод в редакторе выражения потерян при перезагрузке панели. Внесите изменение или исправьте запрос перед подтверждением.';
+const EXPRESSION_ERRORS_CONFIRM_MESSAGE =
+  'Подтверждение недоступно: исправьте ошибки в выражениях.';
+
+function confirmBlockReason(session: QueryBuilderSession): string | undefined {
+  if (session.lostDraft) {
+    return LOST_DRAFT_MESSAGE;
+  }
+  if (session.expressionErrors.length > 0) {
+    return EXPRESSION_ERRORS_CONFIRM_MESSAGE;
+  }
+  return undefined;
+}
 
 /**
  * Панель визуального конструктора запросов 1С: создание запроса в позиции курсора
@@ -102,8 +128,10 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       configRoot: config.rootPath,
       documentModel: createEmptyQueryDocument(),
       tables: tableResult.tables,
-      tablesLoaded: tableResult.error === undefined && tableResult.incomplete !== true,
+      tablesLoaded: catalogLoaded(config, tableResult),
       fields: new Map(),
+      expressionErrors: [],
+      lostDraft: false,
     };
     this.openPanel(session);
   }
@@ -158,8 +186,10 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       configRoot: config.rootPath,
       documentModel: result.document,
       tables: tableResult.tables,
-      tablesLoaded: tableResult.error === undefined && tableResult.incomplete !== true,
+      tablesLoaded: catalogLoaded(config, tableResult),
       fields,
+      expressionErrors: [],
+      lostDraft: false,
     };
     this.openPanel(session);
   }
@@ -237,9 +267,21 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     }
     const session = sessionRef.current;
     switch (message.type) {
-      case 'ready':
-        this.postState(panel, session, true);
+      case 'ready': {
+        // Перезагрузка контекста webview сбрасывает локальный текст выражений:
+        // если там была ошибка, последний валидный AST уже не отражает ввод.
+        const next = session.expressionErrors.length > 0
+          ? { ...session, expressionErrors: [], lostDraft: true }
+          : session;
+        if (next !== session) {
+          sessionRef.current = next;
+        }
+        this.postState(panel, next, true);
+        if (next.lostDraft) {
+          this.postStatus(panel, 'error', LOST_DRAFT_MESSAGE);
+        }
         return;
+      }
       case 'cancel':
         panel.dispose();
         return;
@@ -252,14 +294,27 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
         this.postState(panel, sessionRef.current, false);
         return;
       }
+      case 'expressionErrors':
+        sessionRef.current = { ...session, expressionErrors: message.errors };
+        return;
       case 'update':
-        sessionRef.current = { ...session, documentModel: message.document };
+        sessionRef.current = {
+          ...session,
+          documentModel: message.document,
+          lostDraft: false,
+        };
         this.postPreview(panel, sessionRef.current);
         return;
-      case 'confirm':
+      case 'confirm': {
+        const blocked = confirmBlockReason(session);
+        if (blocked !== undefined) {
+          this.postStatus(panel, 'error', blocked);
+          return;
+        }
         sessionRef.current = { ...session, documentModel: message.document };
         void this.confirm(panel, sessionRef, message.document);
         return;
+      }
     }
   }
 
@@ -355,6 +410,19 @@ export function collectQueryTables(documentModel: QueryDocument): string[] {
   return [...collectQueryMetadataTables(documentModel)];
 }
 
+/**
+ * Полный каталог таблиц даёт только основная конфигурация: у расширения
+ * (CFE) в XML нет таблиц основной конфигурации, поэтому проверку отсутствия
+ * таблиц для CFE отключаем, сохраняя структурную валидацию и roundtrip.
+ */
+function catalogLoaded(config: ConfigEntry, tableResult: QueryTablesResult): boolean {
+  return (
+    config.kind === 'cf' &&
+    tableResult.error === undefined &&
+    tableResult.incomplete !== true
+  );
+}
+
 function withDocumentEol<T extends QueryEditTarget>(target: T, document: vscode.TextDocument): T {
   const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
   return { ...target, eol };
@@ -382,9 +450,9 @@ function isTargetStillActual(source: string, target: QueryEditTarget): boolean {
 
 function buildValidationOptions(session: QueryBuilderSession): QueryValidationOptions {
   if (!session.tablesLoaded) {
-    // При недоступном Configuration.xml или неполном каталоге отсутствие таблицы
-    // в списке ещё не доказывает её отсутствия в конфигурации: оставляем
-    // структурную проверку и контрольный roundtrip.
+    // При недоступном Configuration.xml, неполном каталоге или каталоге
+    // расширения (CFE) отсутствие таблицы в списке ещё не доказывает её
+    // отсутствия в конфигурации: оставляем структурную проверку и roundtrip.
     return {};
   }
   const metadataTables = new Set<string>();

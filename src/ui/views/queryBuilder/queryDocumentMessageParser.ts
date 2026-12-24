@@ -5,7 +5,7 @@
  */
 import type { QueryBuilderUiMessage } from '../../../domain/query/QueryBuilderProtocol';
 import { parseQueryDocumentDto } from './queryDocumentMessageParserCore';
-import { asRecord, asString, hasOnlyKeys } from './queryMessageParserPrimitives';
+import { asRecord, asString, hasOnlyKeys, parseStringList } from './queryMessageParserPrimitives';
 
 export { parseQueryDocumentDto } from './queryDocumentMessageParserCore';
 
@@ -45,6 +45,19 @@ export function parseQueryBuilderUiMessage(raw: unknown): QueryBuilderUiMessage 
         return undefined;
       }
       return { type: 'requestTableFields', table };
+    }
+    case 'expressionErrors': {
+      if (!hasOnlyKeys(message, ['type', 'errors'])) {
+        return undefined;
+      }
+      const errors = parseStringList(message.errors);
+      if (errors === undefined) {
+        return undefined;
+      }
+      if (errors.some((error) => error.trim() === '')) {
+        return undefined;
+      }
+      return { type: 'expressionErrors', errors };
     }
     case 'update':
       return parseDocumentMessage(message, 'update');

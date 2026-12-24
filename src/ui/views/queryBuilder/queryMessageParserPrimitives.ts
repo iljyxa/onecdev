@@ -9,15 +9,15 @@ import type {
   QueryJoinKind,
   QuerySortDirection,
 } from '../../../domain/query/QueryModel';
+import {
+  MAX_DOCUMENT_DEPTH,
+  MAX_DOCUMENT_NODES,
+  withinDocumentSize,
+} from '../../../domain/query/QueryDocumentBudget';
 
-// Доменный парсер ограничивает 64 уровнями скобок, но DTO-парсер тратит
-// несколько технических шагов на каждый подзапрос (документ → инструкция →
-// запрос → ветвь → источник/выражение). 512 покрывает 64 вложенных подзапроса
-// с запасом на выражения и при этом отсекает злонамеренно глубокий JSON.
-export const MAX_DOCUMENT_DEPTH = 512;
-// Общий лимит узлов DTO отделяет защиту от плоских, но огромных сообщений
-// от лимита синтаксической вложенности (плоские цепочки не считаются вложением).
-export const MAX_DOCUMENT_NODES = 50_000;
+// Общий бюджет DTO живёт в домене: те же лимиты и подсчёт узлов использует
+// webview перед отправкой update/confirm, чтобы не слать заведомо отклонённый документ.
+export { MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES, withinDocumentSize };
 export const JOIN_KINDS: readonly QueryJoinKind[] = ['inner', 'left', 'right', 'full', 'cross'];
 export const SORT_DIRECTIONS: readonly QuerySortDirection[] = ['asc', 'desc'];
 export const LITERAL_KINDS = ['string', 'number', 'boolean', 'null'] as const;
@@ -34,32 +34,6 @@ export type HierarchyKind = (typeof HIERARCHY_KINDS)[number];
 
 export function withinDepth(depth: number): boolean {
   return depth <= MAX_DOCUMENT_DEPTH;
-}
-
-/** Итеративная проверка общего числа значений в DTO без рекурсии. */
-export function withinDocumentSize(raw: unknown): boolean {
-  let count = 0;
-  const stack: unknown[] = [raw];
-  while (stack.length > 0) {
-    const value = stack.pop();
-    count++;
-    if (count > MAX_DOCUMENT_NODES) {
-      return false;
-    }
-    if (typeof value !== 'object' || value === null) {
-      continue;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        stack.push(item);
-      }
-    } else {
-      for (const item of Object.values(value)) {
-        stack.push(item);
-      }
-    }
-  }
-  return true;
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {

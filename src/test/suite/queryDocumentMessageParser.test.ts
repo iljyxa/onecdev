@@ -586,6 +586,12 @@ suite('Конструктор запросов 1С: строгий разбор 
       ['between comments type', (d) => { exprOf(d, 5).comments = 1; }],
       ['in list extra', (d) => { exprOf(d, 6).extra = 1; }],
       ['in value null', (d) => { exprOf(d, 6).value = null; }],
+      ['in value and values', (d) => { exprOf(d, 6).values = [NAME, NUMBER]; }],
+      ['in values not array', (d) => { delete exprOf(d, 6).value; exprOf(d, 6).values = 'нет'; }],
+      ['in values empty', (d) => { delete exprOf(d, 6).value; exprOf(d, 6).values = []; }],
+      ['in values one', (d) => { delete exprOf(d, 6).value; exprOf(d, 6).values = [NAME]; }],
+      ['in values null item', (d) => { delete exprOf(d, 6).value; exprOf(d, 6).values = [NAME, null]; }],
+      ['in value and values missing', (d) => { delete exprOf(d, 6).value; }],
       ['in target non-object', (d) => { exprOf(d, 6).target = 1; }],
       ['in target items type', (d) => { exprOf(d, 6).target = { items: {} }; }],
       ['in target item null', (d) => { exprOf(d, 6).target = { items: [null] }; }],
@@ -693,6 +699,87 @@ suite('Конструктор запросов 1С: строгий разбор 
     }
     assert.strictEqual(parseQueryDocument(nestedFrom(65)).ok, false);
     assert.strictEqual(parseQueryDocument(nestedIn(65)).ok, false);
+  });
+
+  test('групповое вхождение со значениями проходит DTO-разбор без потерь', () => {
+    const result = parseQueryDocument(
+      'ВЫБРАТЬ 1 ИЗ Т КАК Т ГДЕ (Т.А, Т.Б) В (ВЫБРАТЬ 1 КАК А, 2 КАК Б)'
+    );
+    if (!result.ok) {
+      assert.fail(result.reason);
+    }
+    const raw = JSON.parse(JSON.stringify(result.document)) as unknown;
+    assert.deepStrictEqual(parseQueryDocumentDto(raw), result.document);
+    const message = parseQueryBuilderUiMessage({ type: 'update', document: raw });
+    if (message?.type !== 'update') {
+      assert.fail('ожидалось сообщение update');
+    }
+    assert.deepStrictEqual(message.document, result.document);
+  });
+
+  test('чередование unary/binary ограничено глубиной DTO: 1000 и 4000 уровней дают undefined', () => {
+    const alternating = (levels: number): unknown => {
+      let expression: unknown = { kind: 'name', parts: ['А'] };
+      for (let index = 0; index < levels; index++) {
+        expression =
+          index % 2 === 0
+            ? { kind: 'unary', operator: '-', operand: expression }
+            : {
+                kind: 'binary',
+                operator: '+',
+                left: expression,
+                right: { kind: 'literal', literalKind: 'number', raw: '1' },
+              };
+      }
+      return expression;
+    };
+    for (const levels of [1000, 4000]) {
+      const raw = withMutation((doc) => {
+        itemOf(doc, 0).expression = alternating(levels);
+      });
+      assert.strictEqual(parseQueryDocumentDto(raw), undefined, String(levels));
+    }
+
+    let paired: unknown = { kind: 'name', parts: ['А'] };
+    for (let index = 0; index < 64; index++) {
+      paired = { kind: 'paren', expression: paired };
+    }
+    const parsed = parseQueryDocumentDto(
+      withMutation((doc) => {
+        itemOf(doc, 0).expression = paired;
+      })
+    );
+    assert.ok(parsed !== undefined);
+  });
+
+  test('граница глубины DTO согласована с доменом: 64 JOIN-обёртки и вложенный ВЫБОР', () => {
+    const nestedCase = (depth: number): string => {
+      let inner = '1';
+      for (let index = 0; index < depth; index++) {
+        inner = `ВЫБОР КОГДА 1 ТОГДА ${inner} ИНАЧЕ 0 КОНЕЦ`;
+      }
+      return inner;
+    };
+    const wrapped = (wrapperCount: number, caseDepth: number): string => {
+      let query = `ВЫБРАТЬ ${nestedCase(caseDepth)}`;
+      for (let index = 0; index < wrapperCount; index++) {
+        query = `ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т${String(index)} ЛЕВОЕ СОЕДИНЕНИЕ (${query}) КАК П${String(index)} ПО Т${String(index)}.А = П${String(index)}.А`;
+      }
+      return `ВЫБРАТЬ 1 ОБЪЕДИНИТЬ ВСЕ ${query}`;
+    };
+    for (const depth of [61, 62, 64]) {
+      const source = wrapped(64, depth);
+      const domain = parseQueryDocument(source);
+      if (!domain.ok) {
+        assert.fail(`доменный парсер отклонил глубину ${String(depth)}: ${domain.reason}`);
+      }
+      const raw = JSON.parse(JSON.stringify(domain.document)) as unknown;
+      assert.deepStrictEqual(
+        parseQueryDocumentDto(raw),
+        domain.document,
+        `DTO-парсер отклонил глубину ${String(depth)}`
+      );
+    }
   });
 
   test('цепочка унарных операторов идёт итеративно: НЕ до 64, минус/плюс без глубины', () => {

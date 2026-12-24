@@ -185,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, toRaw, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
 import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
 import {
@@ -237,7 +237,10 @@ function updateBranch(update: (current: QuerySelectBranch) => QuerySelectBranch)
 watch(
   () => props.branch,
   (value) => {
-    if (value === lastLocalBranch) {
+    // props.branch приходит через глубокий reactive, а lastLocalBranch хранит
+    // исходный объект: сравниваем нормализованные ссылки, иначе собственное
+    // обновление пересоздаёт ключи строк и монтирует редакторы заново.
+    if (toRaw(value) === toRaw(lastLocalBranch)) {
       return;
     }
     selectKeys.value = resetQueryBuilderRowKeys(selectKeys.value, value.select.length);

@@ -61,6 +61,7 @@ export type QueryBuilderUiMessage =
   | { readonly type: 'ready' }
   | { readonly type: 'update'; readonly document: QueryDocument }
   | { readonly type: 'requestTableFields'; readonly table: string }
+  | { readonly type: 'expressionErrors'; readonly errors: readonly string[] }
   | { readonly type: 'confirm'; readonly document: QueryDocument }
   | { readonly type: 'cancel' };
 

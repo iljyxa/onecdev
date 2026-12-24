@@ -92,7 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
+import { computed, inject, ref, toRaw, watch } from 'vue';
 import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
 import {
   availableQueryBuilderFieldsForQuery,
@@ -151,7 +151,9 @@ function emitSource(next: QuerySource): void {
 watch(
   () => props.source,
   (value) => {
-    if (value === lastLocalSource) {
+    // props.source — reactive-прокси, lastLocalSource — сырой объект
+    // собственного emit: нормализуем обе ссылки, чтобы не сбрасывать ключи.
+    if (toRaw(value) === toRaw(lastLocalSource)) {
       return;
     }
     parameterKeys.value = resetQueryBuilderRowKeys(

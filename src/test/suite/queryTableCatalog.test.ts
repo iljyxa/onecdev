@@ -136,8 +136,48 @@ suite('Конструктор запросов 1С: каталог таблиц 
 
     const slice = findQueryVirtualTableDef('InformationRegister', 'СрезПоследних');
     assert.ok(slice);
+    assert.strictEqual(slice.requiresPeriodicity, true);
     assert.deepStrictEqual(slice.parameters.map((parameter) => parameter.name), ['Период', 'Условие']);
     assert.ok(slice.parameters.every((parameter) => parameter.optional && !parameter.repeatable));
+    assert.strictEqual(
+      findQueryVirtualTableDef('InformationRegister', 'СрезПервых')?.requiresPeriodicity,
+      true
+    );
+    const nonSliceKinds: readonly [MetaKind, string][] = [
+      ['AccumulationRegister', 'Остатки'],
+      ['AccumulationRegister', 'Обороты'],
+      ['AccumulationRegister', 'ОстаткиИОбороты'],
+      ['AccountingRegister', 'Остатки'],
+      ['AccountingRegister', 'Обороты'],
+      ['AccountingRegister', 'ОстаткиИОбороты'],
+      ['AccountingRegister', 'ДвиженияССубконто'],
+      ['AccountingRegister', 'ОборотыДтКт'],
+      ['CalculationRegister', 'ДействияПериода'],
+      ['CalculationRegister', 'ДанныеГрафика'],
+      ['CalculationRegister', 'БазовыеДанные'],
+      ['CalculationRegister', 'ФактическиеДействия'],
+    ];
+    for (const [kind, name] of nonSliceKinds) {
+      assert.strictEqual(findQueryVirtualTableDef(kind, name)?.requiresPeriodicity, false, `${kind}.${name}`);
+    }
+
+    const accountingBalance = findQueryVirtualTableDef('AccountingRegister', 'Остатки');
+    assert.ok(accountingBalance);
+    assert.deepStrictEqual(
+      accountingBalance.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [
+        ['Период', true, false],
+        ['УсловиеСчета', true, false],
+        ['Субконто', true, false],
+        ['Условие', true, false],
+      ]
+    );
+    const accumulationBalance = findQueryVirtualTableDef('AccumulationRegister', 'Остатки');
+    assert.ok(accumulationBalance);
+    assert.deepStrictEqual(
+      accumulationBalance.parameters.map((parameter) => parameter.name),
+      ['Период', 'Условие']
+    );
 
     const turnover = findQueryVirtualTableDef('AccumulationRegister', 'ОстаткиИОбороты');
     assert.ok(turnover);
@@ -178,8 +218,21 @@ suite('Конструктор запросов 1С: каталог таблиц 
       ]
     );
     assert.deepStrictEqual(
-      findQueryVirtualTableDef('AccountingRegister', 'ОборотыДтКт')?.parameters.map((parameter) => parameter.name),
-      ['НачалоПериода', 'КонецПериода', 'Условие']
+      findQueryVirtualTableDef('AccountingRegister', 'ОборотыДтКт')?.parameters.map((parameter) => [
+        parameter.name,
+        parameter.optional,
+        parameter.repeatable,
+      ]),
+      [
+        ['НачалоПериода', true, false],
+        ['КонецПериода', true, false],
+        ['Периодичность', true, false],
+        ['УсловиеСчетаДт', true, false],
+        ['СубконтоДт', true, false],
+        ['УсловиеСчетаКт', true, false],
+        ['СубконтоКт', true, false],
+        ['Условие', true, false],
+      ]
     );
     const movements = findQueryVirtualTableDef('AccountingRegister', 'ДвиженияССубконто');
     assert.ok(movements);
@@ -268,6 +321,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
     const def: QueryVirtualTableDef = {
       name: 'Тест',
       aliases: [],
+      requiresPeriodicity: false,
       parameters: [],
       fields: [
         { kind: 'objectField', source: 'dimensions' },
@@ -316,6 +370,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
     const plainDef: QueryVirtualTableDef = {
       name: 'БезУсловий',
       aliases: [],
+      requiresPeriodicity: false,
       parameters: [],
       fields: [
         { kind: 'objectField', source: 'attributes' },

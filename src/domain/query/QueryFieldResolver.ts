@@ -44,7 +44,11 @@ export interface QueryStatementSources {
 export interface QueryDocumentFieldsResult {
   readonly tempTables: Readonly<Record<string, readonly QueryMetadataFieldDto[]>>;
   readonly statementSources: readonly QueryStatementSources[];
-  /** Снимок ВТ до начала каждой инструкции: подзапросы видят только ВТ предыдущих инструкций. */
+  /**
+   * Снимок ВТ до начала каждой инструкции: подзапросы видят только ВТ
+   * предыдущих инструкций. Элементы материализуются лениво при чтении,
+   * чтобы не копировать всю карту ВТ на каждую инструкцию пакета.
+   */
   readonly statementTempTables: readonly Readonly<
     Record<string, readonly QueryMetadataFieldDto[]>
   >[];
@@ -240,7 +244,13 @@ export function collectQueryMetadataTables(document: QueryDocument): readonly st
             } else {
               stack.push({ kind: 'query', query: expression.target });
             }
-            stack.push({ kind: 'expression', expression: expression.value });
+            if ('values' in expression) {
+              for (let index = expression.values.length - 1; index >= 0; index--) {
+                stack.push({ kind: 'expression', expression: expression.values[index] });
+              }
+            } else {
+              stack.push({ kind: 'expression', expression: expression.value });
+            }
             break;
           }
           case 'like':
@@ -580,6 +590,52 @@ function snapshotTempTables(
   return { ...snapshot };
 }
 
+type TempTableSnapshot = Readonly<Record<string, readonly QueryMetadataFieldDto[]>>;
+
+interface TempTableVersion {
+  readonly previous: TempTableVersion | undefined;
+  readonly name: string;
+  /** `undefined` — операция УНИЧТОЖИТЬ; иначе создание/замена ВТ. */
+  readonly fields: readonly QueryMetadataFieldDto[] | undefined;
+}
+
+function materializeTempTables(version: TempTableVersion | undefined): TempTableSnapshot {
+  const operations: TempTableVersion[] = [];
+  for (let node = version; node !== undefined; node = node.previous) {
+    operations.push(node);
+  }
+  const tempTables = new Map<string, TempTableEntry>();
+  for (let index = operations.length - 1; index >= 0; index--) {
+    const operation = operations[index];
+    const key = normalizeQueryTempTableName(operation.name);
+    if (operation.fields === undefined) {
+      tempTables.delete(key);
+    } else {
+      tempTables.set(key, { name: operation.name, fields: operation.fields });
+    }
+  }
+  return snapshotTempTables(tempTables);
+}
+
+/**
+ * Снимки ВТ хранятся версиями операций и материализуются только для
+ * запрошенной инструкции: N последовательных ПОМЕСТИТЬ иначе дают N² записей.
+ */
+function createStatementTempTables(
+  versions: readonly (TempTableVersion | undefined)[]
+): readonly TempTableSnapshot[] {
+  const snapshots: TempTableSnapshot[] = new Array<TempTableSnapshot>(versions.length);
+  for (let index = 0; index < versions.length; index++) {
+    let cached: TempTableSnapshot | undefined;
+    Object.defineProperty(snapshots, index, {
+      enumerable: true,
+      configurable: true,
+      get: () => (cached ??= materializeTempTables(versions[index])),
+    });
+  }
+  return snapshots;
+}
+
 function resolveBranchSourceList(
   branch: QuerySelectBranch,
   tempTables: ReadonlyMap<string, TempTableEntry>,
@@ -620,14 +676,18 @@ export function resolveQueryDocumentFields(
   const tempTables = new Map<string, TempTableEntry>();
   const tempTableResult = Object.create(null) as Record<string, readonly QueryMetadataFieldDto[]>;
   const statementSources: QueryStatementSources[] = [];
-  const statementTempTables: Record<string, readonly QueryMetadataFieldDto[]>[] = [];
+  const statementVersions: (TempTableVersion | undefined)[] = [];
+  let currentVersion: TempTableVersion | undefined;
 
   for (const statement of document.statements) {
     // Снимок до инструкции: подзапросы видят ВТ предыдущих инструкций,
-    // но не ВТ, создаваемую текущим ПОМЕСТИТЬ.
-    statementTempTables.push(snapshotTempTables(tempTables));
+    // но не ВТ, создаваемую текущим ПОМЕСТИТЬ. Храним только версию,
+    // а полный словарь материализуем лениво при чтении снимка.
+    statementVersions.push(currentVersion);
     if (statement.kind === 'drop') {
-      tempTables.delete(normalizeQueryTempTableName(statement.table));
+      const name = statement.table.trim();
+      tempTables.delete(normalizeQueryTempTableName(name));
+      currentVersion = { previous: currentVersion, name, fields: undefined };
       statementSources.push({ head: [], unions: [] });
       continue;
     }
@@ -644,12 +704,13 @@ export function resolveQueryDocumentFields(
     if (into !== '') {
       tempTableResult[into] = head.fields;
       tempTables.set(normalizeQueryTempTableName(into), { name: into, fields: head.fields });
+      currentVersion = { previous: currentVersion, name: into, fields: head.fields };
     }
   }
 
   return {
     tempTables: { ...tempTableResult },
     statementSources,
-    statementTempTables,
+    statementTempTables: createStatementTempTables(statementVersions),
   };
 }
