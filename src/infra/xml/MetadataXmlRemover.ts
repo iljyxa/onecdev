@@ -3,7 +3,7 @@ import * as path from 'path';
 import type { ChildTag } from '../../domain/ChildTag';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
 import { getObjectLocationFromXml } from '../fs/ObjectLocation';
-import { pathKey } from '../fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { ConfigurationXmlEditor, type EditResult } from './ConfigurationXmlEditor';
 import { escapeRegExp, writeTextFilePreservingBomAndEol } from './XmlUtils';
 
@@ -189,7 +189,7 @@ export class MetadataXmlRemover {
         continue;
       }
       const normalized = pathKey(filePath);
-      if (excludedXml.has(normalized) || (excludedDir && isPathInsideOrEqual(normalized, excludedDir))) {
+      if (excludedXml.has(normalized) || (excludedDir && isPathInsideRoot(excludedDir, normalized))) {
         continue;
       }
       const relPath = path.relative(options.configRoot, filePath).replace(/\\/g, '/');
@@ -302,7 +302,7 @@ export class MetadataXmlRemover {
   }
 
   private isInsideOrEqual(targetPath: string, rootPath: string): boolean {
-    return isPathInsideOrEqual(pathKey(targetPath), pathKey(rootPath));
+    return isPathInsideRoot(rootPath, targetPath);
   }
 }
 
@@ -434,9 +434,4 @@ function uniquePaths(items: string[]): string[] {
     }
   }
   return result;
-}
-
-function isPathInsideOrEqual(targetPath: string, rootPath: string): boolean {
-  const relative = path.relative(rootPath, targetPath);
-  return relative === '' || (Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative));
 }

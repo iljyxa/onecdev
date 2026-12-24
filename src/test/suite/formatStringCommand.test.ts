@@ -289,6 +289,35 @@ suite('Конструктор форматной строки — команда
     }
   });
 
+  test('сообщает об отклонённой редактором вставке', async () => {
+    const content = 'Х = "ЧДЦ=2";';
+    const document = await vscode.workspace.openTextDocument({ language: 'bsl', content });
+    const editor = await vscode.window.showTextDocument(document);
+    setCursor(editor, content.indexOf('ЧДЦ'));
+    const workspace = vscode.workspace as Pick<typeof vscode.workspace, 'applyEdit'>;
+    const window = vscode.window as Pick<typeof vscode.window, 'showWarningMessage'>;
+    const applyEdit = workspace.applyEdit;
+    const showWarningMessage = window.showWarningMessage;
+    const warnings: string[] = [];
+    workspace.applyEdit = () => Promise.resolve(false);
+    window.showWarningMessage = (message: string) => {
+      warnings.push(message);
+      return Promise.resolve(undefined);
+    };
+    try {
+      const command = openFormatStringConstructor(editor, { formatStringViewProvider: provider });
+      const fake = panels.panels[0];
+      const state = readInitialState(fake.htmlHistory[0]) as FormatStringStateDto;
+      fake.receive({ type: 'apply', form: state.form });
+      await command;
+      assert.match(warnings[0], /Не удалось вставить/);
+      assert.strictEqual(document.getText(), content);
+    } finally {
+      workspace.applyEdit = applyEdit;
+      window.showWarningMessage = showWarningMessage;
+    }
+  });
+
   test('создаёт и повторно открывает формат даты в реальном файле (ДФ и ДЛФ)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-format-date-'));
     const file = path.join(dir, 'Module.bsl');

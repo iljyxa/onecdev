@@ -1,5 +1,7 @@
 import type { FormatParameterEntry, ParsedFormatString } from './FormatStringParameters';
 
+const MAX_PREVIEW_DIGITS = 1000;
+
 export type FormatStringLocaleId = 'ru' | 'en';
 export type FormatStringValueKind = 'number' | 'date' | 'boolean';
 
@@ -256,7 +258,7 @@ function groupInteger(integer: string, separator: string, groupSize: number | un
     }
     return `${integer.slice(0, integer.length - groupSize)}${separator}${integer.slice(integer.length - groupSize)}`;
   }
-  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, separator);
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, () => separator);
 }
 
 function formatNumber(parsed: ParsedFormatString, input: FormatStringPreviewInput): FormatStringPreviewResult {
@@ -265,19 +267,26 @@ function formatNumber(parsed: ParsedFormatString, input: FormatStringPreviewInpu
   if (!parsedInput) {
     return { output: '', error: 'Введите число для предпросмотра.' };
   }
-  const originalZero = isZeroDigits(parsedInput.integer, parsedInput.fraction);
   const scale = parameterInt(parsed, 'ЧС') ?? 0;
+  const fractionDigitsEntry = findEntry(parsed, 'ЧДЦ');
+  const integerDigitsEntry = findEntry(parsed, 'ЧЦ');
+  const fractionDigitsValue = parseLeadingInt(fractionDigitsEntry?.value);
+  const budget = parseLeadingInt(integerDigitsEntry?.value);
+  if (Math.max(
+    Math.abs(scale), fractionDigitsValue ?? 0, budget ?? 0,
+    parsedInput.integer.length + parsedInput.fraction.length,
+  ) > MAX_PREVIEW_DIGITS) {
+    return { output: '', error: `Предел числового предпросмотра — ${String(MAX_PREVIEW_DIGITS)} цифр или разрядов.` };
+  }
+  const originalZero = isZeroDigits(parsedInput.integer, parsedInput.fraction);
   const shifted = shiftDecimal(parsedInput.integer, parsedInput.fraction, scale);
   const originalInteger = shifted.integer;
   let integer = originalInteger;
   let fraction = shifted.fraction;
 
-  const fractionDigitsEntry = findEntry(parsed, 'ЧДЦ');
-  const integerDigitsEntry = findEntry(parsed, 'ЧЦ');
   let fractionDigits: number | undefined;
   if (fractionDigitsEntry) {
-    const value = parseLeadingInt(fractionDigitsEntry.value);
-    fractionDigits = value !== undefined && value > 0 ? value : 0;
+    fractionDigits = Math.max(0, fractionDigitsValue ?? 0);
   } else if (integerDigitsEntry) {
     fractionDigits = 0;
   }
@@ -305,19 +314,16 @@ function formatNumber(parsed: ParsedFormatString, input: FormatStringPreviewInpu
     return { output: '' };
   }
 
-  if (integerDigitsEntry) {
-    const budget = parseLeadingInt(integerDigitsEntry.value);
-    if (budget !== undefined && budget > 0) {
-      const maxIntegerDigits = Math.max(0, budget - fraction.length);
-      const originalDigits = originalInteger === '0' ? 0 : originalInteger.length;
-      if (originalDigits > maxIntegerDigits) {
-        integer = '9'.repeat(maxIntegerDigits);
-        fraction = '9'.repeat(fraction.length);
-      } else if (integerChanged && integer.length > maxIntegerDigits) {
-        integer = '0'.repeat(maxIntegerDigits);
-      } else if (integer.length < maxIntegerDigits && findEntry(parsed, 'ЧВН') !== undefined) {
-        integer = integer.padStart(maxIntegerDigits, '0');
-      }
+  if (budget !== undefined && budget > 0) {
+    const maxIntegerDigits = Math.max(0, budget - fraction.length);
+    const originalDigits = originalInteger === '0' ? 0 : originalInteger.length;
+    if (originalDigits > maxIntegerDigits) {
+      integer = '9'.repeat(maxIntegerDigits);
+      fraction = '9'.repeat(fraction.length);
+    } else if (integerChanged && integer.length > maxIntegerDigits) {
+      integer = '0'.repeat(maxIntegerDigits);
+    } else if (integer.length < maxIntegerDigits && findEntry(parsed, 'ЧВН') !== undefined) {
+      integer = integer.padStart(maxIntegerDigits, '0');
     }
   }
 

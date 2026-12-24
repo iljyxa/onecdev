@@ -249,6 +249,160 @@ export function applyServiceExclude(content: string, mode: ServiceExcludeMode): 
     : `[${remaining.map((item) => item.raw).join(', ')}]`);
 }
 
+export type DiagnosticsBaselineConfigParse =
+  | { readonly status: 'absent' }
+  | { readonly status: 'file'; readonly path: string }
+  | { readonly status: 'directory'; readonly path: string }
+  | { readonly status: 'unsupported'; readonly detail: string };
+
+interface ParsedHeader {
+  readonly start: number;
+  readonly bodyStart: number;
+  readonly end: number;
+  readonly name: string;
+  readonly isArray: boolean;
+}
+
+export function parseTomlStringValue(valueText: string): string | undefined {
+  if (valueText.startsWith('"')) {
+    const parsed = parseBasicString(valueText, 0);
+    if (parsed?.end !== valueText.length) {
+      return undefined;
+    }
+    return parsed.value;
+  }
+  if (valueText.startsWith('\'')) {
+    const parsed = parseLiteralString(valueText, 0);
+    if (parsed?.end !== valueText.length) {
+      return undefined;
+    }
+    return parsed.value;
+  }
+  return undefined;
+}
+
+/**
+ * Разбирает только `[diagnostics.baseline]` с `path` или `directory`.
+ * Раздельный baseline (`include`, `groups`) и запись вне явной секции безопасно
+ * отклоняются: расширение не должно угадывать чужой формат при записи.
+ */
+export function parseDiagnosticsBaselineConfig(content: string): DiagnosticsBaselineConfigParse {
+  const headers = scanHeaders(content);
+  const unsupportedForm = findUnsupportedBaselineForm(content, headers);
+  if (unsupportedForm) {
+    return { status: 'unsupported', detail: unsupportedForm };
+  }
+  const baselineHeaders = headers.filter(
+    (header) => header.name === 'diagnostics.baseline' || header.name.startsWith('diagnostics.baseline.')
+  );
+  if (baselineHeaders.length === 0) {
+    return { status: 'absent' };
+  }
+  if (baselineHeaders.length > 1) {
+    return { status: 'unsupported', detail: 'несколько секций diagnostics.baseline не поддерживаются' };
+  }
+  const header = baselineHeaders[0];
+  if (header.name !== 'diagnostics.baseline' || header.isArray) {
+    return {
+      status: 'unsupported',
+      detail: `секция ${header.name} не поддерживается: раздельный baseline не поддерживается`,
+    };
+  }
+  const entries = scanSectionEntries(content.slice(header.bodyStart, header.end));
+  for (const entry of entries) {
+    if (entry.key !== 'path' && entry.key !== 'directory') {
+      return {
+        status: 'unsupported',
+        detail: `ключ «${entry.key}» в [diagnostics.baseline] не поддерживается`,
+      };
+    }
+  }
+  const pathEntry = entries.find((entry) => entry.key === 'path');
+  const directoryEntry = entries.find((entry) => entry.key === 'directory');
+  if (pathEntry && directoryEntry) {
+    return { status: 'unsupported', detail: 'path и directory взаимоисключающие' };
+  }
+  const entry = pathEntry ?? directoryEntry;
+  if (!entry) {
+    return { status: 'unsupported', detail: 'не задан path или directory' };
+  }
+  const value = parseTomlStringValue(entry.valueText);
+  if (value === undefined) {
+    return { status: 'unsupported', detail: `[diagnostics.baseline].${entry.key} должен быть строкой` };
+  }
+  if (value.trim().length === 0) {
+    return { status: 'unsupported', detail: `[diagnostics.baseline].${entry.key} не должен быть пустым` };
+  }
+  return entry.key === 'path'
+    ? { status: 'file', path: value }
+    : { status: 'directory', path: value };
+}
+
+/** Временная конфигурация для снятия полного снимка CLI без записи в пользовательский baseline. */
+export function buildSnapshotBaselineConfig(
+  content: string,
+  baseline: { readonly kind: 'path' | 'directory'; readonly path: string }
+): string {
+  const key = baseline.kind === 'path' ? 'path' : 'directory';
+  const replacement = `[diagnostics.baseline]\n${key} = "${escapeTomlString(baseline.path)}"\n`;
+  const headers = scanHeaders(content).filter(
+    (header) => header.name === 'diagnostics.baseline' || header.name.startsWith('diagnostics.baseline.')
+  );
+  if (headers.length === 0) {
+    return appendSection(content, replacement);
+  }
+  const edits: TextEdit[] = headers.map((header, index) => ({
+    start: header.start,
+    end: header.end,
+    text: index === 0 ? replacement : '',
+  }));
+  return applyEdits(content, edits);
+}
+
+function scanHeaders(content: string): ParsedHeader[] {
+  const lines = scanLogicalLines(content);
+  const headers: ParsedHeader[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (line.kind !== 'header') {
+      continue;
+    }
+    const raw = content.slice(line.start, line.end).trim();
+    const match = /^(\[\[?)\s*(.*?)\s*(\]\]?)\s*(#.*)?$/.exec(raw);
+    if (!match) {
+      continue;
+    }
+    const nextHeader = lines.slice(index + 1).find((item) => item.kind === 'header');
+    headers.push({
+      start: line.start,
+      bodyStart: line.end,
+      end: nextHeader ? nextHeader.start : content.length,
+      name: normalizeKey(match[2]),
+      isArray: match[1] === '[[' && match[3] === ']]',
+    });
+  }
+  return headers;
+}
+
+function findUnsupportedBaselineForm(content: string, headers: readonly ParsedHeader[]): string | undefined {
+  const firstHeaderStart = headers.length > 0 ? headers[0].start : content.length;
+  for (const entry of scanEntries(content.slice(0, firstHeaderStart))) {
+    if (entry.key === 'diagnostics.baseline' || entry.key.startsWith('diagnostics.baseline.')) {
+      return `ключ «${entry.key}» задан вне секции [diagnostics.baseline]`;
+    }
+  }
+  const diagnosticsHeader = headers.find((header) => header.name === 'diagnostics' && !header.isArray);
+  if (diagnosticsHeader) {
+    const entries = scanEntries(content.slice(diagnosticsHeader.bodyStart, diagnosticsHeader.end));
+    for (const entry of entries) {
+      if (entry.key === 'baseline' || entry.key.startsWith('baseline.')) {
+        return 'baseline задан внутри [diagnostics] без отдельной секции [diagnostics.baseline]';
+      }
+    }
+  }
+  return undefined;
+}
+
 function serviceExcludeLine(): string {
   return `exclude = [${SERVICE_ITEM_RAW}]\n`;
 }

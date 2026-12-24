@@ -309,4 +309,34 @@ suite('StaleOperationTempSweep — sweepStaleOperationTemp (issue #76)', () => {
     assert.strictEqual(result.failures.length, 1);
     assert.match(result.failures[0], /ENOTDIR/);
   });
+
+  test('подметает устаревшие временные артефакты снимка baseline', async () => {
+    const workspaceRoot = makeWorkspace();
+    const nowMs = NOW.getTime();
+    const oldConfig = path.join(workspaceRoot, '.onecdev-bsl-snapshot-1-100-1.toml');
+    const oldFile = path.join(workspaceRoot, '.onecdev-bsl-snapshot-1-100-2.json');
+    const oldDir = path.join(workspaceRoot, '.onecdev-bsl-snapshot-1-100-3');
+    const fresh = path.join(workspaceRoot, '.onecdev-bsl-snapshot-2-200-1.toml');
+    const foreign = path.join(workspaceRoot, '.onecdev-bsl-snapshot-notes.toml');
+    fs.writeFileSync(oldConfig, 'снимок', 'utf-8');
+    fs.writeFileSync(oldFile, '{}', 'utf-8');
+    fs.mkdirSync(oldDir);
+    fs.writeFileSync(path.join(oldDir, 'manifest.json'), '{}', 'utf-8');
+    fs.writeFileSync(fresh, 'свежий снимок', 'utf-8');
+    fs.writeFileSync(foreign, 'чужой файл', 'utf-8');
+    for (const target of [oldConfig, oldFile, oldDir, foreign]) {
+      setMtime(target, nowMs - 2 * DAY);
+    }
+    setMtime(fresh, nowMs - HOUR);
+
+    const result = await sweepStaleOperationTemp(workspaceRoot, NOW, DAY);
+
+    assert.deepStrictEqual([...result.removed].sort(), [oldConfig, oldFile, oldDir].sort());
+    assert.deepStrictEqual(result.failures, []);
+    for (const target of [oldConfig, oldFile, oldDir]) {
+      assert.strictEqual(fs.existsSync(target), false, target);
+    }
+    assert.ok(fs.existsSync(fresh));
+    assert.ok(fs.existsSync(foreign));
+  });
 });

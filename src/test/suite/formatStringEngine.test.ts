@@ -363,6 +363,23 @@ suite('Форматная строка 1С — предпросмотр', () => 
   });
 });
 
+suite('Пределы числового предпросмотра', () => {
+  test('специальные последовательности JavaScript не меняют разделитель групп', () => {
+    const result = previewFormattedValue(parseFormatString('ЧРГ="$&"'), { kind: 'number', valueText: '1234', locale: 'ru' });
+    assert.strictEqual(result.output, '1$&234');
+  });
+
+  test('отклоняет слишком большую разрядность, масштаб и пробное число', () => {
+    for (const raw of ['ЧЦ=1001; ЧВН=1', 'ЧДЦ=1001', 'ЧС=-1001', 'ЧС=1001', `ЧДЦ=${'9'.repeat(400)}`]) {
+      const result = previewFormattedValue(parseFormatString(raw), { kind: 'number', valueText: '1', locale: 'ru' });
+      assert.match(result.error ?? '', /1000/, raw);
+      assert.strictEqual(result.output, '');
+    }
+    const result = previewFormattedValue(parseFormatString(''), { kind: 'number', valueText: '1'.repeat(1001), locale: 'ru' });
+    assert.match(result.error ?? '', /1000/);
+  });
+});
+
 suite('BSL-литерал и поиск цели', () => {
   test('сканирует литералы с экранированием, многострочностью и комментариями', () => {
     const source = [

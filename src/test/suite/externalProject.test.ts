@@ -167,10 +167,17 @@ suite('ExternalProject', () => {
       ['DESIGNER', '/F', db, '/DumpExternalDataProcessorOrReportToFiles', source, 'Тест 1.epf'],
     ]);
     const log = path.join(root, 'out');
-    await runConversionSteps('node', [['--version']], log);
-    await assert.rejects(runConversionSteps('node', [['--invalid-option']], log), /Ошибка Конфигуратора/);
+    const seen: string[][] = [];
+    const runOk = (options: { args: string[] }) => {
+      seen.push(options.args);
+      return Promise.resolve({ exitCode: 0, lastStdout: '', lastStderr: '' });
+    };
+    await runConversionSteps('node', [['--version']], log, undefined, runOk);
+    assert.deepStrictEqual(seen, [['--version', '/DisableStartupDialogs', '/Out', log]]);
+    const runFail = () => Promise.resolve({ exitCode: 1, lastStdout: '', lastStderr: 'stderr-detail' });
+    await assert.rejects(runConversionSteps('node', [['--invalid-option']], log, undefined, runFail), /Ошибка Конфигуратора/);
     fs.writeFileSync(log, 'Подробности');
-    await assert.rejects(runConversionSteps('node', [['--invalid-option']], log), /Подробности/);
+    await assert.rejects(runConversionSteps('node', [['--invalid-option']], log, undefined, runFail), /Подробности/);
     await assert.rejects(importExternalObject(root, 'other.bin'));
     await assert.rejects(importExternalObject(root, 'test.erf', undefined, 'node'), /Ошибка Конфигуратора/);
   });

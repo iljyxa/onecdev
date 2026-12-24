@@ -65,5 +65,7 @@ export async function openFormatStringConstructor(
   const literal = encodeBslStringLiteral(result, eol);
   const edit = new vscode.WorkspaceEdit();
   edit.replace(document.uri, range, literal);
-  await vscode.workspace.applyEdit(edit);
+  if (!await vscode.workspace.applyEdit(edit)) {
+    void vscode.window.showWarningMessage('Не удалось вставить форматную строку в документ.');
+  }
 }

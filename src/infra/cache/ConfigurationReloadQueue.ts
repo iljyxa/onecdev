@@ -1,7 +1,7 @@
 import * as path from 'path';
 import type { ReportProgress } from '../../domain/OperationProgress';
 import type { ConfigEntry } from '../../domain/Configuration';
-import { pathKey } from '../fs/PathKey';
+import { isPathInsideRoot } from '../fs/PathKey';
 
 export interface ReloadPass {
   readonly isCurrent: () => boolean;
@@ -29,8 +29,7 @@ export class ConfigurationReloadQueue {
 
   sourceChanged(filePath: string): boolean {
     if (!this.running) { return false; }
-    const key = pathKey(filePath);
-    const entry = this.entries.find(item => key.startsWith(pathKey(item.rootPath) + path.sep));
+    const entry = this.entries.find(item => isPathInsideRoot(item.rootPath, filePath));
     if (!entry) { return false; }
     // После detect, но до публикации дерева, могла устареть и отметка изменения,
     // и сам снимок. Серия сохранений за один проход требует одного перечитывания.

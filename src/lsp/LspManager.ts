@@ -2,14 +2,14 @@ import * as vscode from 'vscode';
 import {
   LanguageClient, type LanguageClientOptions, type ServerOptions,
   ErrorAction, CloseAction, RevealOutputChannelOn, Trace, State,
-  DocumentFormattingRequest,
-  DocumentRangeFormattingRequest,
+  DocumentFormattingRequest, DocumentRangeFormattingRequest, DocumentSymbolRequest,
   type TextEdit as LspTextEdit,
 } from 'vscode-languageclient/node';
 import { BslAnalyzerService, type BslAnalyzerBinary } from './analyzer/BslAnalyzerService';
 import { BslAnalyzerStatusBar } from './analyzer/BslAnalyzerStatusBar';
 import { registerBslDocumentSymbols } from './BslDocumentSymbolProvider';
 import { FallbackDocumentSymbols } from './FallbackDocumentSymbols';
+import { refreshBaselineDiagnostics } from './BslBaselineRefresh';
 import { continuation } from '../infra/sdbl/SdblEditing';
 
 export type LspMode = 'bsl-analyzer' | 'off';
@@ -152,6 +152,45 @@ export class LspManager implements vscode.Disposable {
 
   getAnalyzerExecutablePath(): string {
     return this.analyzerService.getExecutablePath();
+  }
+
+  describeAnalyzerBinary(): BslAnalyzerBinary {
+    return this.analyzerService.describeBinary();
+  }
+
+  isAnalyzerRunning(): boolean {
+    return this.getRunningClient() !== undefined;
+  }
+
+  /**
+   * Запускает перечитывание baseline и перепубликацию диагностик после атомарной
+   * записи. `workspace/didChangeWatchedFiles` baseline-пути bsl-analyzer
+   * отбрасывает, а native watcher асинхронен и зависит от платформы, поэтому
+   * отправляются несколько лёгких `textDocument/documentSymbol` с интервалом
+   * больше внутреннего окна 250 мс `refresh_diagnostics_baseline`: перед обработкой
+   * любого LSP-сообщения сервер сверяет baseline с диском.
+   */
+  async notifyBaselineChanged(documentUri: string): Promise<void> {
+    const client = this.getRunningClient();
+    if (!client) {
+      return;
+    }
+    try {
+      await refreshBaselineDiagnostics({
+        sendDocumentSymbol: async (uri) => {
+          await client.sendRequest(DocumentSymbolRequest.type, {
+            textDocument: { uri },
+          });
+        },
+      }, documentUri, {
+        isCancelled: () => this.getRunningClient() !== client,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.outputChannel.appendLine(
+        `[lsp][warn] Не удалось запросить обновление диагностик bsl-analyzer после изменения baseline: ${msg}`
+      );
+    }
   }
 
   /** Регистрирует команды и подписки, связанные с LSP */

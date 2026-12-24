@@ -292,19 +292,38 @@ suite('Конструктор форматной строки — панель',
     assert.strictEqual(fake.posted.length, postedAfterDispose);
   });
 
-  test('повторный show отменяет прошлый вызов и перерисовывает панель', async () => {
+  test('повторный show отменяет прошлый вызов и игнорирует запоздалое применение', async () => {
     const first = provider.show(request('ЧДЦ=2'));
-    const [fake] = panels.panels;
+    const [oldPanel] = panels.panels;
+    const oldState = readInitialState(oldPanel.htmlHistory[0]) as FormatStringStateDto;
     const second = provider.show({ ...request('ЧГ=0'), mode: 'create', title: 'Новая строка', targetLabel: 'Создание' });
     assert.strictEqual(await first, undefined);
-    assert.strictEqual(panels.panels.length, 1);
-    assert.strictEqual(fake.revealCount(), 1);
-    assert.strictEqual(fake.htmlHistory.length, 2);
-    const state = readInitialState(fake.htmlHistory[1]) as FormatStringStateDto;
+    assert.ok(oldPanel.isDisposed());
+    assert.strictEqual(panels.panels.length, 2);
+    const currentPanel = panels.panels[1];
+    const state = readInitialState(currentPanel.htmlHistory[0]) as FormatStringStateDto;
     assert.strictEqual(state.mode, 'create');
     assert.strictEqual(state.form.number.groupSize, '0');
-    fake.receive({ type: 'apply', form: state.form });
+    oldPanel.receive({ type: 'apply', form: oldState.form });
+    assert.strictEqual(currentPanel.isDisposed(), false);
+    currentPanel.receive({ type: 'apply', form: state.form });
     assert.strictEqual(await second, 'ЧГ=0');
+  });
+
+  test('скрытие панели не выгружает незавершённую форму', async () => {
+    const window = vscode.window as Pick<typeof vscode.window, 'createWebviewPanel'>;
+    const createPanel = window.createWebviewPanel;
+    window.createWebviewPanel = (type, title, column, options) => {
+      assert.strictEqual(options?.retainContextWhenHidden, true);
+      return createPanel(type, title, column, options);
+    };
+    try {
+      const result = provider.show(request('ЧДЦ=2'));
+      panels.panels[0].receive({ type: 'cancel' });
+      assert.strictEqual(await result, undefined);
+    } finally {
+      window.createWebviewPanel = createPanel;
+    }
   });
 
   test('отмена и закрытие панели возвращают undefined, dispose безопасен повторно', async () => {

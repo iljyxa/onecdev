@@ -17,7 +17,8 @@ import { formatPerfLine, measurePerfPhase } from './infra/support/PerfLog';
 import { ConfigurationCleanWindow } from './infra/fs/ConfigurationCleanWindow';
 import { isWorkspaceServicePath } from './infra/fs/WorkspaceTempDir';
 import { ConfigurationOperationGuard } from './infra/process/ConfigurationOperationGuard';
-import { sweepStaleOperationTemp } from './infra/process/StaleOperationTempSweep';
+import { pruneStaleOnecParamDirs } from './infra/process/OnecParamFile';
+import { STALE_OPERATION_TEMP_MAX_AGE_MS, sweepStaleOperationTemp } from './infra/process/StaleOperationTempSweep';
 import { MetadataTreeProvider } from './ui/tree/MetadataTreeProvider';
 import { WorkingSetFilterController } from './ui/tree/WorkingSetFilterController';
 import { UnloadedChangesScanner } from './infra/cache/UnloadedChangesScanner';
@@ -70,10 +71,13 @@ import { ensureEnvJson } from './infra/repository/envJsonTemplate';
 import { GitMetadataStatusService } from './infra/git/GitMetadataStatusService';
 import { MetadataChangesViewProvider } from './ui/views/changes/MetadataChangesViewProvider';
 import { OnecGitContentProvider, ONEC_GIT_SCHEME } from './ui/git/OnecGitContentProvider';
+import { OnecRepositoryContentProvider, ONEC_REPOSITORY_SCHEME } from './ui/git/OnecRepositoryContentProvider';
+import { FileCompareController } from './ui/commands/fileCompare/FileCompareController';
 import { AiSkillsInstaller } from './infra/skills/AiSkillsInstaller';
 import { StandaloneServerService } from './infra/standalone';
 import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadataDecorationProvider';
 import { LspManager } from './lsp/LspManager';
+import { BslDiagnosticsBaselineService } from './infra/bsl/BslDiagnosticsBaselineService';
 import { BslReadonlyGuard } from './ui/readonly/BslReadonlyGuard';
 import { EditorReadonlyController } from './ui/readonly/EditorReadonlyController';
 import { registerSupportWatcher } from './ui/support/SupportWatcher';
@@ -101,12 +105,12 @@ import { buildMcpConflictPrompt, resolveMcpConflictAction } from './infra/mcp/Mc
 import { BslAnalyzerMcpService } from './ui/mcp/BslAnalyzerMcpService';
 import { AiMcpViewProvider } from './ui/views/ai/AiMcpViewProvider';
 import { AiSecretStorage } from './infra/ai/AiSecretStorage';
-import { disposeCachedAgentOperationServices, setProjectSecretStorage } from './ui/commands/ext/ExtensionCommandRunner';
+import { disposeCachedAgentOperationServices } from './ui/commands/ext/ExtensionCommandRunner';
 import { disposeRepositoryCommandStatusBar } from './ui/commands/repository/RepositoryCommandRunner';
 import { registerRepositoryLockStatusPolling } from './ui/commands/repository/RepositoryLockStatusPolling';
 import { GitStateObserver } from './ui/git/GitStateObserver';
 import type { GitApiLike, GitExtensionLike } from './ui/git/gitExtensionApi';
-import { pathKey } from './infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from './infra/fs/PathKey';
 
 /**
  * Композиционный корень расширения. Собирает зависимости в одном месте,
@@ -131,6 +135,9 @@ export class Container {
   readonly gitMetadataDecorationProvider: GitMetadataDecorationProvider;
   readonly metadataChangesViewProvider: MetadataChangesViewProvider;
   readonly onecGitContentProvider: OnecGitContentProvider;
+  readonly onecRepositoryContentProvider: OnecRepositoryContentProvider;
+  readonly fileCompareController: FileCompareController;
+  private workspaceGitRoot: string | null = null;
   private gitDecorationWatcher: vscode.Disposable | undefined;
   private changesConfigRoots: readonly ConfigEntry[] = [];
   readonly repositoryConnectionViewProvider: RepositoryConnectionViewProvider;
@@ -173,6 +180,7 @@ export class Container {
   readonly bslAnalyzerMcpService: BslAnalyzerMcpService;
   readonly aiMcpViewProvider: AiMcpViewProvider;
   readonly lspManager: LspManager;
+  readonly bslBaselineService: BslDiagnosticsBaselineService;
   readonly changeDetector: ConfigurationChangeDetector;
   private readonly unloadedChangesScanner: UnloadedChangesScanner;
   readonly workingSetFilterController: WorkingSetFilterController;
@@ -217,9 +225,6 @@ export class Container {
 
     this.supportService = new SupportInfoService(this.outputChannel);
     this.projectSecretStorage = new ProjectSecretStorage(context.secrets, workspaceFolder.uri.fsPath);
-    // ExtensionCommandRunner запускает 1С из множества функций и читает пароль БД
-    // только через внедрённое хранилище секретов (env.json больше не хранит пароль).
-    setProjectSecretStorage(this.projectSecretStorage);
     this.repositoryService = new RepositoryService(workspaceFolder.uri.fsPath, this.projectSecretStorage, {
       operationGuard: this.configurationOperationGuard,
     });
@@ -237,6 +242,7 @@ export class Container {
 
     this.changesConfigRoots = findConfigurations(workspaceFolder.uri.fsPath);
     this.onecGitContentProvider = new OnecGitContentProvider();
+    this.onecRepositoryContentProvider = new OnecRepositoryContentProvider();
 
     context.subscriptions.push(
       vscode.window.registerFileDecorationProvider(this.gitMetadataDecorationProvider),
@@ -407,6 +413,11 @@ export class Container {
         this.outputChannel.appendLine(line);
       }
     });
+    this.bslBaselineService = new BslDiagnosticsBaselineService(
+      workspaceFolder.uri.fsPath,
+      this.outputChannel,
+      { describeBinary: () => this.lspManager.describeAnalyzerBinary() }
+    );
     const extensionPackageJson = context.extension.packageJSON as { version?: string };
     this.mcpServer = new V8McpServer(
       this.buildMcpCommandServices(),
@@ -431,6 +442,11 @@ export class Container {
       () => this.mcpServer.stop()
     );
     context.subscriptions.push(this.mcpServer, this.bslAnalyzerMcpService, this.aiMcpViewProvider);
+    this.fileCompareController = new FileCompareController(
+      this.buildCommandServices(),
+      () => this.workspaceGitRoot,
+      this.onecRepositoryContentProvider
+    );
   }
 
   /** Шаблоны доступны также в окне без папки проекта. */
@@ -464,6 +480,7 @@ export class Container {
     c.wireUniversalPanelView();
     c.wireSupportWatcher();
     c.wireMetadataChangesView();
+    c.wireFileCompareContext();
     void c.wireGitStateWatcher();
     c.wireConfigurationOperationContext();
     c.wireReadonlyGuard();
@@ -478,6 +495,7 @@ export class Container {
     c.wireLsp();
     c.startBslAnalyzerMcpServers();
     void c.sweepStaleOperationTemp();
+    void c.sweepStaleOnecParamFiles();
     return c;
   }
 
@@ -492,6 +510,23 @@ export class Container {
     }
     for (const failure of failures) {
       this.outputChannel.appendLine(`[init][warn] очистка устаревших временных каталогов не удалась: ${failure}`);
+    }
+  }
+
+  /**
+   * Осиротевшие файлы параметров 1С в `os.tmpdir()` после аварийного завершения
+   * Extension Host (интерактивный detach-запуск). Возраст защищает файл живого
+   * процесса; вызывается при старте и деактивации.
+   */
+  private async sweepStaleOnecParamFiles(): Promise<void> {
+    try {
+      const removed = await pruneStaleOnecParamDirs(new Date(), STALE_OPERATION_TEMP_MAX_AGE_MS);
+      if (removed.length > 0) {
+        this.outputChannel.appendLine(`[init] удалены устаревшие файлы параметров 1С: ${String(removed.length)}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.outputChannel.appendLine(`[init][warn] очистка устаревших файлов параметров 1С не удалась: ${message}`);
     }
   }
 
@@ -608,6 +643,7 @@ export class Container {
       this.bslAnalyzerMcpService.stopAll(),
       disposeCachedAgentOperationServices(),
       this.lspManager.stop(),
+      this.sweepStaleOnecParamFiles(),
     ]);
   }
 
@@ -629,6 +665,16 @@ export class Container {
       this.supportService,
       () => this.treeProvider.refresh()
     );
+  }
+
+  /** Доступность сравнения файла зависит от активного редактора, хранилища и Git. */
+  private wireFileCompareContext(): void {
+    this.context.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor(() => this.fileCompareController.refreshContext()),
+      vscode.workspace.onDidCloseTextDocument(({ uri }) => this.onecRepositoryContentProvider.release(uri)),
+      this.repositoryService.onDidChangeConnection(() => this.fileCompareController.refreshContext())
+    );
+    this.fileCompareController.refreshContext();
   }
 
   /**
@@ -660,6 +706,7 @@ export class Container {
       ...this.buildMcpCommandServices(),
       aiMcpViewProvider: this.aiMcpViewProvider,
       universalPanelViewProvider: this.universalPanelViewProvider,
+      fileCompareController: this.fileCompareController,
     };
   }
 
@@ -708,6 +755,8 @@ export class Container {
       repositoryHistoryService: this.repositoryHistoryService,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       bslAnalyzerConfigService: this.bslAnalyzerConfigService,
+      bslBaselineService: this.bslBaselineService,
+      lspManager: this.lspManager,
       projectEnvironmentViewProvider: this.projectEnvironmentViewProvider,
       standaloneServerService: this.standaloneServerService,
       standaloneServerViewProvider: this.standaloneServerViewProvider,
@@ -875,6 +924,7 @@ export class Container {
         { webviewOptions: { retainContextWhenHidden: true } }
       ),
       vscode.workspace.registerTextDocumentContentProvider(ONEC_GIT_SCHEME, this.onecGitContentProvider),
+      vscode.workspace.registerTextDocumentContentProvider(ONEC_REPOSITORY_SCHEME, this.onecRepositoryContentProvider),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
         this.metadataChangesViewProvider.refresh();
       })
@@ -931,11 +981,13 @@ export class Container {
       workspaceRoot,
       () => this.scheduleDecorationRefresh(),
       (gitRoot) => {
+        this.workspaceGitRoot = gitRoot;
         this.gitMetadataStatusService.setGitRoot(gitRoot);
         this.metadataChangesViewProvider.setGitRoot(gitRoot);
         this.gitDecorationWatcher?.dispose();
         this.gitDecorationWatcher = gitRoot ? this.wireGitDecorationWatcher(gitRoot) : undefined;
         void vscode.commands.executeCommand('setContext', 'onecdev.hasGitRepository', gitRoot !== null);
+        this.fileCompareController.refreshContext();
         this.scheduleDecorationRefresh();
       }
     );
@@ -1279,10 +1331,7 @@ export class Container {
 }
 
 function isPathInside(filePath: string, rootPath: string): boolean {
-  const normalizedFilePath = pathKey(filePath);
-  const normalizedRootPath = pathKey(rootPath);
-  const relative = path.relative(normalizedRootPath, normalizedFilePath);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return isPathInsideRoot(rootPath, filePath);
 }
 
 function getExtensionRootPaths(entries: ConfigEntry[]): string[] {

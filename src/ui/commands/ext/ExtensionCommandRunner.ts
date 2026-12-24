@@ -20,7 +20,9 @@ import {
   type DesignerAgentConnectionOptions,
 } from '../../../infra/agent';
 import {
+  buildCliSecretEnv,
   describeProcessInterruption,
+  extractCliPassword,
   getOrCreate,
   maskSensitiveCliArgs,
   normalizeInfoBasePath,
@@ -37,20 +39,6 @@ import { pathKey } from '../../../infra/fs/PathKey';
 import { parseJsonObjectText } from '../../../infra/fs/JsonTextFile';
 
 type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
-
-/**
- * Хранилище секретов проекта, внедряемое из композиционного корня (`Container`).
- * Модуль запускает процессы 1С из множества экспортируемых функций с разными
- * сигнатурами; вместо каскадного проброса `ProjectSecretStorage` через каждую из
- * них корень один раз регистрирует единственный экземпляр. Пароль БД читается
- * только через него (SecretStorage), в env.json пароль больше не хранится.
- */
-let injectedProjectSecretStorage: ProjectSecretStorage | undefined;
-
-/** Регистрирует хранилище секретов проекта. Вызывается один раз из `Container`. */
-export function setProjectSecretStorage(secrets: ProjectSecretStorage): void {
-  injectedProjectSecretStorage = secrets;
-}
 
 export interface ConfigurationProgressHooks {
   readonly onProgress?: ReportProgress;
@@ -93,6 +81,7 @@ interface RunAgentOptions {
   readonly showSuccessMessage?: boolean;
   readonly workspaceFolder: vscode.WorkspaceFolder;
   readonly outputChannel: vscode.OutputChannel;
+  readonly secrets: ProjectSecretStorage;
   readonly rootPath: string;
   readonly hooks?: ConfigurationImportHooks;
   readonly onProgressMessage?: (message: string) => void;
@@ -180,19 +169,27 @@ export function getCachedAgentOperationService(workspaceFolder: vscode.Workspace
 // как только промис разрешается успешно, кладём сюда его значение.
 const resolvedServices = new WeakMap<Promise<CachedAgentService>, AgentOperationService>();
 
-export async function disposeCachedAgentOperationServices(): Promise<void> {
-  // Статус-бар создаётся лениво при begin/update/end и не попадает в context.subscriptions,
-  // поэтому освобождаем его здесь — на общем пути остановки расширения.
-  if (clearStatusTimer) {
-    clearTimeout(clearStatusTimer);
-    clearStatusTimer = undefined;
+export async function disposeCachedAgentOperationServices(workspaceRoot?: string): Promise<void> {
+  const scopedKey = workspaceRoot === undefined ? undefined : getAgentServiceCacheKey(workspaceRoot);
+  if (scopedKey === undefined) {
+    // Статус-бар создаётся лениво при begin/update/end и не попадает в context.subscriptions,
+    // поэтому освобождаем его здесь — на общем пути остановки расширения.
+    if (clearStatusTimer) {
+      clearTimeout(clearStatusTimer);
+      clearStatusTimer = undefined;
+    }
+    statusBarItem?.dispose();
+    statusBarItem = undefined;
+    activeOperationCount = 0;
   }
-  statusBarItem?.dispose();
-  statusBarItem = undefined;
-  activeOperationCount = 0;
 
-  const entries = [...agentServices.values()];
-  agentServices.clear();
+  const scopedEntry = scopedKey === undefined ? undefined : agentServices.get(scopedKey);
+  const entries = scopedKey === undefined ? [...agentServices.values()] : scopedEntry ? [scopedEntry] : [];
+  if (scopedKey === undefined) {
+    agentServices.clear();
+  } else {
+    agentServices.delete(scopedKey);
+  }
   await Promise.all(entries.map(async (entryPromise) => {
     // Зафейленный промис старта не должен ронять остановку расширения.
     const entry = await entryPromise.catch(() => undefined);
@@ -209,7 +206,8 @@ export async function disposeCachedAgentOperationServices(): Promise<void> {
 
 export async function getAgentOperationServiceForInteractiveDesigner(
   workspaceFolder: vscode.WorkspaceFolder,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage
 ): Promise<InteractiveDesignerAgentService | undefined> {
   const cached = getCachedAgentOperationService(workspaceFolder);
   if (cached) {
@@ -222,7 +220,7 @@ export async function getAgentOperationServiceForInteractiveDesigner(
     // не должен осесть в кэше отравленным, и getOrCreate его удалит.
     const entry = await ensureAgentService(workspaceRoot, async () => {
       const settingsPath = resolveSettingsPath(workspaceRoot, workspaceRoot);
-      const connection = await resolveConnectionFromSettings(settingsPath);
+      const connection = await resolveConnectionFromSettings(settingsPath, secrets);
       const agentSettings = readAgentCommandSettings(connection);
       const portOpened = await waitForTcpPort({
         host: agentSettings.host,
@@ -275,10 +273,11 @@ export async function runDecompileExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   hooks?: ConfigurationImportHooks
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchDecompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, hooks);
+    return runBatchDecompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, secrets, hooks);
   }
 
   return runAgentConfigurationOperation(
@@ -290,6 +289,7 @@ export async function runDecompileExtension(
       showSuccessMessage: false,
       workspaceFolder,
       outputChannel,
+      secrets,
       hooks,
       rootPath: extensionRoot,
     },
@@ -307,10 +307,11 @@ export async function runDecompileMainConfiguration(
   configRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   hooks?: ConfigurationImportHooks
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchDecompileMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, hooks);
+    return runBatchDecompileMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, secrets, hooks);
   }
 
   return runAgentConfigurationOperation(
@@ -322,6 +323,7 @@ export async function runDecompileMainConfiguration(
       showSuccessMessage: false,
       workspaceFolder,
       outputChannel,
+      secrets,
       hooks,
       rootPath: configRoot,
     },
@@ -343,10 +345,11 @@ export async function runApplyDatabaseConfiguration(
   },
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage = false
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchApplyDatabaseConfiguration(target, workspaceFolder, outputChannel, showSuccessMessage);
+    return runBatchApplyDatabaseConfiguration(target, workspaceFolder, outputChannel, secrets, showSuccessMessage);
   }
 
   const targetLabel = target.kind === 'cfe'
@@ -362,6 +365,7 @@ export async function runApplyDatabaseConfiguration(
       showSuccessMessage,
       workspaceFolder,
       outputChannel,
+      secrets,
       rootPath: target.rootPath,
     },
     async (service, operationHooks) => {
@@ -375,11 +379,12 @@ export async function runCompileExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage = true,
   hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchCompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks);
+    return runBatchCompileExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks);
   }
 
   return runAgentConfigurationOperation(
@@ -392,6 +397,7 @@ export async function runCompileExtension(
       hooks,
       workspaceFolder,
       outputChannel,
+      secrets,
       rootPath: extensionRoot,
     },
     async (service, operationHooks) => {
@@ -408,12 +414,13 @@ export async function runUpdateExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage = true,
   hooks?: ConfigurationProgressHooks,
   selection?: readonly string[]
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks, selection);
+    return runBatchUpdateExtension(extensionName, extensionRoot, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks, selection);
   }
 
   return runAgentConfigurationOperation(
@@ -426,6 +433,7 @@ export async function runUpdateExtension(
       hooks,
       workspaceFolder,
       outputChannel,
+      secrets,
       rootPath: extensionRoot,
     },
     async (service, operationHooks) => {
@@ -442,12 +450,13 @@ export async function runUpdateMainConfiguration(
   configRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage = true,
   hooks?: ConfigurationProgressHooks,
   selection?: readonly string[]
 ): Promise<boolean> {
   if (!isAgentConfigurationOperationMode()) {
-    return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, showSuccessMessage, hooks, selection);
+    return runBatchUpdateMainConfiguration(configName, configRoot, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks, selection);
   }
 
   return runAgentConfigurationOperation(
@@ -460,6 +469,7 @@ export async function runUpdateMainConfiguration(
       hooks,
       workspaceFolder,
       outputChannel,
+      secrets,
       rootPath: configRoot,
     },
     async (service, operationHooks) => {
@@ -503,10 +513,11 @@ async function runBatchDecompileExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   hooks?: ConfigurationImportHooks
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, extensionRoot);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const tempRoot = createWorkspaceTempDir(workspaceFolder.uri.fsPath, 'import-ext-');
   const tempConfigDir = path.join(tempRoot, 'cfe', extensionName);
   fs.mkdirSync(tempConfigDir, { recursive: true });
@@ -556,12 +567,13 @@ async function runBatchDecompileExtension(
 /* c8 ignore start -- спавн node-CLI и реального Конфигуратора не юнит-тестируется в CI (правило CLAUDE.md №4); тестируемая логика разбора списка вынесена в infra/environment/ExtensionListParser */
 export async function listConnectedDatabaseExtensions(
   workspaceFolder: vscode.WorkspaceFolder,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage
 ): Promise<string[] | undefined> {
   const settingsPath = resolveProjectSettingsPath(workspaceFolder.uri.fsPath);
   let connection: ConnectionParams;
   try {
-    connection = await resolveConnectionFromSettings(settingsPath);
+    connection = await resolveConnectionFromSettings(settingsPath, secrets);
   } catch {
     return undefined;
   }
@@ -607,10 +619,11 @@ async function runBatchDecompileMainConfiguration(
   configRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   hooks?: ConfigurationImportHooks
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, configRoot);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const tempRoot = createWorkspaceTempDir(workspaceFolder.uri.fsPath, 'import-cf-');
   const tempConfigDir = path.join(tempRoot, 'cf');
   fs.mkdirSync(tempConfigDir, { recursive: true });
@@ -660,10 +673,11 @@ async function runBatchApplyDatabaseConfiguration(
   },
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage: boolean
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, target.rootPath);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const cliArgs = [
     'update-configuration',
     ...(target.kind === 'cfe' && target.extensionName ? ['-Extension', target.extensionName] : []),
@@ -755,11 +769,12 @@ async function runBatchCompileExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage: boolean,
   hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, extensionRoot);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const cliArgs = [
     'sync-configuration-full',
     '-ProjectRoot',
@@ -794,12 +809,13 @@ async function runBatchUpdateExtension(
   extensionRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage: boolean,
   hooks?: ConfigurationProgressHooks,
   selection?: readonly string[]
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, extensionRoot);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const importChangedFilesArgs = [
     'import-git-changes',
     ...(selection ? ['-SelectedObjects', JSON.stringify(selection)] : []),
@@ -902,12 +918,13 @@ async function runBatchUpdateMainConfiguration(
   configRoot: string,
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage,
   showSuccessMessage: boolean,
   hooks?: ConfigurationProgressHooks,
   selection?: readonly string[]
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, configRoot);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const importChangedFilesArgs = [
     'import-git-changes',
     ...(selection ? ['-SelectedObjects', JSON.stringify(selection)] : []),
@@ -1005,12 +1022,14 @@ export async function runInternalCliCommand(
   outputChannel: vscode.OutputChannel
 ): Promise<boolean> {
   const cliPath = resolveInternalCliPath(workspaceFolder.uri.fsPath);
-  const processArgs = [cliPath, ...options.cliArgs];
-  if (options.onProgress) { processArgs.push('-OnecdevProgress'); }
-  // В журнал пишем МАСКИРОВАННЫЙ вектор: buildConnectionCliArgs кладёт в
-  // аргументы `-Password <пароль базы>`, и без маскирования он попадал бы в
-  // OutputChannel открытым текстом. В процесс уходит исходный processArgs.
-  const commandAsText = `node ${maskSensitiveCliArgs(processArgs).join(' ')}`;
+  const loggedArgs = [...options.cliArgs, ...(options.onProgress ? ['-OnecdevProgress'] : [])];
+  // Пароль базы уходит дочернему CLI через окружение, а не через argv:
+  // командная строка процесса node видна другим процессам. В журнал по-прежнему
+  // пишем МАСКИРОВАННЫЙ вектор (с `-Password ********`), чтобы формат лога и
+  // обратная совместимость ручного запуска CLI сохранялись.
+  const { args: safeCliArgs, password } = extractCliPassword(loggedArgs);
+  const processArgs = [cliPath, ...safeCliArgs];
+  const commandAsText = `node ${maskSensitiveCliArgs([cliPath, ...loggedArgs]).join(' ')}`;
   outputChannel.appendLine(`[actions] Старт: ${commandAsText}`);
   if (!options.onProgress) { beginConfigurationOperationStatus(options.progressTitle, options.progressStartMessage); }
   options.onProgressMessage?.(options.progressStartMessage);
@@ -1025,6 +1044,7 @@ export async function runInternalCliCommand(
       args: processArgs,
       cwd: workspaceFolder.uri.fsPath,
       shell: false,
+      env: buildCliSecretEnv(password),
       cancellationToken: token,
       onStdout: (text) => {
         const line = text.trim();
@@ -1143,7 +1163,12 @@ async function runAgentConfigurationOperation(
   });
 
   try {
-    const service = await getAgentOperationService(options.workspaceFolder, options.rootPath, options.outputChannel);
+    const service = await getAgentOperationService(
+      options.workspaceFolder,
+      options.rootPath,
+      options.outputChannel,
+      options.secrets
+    );
     await operation(service, buildOperationHooks());
 
     if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'завершено'); }
@@ -1183,14 +1208,15 @@ function logAgentDiagnostics(workspaceFolder: vscode.WorkspaceFolder, outputChan
 async function getAgentOperationService(
   workspaceFolder: vscode.WorkspaceFolder,
   rootPath: string,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage
 ): Promise<AgentOperationService> {
   const workspaceRoot = workspaceFolder.uri.fsPath;
   // ensureAgentService закрывает TOCTOU: параллельные операции не запустят
   // конфигуратор дважды, а неудачный старт удалит ключ (getOrCreate).
   const entry = await ensureAgentService(
     workspaceRoot,
-    () => startAgentOperationService(workspaceRoot, rootPath, outputChannel)
+    () => startAgentOperationService(workspaceRoot, rootPath, outputChannel, secrets)
   );
   return entry.service;
 }
@@ -1198,10 +1224,11 @@ async function getAgentOperationService(
 async function startAgentOperationService(
   workspaceRoot: string,
   rootPath: string,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  secrets: ProjectSecretStorage
 ): Promise<CachedAgentService> {
   const settingsPath = resolveSettingsPath(workspaceRoot, rootPath);
-  const connection = await resolveConnectionFromSettings(settingsPath);
+  const connection = await resolveConnectionFromSettings(settingsPath, secrets);
   const agentSettings = readAgentCommandSettings(connection);
   let agentProcess: DesignerAgentProcess | undefined;
   if (agentSettings.autoStart) {
@@ -1613,7 +1640,10 @@ export function resolveProjectSettingsPath(workspaceRoot: string): string {
   return resolveSettingsPath(workspaceRoot, path.join(workspaceRoot, 'src', 'cfe', '_probe'));
 }
 
-export async function resolveConnectionFromSettings(settingsPath: string): Promise<ConnectionParams> {
+export async function resolveConnectionFromSettings(
+  settingsPath: string,
+  secrets: ProjectSecretStorage
+): Promise<ConnectionParams> {
   if (!fs.existsSync(settingsPath)) {
     throw new Error(`Не найден env.json для подключения к базе: ${settingsPath}`);
   }
@@ -1631,22 +1661,9 @@ export async function resolveConnectionFromSettings(settingsPath: string): Promi
 
   const connection: ConnectionParams = parseIbConnection(ibConnectionRaw);
   connection.userName = asString(defaults['--db-user']) ?? '';
-  connection.password = await resolveConnectionPassword(asString(defaults['--db-pwd']) ?? '');
+  connection.password = await resolveDbPassword(secrets, asString(defaults['--db-pwd']) ?? '');
   connection.v8Path = resolveV8PathFromSettings(defaults);
   return connection;
-}
-
-/**
- * Резолвит пароль подключения: приоритет — `ProjectSecretStorage`, fallback —
- * legacy-значение из env.json (для конфигураций, ещё не пересохранённых новым
- * `ProjectEnvironmentService.save`). Без внедрённого хранилища деградирует до
- * legacy-значения, не роняя запуск.
- */
-async function resolveConnectionPassword(legacyEnvJsonPassword: string): Promise<string> {
-  if (!injectedProjectSecretStorage) {
-    return legacyEnvJsonPassword;
-  }
-  return resolveDbPassword(injectedProjectSecretStorage, legacyEnvJsonPassword);
 }
 
 function parseIbConnection(rawValue: string): ConnectionParams {

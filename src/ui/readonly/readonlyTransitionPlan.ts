@@ -1,5 +1,4 @@
-import * as path from 'path';
-import { pathKey } from '../../infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
 
 /**
  * Чистое планирование readonly-переходов открытых вкладок после изменения захватов
@@ -37,11 +36,6 @@ export interface ReadonlyTransitionPlan {
   afterSave: ReadonlyTransition[];
 }
 
-function isInsideRoot(filePath: string, configRoot: string, platform: NodeJS.Platform | undefined): boolean {
-  const relative = path.relative(pathKey(configRoot, platform), pathKey(filePath, platform));
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
-
 /**
  * Файл затронут, если хотя бы одно звено его цепочки владения есть в
  * `changedOwnerFullNames` или `allObjects`: событие владельца касается и его
@@ -53,7 +47,7 @@ export function planReadonlyTransitions(input: ReadonlyTransitionInput): Readonl
   const affectedOwners = new Set([...input.changedOwnerFullNames, ...input.allObjects]);
   const byKey = new Map<string, { path: string; visible: boolean; dirty: boolean }>();
   for (const file of input.openFiles) {
-    if (!isInsideRoot(file.path, input.configRoot, input.platform)) {
+    if (!isPathInsideRoot(input.configRoot, file.path, input.platform)) {
       continue;
     }
     if (!input.ownerChainOf(file.path).some((owner) => affectedOwners.has(owner))) {

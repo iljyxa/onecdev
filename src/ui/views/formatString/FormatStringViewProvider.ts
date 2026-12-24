@@ -14,7 +14,8 @@ import type {
 
 interface ActiveFormatStringPanel {
   readonly panel: vscode.WebviewPanel;
-  session: FormatStringPanelSession;
+  readonly session: FormatStringPanelSession;
+  readonly resolve: (value: string | undefined) => void;
 }
 
 /**
@@ -25,7 +26,6 @@ export class FormatStringViewProvider implements vscode.Disposable {
   static readonly viewType = 'onecdevFormatStringPanel';
 
   private active: ActiveFormatStringPanel | undefined;
-  private resolvePromise: ((value: string | undefined) => void) | undefined;
   private readonly htmlFactory: WebviewHtmlFactory;
 
   constructor(private readonly extensionUri: vscode.Uri) {
@@ -34,43 +34,41 @@ export class FormatStringViewProvider implements vscode.Disposable {
 
   show(request: FormatStringPanelRequest): Promise<string | undefined> {
     const rendered = createInitialFormatStringPanel(request);
-    if (this.active) {
-      const current = this.active;
-      this.settle(undefined);
-      current.session = rendered.session;
-      this.renderHtml(current.panel, request.title, rendered.state);
-      current.panel.reveal(vscode.ViewColumn.Active);
-      return this.waitForResult();
-    }
-
+    this.dispose();
     const panel = vscode.window.createWebviewPanel(
       FormatStringViewProvider.viewType,
       request.title,
       vscode.ViewColumn.Active,
-      { enableScripts: true, retainContextWhenHidden: false }
+      { enableScripts: true, retainContextWhenHidden: true }
     );
-    this.active = { panel, session: rendered.session };
     panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'ui')],
     };
-    this.renderHtml(panel, request.title, rendered.state);
-
-    panel.webview.onDidReceiveMessage((message: unknown) => {
-      this.handleMessage(message);
+    return new Promise((resolve) => {
+      const active: ActiveFormatStringPanel = { panel, session: rendered.session, resolve };
+      this.active = active;
+      panel.webview.onDidReceiveMessage((message: unknown) => this.handleMessage(active, message));
+      panel.onDidDispose(() => {
+        if (this.active === active) {
+          this.active = undefined;
+          active.resolve(undefined);
+        }
+      });
+      this.renderHtml(panel, request.title, rendered.state);
     });
-    panel.onDidDispose(() => {
-      this.settle(undefined);
-      this.active = undefined;
-    });
-
-    return this.waitForResult();
   }
 
   dispose(): void {
     if (this.active) {
-      this.active.panel.dispose();
+      this.close(this.active, undefined);
     }
+  }
+
+  private close(active: ActiveFormatStringPanel, value: string | undefined): void {
+    this.active = undefined;
+    active.resolve(value);
+    active.panel.dispose();
   }
 
   private renderHtml(panel: vscode.WebviewPanel, title: string, state: ReturnType<typeof buildFormatStringState>): void {
@@ -84,33 +82,14 @@ export class FormatStringViewProvider implements vscode.Disposable {
     });
   }
 
-  private waitForResult(): Promise<string | undefined> {
-    return new Promise((resolve) => {
-      this.resolvePromise = resolve;
-    });
-  }
-
-  private settle(value: string | undefined): void {
-    const resolve = this.resolvePromise;
-    this.resolvePromise = undefined;
-    if (resolve) {
-      resolve(value);
-    }
-  }
-
-  private handleMessage(message: unknown): void {
-    if (typeof message !== 'object' || message === null) {
+  private handleMessage(active: ActiveFormatStringPanel, message: unknown): void {
+    if (this.active !== active || typeof message !== 'object' || message === null) {
       return;
     }
     const type = (message as { type?: unknown }).type;
-    const active = this.active;
-    if (!active) {
-      return;
-    }
     const { panel, session } = active;
     if (type === 'cancel') {
-      this.settle(undefined);
-      panel.dispose();
+      this.close(active, undefined);
       return;
     }
     if (type !== 'preview' && type !== 'apply') {
@@ -119,8 +98,7 @@ export class FormatStringViewProvider implements vscode.Disposable {
     const rawForm = (message as { form?: unknown }).form;
     if (!isValidFormatStringForm(rawForm)) {
       if (type === 'apply') {
-        this.settle(undefined);
-        panel.dispose();
+        this.close(active, undefined);
       }
       return;
     }
@@ -130,7 +108,6 @@ export class FormatStringViewProvider implements vscode.Disposable {
       void panel.webview.postMessage({ type: 'state', state });
       return;
     }
-    this.settle(buildFinalFormatString(session, form));
-    panel.dispose();
+    this.close(active, buildFinalFormatString(session, form));
   }
 }
