@@ -1,0 +1,776 @@
+/**
+ * Разбор выражений языка запросов 1С в AST с сохранением комментариев.
+ * Чистый домен: работает по токенам QueryTokenizer, без vscode/fs/path.
+ */
+import type {
+  QueryBinaryOperator,
+  QueryCaseBranch,
+  QueryCaseExpression,
+  QueryComment,
+  QueryExpression,
+  QueryExpressionList,
+  QuerySelectQuery,
+  QueryTypeReference,
+} from './QueryModel';
+import {
+  addComments,
+  appendTrailingComments,
+  mapComments,
+  prependComments,
+  prependQueryHeadComments,
+} from './QueryExpressionComments';
+import {
+  canonicalAggregateName,
+  canonicalFunctionName,
+  canonicalQueryKeyword,
+} from './QueryKeywords';
+import type { QueryToken } from './QueryTokenizer';
+
+export type QueryExpressionParseResult =
+  | { readonly ok: true; readonly expression: QueryExpression }
+  | { readonly ok: false; readonly reason: string };
+
+export type ParsedRange<T> =
+  | { readonly ok: true; readonly value: T; readonly next: number }
+  | { readonly ok: false; readonly reason: string };
+
+export interface QueryExpressionParserHost {
+  parseSubquery(tokens: readonly QueryToken[], openParenIndex: number): ParsedRange<QuerySelectQuery>;
+}
+
+export { formatQueryExpression, type QueryExpressionFormatterOptions } from './QueryExpressionFormatter';
+
+interface ParseFailure {
+  readonly ok: false;
+  readonly reason: string;
+}
+type Parsed<T> = { readonly ok: true; readonly value: T } | ParseFailure;
+
+const ADDITIVE_OPERATORS: ReadonlyMap<string, QueryBinaryOperator> = new Map([['+', '+'], ['-', '-']]);
+const MULTIPLICATIVE_OPERATORS: ReadonlyMap<string, QueryBinaryOperator> = new Map([['*', '*'], ['/', '/'], ['%', '%']]);
+const COMPARISON_OPERATORS: ReadonlyMap<string, QueryBinaryOperator> = new Map([
+  ['=', '='], ['<>', '<>'], ['!=', '<>'], ['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>='],
+]);
+
+function failure(reason: string): ParseFailure {
+  return { ok: false, reason };
+}
+
+function ok<T>(value: T): Parsed<T> {
+  return { ok: true, value };
+}
+
+export function parseExpressionRange(
+  tokens: readonly QueryToken[],
+  start: number,
+  end: number,
+  host?: QueryExpressionParserHost
+): QueryExpressionParseResult {
+  if (start < 0 || end > tokens.length || start > end) {
+    return failure('Некорректный диапазон выражения.');
+  }
+  if (start === end) {
+    return failure('Пустое выражение.');
+  }
+  return new ExpressionParser(tokens, start, end, host).parse();
+}
+
+class ExpressionParser {
+  private index: number;
+
+  constructor(
+    private readonly tokens: readonly QueryToken[],
+    start: number,
+    private readonly end: number,
+    private readonly host: QueryExpressionParserHost | undefined
+  ) {
+    this.index = start;
+  }
+
+  parse(): QueryExpressionParseResult {
+    const parsed = this.parseOr();
+    if (!parsed.ok) {
+      return parsed;
+    }
+    if (this.index < this.end) {
+      return failure(`ожидается оператор перед «${this.tokens[this.index].raw}»`);
+    }
+    return { ok: true, expression: parsed.value };
+  }
+
+  private peek(): QueryToken | undefined {
+    return this.index < this.end ? this.tokens[this.index] : undefined;
+  }
+
+  private peekAt(offset: number): QueryToken | undefined {
+    const position = this.index + offset;
+    return position < this.end ? this.tokens[position] : undefined;
+  }
+
+  private keywordAt(index: number): string | undefined {
+    if (index >= this.end) {
+      return undefined;
+    }
+    const token = this.tokens[index];
+    if (token.kind !== 'word') {
+      return undefined;
+    }
+    return canonicalQueryKeyword(token.raw);
+  }
+
+  private takeKeyword(keyword: string): QueryComment[] | undefined {
+    const token = this.peek();
+    if (token?.kind !== 'word' || canonicalQueryKeyword(token.raw) !== keyword) {
+      return undefined;
+    }
+    this.index++;
+    return mapComments(token.leadingComments);
+  }
+
+  private consumeKeyword(keyword: string): QueryComment[] {
+    void keyword;
+    const token = this.tokens[this.index];
+    this.index++;
+    return mapComments(token.leadingComments);
+  }
+
+  private parseOr(): Parsed<QueryExpression> {
+    const leftResult = this.parseAnd();
+    if (!leftResult.ok) {
+      return leftResult;
+    }
+    let expression = leftResult.value;
+    while (this.keywordAt(this.index) === 'ИЛИ') {
+      const comments = this.consumeKeyword('ИЛИ');
+      const right = this.parseAnd();
+      if (!right.ok) {
+        return right;
+      }
+      expression = { kind: 'binary', operator: 'OR', left: expression, right: prependComments(right.value, comments) };
+    }
+    return ok(expression);
+  }
+
+  private parseAnd(): Parsed<QueryExpression> {
+    const leftResult = this.parseNot();
+    if (!leftResult.ok) {
+      return leftResult;
+    }
+    let expression = leftResult.value;
+    while (this.keywordAt(this.index) === 'И') {
+      const comments = this.consumeKeyword('И');
+      const right = this.parseNot();
+      if (!right.ok) {
+        return right;
+      }
+      expression = { kind: 'binary', operator: 'AND', left: expression, right: prependComments(right.value, comments) };
+    }
+    return ok(expression);
+  }
+
+  private parseNot(): Parsed<QueryExpression> {
+    const comments = this.takeKeyword('НЕ');
+    if (comments !== undefined) {
+      const operand = this.parseNot();
+      if (!operand.ok) {
+        return operand;
+      }
+      return ok(addComments<QueryExpression>({ kind: 'unary', operator: 'NOT', operand: operand.value }, comments));
+    }
+    return this.parseComparison();
+  }
+
+  private parseComparison(): Parsed<QueryExpression> {
+    const valueResult = this.parseAdditive();
+    if (!valueResult.ok) {
+      return valueResult;
+    }
+    const value = valueResult.value;
+    const token = this.peek();
+    if (token?.kind === 'symbol') {
+      const operator = COMPARISON_OPERATORS.get(token.raw);
+      if (operator !== undefined) {
+        const comments = mapComments(token.leadingComments);
+        this.index++;
+        const right = this.parseAdditive();
+        if (!right.ok) {
+          return right;
+        }
+        return ok<QueryExpression>({ kind: 'binary', operator, left: value, right: prependComments(right.value, comments) });
+      }
+    }
+    const negatedComments = this.takeKeyword('НЕ');
+    const negated = negatedComments !== undefined;
+    const keyword = this.keywordAt(this.index);
+    if (keyword === 'В') {
+      return this.parseIn(value, negated, negatedComments ?? []);
+    }
+    if (keyword === 'МЕЖДУ') {
+      return this.parseBetween(value, negated, negatedComments ?? []);
+    }
+    if (keyword === 'ПОДОБНО') {
+      return this.parseLike(value, negated, negatedComments ?? []);
+    }
+    if (negated) {
+      return failure('после НЕ ожидается В, МЕЖДУ или ПОДОБНО');
+    }
+    if (keyword === 'ЕСТЬ') {
+      return this.parseIsNull(value);
+    }
+    return ok(value);
+  }
+
+  private parseIn(value: QueryExpression, negated: boolean, prefixComments: readonly QueryComment[]): Parsed<QueryExpression> {
+    const inComments = this.consumeKeyword('В');
+    let keywordComments = [...prefixComments, ...inComments];
+    let hierarchy = false;
+    if (this.keywordAt(this.index) === 'ИЕРАРХИЯ') {
+      keywordComments = [...keywordComments, ...this.consumeKeyword('ИЕРАРХИЯ')];
+      hierarchy = true;
+    }
+    const openToken = this.peek();
+    if (openToken?.raw !== '(') {
+      return failure('после В ожидается (');
+    }
+    const target = this.parseInTarget(keywordComments);
+    if (!target.ok) {
+      return target;
+    }
+    return ok<QueryExpression>({ kind: 'in', value, target: target.value, hierarchy, negated });
+  }
+
+  private parseInTarget(keywordComments: readonly QueryComment[]): Parsed<QueryExpressionList | QuerySelectQuery> {
+    const openIndex = this.index;
+    const openToken = this.tokens[openIndex];
+    const openComments = mapComments(openToken.leadingComments);
+    this.index++;
+    const comments = [...keywordComments, ...openComments];
+    if (this.keywordAt(this.index) === 'ВЫБРАТЬ') {
+      if (this.host === undefined) {
+        return failure('Для разбора подзапроса нужен хост.');
+      }
+      const subquery = this.host.parseSubquery(this.tokens, openIndex);
+      if (!subquery.ok) {
+        return failure(subquery.reason);
+      }
+      if (subquery.next <= openIndex + 1 || subquery.next > this.end) {
+        return failure('Некорректный диапазон подзапроса.');
+      }
+      this.index = subquery.next;
+      return ok<QueryExpressionList | QuerySelectQuery>(prependQueryHeadComments(subquery.value, comments));
+    }
+    const closeCandidate = this.peek();
+    if (closeCandidate?.raw === ')') {
+      return failure('пустой список после В');
+    }
+    const items: QueryExpression[] = [];
+    const first = this.parseOr();
+    if (!first.ok) {
+      return first;
+    }
+    items.push(prependComments(first.value, comments));
+    for (;;) {
+      const commaToken = this.peek();
+      if (commaToken?.raw !== ',') {
+        break;
+      }
+      const commaComments = mapComments(commaToken.leadingComments);
+      this.index++;
+      const next = this.parseOr();
+      if (!next.ok) {
+        return next;
+      }
+      items.push(prependComments(next.value, commaComments));
+    }
+    const closeToken = this.peek();
+    if (closeToken?.raw !== ')') {
+      return failure('не закрыт список после В');
+    }
+    const closeComments = mapComments(closeToken.leadingComments);
+    this.index++;
+    if (closeComments.length > 0) {
+      items[items.length - 1] = appendTrailingComments(items[items.length - 1], closeComments);
+    }
+    return ok<QueryExpressionList>({ items });
+  }
+
+  private parseBetween(value: QueryExpression, negated: boolean, prefixComments: readonly QueryComment[]): Parsed<QueryExpression> {
+    const betweenComments = this.consumeKeyword('МЕЖДУ');
+    const low = this.parseAdditive();
+    if (!low.ok) {
+      return low;
+    }
+    const lowValue = prependComments(low.value, [...prefixComments, ...betweenComments]);
+    if (this.keywordAt(this.index) !== 'И') {
+      return failure('после МЕЖДУ ожидается И');
+    }
+    const andComments = this.consumeKeyword('И');
+    const high = this.parseAdditive();
+    if (!high.ok) {
+      return high;
+    }
+    return ok<QueryExpression>({ kind: 'between', value, low: lowValue, high: prependComments(high.value, andComments), negated });
+  }
+
+  private parseLike(value: QueryExpression, negated: boolean, prefixComments: readonly QueryComment[]): Parsed<QueryExpression> {
+    const likeComments = this.consumeKeyword('ПОДОБНО');
+    const pattern = this.parseAdditive();
+    if (!pattern.ok) {
+      return pattern;
+    }
+    return ok<QueryExpression>({ kind: 'like', value, pattern: prependComments(pattern.value, [...prefixComments, ...likeComments]), negated });
+  }
+
+  private parseIsNull(value: QueryExpression): Parsed<QueryExpression> {
+    let trailing = this.consumeKeyword('ЕСТЬ');
+    const notComments = this.takeKeyword('НЕ');
+    let negated = false;
+    if (notComments !== undefined) {
+      negated = true;
+      trailing = [...trailing, ...notComments];
+    }
+    if (this.keywordAt(this.index) !== 'NULL') {
+      return failure('после ЕСТЬ ожидается NULL');
+    }
+    trailing = [...trailing, ...this.consumeKeyword('NULL')];
+    return ok<QueryExpression>({ kind: 'isNull', value: appendTrailingComments(value, trailing), negated });
+  }
+
+  private parseAdditive(): Parsed<QueryExpression> {
+    const leftResult = this.parseMultiplicative();
+    if (!leftResult.ok) {
+      return leftResult;
+    }
+    let expression = leftResult.value;
+    for (;;) {
+      const token = this.peek();
+      if (token?.kind !== 'symbol') {
+        break;
+      }
+      const operator = ADDITIVE_OPERATORS.get(token.raw);
+      if (operator === undefined) {
+        break;
+      }
+      const comments = mapComments(token.leadingComments);
+      this.index++;
+      const right = this.parseMultiplicative();
+      if (!right.ok) {
+        return right;
+      }
+      expression = { kind: 'binary', operator, left: expression, right: prependComments(right.value, comments) };
+    }
+    return ok(expression);
+  }
+
+  private parseMultiplicative(): Parsed<QueryExpression> {
+    const leftResult = this.parseUnary();
+    if (!leftResult.ok) {
+      return leftResult;
+    }
+    let expression = leftResult.value;
+    for (;;) {
+      const token = this.peek();
+      if (token?.kind !== 'symbol') {
+        break;
+      }
+      const operator = MULTIPLICATIVE_OPERATORS.get(token.raw);
+      if (operator === undefined) {
+        break;
+      }
+      const comments = mapComments(token.leadingComments);
+      this.index++;
+      const right = this.parseUnary();
+      if (!right.ok) {
+        return right;
+      }
+      expression = { kind: 'binary', operator, left: expression, right: prependComments(right.value, comments) };
+    }
+    return ok(expression);
+  }
+
+  private parseUnary(): Parsed<QueryExpression> {
+    const token = this.peek();
+    if (token?.kind === 'symbol' && (token.raw === '+' || token.raw === '-')) {
+      const comments = mapComments(token.leadingComments);
+      const operator: '+' | '-' = token.raw === '+' ? '+' : '-';
+      this.index++;
+      const operand = this.parseUnary();
+      if (!operand.ok) {
+        return operand;
+      }
+      return ok(addComments<QueryExpression>({ kind: 'unary', operator, operand: operand.value }, comments));
+    }
+    return this.parsePrimary();
+  }
+
+  private parsePrimary(): Parsed<QueryExpression> {
+    const token = this.peek();
+    if (token === undefined) {
+      return failure('ожидается операнд');
+    }
+    if (token.kind === 'number' || token.kind === 'string' || token.kind === 'parameter') {
+      if (token.kind === 'string' && token.closed === false) {
+        return failure('Незакрытый строковый литерал.');
+      }
+      const comments = mapComments(token.leadingComments);
+      this.index++;
+      if (token.kind === 'number') {
+        return ok(addComments<QueryExpression>({ kind: 'literal', literalKind: 'number', raw: token.raw }, comments));
+      }
+      if (token.kind === 'string') {
+        return ok(addComments<QueryExpression>({ kind: 'literal', literalKind: 'string', raw: token.raw }, comments));
+      }
+      return ok(addComments<QueryExpression>({ kind: 'parameter', name: token.raw.slice(1) }, comments));
+    }
+    if (token.raw === '(') {
+      return this.parseParenOrSubquery(token);
+    }
+    if (token.kind !== 'word') {
+      return failure(`неожиданный символ «${token.raw}»`);
+    }
+    return this.parseWordPrimary(token);
+  }
+
+  private isSubqueryAt(openIndex: number): boolean {
+    const next = openIndex + 1 < this.end ? this.tokens[openIndex + 1] : undefined;
+    if (next?.kind !== 'word') {
+      return false;
+    }
+    return canonicalQueryKeyword(next.raw) === 'ВЫБРАТЬ';
+  }
+
+  private parseParenOrSubquery(openToken: QueryToken): Parsed<QueryExpression> {
+    const openIndex = this.index;
+    if (this.isSubqueryAt(openIndex)) {
+      const openComments = mapComments(openToken.leadingComments);
+      if (this.host === undefined) {
+        return failure('Для разбора подзапроса нужен хост.');
+      }
+      const subquery = this.host.parseSubquery(this.tokens, openIndex);
+      if (!subquery.ok) {
+        return failure(subquery.reason);
+      }
+      if (subquery.next <= openIndex + 1 || subquery.next > this.end) {
+        return failure('Некорректный диапазон подзапроса.');
+      }
+      this.index = subquery.next;
+      return ok(addComments<QueryExpression>({ kind: 'subquery', query: subquery.value }, openComments));
+    }
+    const comments = mapComments(openToken.leadingComments);
+    this.index++;
+    const inner = this.parseOr();
+    if (!inner.ok) {
+      return inner;
+    }
+    const closeToken = this.peek();
+    if (closeToken?.raw !== ')') {
+      return failure('не закрыта скобка');
+    }
+    const closeComments = mapComments(closeToken.leadingComments);
+    this.index++;
+    const innerValue = closeComments.length > 0 ? appendTrailingComments(inner.value, closeComments) : inner.value;
+    return ok(addComments<QueryExpression>({ kind: 'paren', expression: innerValue }, comments));
+  }
+
+  private parseWordPrimary(token: QueryToken): Parsed<QueryExpression> {
+    const keyword = canonicalQueryKeyword(token.raw);
+    if (keyword === 'ВЫБОР') {
+      return this.parseCase(token);
+    }
+    const next = this.peekAt(1);
+    if (next?.raw === '.') {
+      return this.parseQualifiedName(token);
+    }
+    if (next?.raw === '(') {
+      if (keyword === 'ВЫРАЗИТЬ') {
+        return this.parseCast(token);
+      }
+      return this.parseFunctionCall(token);
+    }
+    const comments = mapComments(token.leadingComments);
+    if (keyword === 'ИСТИНА' || keyword === 'ЛОЖЬ') {
+      this.index++;
+      return ok(addComments<QueryExpression>({ kind: 'literal', literalKind: 'boolean', raw: token.raw }, comments));
+    }
+    if (keyword === 'NULL') {
+      this.index++;
+      return ok(addComments<QueryExpression>({ kind: 'literal', literalKind: 'null', raw: token.raw }, comments));
+    }
+    if (keyword !== undefined) {
+      return failure(`неожиданное ключевое слово «${token.raw}»`);
+    }
+    this.index++;
+    return ok(addComments<QueryExpression>({ kind: 'name', parts: [token.raw] }, comments));
+  }
+
+  private parseQualifiedName(first: QueryToken): Parsed<QueryExpression> {
+    let comments = mapComments(first.leadingComments);
+    const parts = [first.raw];
+    this.index++;
+    for (;;) {
+      const dot = this.peek();
+      if (dot?.raw !== '.') {
+        break;
+      }
+      comments = [...comments, ...mapComments(dot.leadingComments)];
+      this.index++;
+      const part = this.peek();
+      if (part?.kind !== 'word') {
+        return failure('ожидается имя поля после точки');
+      }
+      comments = [...comments, ...mapComments(part.leadingComments)];
+      parts.push(part.raw);
+      this.index++;
+    }
+    return ok(addComments<QueryExpression>({ kind: 'name', parts }, comments));
+  }
+
+  private parseFunctionCall(nameToken: QueryToken): Parsed<QueryExpression> {
+    const nameComments = mapComments(nameToken.leadingComments);
+    const aggregateName = canonicalAggregateName(nameToken.raw);
+    const aggregate = aggregateName !== undefined;
+    const name = aggregateName ?? canonicalFunctionName(nameToken.raw);
+    this.index++;
+    const openToken = this.tokens[this.index];
+    let pendingComments = mapComments(openToken.leadingComments);
+    this.index++;
+    const firstAfterOpen = this.peek();
+    if (firstAfterOpen?.raw === ')') {
+      if (aggregate) {
+        return failure(`пустой аргумент агрегатной функции ${nameToken.raw}`);
+      }
+      const closeComments = mapComments(firstAfterOpen.leadingComments);
+      this.index++;
+      return ok(addComments<QueryExpression>(
+        { kind: 'call', name, distinct: false, star: false, arguments: [] },
+        [...nameComments, ...pendingComments, ...closeComments]
+      ));
+    }
+    let distinct = false;
+    if (aggregate && this.keywordAt(this.index) === 'РАЗЛИЧНЫЕ') {
+      distinct = true;
+      pendingComments = [...pendingComments, ...this.consumeKeyword('РАЗЛИЧНЫЕ')];
+      const starAfterDistinct = this.peek();
+      if (starAfterDistinct?.raw === '*') {
+        return failure('аргумент * не допускается с РАЗЛИЧНЫЕ');
+      }
+    }
+    if (aggregate && name === 'КОЛИЧЕСТВО') {
+      const starToken = this.peek();
+      if (starToken?.raw === '*') {
+        pendingComments = [...pendingComments, ...mapComments(starToken.leadingComments)];
+        this.index++;
+        const afterStar = this.peek();
+        if (afterStar?.raw !== ')') {
+          return failure('после * ожидается )');
+        }
+        const closeComments = mapComments(afterStar.leadingComments);
+        this.index++;
+        return ok(addComments<QueryExpression>(
+          { kind: 'call', name, distinct: false, star: true, arguments: [] },
+          [...nameComments, ...pendingComments, ...closeComments]
+        ));
+      }
+    }
+    const firstArg = this.parseOr();
+    if (!firstArg.ok) {
+      return firstArg;
+    }
+    const args: QueryExpression[] = [prependComments(firstArg.value, pendingComments)];
+    for (;;) {
+      const commaToken = this.peek();
+      if (commaToken?.raw !== ',') {
+        break;
+      }
+      if (aggregate) {
+        return failure(`агрегатная функция ${nameToken.raw} принимает один аргумент`);
+      }
+      const commaComments = mapComments(commaToken.leadingComments);
+      this.index++;
+      const nextArg = this.parseOr();
+      if (!nextArg.ok) {
+        return nextArg;
+      }
+      args.push(prependComments(nextArg.value, commaComments));
+    }
+    const closeToken = this.peek();
+    if (closeToken?.raw !== ')') {
+      return failure(`не закрыта скобка функции ${nameToken.raw}`);
+    }
+    const closeComments = mapComments(closeToken.leadingComments);
+    this.index++;
+    if (closeComments.length > 0) {
+      const last = args[args.length - 1];
+      args[args.length - 1] = appendTrailingComments(last, closeComments);
+    }
+    return ok(addComments<QueryExpression>({ kind: 'call', name, distinct, star: false, arguments: args }, nameComments));
+  }
+
+  private parseCast(castToken: QueryToken): Parsed<QueryExpression> {
+    const castComments = mapComments(castToken.leadingComments);
+    this.index++;
+    const openToken = this.tokens[this.index];
+    const openComments = mapComments(openToken.leadingComments);
+    this.index++;
+    const valueResult = this.parseOr();
+    if (!valueResult.ok) {
+      return valueResult;
+    }
+    const value = prependComments(valueResult.value, openComments);
+    if (this.keywordAt(this.index) !== 'КАК') {
+      return failure('в ВЫРАЗИТЬ ожидается КАК');
+    }
+    const asComments = this.consumeKeyword('КАК');
+    const typeResult = this.parseTypeReference(asComments);
+    if (!typeResult.ok) {
+      return typeResult;
+    }
+    const closeToken = this.peek();
+    if (closeToken?.raw !== ')') {
+      return failure('не закрыта скобка ВЫРАЗИТЬ');
+    }
+    const closeComments = mapComments(closeToken.leadingComments);
+    this.index++;
+    const type = closeComments.length > 0
+      ? { ...typeResult.value, comments: [...(typeResult.value.comments ?? []), ...closeComments] }
+      : typeResult.value;
+    return ok(addComments<QueryExpression>({ kind: 'cast', value, type }, castComments));
+  }
+
+  private parseTypeReference(leadingComments: readonly QueryComment[]): Parsed<QueryTypeReference> {
+    const comments = [...leadingComments];
+    const first = this.peek();
+    if (first?.kind !== 'word') {
+      return failure('ожидается имя типа');
+    }
+    comments.push(...mapComments(first.leadingComments));
+    const parts = [first.raw];
+    this.index++;
+    for (;;) {
+      const dot = this.peek();
+      if (dot?.raw !== '.') {
+        break;
+      }
+      comments.push(...mapComments(dot.leadingComments));
+      this.index++;
+      const part = this.peek();
+      if (part?.kind !== 'word') {
+        return failure('ожидается имя типа после точки');
+      }
+      comments.push(...mapComments(part.leadingComments));
+      parts.push(part.raw);
+      this.index++;
+    }
+    let parameters: string[] | undefined;
+    const openParams = this.peek();
+    if (openParams?.raw === '(') {
+      comments.push(...mapComments(openParams.leadingComments));
+      this.index++;
+      const closeEmpty = this.peek();
+      if (closeEmpty?.raw === ')') {
+        return failure('пустые параметры типа');
+      }
+      parameters = [];
+      for (;;) {
+        const param = this.peek();
+        if (param === undefined || (param.kind !== 'number' && param.kind !== 'word')) {
+          return failure('некорректный параметр типа');
+        }
+        comments.push(...mapComments(param.leadingComments));
+        parameters.push(param.raw);
+        this.index++;
+        const separator = this.peek();
+        if (separator?.raw !== ',') {
+          break;
+        }
+        comments.push(...mapComments(separator.leadingComments));
+        this.index++;
+      }
+      const closeParams = this.peek();
+      if (closeParams?.raw !== ')') {
+        return failure('не закрыта скобка параметров типа');
+      }
+      comments.push(...mapComments(closeParams.leadingComments));
+      this.index++;
+    }
+    const type: QueryTypeReference = {
+      parts,
+      ...(parameters === undefined ? {} : { parameters }),
+      ...(comments.length === 0 ? {} : { comments }),
+    };
+    return ok(type);
+  }
+
+  private parseCase(caseToken: QueryToken): Parsed<QueryExpression> {
+    const caseComments = mapComments(caseToken.leadingComments);
+    this.index++;
+    let operand: QueryExpression | undefined;
+    if (this.keywordAt(this.index) !== 'КОГДА') {
+      const operandResult = this.parseOr();
+      if (!operandResult.ok) {
+        return operandResult;
+      }
+      operand = operandResult.value;
+    }
+    let branches: readonly QueryCaseBranch[] = [];
+    for (;;) {
+      if (this.keywordAt(this.index) !== 'КОГДА') {
+        break;
+      }
+      const whenComments = this.consumeKeyword('КОГДА');
+      const whenResult = this.parseOr();
+      if (!whenResult.ok) {
+        return whenResult;
+      }
+      if (this.keywordAt(this.index) !== 'ТОГДА') {
+        return failure('в ВЫБОР ожидается ТОГДА');
+      }
+      const thenKeywordComments = mapComments(this.tokens[this.index].leadingComments);
+      this.index++;
+      const thenResult = this.parseOr();
+      if (!thenResult.ok) {
+        return thenResult;
+      }
+      const branch: QueryCaseBranch = {
+        when: whenResult.value,
+        then: prependComments(thenResult.value, thenKeywordComments),
+        ...(whenComments.length === 0 ? {} : { comments: whenComments }),
+      };
+      branches = [...branches, branch];
+    }
+    if (branches.length === 0) {
+      return failure('в ВЫБОР ожидается КОГДА');
+    }
+    let otherwise: QueryExpression | undefined;
+    if (this.keywordAt(this.index) === 'ИНАЧЕ') {
+      const elseComments = this.consumeKeyword('ИНАЧЕ');
+      const elseResult = this.parseOr();
+      if (!elseResult.ok) {
+        return elseResult;
+      }
+      otherwise = prependComments(elseResult.value, elseComments);
+    }
+    if (this.keywordAt(this.index) !== 'КОНЕЦ') {
+      return failure('в ВЫБОР ожидается КОНЕЦ');
+    }
+    const endToken = this.tokens[this.index];
+    const endComments = mapComments(endToken.leadingComments);
+    this.index++;
+    if (endComments.length > 0) {
+      if (otherwise !== undefined) {
+        otherwise = appendTrailingComments(otherwise, endComments);
+      } else {
+        const last = branches[branches.length - 1];
+        const updated = { ...last, then: appendTrailingComments(last.then, endComments) };
+        branches = [...branches.slice(0, -1), updated];
+      }
+    }
+    const expression: QueryCaseExpression = {
+      kind: 'case',
+      ...(operand === undefined ? {} : { operand }),
+      branches,
+      ...(otherwise === undefined ? {} : { otherwise }),
+    };
+    return ok(addComments<QueryExpression>(expression, caseComments));
+  }
+}

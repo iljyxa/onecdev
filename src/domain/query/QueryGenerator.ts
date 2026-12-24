@@ -1,68 +1,302 @@
 /**
- * Детерминированная сборка текста запроса 1С из модели конструктора.
- * Используются русские ключевые слова и единое форматирование (табуляция).
+ * Каноническая генерация текста документа запроса 1С из QueryDocument.
+ * Ключевые слова всегда русские, отступы — табуляцией; литералы, имена,
+ * псевдонимы и комментарии печатаются в исходном написании без нормализации.
+ * Чистый домен: без vscode/fs/path.
  */
-import type { QueryJoinKind, QueryModel, QuerySelectItem, QuerySource } from './QueryModel';
+import type {
+  QueryComment,
+  QueryDocument,
+  QueryExpression,
+  QueryExplicitJoin,
+  QueryJoinKind,
+  QueryOrderItem,
+  QuerySelectBranch,
+  QuerySelectItem,
+  QuerySelectQuery,
+  QuerySelectStatement,
+  QuerySource,
+  QueryStatement,
+  QueryTableSource,
+  QueryTotalItem,
+  QueryTotals,
+  QueryTotalsGroup,
+} from './QueryModel';
+import { formatQueryExpression } from './QueryExpressionFormatter';
 
-const JOIN_TITLES: Readonly<Record<QueryJoinKind, string>> = {
+const JOIN_TITLES: Readonly<Record<Exclude<QueryJoinKind, 'cross'>, string>> = {
   inner: 'ВНУТРЕННЕЕ СОЕДИНЕНИЕ',
   left: 'ЛЕВОЕ СОЕДИНЕНИЕ',
   right: 'ПРАВОЕ СОЕДИНЕНИЕ',
   full: 'ПОЛНОЕ СОЕДИНЕНИЕ',
 };
 
-export function generateQuery(model: QueryModel): string {
-  const lines: string[] = [model.distinct ? 'ВЫБРАТЬ РАЗЛИЧНЫЕ' : 'ВЫБРАТЬ'];
-  model.select.forEach((item, index) => {
-    const comma = index < model.select.length - 1 ? ',' : '';
-    lines.push(`\t${formatSelectItem(item)}${comma}`);
+function indent(level: number): string {
+  return '\t'.repeat(level);
+}
+
+/**
+ * Комментарии перед структурным узлом печатаются отдельными строками с тем же
+ * отступом: при повторном разборе они снова станут leadingComments этого узла.
+ */
+function pushCommentLines(
+  lines: string[],
+  comments: readonly QueryComment[] | undefined,
+  level: number
+): void {
+  if (comments === undefined) {
+    return;
+  }
+  for (const comment of comments) {
+    lines.push(`${indent(level)}${comment.raw}`);
+  }
+}
+
+/**
+ * Комментарий внутри строки (топ, элемент списка): строчный завершается
+ * переводом строки и отступом, чтобы следующий текст не ушёл в комментарий.
+ */
+function formatInlineComments(
+  comments: readonly QueryComment[] | undefined,
+  level: number
+): string {
+  if (comments === undefined) {
+    return '';
+  }
+  let text = '';
+  for (const comment of comments) {
+    text += comment.kind === 'line' ? `${comment.raw}\n${indent(level)}` : `${comment.raw} `;
+  }
+  return text;
+}
+
+/**
+ * Форматирование выражения делегируется общему форматтеру AST; подзапросы
+ * печатаются тем же генератором, чтобы внутри них были канонические отступы.
+ */
+function formatExpressionAt(expression: QueryExpression, level: number): string {
+  return formatQueryExpression(expression, {
+    formatSubquery: (query) =>
+      `\n${formatQuery(query, level + 1).join('\n')}\n${indent(level)}`,
   });
-  if (model.from !== null) {
-    lines.push('ИЗ');
-    lines.push(`\t${formatSource(model.from)}`);
-    for (const join of model.joins) {
-      lines.push(`\t${JOIN_TITLES[join.kind]} ${formatSource(join.source)}`);
-      lines.push(`\t\tПО ${join.condition.trim()}`);
+}
+
+export function generateQueryDocument(document: QueryDocument): string {
+  const lines: string[] = [];
+  for (let index = 0; index < document.statements.length; index++) {
+    const statement = document.statements[index];
+    const statementLines = formatStatement(statement);
+    if (index < document.statements.length - 1 || statement.terminated) {
+      statementLines[statementLines.length - 1] += ';';
     }
+    if (index > 0) {
+      lines.push('');
+    }
+    lines.push(...statementLines);
   }
-  if (model.where.trim() !== '') {
-    lines.push('ГДЕ');
-    lines.push(`\t${model.where.trim()}`);
-  }
-  if (model.groupBy.length > 0) {
-    lines.push('СГРУППИРОВАТЬ ПО');
-    model.groupBy.forEach((expression, index) => {
-      const comma = index < model.groupBy.length - 1 ? ',' : '';
-      lines.push(`\t${expression.trim()}${comma}`);
-    });
-  }
-  if (model.having.trim() !== '') {
-    lines.push('ИМЕЮЩИЕ');
-    lines.push(`\t${model.having.trim()}`);
-  }
-  if (model.orderBy.length > 0) {
-    lines.push('УПОРЯДОЧИТЬ ПО');
-    model.orderBy.forEach((item, index) => {
-      const direction = item.direction === undefined ? '' : (item.direction === 'desc' ? ' УБЫВ' : ' ВОЗР');
-      const comma = index < model.orderBy.length - 1 ? ',' : '';
-      lines.push(`\t${item.expression.trim()}${direction}${comma}`);
-    });
-  }
-  if (model.autoOrder) {
-    lines.push('АВТОУПОРЯДОЧИВАНИЕ');
-  }
-  if (model.trailingSemicolon) {
-    lines[lines.length - 1] += ';';
-  }
+  pushCommentLines(lines, document.trailingComments, 0);
   return lines.join('\n');
 }
 
-function formatSelectItem(item: QuerySelectItem): string {
-  const expression = item.expression.trim();
-  const base = item.aggregate === undefined ? expression : `${item.aggregate}(${expression})`;
-  return item.alias === undefined ? base : `${base} КАК ${item.alias}`;
+function formatStatement(statement: QueryStatement): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, statement.comments, 0);
+  if (statement.kind === 'drop') {
+    lines.push(`УНИЧТОЖИТЬ ${statement.table}`);
+    return lines;
+  }
+  lines.push(...formatSelectStatement(statement));
+  return lines;
 }
 
-function formatSource(source: QuerySource): string {
-  return source.alias === undefined ? source.table : `${source.table} КАК ${source.alias}`;
+function formatSelectStatement(statement: QuerySelectStatement): string[] {
+  return formatQuery(statement.query, 0, statement.into);
+}
+
+function formatQuery(query: QuerySelectQuery, level: number, into?: string): string[] {
+  const lines: string[] = [];
+  lines.push(...formatBranch(query.head, level, into));
+  for (const union of query.unions) {
+    pushCommentLines(lines, union.comments, level);
+    lines.push(`${indent(level)}ОБЪЕДИНИТЬ${union.all ? ' ВСЕ' : ''}`);
+    lines.push(...formatBranch(union.branch, level));
+  }
+  if (query.orderBy.length > 0) {
+    lines.push(`${indent(level)}УПОРЯДОЧИТЬ ПО`);
+    for (let index = 0; index < query.orderBy.length; index++) {
+      const item = query.orderBy[index];
+      const comma = index < query.orderBy.length - 1 ? ',' : '';
+      lines.push(`${indent(level + 1)}${formatOrderItem(item, level + 1)}${comma}`);
+    }
+  }
+  if (query.autoOrder) {
+    lines.push(`${indent(level)}АВТОУПОРЯДОЧИВАНИЕ`);
+  }
+  if (query.totals !== undefined) {
+    lines.push(...formatTotals(query.totals, level));
+  }
+  return lines;
+}
+
+function formatBranch(
+  branch: QuerySelectBranch,
+  level: number,
+  into?: string
+): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, branch.comments, level);
+  let header = `${indent(level)}ВЫБРАТЬ`;
+  if (branch.distinct) {
+    header += ' РАЗЛИЧНЫЕ';
+  }
+  if (branch.top !== undefined) {
+    header += ` ПЕРВЫЕ ${formatInlineComments(branch.top.comments, level)}${branch.top.count}`;
+  }
+  lines.push(header);
+  for (let index = 0; index < branch.select.length; index++) {
+    const item = branch.select[index];
+    const comma = index < branch.select.length - 1 ? ',' : '';
+    lines.push(`${indent(level + 1)}${formatSelectItem(item, level + 1)}${comma}`);
+  }
+  if (into !== undefined) {
+    lines.push(`${indent(level)}ПОМЕСТИТЬ ${into}`);
+  }
+  if (branch.from !== null) {
+    lines.push(`${indent(level)}ИЗ`);
+    const fromLines = formatSource(branch.from.source, level + 1);
+    for (const join of branch.from.joins) {
+      if (join.kind === 'cross') {
+        fromLines[fromLines.length - 1] += ',';
+        pushCommentLines(fromLines, join.comments, level + 1);
+        fromLines.push(...formatSource(join.source, level + 1));
+      } else {
+        fromLines.push(...formatJoin(join, level + 1));
+      }
+    }
+    lines.push(...fromLines);
+  }
+  if (branch.where !== undefined) {
+    lines.push(`${indent(level)}ГДЕ`);
+    lines.push(`${indent(level + 1)}${formatExpressionAt(branch.where, level + 1)}`);
+  }
+  if (branch.groupBy.length > 0) {
+    lines.push(`${indent(level)}СГРУППИРОВАТЬ ПО`);
+    for (let index = 0; index < branch.groupBy.length; index++) {
+      const expression = branch.groupBy[index];
+      const comma = index < branch.groupBy.length - 1 ? ',' : '';
+      lines.push(
+        `${indent(level + 1)}${formatExpressionAt(expression, level + 1)}${comma}`
+      );
+    }
+  }
+  if (branch.having !== undefined) {
+    lines.push(`${indent(level)}ИМЕЮЩИЕ`);
+    lines.push(`${indent(level + 1)}${formatExpressionAt(branch.having, level + 1)}`);
+  }
+  return lines;
+}
+
+function formatSelectItem(item: QuerySelectItem, level: number): string {
+  const alias = item.alias !== undefined ? ` КАК ${item.alias}` : '';
+  return `${formatInlineComments(item.comments, level)}${formatExpressionAt(item.expression, level)}${alias}`;
+}
+
+function formatOrderItem(item: QueryOrderItem, level: number): string {
+  const direction =
+    item.direction === undefined
+      ? ''
+      : item.direction === 'asc'
+        ? ' ВОЗР'
+        : ' УБЫВ';
+  return `${formatInlineComments(item.comments, level)}${formatExpressionAt(item.expression, level)}${direction}`;
+}
+
+function formatSource(source: QuerySource, level: number): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, source.comments, level);
+  if (source.kind === 'table') {
+    lines.push(`${indent(level)}${formatTableSource(source, level)}`);
+    return lines;
+  }
+  lines.push(`${indent(level)}(`);
+  lines.push(...formatQuery(source.query, level + 1));
+  lines.push(`${indent(level)}) КАК ${source.alias}`);
+  return lines;
+}
+
+function formatTableSource(source: QueryTableSource, level: number): string {
+  const parameters =
+    source.parameters !== undefined
+      ? `(${source.parameters
+          .map((parameter) => formatExpressionAt(parameter, level))
+          .join(', ')})`
+      : '';
+  const alias = source.alias !== undefined ? ` КАК ${source.alias}` : '';
+  return `${source.table}${parameters}${alias}`;
+}
+
+function formatJoin(join: QueryExplicitJoin, level: number): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, join.comments, level);
+  const title = JOIN_TITLES[join.kind];
+  if (join.source.comments === undefined || join.source.comments.length === 0) {
+    const sourceLines = formatSource(join.source, level);
+    const prefix = indent(level);
+    sourceLines[0] = `${prefix}${title} ${sourceLines[0].slice(prefix.length)}`;
+    lines.push(...sourceLines);
+  } else {
+    // Комментарий источника соединения должен остаться перед источником,
+    // а не прилипнуть к ключевым словам соединения.
+    lines.push(`${indent(level)}${title}`);
+    lines.push(...formatSource(join.source, level + 1));
+  }
+  lines.push(
+    `${indent(level + 1)}ПО ${formatExpressionAt(join.condition, level + 1)}`
+  );
+  return lines;
+}
+
+function formatTotals(totals: QueryTotals, level: number): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, totals.comments, level);
+  lines.push(`${indent(level)}ИТОГИ`);
+  for (let index = 0; index < totals.aggregates.length; index++) {
+    const item = totals.aggregates[index];
+    const comma = index < totals.aggregates.length - 1 ? ',' : '';
+    lines.push(`${indent(level + 1)}${formatTotalItem(item, level + 1)}${comma}`);
+  }
+  lines.push(`${indent(level)}ПО`);
+  for (let index = 0; index < totals.groupBy.length; index++) {
+    const group = totals.groupBy[index];
+    const comma = index < totals.groupBy.length - 1 ? ',' : '';
+    lines.push(...formatTotalsGroup(group, level + 1, comma));
+  }
+  return lines;
+}
+
+function formatTotalItem(item: QueryTotalItem, level: number): string {
+  return `${formatInlineComments(item.comments, level)}${item.aggregate}(${formatExpressionAt(item.expression, level)})`;
+}
+
+function formatTotalsGroup(
+  group: QueryTotalsGroup,
+  level: number,
+  comma: string
+): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, group.comments, level);
+  if (group.kind === 'overall') {
+    lines.push(`${indent(level)}ОБЩИЕ${comma}`);
+    return lines;
+  }
+  const hierarchy =
+    group.hierarchy === 'onlyHierarchy'
+      ? ' ТОЛЬКО ИЕРАРХИЯ'
+      : group.hierarchy === 'hierarchy'
+        ? ' ИЕРАРХИЯ'
+        : '';
+  lines.push(
+    `${indent(level)}${formatExpressionAt(group.expression, level)}${hierarchy}${comma}`
+  );
+  return lines;
 }

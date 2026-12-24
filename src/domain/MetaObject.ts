@@ -18,12 +18,16 @@ export interface MetaChild {
    * URLШаблон→Метод).
    */
   columns?: MetaChild[];
+  /** Значения `<v8:Type>` из `<Properties><Type>` — для типов полей запросов. */
+  readonly types?: readonly string[];
 }
 
 /** Признаки объекта из `<Properties>`, нужные для построения запросов и UI. */
 export interface MetaObjectProperties {
   readonly hierarchical?: boolean;
   readonly hasOwners?: boolean;
+  /** Периодичность регистра (`InformationRegisterPeriodicity` или `Periodicity`). */
+  readonly periodicity?: string;
 }
 
 /**

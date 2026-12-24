@@ -1,83 +1,65 @@
 import * as assert from 'assert';
-import { parseQueryBuilderUiMessage } from '../../ui/views/queryBuilder/queryBuilderMessages';
+import {
+  parseQueryBuilderUiMessage,
+  parseQueryDocumentDto,
+} from '../../ui/views/queryBuilder/queryBuilderMessages';
+import { parseQueryBuilderUiMessage as parseStrictMessage } from '../../ui/views/queryBuilder/queryDocumentMessageParser';
+import type { QueryDocument } from '../../domain/query/QueryModel';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
 
-function validModel(): Record<string, unknown> {
-  return {
-    distinct: false,
-    select: [
-      { expression: 'Т.Ссылка', alias: 'Ссылка' },
-      { expression: 'Т.Количество', aggregate: 'СУММА' },
-      { expression: 'Т.Цена' },
-    ],
-    from: { table: 'Справочник.Т', alias: 'Т' },
-    joins: [
-      { kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.А = У.А' },
-    ],
-    where: 'Т.А = &А',
-    groupBy: ['Т.Ссылка'],
-    having: '',
-    orderBy: [
-      { expression: 'Т.Ссылка' },
-      { expression: 'Т.Цена', direction: 'desc' },
-    ],
-    autoOrder: false,
-    trailingSemicolon: false,
-  };
+function validDocument(): QueryDocument {
+  const result = parseQueryDocument(
+    '// ведёт\nВЫБРАТЬ Т.Код КАК Код ИЗ Справочник.Т КАК Т ГДЕ Т.Код = &Код;'
+  );
+  if (!result.ok) {
+    assert.fail(result.reason);
+  }
+  return result.document;
 }
 
-function withField(name: string, value: unknown): Record<string, unknown> {
-  return { ...validModel(), [name]: value };
-}
-
-suite('Конструктор запросов 1С: протокол webview (#256)', () => {
-  test('валидные сообщения панели', () => {
+suite('Конструктор запросов 1С: протокол webview (#256, #328)', () => {
+  test('валидные сообщения панели с QueryDocument', () => {
+    assert.strictEqual(parseQueryBuilderUiMessage, parseStrictMessage);
     assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'ready' }), { type: 'ready' });
     assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'cancel' }), { type: 'cancel' });
     assert.deepStrictEqual(
       parseQueryBuilderUiMessage({ type: 'requestTableFields', table: 'Справочник.Т' }),
       { type: 'requestTableFields', table: 'Справочник.Т' }
     );
-    const update = parseQueryBuilderUiMessage({ type: 'update', model: validModel() });
-    assert.strictEqual(update?.type, 'update');
-    const confirm = parseQueryBuilderUiMessage({ type: 'confirm', model: validModel() });
+    const document = validDocument();
+    const update = parseQueryBuilderUiMessage({ type: 'update', document });
+    if (update?.type !== 'update') {
+      assert.fail('Ожидалось сообщение update');
+    }
+    assert.deepStrictEqual(update.document, document);
+    const confirm = parseQueryBuilderUiMessage({ type: 'confirm', document });
     if (confirm?.type !== 'confirm') {
       assert.fail('Ожидалось сообщение confirm');
     }
-    assert.strictEqual(confirm.model.select[0].alias, 'Ссылка');
-    assert.strictEqual(confirm.model.select[1].aggregate, 'СУММА');
-    assert.strictEqual(confirm.model.from?.alias, 'Т');
-    assert.strictEqual(confirm.model.joins[0].source.alias, undefined);
-    assert.strictEqual(confirm.model.orderBy[0].direction, undefined);
-    assert.strictEqual(confirm.model.orderBy[1].direction, 'desc');
-    const withSemicolon = parseQueryBuilderUiMessage({
-      type: 'update',
-      model: withField('trailingSemicolon', true),
+    assert.deepStrictEqual(confirm.document, document);
+    assert.deepStrictEqual(parseQueryDocumentDto(JSON.parse(JSON.stringify(document))), document);
+    assert.deepStrictEqual(
+      parseQueryDocumentDto({ statements: [], trailingComments: [] }),
+      { statements: [], trailingComments: [] }
+    );
+
+    const packageResult = parseQueryDocument([
+      '// пакет',
+      'ВЫБРАТЬ Т.Код ПОМЕСТИТЬ Вт ИЗ Справочник.Т КАК Т;',
+      'ВЫБРАТЬ * ИЗ Вт ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1;',
+      'УНИЧТОЖИТЬ Вт',
+    ].join('\n'));
+    if (!packageResult.ok) {
+      assert.fail(packageResult.reason);
+    }
+    const packageMessage = parseQueryBuilderUiMessage({
+      type: 'confirm',
+      document: packageResult.document,
     });
-    if (withSemicolon?.type !== 'update') {
-      assert.fail('Ожидалось сообщение update с завершающей ;');
+    if (packageMessage?.type !== 'confirm') {
+      assert.fail('Ожидалось сообщение confirm пакета');
     }
-    assert.strictEqual(withSemicolon.model.trailingSemicolon, true);
-    const nullFrom = parseQueryBuilderUiMessage({ type: 'update', model: withField('from', null) });
-    if (nullFrom?.type !== 'update') {
-      assert.fail('Ожидалось сообщение update');
-    }
-    assert.strictEqual(nullFrom.model.from, null);
-    const asc = parseQueryBuilderUiMessage({
-      type: 'update',
-      model: withField('orderBy', [{ expression: 'А', direction: 'asc' }]),
-    });
-    if (asc?.type !== 'update') {
-      assert.fail('Ожидалось сообщение update');
-    }
-    assert.strictEqual(asc.model.orderBy[0].direction, 'asc');
-    const emptyAlias = parseQueryBuilderUiMessage({
-      type: 'update',
-      model: withField('select', [{ expression: 'А' }]),
-    });
-    if (emptyAlias?.type !== 'update') {
-      assert.fail('Ожидалось сообщение update');
-    }
-    assert.strictEqual(emptyAlias.model.select[0].aggregate, undefined);
+    assert.deepStrictEqual(packageMessage.document, packageResult.document);
   });
 
   test('мусорные сообщения и неверные поля таблиц отбрасываются', () => {
@@ -92,48 +74,13 @@ suite('Конструктор запросов 1С: протокол webview (#2
       { type: 'requestTableFields', table: '   ' },
       { type: 'requestTableFields', table: 1 },
       { type: 'update' },
-      { type: 'confirm', model: null },
+      { type: 'update', document: null },
+      { type: 'update', document: { statements: 'нет' } },
+      { type: 'confirm', document: null },
+      { type: 'confirm', document: [] },
     ]) {
       assert.strictEqual(parseQueryBuilderUiMessage(raw), undefined, JSON.stringify(raw));
     }
-  });
-
-  test('строгая проверка модели запроса', () => {
-    const invalidModels: readonly unknown[] = [
-      null,
-      [],
-      withField('distinct', 'да'),
-      withField('select', 'не массив'),
-      withField('select', [null]),
-      withField('select', [{}]),
-      withField('select', [{ expression: 'А', alias: 1 }]),
-      withField('select', [{ expression: 'А', aggregate: 1 }]),
-      withField('select', [{ expression: 'А', aggregate: 'НЕИЗВЕСТНО' }]),
-      withField('from', { table: 1 }),
-      withField('from', { table: 'Т', alias: 1 }),
-      withField('joins', 'не массив'),
-      withField('joins', [null]),
-      withField('joins', [{ kind: 'cross', source: { table: 'У' }, condition: 'А=Б' }]),
-      withField('joins', [{ kind: 'left', source: null, condition: 'А=Б' }]),
-      withField('joins', [{ kind: 'left', source: { table: 'У' }, condition: 1 }]),
-      withField('where', 1),
-      withField('groupBy', 'не массив'),
-      withField('groupBy', [1]),
-      withField('having', 1),
-      withField('orderBy', 'не массив'),
-      withField('orderBy', [null]),
-      withField('orderBy', [{ expression: 1 }]),
-      withField('orderBy', [{ expression: 'А', direction: 1 }]),
-      withField('orderBy', [{ expression: 'А', direction: 'вверх' }]),
-      withField('autoOrder', 'нет'),
-      withField('trailingSemicolon', 'нет'),
-    ];
-    for (const model of invalidModels) {
-      assert.strictEqual(
-        parseQueryBuilderUiMessage({ type: 'update', model }),
-        undefined,
-        JSON.stringify(model)
-      );
-    }
+    assert.strictEqual(parseQueryDocumentDto(null), undefined);
   });
 });

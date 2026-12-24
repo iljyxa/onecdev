@@ -6,9 +6,110 @@ import { selectQueryConfiguration } from '../../infra/query/QueryConfigSelector'
 import { QueryMetadataService } from '../../infra/query/QueryMetadataService';
 import { parseObjectXml } from '../../infra/xml';
 import { getStandardAttributePresentation, getStandardAttributeQueryName } from '../../domain/StandardAttribute';
+import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
+import {
+  QUERY_TABLE_KIND_DEFS,
+  getQueryTableKindDef,
+} from '../../domain/query/QueryTableCatalog';
+import { ONE_C_TYPE_NAMES } from '../../infra/repository/RepositoryObjectNames';
 
 const CF_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+
+function typedProperty(name: string, types: readonly string[], extra = ''): string {
+  const typeTags = types.map((type) => `<v8:Type>${type}</v8:Type>`).join('');
+  return `<Properties><Name>${name}</Name>${extra}<Type>${typeTags}</Type></Properties>`;
+}
+
+function xmlForKind(kind: MetaKind, name: string, supportsTabularSections: boolean): string {
+  const properties =
+    kind === 'InformationRegister'
+      ? '<InformationRegisterPeriodicity>Day</InformationRegisterPeriodicity>'
+      : kind === 'CalculationRegister'
+        ? '<Periodicity>Month</Periodicity>'
+        : kind === 'Constant'
+          ? '<Type><v8:Type>xs:boolean</v8:Type></Type>'
+          : '';
+  const tabularSection = supportsTabularSections
+    ? `<TabularSection><Properties><Name>ТЧ</Name></Properties><ChildObjects>
+        <Attribute>${typedProperty('Колонка', ['xs:decimal'])}</Attribute>
+      </ChildObjects></TabularSection>`
+    : '';
+  let children = tabularSection;
+  if (kind === 'Catalog') {
+    children = `
+      <Attribute>${typedProperty('Строковый', ['xs:string'])}</Attribute>
+      <Attribute>${typedProperty('Ссылочный', ['cfg:CatalogRef.Товары'])}</Attribute>
+      <Attribute>${typedProperty('Смешанный', ['xs:string', 'xs:decimal'])}</Attribute>
+      ${tabularSection}`;
+  } else if (kind === 'Enum') {
+    children = '<EnumValue><Properties><Name>Значение1</Name></Properties></EnumValue>';
+  } else if (kind === 'Task') {
+    children = `<AddressingAttribute>${typedProperty('Адресация', ['xs:string'])}</AddressingAttribute>${tabularSection}`;
+  } else if (
+    kind === 'InformationRegister' ||
+    kind === 'AccumulationRegister' ||
+    kind === 'AccountingRegister' ||
+    kind === 'CalculationRegister'
+  ) {
+    children = `
+      <Dimension>${typedProperty('Номенклатура', ['cfg:CatalogRef.Номенклатура'])}</Dimension>
+      <Resource>${typedProperty('Количество', ['xs:decimal'])}</Resource>
+      <Attribute>${typedProperty('Комментарий', ['xs:string'])}</Attribute>
+      ${tabularSection}`;
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <${kind}>
+    <Properties><Name>${name}</Name>${properties}</Properties>
+    <ChildObjects>${children}</ChildObjects>
+  </${kind}>
+</MetaDataObject>`;
+}
+
+function createAllKindsConfig(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-kinds-'));
+  const childObjects: string[] = [];
+  for (const kind of Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]) {
+    const folder = META_TYPES[kind].folder;
+    if (folder === undefined) {
+      throw new Error(`Нет папки выгрузки для ${kind}`);
+    }
+    const def = getQueryTableKindDef(kind);
+    if (def === undefined) {
+      throw new Error(`Нет описания вида ${kind}`);
+    }
+    fs.mkdirSync(path.join(root, folder), { recursive: true });
+    const name = `Объект_${kind}`;
+    childObjects.push(`<${kind}>${name}</${kind}>`);
+    fs.writeFileSync(
+      path.join(root, folder, `${name}.xml`),
+      xmlForKind(kind, name, def.supportsTabularSections),
+      'utf-8'
+    );
+  }
+  childObjects.push('<InformationRegister>Непериодический</InformationRegister>');
+  fs.writeFileSync(
+    path.join(root, 'InformationRegisters', 'Непериодический.xml'),
+    xmlForKind('InformationRegister', 'Непериодический', false).replace(
+      '<InformationRegisterPeriodicity>Day</InformationRegisterPeriodicity>',
+      ''
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(root, 'Configuration.xml'),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>${childObjects.join('')}</ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+    'utf-8'
+  );
+  return root;
+}
 
 function createTempConfig(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-'));
@@ -299,5 +400,522 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.strictEqual(selectQueryConfiguration(onlyExtension, path.join(CFE_ROOT, 'Module.bsl'))?.rootPath, CFE_ROOT);
     assert.strictEqual(selectQueryConfiguration(onlyExtension)?.rootPath, CFE_ROOT);
     assert.strictEqual(selectQueryConfiguration([], undefined), undefined);
+  });
+
+  test('example/2.21/src/cf: виртуальные таблицы, типы полей, схема и группы', () => {
+    const tables = service.listTables(CF_ROOT);
+    const byName = new Map(tables.map((table) => [table.name, table]));
+    assert.ok(byName.has('РегистрСведений.КурсыВалют.СрезПоследних'));
+    assert.ok(byName.has('РегистрСведений.КурсыВалют.СрезПервых'));
+    assert.ok(byName.has('РегистрНакопления.ТоварыНаСкладах.Остатки'));
+    assert.ok(byName.has('РегистрНакопления.ТоварыНаСкладах.Обороты'));
+    assert.ok(byName.has('РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты'));
+    assert.ok(byName.has('РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт'));
+    assert.ok(byName.has('РегистрРасчета.Начисления.БазовыеДанные'));
+    assert.ok(byName.has('Перечисление.PushУведомления'));
+    assert.ok(byName.has('Константа.ИспользоватьВозвраты'));
+
+    const virtual = byName.get('РегистрНакопления.ТоварыНаСкладах.Остатки');
+    assert.ok(virtual);
+    assert.strictEqual(virtual.kind, 'AccumulationRegister');
+    assert.strictEqual(virtual.objectName, 'ТоварыНаСкладах');
+    assert.strictEqual(virtual.virtualTable, 'Остатки');
+    assert.deepStrictEqual(
+      virtual.parameters?.map((parameter) => parameter.name),
+      ['Период', 'Условие']
+    );
+
+    const schema = service.getTableSchema(CF_ROOT, 'Справочник.Контрагенты');
+    assert.ok(schema);
+    assert.strictEqual(schema.table.kind, 'Catalog');
+    assert.strictEqual(schema.virtualTable, undefined);
+    assert.strictEqual(schema.fields.find((field) => field.name === 'ИНН')?.type, 'Строка');
+    assert.strictEqual(schema.fields.find((field) => field.name === 'Регион')?.type, 'Справочник.Регионы');
+    assert.deepStrictEqual(service.getTableFields(CF_ROOT, 'Справочник.Контрагенты'), schema.fields);
+
+    const groups = service.getTableFieldGroups(CF_ROOT, 'Справочник.Контрагенты');
+    assert.ok(groups);
+    assert.ok(groups.attributes.some((field) => field.name === 'ИНН' && field.type === 'Строка'));
+    assert.ok(groups.standard.some((field) => field.name === 'Ссылка'));
+    assert.deepStrictEqual(groups.dimensions, []);
+    assert.deepStrictEqual(groups.resources, []);
+
+    assert.deepStrictEqual(
+      service
+        .getVirtualTableParameters(CF_ROOT, 'РегистрСведений.КурсыВалют', 'СрезПоследних')
+        .map((parameter) => parameter.name),
+      ['Период', 'Условие']
+    );
+    assert.deepStrictEqual(
+      service.getVirtualTableParameters(CF_ROOT, 'РегистрСведений.КурсыВалют', 'срезпоследних'),
+      service.getVirtualTableParameters(CF_ROOT, 'РегистрСведений.КурсыВалют', 'СрезПоследних')
+    );
+    assert.deepStrictEqual(
+      service.getVirtualTableParameters(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах', 'НетТакой'),
+      []
+    );
+    assert.deepStrictEqual(
+      service.getVirtualTableParameters(CF_ROOT, 'Справочник.Контрагенты', 'Остатки'),
+      []
+    );
+
+    const sliceFields = service.getTableFields(CF_ROOT, 'РегистрСведений.КурсыВалют.СрезПоследних');
+    const slice = new Map(sliceFields.map((field) => [field.name, field]));
+    assert.strictEqual(slice.get('Период')?.type, 'Дата');
+    assert.strictEqual(slice.get('Валюта')?.type, 'Справочник.Номенклатура');
+    assert.strictEqual(slice.get('Курс')?.type, 'Число');
+
+    const sliceSchema = service.getTableSchema(CF_ROOT, 'РегистрСведений.КурсыВалют.СрезПоследних');
+    assert.ok(sliceSchema);
+    assert.strictEqual(sliceSchema.virtualTable?.name, 'СрезПоследних');
+    assert.deepStrictEqual(sliceSchema.fields, sliceFields);
+
+    assert.strictEqual(
+      parseObjectXml(path.join(CF_ROOT, 'InformationRegisters', 'КонтактнаяИнформация.xml'))?.properties?.periodicity,
+      'Nonperiodical'
+    );
+    const nonPeriodicSlice = service
+      .getTableFields(CF_ROOT, 'РегистрСведений.КонтактнаяИнформация.СрезПоследних')
+      .map((field) => field.name);
+    assert.ok(!nonPeriodicSlice.includes('Период'));
+
+    const balance = service.getTableFields(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах.Остатки');
+    const balanceMap = new Map(balance.map((field) => [field.name, field]));
+    assert.strictEqual(balanceMap.get('КоличествоОстаток')?.type, 'Число');
+    assert.strictEqual(balanceMap.get('Номенклатура')?.type, 'Справочник.Номенклатура');
+    assert.ok(balanceMap.has('Склад'));
+    assert.ok(!balanceMap.has('Период'));
+
+    const turnover = service
+      .getTableFields(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах.Обороты')
+      .map((field) => field.name);
+    assert.ok(turnover.includes('КоличествоОборот'));
+    assert.ok(turnover.includes('Период'));
+
+    const balanceAndTurnover = service
+      .getTableFields(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах.ОстаткиИОбороты')
+      .map((field) => field.name);
+    for (const name of [
+      'КоличествоНачальныйОстаток',
+      'КоличествоПриход',
+      'КоличествоРасход',
+      'КоличествоКонечныйОстаток',
+      'Период',
+    ]) {
+      assert.ok(balanceAndTurnover.includes(name), name);
+    }
+
+    const accountingBalance = service
+      .getTableFields(CF_ROOT, 'РегистрБухгалтерии.Хозрасчетный.Остатки')
+      .map((field) => field.name);
+    for (const name of ['Счет', 'Субконто1', 'Субконто3', 'Измерение1', 'Ресурс1Остаток']) {
+      assert.ok(accountingBalance.includes(name), name);
+    }
+    const dtkt = service
+      .getTableFields(CF_ROOT, 'РегистрБухгалтерии.Хозрасчетный.ОборотыДтКт')
+      .map((field) => field.name);
+    assert.ok(dtkt.includes('СчетДт'));
+    assert.ok(dtkt.includes('СчетКт'));
+    assert.ok(dtkt.includes('Ресурс1Оборот'));
+
+    const calculation = service.getTableFields(CF_ROOT, 'РегистрРасчета.Начисления.БазовыеДанные');
+    assert.ok(calculation.some((field) => field.name === 'Сумма' && field.type === 'Число'));
+    assert.ok(calculation.some((field) => field.name === 'Организация' && field.type === 'Справочник.Организации'));
+    assert.deepStrictEqual(
+      service
+        .getVirtualTableParameters(CF_ROOT, 'РегистрРасчета.Начисления', 'БазовыеДанные')
+        .map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [
+        ['НачалоПериода', false, false],
+        ['КонецПериода', false, false],
+        ['ВидРасчета', true, true],
+        ['Условие', true, false],
+      ]
+    );
+
+    assert.strictEqual(service.getTableSchema(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах.НетВТ'), undefined);
+    assert.strictEqual(service.getTableSchema(CF_ROOT, 'Справочник.Контрагенты.КонтактныеЛица.Лишнее'), undefined);
+    assert.strictEqual(service.getTableSchema(CF_ROOT, 'Отчет.НеТаблица'), undefined);
+    assert.strictEqual(service.getTableFieldGroups(CF_ROOT, 'Перечисление.PushУведомления')?.attributes.length, 0);
+  });
+
+  test('временная конфигурация со всеми видами каталога', () => {
+    const root = createAllKindsConfig();
+    try {
+      const tables = service.listTables(root);
+      const names = new Set(tables.map((table) => table.name));
+      for (const kind of Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]) {
+        const def = getQueryTableKindDef(kind);
+        assert.ok(def, kind);
+        const prefix = ONE_C_TYPE_NAMES[kind];
+        assert.ok(prefix, kind);
+        const objectTable = `${prefix}.Объект_${kind}`;
+        assert.ok(names.has(objectTable), objectTable);
+        assert.strictEqual(service.getTableSchema(root, objectTable)?.table.kind, kind);
+        if (def.supportsTabularSections) {
+          assert.ok(names.has(`${objectTable}.ТЧ`), `${objectTable}.ТЧ`);
+        }
+        for (const virtualTable of def.virtualTables) {
+          const virtualName = `${objectTable}.${virtualTable.name}`;
+          assert.ok(names.has(virtualName), virtualName);
+          const table = tables.find((item) => item.name === virtualName);
+          assert.ok(table);
+          assert.strictEqual(table.virtualTable, virtualTable.name);
+          assert.deepStrictEqual(table.parameters, virtualTable.parameters);
+          const schema = service.getTableSchema(root, virtualName);
+          assert.ok(schema, virtualName);
+          assert.strictEqual(schema.virtualTable?.name, virtualTable.name);
+          assert.deepStrictEqual(schema.fields, service.getTableFields(root, virtualName));
+          assert.deepStrictEqual(
+            service.getVirtualTableParameters(root, objectTable, virtualTable.name),
+            virtualTable.parameters
+          );
+        }
+      }
+
+      const enumFields = service.getTableFields(root, 'Перечисление.Объект_Enum');
+      assert.ok(enumFields.some((field) => field.name === 'Ссылка'));
+      assert.ok(enumFields.some((field) => field.name === 'Порядок' && field.type === 'Число'));
+      const constantFields = service.getTableFields(root, 'Константа.Объект_Constant');
+      assert.deepStrictEqual(constantFields, [{ name: 'Значение' }]);
+      const taskFields = service.getTableFields(root, 'Задача.Объект_Task');
+      assert.strictEqual(taskFields.find((field) => field.name === 'Адресация')?.type, 'Строка');
+      const taskGroups = service.getTableFieldGroups(root, 'Задача.Объект_Task');
+      assert.ok(taskGroups?.attributes.some((field) => field.name === 'Адресация'));
+
+      const catalogFields = service.getTableFields(root, 'Справочник.Объект_Catalog');
+      assert.strictEqual(catalogFields.find((field) => field.name === 'Строковый')?.type, 'Строка');
+      assert.strictEqual(catalogFields.find((field) => field.name === 'Ссылочный')?.type, 'Справочник.Товары');
+      assert.strictEqual(catalogFields.find((field) => field.name === 'Смешанный')?.type, 'Составной');
+      const tabularSchema = service.getTableSchema(root, 'Справочник.Объект_Catalog.ТЧ');
+      assert.ok(tabularSchema);
+      assert.strictEqual(tabularSchema.table.tabularSection, 'ТЧ');
+      assert.deepStrictEqual(tabularSchema.fields, [{ name: 'Колонка', type: 'Число' }]);
+      assert.strictEqual(
+        service.getTableSchema(root, 'Документ.Объект_Document.ТЧ')?.table.kind,
+        'Document'
+      );
+
+      const catalogXml = path.join(root, 'Catalogs', 'Объект_Catalog.xml');
+      const catalogInfo = parseObjectXml(catalogXml);
+      assert.ok(catalogInfo);
+      const referenced = catalogInfo.children.find((child) => child.name === 'Ссылочный');
+      assert.deepStrictEqual(referenced?.types, ['cfg:CatalogRef.Товары']);
+      const mixed = catalogInfo.children.find((child) => child.name === 'Смешанный');
+      assert.deepStrictEqual(mixed?.types, ['xs:string', 'xs:decimal']);
+      const tabularSection = catalogInfo.children.find((child) => child.name === 'ТЧ');
+      assert.deepStrictEqual(tabularSection?.columns?.[0].types, ['xs:decimal']);
+      assert.strictEqual(catalogInfo.properties, undefined);
+
+      const periodicInfoXml = path.join(root, 'InformationRegisters', 'Объект_InformationRegister.xml');
+      const periodicInfo = parseObjectXml(periodicInfoXml);
+      assert.strictEqual(periodicInfo?.properties?.periodicity, 'Day');
+      const periodicSlice = new Map(
+        service
+          .getTableFields(root, 'РегистрСведений.Объект_InformationRegister.СрезПоследних')
+          .map((field) => [field.name, field])
+      );
+      assert.strictEqual(periodicSlice.get('Период')?.type, 'Дата');
+      assert.strictEqual(periodicSlice.get('Номенклатура')?.type, 'Справочник.Номенклатура');
+      assert.strictEqual(periodicSlice.get('Количество')?.type, 'Число');
+      assert.strictEqual(periodicSlice.get('Комментарий')?.type, 'Строка');
+
+      const nonPeriodicInfoXml = path.join(root, 'InformationRegisters', 'Непериодический.xml');
+      assert.strictEqual(parseObjectXml(nonPeriodicInfoXml)?.properties, undefined);
+      const nonPeriodicSlice = service
+        .getTableFields(root, 'РегистрСведений.Непериодический.СрезПоследних')
+        .map((field) => field.name);
+      assert.ok(nonPeriodicSlice.includes('Номенклатура'));
+      assert.ok(!nonPeriodicSlice.includes('Период'));
+      const nonPeriodicFirst = service
+        .getTableFields(root, 'РегистрСведений.Непериодический.СрезПервых')
+        .map((field) => field.name);
+      assert.ok(!nonPeriodicFirst.includes('Период'));
+
+      const calculationXml = path.join(root, 'CalculationRegisters', 'Объект_CalculationRegister.xml');
+      assert.strictEqual(parseObjectXml(calculationXml)?.properties?.periodicity, 'Month');
+      assert.deepStrictEqual(
+        parseObjectXml(path.join(root, 'Catalogs', 'Объект_Catalog.xml'))?.properties,
+        undefined
+      );
+
+      const infoGroups = service.getTableFieldGroups(root, 'РегистрСведений.Объект_InformationRegister');
+      assert.ok(infoGroups);
+      assert.deepStrictEqual(infoGroups.dimensions.map((field) => field.name), ['Номенклатура']);
+      assert.deepStrictEqual(infoGroups.resources.map((field) => field.name), ['Количество']);
+      assert.deepStrictEqual(infoGroups.attributes.map((field) => field.name), ['Комментарий']);
+      assert.ok(infoGroups.standard.some((field) => field.name === 'Период'));
+      assert.deepStrictEqual(
+        service.getTableFieldGroups(root, 'РегистрСведений.Объект_InformationRegister.СрезПоследних'),
+        infoGroups
+      );
+      assert.deepStrictEqual(
+        service.getTableFieldGroups(root, 'Справочник.Объект_Catalog.ТЧ'),
+        service.getTableFieldGroups(root, 'Справочник.Объект_Catalog')
+      );
+      assert.strictEqual(service.getTableFieldGroups(root, 'Справочник.Объект_Catalog.Нет'), undefined);
+      assert.strictEqual(service.getTableFieldGroups(root, 'Справочник'), undefined);
+      assert.deepStrictEqual(service.getVirtualTableParameters(root, 'Справочник', 'Остатки'), []);
+      assert.deepStrictEqual(
+        service.getVirtualTableParameters(root, 'Справочник.Объект_Catalog.ТЧ', 'ТЧ'),
+        []
+      );
+      assert.deepStrictEqual(
+        service.getVirtualTableParameters(root, 'РегистрНакопления.Нет', 'Остатки'),
+        []
+      );
+      assert.deepStrictEqual(service.getTableFields(root, 'Справочник..Т'), []);
+      assert.strictEqual(service.getTableSchema(root, 'Справочник..Т'), undefined);
+
+      assert.strictEqual(service.getTableSchema(root, 'РегистрНакопления.Объект_AccumulationRegister.НетВТ'), undefined);
+      assert.deepStrictEqual(
+        service.getTableFields(root, 'РегистрНакопления.Объект_AccumulationRegister.НетВТ'),
+        []
+      );
+      assert.deepStrictEqual(
+        service.getVirtualTableParameters(root, 'РегистрНакопления.Объект_AccumulationRegister', 'НетВТ'),
+        []
+      );
+      assert.strictEqual(service.getTableSchema(root, 'Справочник.Объект_Catalog.ТЧ.Лишнее'), undefined);
+      assert.strictEqual(service.getTableSchema(root, 'Справочник.Нет'), undefined);
+      assert.strictEqual(service.getTableFieldGroups(root, 'Справочник.Нет'), undefined);
+      assert.strictEqual(service.getTableFieldGroups(root, 'РегистрНакопления.Объект_AccumulationRegister.x'), undefined);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('ObjectXmlReader: отсутствие Properties, пустая периодичность и локальные имена Type', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-xml-'));
+    try {
+      const xmlPath = path.join(root, 'Catalog.xml');
+      fs.writeFileSync(
+        xmlPath,
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties>
+      <Name>Типы</Name>
+      <InformationRegisterPeriodicity></InformationRegisterPeriodicity>
+    </Properties>
+    <ChildObjects>
+      <Attribute><Name>БезСвойств</Name></Attribute>
+      <Attribute><Properties><Name>БезТипа</Name></Properties></Attribute>
+      <Attribute><Properties><Name>Типы</Name><Type>
+        <Type>xs:string</Type>
+        <v8:Other>игнор</v8:Other>
+        <v8:Type></v8:Type>
+        <v8:Type>xs:decimal</v8:Type>
+      </Type></Properties></Attribute>
+      <Attribute><Properties><Name>ПустойТип</Name><Type>
+        <v8:Other>игнор</v8:Other>
+        <v8:Type></v8:Type>
+      </Type></Properties></Attribute>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      const info = parseObjectXml(xmlPath);
+      assert.ok(info);
+      assert.strictEqual(info.properties, undefined);
+      const withoutProperties = info.children.find((child) => child.name === 'БезСвойств');
+      assert.strictEqual(withoutProperties?.types, undefined);
+      const withoutType = info.children.find((child) => child.name === 'БезТипа');
+      assert.strictEqual(withoutType?.types, undefined);
+      const emptyTypes = info.children.find((child) => child.name === 'ПустойТип');
+      assert.strictEqual(emptyTypes?.types, undefined);
+      const withTypes = info.children.find((child) => child.name === 'Типы' && child.types !== undefined);
+      assert.deepStrictEqual(withTypes?.types, ['xs:string', 'xs:decimal']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('повторный getTableFields использует кэш при неизменном отпечатке XML', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-hit-'));
+    try {
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      const configPath = path.join(root, 'Configuration.xml');
+      const objectPath = path.join(root, 'Catalogs', 'Объект.xml');
+      fs.writeFileSync(
+        configPath,
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Объект</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      const catalogXml = (attribute: string): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>Объект</Name></Properties>
+    <ChildObjects>
+      <Attribute>${typedProperty(attribute, ['xs:string'])}</Attribute>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      const fixedTime = new Date('2030-01-01T00:00:00.000Z');
+      const writeWithTime = (content: string, time: Date): void => {
+        fs.writeFileSync(objectPath, content, 'utf-8');
+        fs.utimesSync(objectPath, time, time);
+      };
+      writeWithTime(catalogXml('Первое'), fixedTime);
+      const first = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(first.some((field) => field.name === 'Первое'));
+
+      // Меняем содержимое на ту же длину и ту же mtime: отпечаток не изменился,
+      // поэтому сервис обязан вернуть поля из кэша без повторного разбора XML.
+      writeWithTime(catalogXml('Старое'), fixedTime);
+      const cached = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(cached.some((field) => field.name === 'Первое'));
+      assert.ok(!cached.some((field) => field.name === 'Старое'));
+
+      writeWithTime(catalogXml('Старое'), new Date('2030-01-01T00:00:01.000Z'));
+      const refreshed = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(refreshed.some((field) => field.name === 'Старое'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('кэш таблиц и полей инвалидируется при изменении XML', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-cache-'));
+    try {
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      const writeConfig = (names: readonly string[]): void => {
+        const configPath = path.join(root, 'Configuration.xml');
+        fs.writeFileSync(
+          configPath,
+          `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>${names.map((name) => `<Catalog>${name}</Catalog>`).join('')}</ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+          'utf-8'
+        );
+        const future = new Date(Date.now() + 5000);
+        fs.utimesSync(configPath, future, future);
+      };
+      const writeCatalog = (name: string, attribute: string): void => {
+        const filePath = path.join(root, 'Catalogs', `${name}.xml`);
+        fs.writeFileSync(
+          filePath,
+          `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>${name}</Name></Properties>
+    <ChildObjects>
+      <Attribute>${typedProperty(attribute, ['xs:string'])}</Attribute>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`,
+          'utf-8'
+        );
+        const future = new Date(Date.now() + 5000);
+        fs.utimesSync(filePath, future, future);
+      };
+
+      writeConfig(['Объект']);
+      writeCatalog('Объект', 'Первое');
+      const first = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(first.some((field) => field.name === 'Первое' && field.type === 'Строка'));
+      const second = service.getTableFields(root, 'Справочник.Объект');
+      assert.deepStrictEqual(second, first);
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), ['Справочник.Объект']);
+
+      writeCatalog('Объект', 'ВтороеИзмененноеИмя');
+      const updated = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(updated.some((field) => field.name === 'ВтороеИзмененноеИмя'));
+      assert.ok(!updated.some((field) => field.name === 'Первое'));
+
+      writeCatalog('Новый', 'Поле');
+      writeConfig(['Объект', 'Новый']);
+      const updatedTables = service.listTables(root).map((table) => table.name);
+      assert.ok(updatedTables.includes('Справочник.Объект'));
+      assert.ok(updatedTables.includes('Справочник.Новый'));
+
+      fs.writeFileSync(path.join(root, 'Catalogs', 'Объект.xml'), '<', 'utf-8');
+      const future = new Date(Date.now() + 10000);
+      fs.utimesSync(path.join(root, 'Catalogs', 'Объект.xml'), future, future);
+      assert.deepStrictEqual(service.getTableFields(root, 'Справочник.Объект'), []);
+      assert.strictEqual(service.getTableSchema(root, 'Справочник.Объект'), undefined);
+      assert.deepStrictEqual(service.getTableFieldGroups(root, 'Справочник.Объект'), undefined);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('кэш списка таблиц инвалидируется при изменении XML объекта', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-objects-'));
+    try {
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Объект</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      const catalogPath = path.join(root, 'Catalogs', 'Объект.xml');
+      const writeCatalogWithSection = (withSection: boolean, time: number): void => {
+        const section = withSection
+          ? `<TabularSection><Properties><Name>НоваяТЧ</Name></Properties><ChildObjects>
+              <Attribute>${typedProperty('Кол', ['xs:decimal'])}</Attribute>
+            </ChildObjects></TabularSection>`
+          : '';
+        fs.writeFileSync(
+          catalogPath,
+          `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>Объект</Name></Properties>
+    <ChildObjects>${section}</ChildObjects>
+  </Catalog>
+</MetaDataObject>`,
+          'utf-8'
+        );
+        const stamp = new Date(time);
+        fs.utimesSync(catalogPath, stamp, stamp);
+      };
+
+      const baseTime = Date.now() + 1000;
+      writeCatalogWithSection(false, baseTime);
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+      ]);
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+      ]);
+
+      writeCatalogWithSection(true, baseTime + 1000);
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+        'Справочник.Объект.НоваяТЧ',
+      ]);
+
+      fs.writeFileSync(catalogPath, '<', 'utf-8');
+      const brokenTime = new Date(baseTime + 2000);
+      fs.utimesSync(catalogPath, brokenTime, brokenTime);
+      assert.deepStrictEqual(service.listTables(root), []);
+
+      writeCatalogWithSection(true, baseTime + 3000);
+      assert.deepStrictEqual(service.listTables(root).map((table) => table.name), [
+        'Справочник.Объект',
+        'Справочник.Объект.НоваяТЧ',
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

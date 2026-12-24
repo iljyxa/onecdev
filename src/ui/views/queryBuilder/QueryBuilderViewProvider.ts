@@ -1,13 +1,21 @@
 import * as fs from 'fs';
 import * as vscode from 'vscode';
 import type { ConfigEntry } from '../../../domain/Configuration';
-import { createEmptyQueryModel, validateQueryModel, type QueryModel } from '../../../domain/query/QueryModel';
-import { generateQuery } from '../../../domain/query/QueryGenerator';
-import { parseQuery } from '../../../domain/query/QueryParser';
+import {
+  createEmptyQueryDocument,
+  type QueryDocument,
+} from '../../../domain/query/QueryModel';
+import { collectQueryMetadataTables } from '../../../domain/query/QueryFieldResolver';
+import { generateQueryDocument } from '../../../domain/query/QueryGenerator';
+import {
+  validateQueryDocument,
+  type QueryValidationOptions,
+} from '../../../domain/query/QueryValidation';
 import type {
   QueryBuilderHostMessage,
   QueryBuilderStateDto,
 } from '../../../domain/query/QueryBuilderProtocol';
+import type { QueryVirtualTableParameter } from '../../../domain/query/QueryTableCatalog';
 import {
   createQueryInsertionTarget,
   locateQueryLiteralTarget,
@@ -38,7 +46,7 @@ interface QueryBuilderSession {
   readonly mode: 'create' | 'edit';
   readonly target: QueryEditTarget;
   readonly configRoot: string;
-  readonly model: QueryModel;
+  readonly documentModel: QueryDocument;
   readonly tables: readonly QueryMetadataTable[];
   readonly fields: ReadonlyMap<string, readonly QueryMetadataField[]>;
 }
@@ -89,7 +97,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       mode: 'create',
       target: withDocumentEol(createQueryInsertionTarget(source, offset), document),
       configRoot: config.rootPath,
-      model: createEmptyQueryModel(),
+      documentModel: createEmptyQueryDocument(),
       tables: tableResult.tables,
       fields: new Map(),
     };
@@ -124,7 +132,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       void vscode.window.showWarningMessage(tableResult.error);
     }
     const fields = new Map<string, readonly QueryMetadataField[]>();
-    for (const table of collectQueryTables(result.model)) {
+    for (const table of collectQueryTables(result.document)) {
       fields.set(table, this.metadata.getTableFields(config.rootPath, table));
     }
     const session: QueryBuilderSession = {
@@ -136,7 +144,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       mode: 'edit',
       target: withDocumentEol(result.target, document),
       configRoot: config.rootPath,
-      model: result.model,
+      documentModel: result.document,
       tables: tableResult.tables,
       fields,
     };
@@ -232,12 +240,12 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
         return;
       }
       case 'update':
-        sessionRef.current = { ...session, model: message.model };
+        sessionRef.current = { ...session, documentModel: message.document };
         this.postPreview(panel, sessionRef.current);
         return;
       case 'confirm':
-        sessionRef.current = { ...session, model: message.model };
-        void this.confirm(panel, sessionRef, message.model);
+        sessionRef.current = { ...session, documentModel: message.document };
+        void this.confirm(panel, sessionRef, message.document);
         return;
     }
   }
@@ -245,23 +253,16 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
   private async confirm(
     panel: vscode.WebviewPanel,
     sessionRef: { current: QueryBuilderSession },
-    model: QueryModel
+    documentModel: QueryDocument
   ): Promise<void> {
     const session = sessionRef.current;
-    const errors = validateQueryModel(model);
+    const errors = validateQueryDocument(documentModel, buildValidationOptions(session));
     if (errors.length > 0) {
       this.postPreview(panel, session);
       this.postStatus(panel, 'error', errors[0]);
       return;
     }
-    const queryText = generateQuery(model);
-    const parsed = parseQuery(queryText);
-    /* c8 ignore start -- защитная повторная проверка: validateQueryModel уже разбирает тот же детерминированный текст */
-    if (!parsed.ok) {
-      this.postStatus(panel, 'error', `Запрос не прошёл проверку: ${parsed.reason}`);
-      return;
-    }
-    /* c8 ignore stop */
+    const queryText = generateQueryDocument(documentModel);
     const document = vscode.workspace.textDocuments.find(
       (item) => item.uri.toString() === session.documentUri.toString()
     );
@@ -311,20 +312,20 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     panel.dispose();
   }
 
-  private postState(panel: vscode.WebviewPanel, session: QueryBuilderSession, replaceModel: boolean): void {
+  private postState(panel: vscode.WebviewPanel, session: QueryBuilderSession, replaceDocument: boolean): void {
     this.postMessage(panel, {
       type: 'queryBuilderState',
       state: buildState(session),
-      replaceModel,
+      replaceDocument,
     });
   }
 
   private postPreview(panel: vscode.WebviewPanel, session: QueryBuilderSession): void {
-    const model = session.model;
+    const documentModel = session.documentModel;
     this.postMessage(panel, {
       type: 'queryBuilderPreview',
-      previewQuery: generateQuery(model),
-      validationErrors: validateQueryModel(model),
+      previewQuery: generateQueryDocument(documentModel),
+      validationErrors: validateQueryDocument(documentModel, buildValidationOptions(session)),
     });
   }
 
@@ -337,17 +338,8 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
   }
 }
 
-export function collectQueryTables(model: QueryModel): string[] {
-  const tables: string[] = [];
-  if (model.from !== null) {
-    tables.push(model.from.table);
-  }
-  for (const join of model.joins) {
-    if (!tables.includes(join.source.table)) {
-      tables.push(join.source.table);
-    }
-  }
-  return tables;
+export function collectQueryTables(documentModel: QueryDocument): string[] {
+  return [...collectQueryMetadataTables(documentModel)];
 }
 
 function withDocumentEol<T extends QueryEditTarget>(target: T, document: vscode.TextDocument): T {
@@ -375,17 +367,30 @@ function isTargetStillActual(source: string, target: QueryEditTarget): boolean {
   return target.offset >= 0 && target.offset <= source.length;
 }
 
+function buildValidationOptions(session: QueryBuilderSession): QueryValidationOptions {
+  const metadataTables = new Set<string>();
+  const virtualTables: Record<string, readonly QueryVirtualTableParameter[]> = {};
+  for (const table of session.tables) {
+    metadataTables.add(table.name);
+    if (table.virtualTable !== undefined && table.parameters !== undefined) {
+      virtualTables[table.name] = table.parameters;
+    }
+  }
+  return { metadataTables, virtualTables };
+}
+
 function buildState(session: QueryBuilderSession): QueryBuilderStateDto {
   const fields: Record<string, readonly QueryMetadataField[]> = {};
   for (const [table, list] of session.fields) {
     fields[table] = list;
   }
-  const model = session.model;
+  const documentModel = session.documentModel;
   return {
     mode: session.mode,
-    model,
-    previewQuery: generateQuery(model),
-    validationErrors: validateQueryModel(model),
+    document: documentModel,
+    activeStatementIndex: 0,
+    previewQuery: generateQueryDocument(documentModel),
+    validationErrors: validateQueryDocument(documentModel, buildValidationOptions(session)),
     tables: session.tables,
     fields,
   };

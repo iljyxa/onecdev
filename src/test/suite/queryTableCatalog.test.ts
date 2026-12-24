@@ -1,0 +1,227 @@
+import * as assert from 'assert';
+import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
+import {
+  QUERY_TABLE_KIND_DEFS,
+  buildVirtualTableFields,
+  findQueryVirtualTableDef,
+  formatQueryFieldType,
+  getQueryTableKindDef,
+  type QueryObjectFieldGroups,
+  type QueryVirtualTableDef,
+} from '../../domain/query/QueryTableCatalog';
+import { ONE_C_TYPE_NAMES } from '../../infra/repository/RepositoryObjectNames';
+
+const EXPECTED_KINDS: readonly MetaKind[] = [
+  'Catalog',
+  'Document',
+  'DocumentJournal',
+  'Enum',
+  'Constant',
+  'InformationRegister',
+  'AccumulationRegister',
+  'AccountingRegister',
+  'CalculationRegister',
+  'ChartOfCharacteristicTypes',
+  'ChartOfAccounts',
+  'ChartOfCalculationTypes',
+  'ExchangePlan',
+  'BusinessProcess',
+  'Task',
+];
+
+suite('Конструктор запросов 1С: каталог таблиц (#328, этап 4)', () => {
+  test('каталог привязан к META_TYPES и ONE_C_TYPE_NAMES', () => {
+    const keys = Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[];
+    assert.deepStrictEqual([...keys].sort(), [...EXPECTED_KINDS].sort());
+    for (const kind of keys) {
+      assert.strictEqual(META_TYPES[kind].kind, kind, kind);
+      const prefix = ONE_C_TYPE_NAMES[kind];
+      assert.ok(prefix !== undefined && prefix !== '', `нет русского префикса для ${kind}`);
+      const def = getQueryTableKindDef(kind);
+      assert.ok(def, kind);
+      assert.strictEqual(def.kind, kind);
+      for (const virtualTable of def.virtualTables) {
+        assert.ok(virtualTable.name !== '', `${kind}: пустое имя виртуальной таблицы`);
+        for (const parameter of virtualTable.parameters) {
+          assert.strictEqual(typeof parameter.optional, 'boolean');
+          assert.strictEqual(typeof parameter.repeatable, 'boolean');
+          assert.ok(parameter.description.length > 0);
+        }
+      }
+    }
+    assert.strictEqual(getQueryTableKindDef('Report'), undefined);
+    assert.strictEqual(getQueryTableKindDef('configuration'), undefined);
+  });
+
+  test('обычные таблицы, табличные части и встроенные поля видов', () => {
+    const tabularKinds: readonly MetaKind[] = [
+      'Catalog',
+      'Document',
+      'ChartOfCharacteristicTypes',
+      'ChartOfAccounts',
+      'ChartOfCalculationTypes',
+      'ExchangePlan',
+      'BusinessProcess',
+      'Task',
+    ];
+    for (const kind of EXPECTED_KINDS) {
+      const def = getQueryTableKindDef(kind);
+      assert.ok(def, kind);
+      assert.strictEqual(def.supportsTabularSections, tabularKinds.includes(kind), kind);
+    }
+    assert.deepStrictEqual(
+      getQueryTableKindDef('Enum')?.builtInFields?.map((field) => field.name),
+      ['Ссылка', 'Порядок']
+    );
+    assert.deepStrictEqual(
+      getQueryTableKindDef('Constant')?.builtInFields?.map((field) => field.name),
+      ['Значение']
+    );
+  });
+
+  test('виртуальные таблицы регистров и параметры', () => {
+    const expected: readonly [MetaKind, readonly string[]][] = [
+      ['InformationRegister', ['СрезПоследних', 'СрезПервых']],
+      ['AccumulationRegister', ['Остатки', 'Обороты', 'ОстаткиИОбороты']],
+      [
+        'AccountingRegister',
+        ['Остатки', 'Обороты', 'ОстаткиИОбороты', 'ДвиженияССубконто', 'ОборотыДтКт'],
+      ],
+      [
+        'CalculationRegister',
+        ['ДействияПериода', 'ДанныеГрафика', 'БазовыеДанные', 'ФактическиеДействия'],
+      ],
+    ];
+    for (const [kind, names] of expected) {
+      const def = getQueryTableKindDef(kind);
+      assert.ok(def, kind);
+      assert.deepStrictEqual(
+        def.virtualTables.map((table) => table.name),
+        names,
+        kind
+      );
+      for (const name of names) {
+        assert.ok(findQueryVirtualTableDef(kind, name), `${kind}.${name}`);
+        assert.ok(findQueryVirtualTableDef(kind, name.toLowerCase()), `${kind}.${name.toLowerCase()}`);
+        assert.strictEqual(findQueryVirtualTableDef(kind, 'НетТакой'), undefined);
+      }
+    }
+    assert.ok(findQueryVirtualTableDef('Catalog', 'Остатки') === undefined);
+    assert.ok(findQueryVirtualTableDef('Report', 'Остатки') === undefined);
+
+    const slice = findQueryVirtualTableDef('InformationRegister', 'СрезПоследних');
+    assert.ok(slice);
+    assert.deepStrictEqual(slice.parameters.map((parameter) => parameter.name), ['Период', 'Условие']);
+    assert.ok(slice.parameters.every((parameter) => parameter.optional && !parameter.repeatable));
+
+    const turnover = findQueryVirtualTableDef('AccumulationRegister', 'ОстаткиИОбороты');
+    assert.ok(turnover);
+    assert.deepStrictEqual(
+      turnover.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
+      [
+        ['НачалоПериода', false, false],
+        ['КонецПериода', false, false],
+        ['Периодичность', true, false],
+        ['МетодДополнения', true, false],
+        ['Условие', true, false],
+      ]
+    );
+
+    const baseData = findQueryVirtualTableDef('CalculationRegister', 'БазовыеДанные');
+    assert.ok(baseData);
+    const calcType = baseData.parameters.find((parameter) => parameter.name === 'ВидРасчета');
+    assert.ok(calcType);
+    assert.strictEqual(calcType.optional, true);
+    assert.strictEqual(calcType.repeatable, true);
+  });
+
+  test('buildVirtualTableFields применяет правила полей, суффиксы, типы и периодичность', () => {
+    const def: QueryVirtualTableDef = {
+      name: 'Тест',
+      parameters: [],
+      fields: [
+        { kind: 'objectField', source: 'dimensions' },
+        { kind: 'objectField', source: 'resources', suffix: 'Остаток' },
+        { kind: 'objectField', source: 'attributes', type: 'Строка' },
+        { kind: 'static', field: { name: 'Счет', synonym: 'Счет учета', type: 'ПланСчетов' } },
+        { kind: 'static', field: { name: 'БезТипа' } },
+        { kind: 'objectField', source: 'all' },
+        { kind: 'static', field: { name: 'Счет', type: 'Другой' } },
+      ],
+      conditionalFields: [
+        { requirePeriodicity: true, field: { name: 'Период', synonym: 'Период', type: 'Дата' } },
+        { requirePeriodicity: false, field: { name: 'НеПериодическоеПоле', type: 'Булево' } },
+      ],
+    };
+    const groups: QueryObjectFieldGroups = {
+      dimensions: [{ name: 'Номенклатура', synonym: 'Номенклатура', type: 'Справочник.Номенклатура' }],
+      resources: [{ name: 'Количество', synonym: 'Количество', type: 'Число' }],
+      attributes: [{ name: 'Комментарий', type: 'Строка' }],
+      standard: [{ name: 'Ссылка', synonym: 'Ссылка' }],
+    };
+
+    assert.deepStrictEqual(buildVirtualTableFields(def, groups, { periodic: true }), [
+      { name: 'Номенклатура', synonym: 'Номенклатура', type: 'Справочник.Номенклатура' },
+      { name: 'КоличествоОстаток', synonym: 'КоличествоОстаток', type: 'Число' },
+      { name: 'Комментарий', type: 'Строка' },
+      { name: 'Счет', synonym: 'Счет учета', type: 'ПланСчетов' },
+      { name: 'БезТипа' },
+      { name: 'Количество', synonym: 'Количество', type: 'Число' },
+      { name: 'Период', synonym: 'Период', type: 'Дата' },
+    ]);
+    assert.deepStrictEqual(buildVirtualTableFields(def, groups), [
+      { name: 'Номенклатура', synonym: 'Номенклатура', type: 'Справочник.Номенклатура' },
+      { name: 'КоличествоОстаток', synonym: 'КоличествоОстаток', type: 'Число' },
+      { name: 'Комментарий', type: 'Строка' },
+      { name: 'Счет', synonym: 'Счет учета', type: 'ПланСчетов' },
+      { name: 'БезТипа' },
+      { name: 'Количество', synonym: 'Количество', type: 'Число' },
+      { name: 'НеПериодическоеПоле', type: 'Булево' },
+    ]);
+    assert.deepStrictEqual(buildVirtualTableFields(def, { ...groups, dimensions: [], resources: [], attributes: [] }, { periodic: false }), [
+      { name: 'Счет', synonym: 'Счет учета', type: 'ПланСчетов' },
+      { name: 'БезТипа' },
+      { name: 'НеПериодическоеПоле', type: 'Булево' },
+    ]);
+    const plainDef: QueryVirtualTableDef = {
+      name: 'БезУсловий',
+      parameters: [],
+      fields: [
+        { kind: 'objectField', source: 'attributes' },
+      ],
+    };
+    assert.deepStrictEqual(
+      buildVirtualTableFields(plainDef, {
+        dimensions: [],
+        resources: [],
+        attributes: [{ name: 'БезТипа' }],
+        standard: [],
+      }),
+      [{ name: 'БезТипа' }]
+    );
+  });
+
+  test('formatQueryFieldType переводит типы XML в имена типов запроса', () => {
+    assert.strictEqual(formatQueryFieldType(undefined), undefined);
+    assert.strictEqual(formatQueryFieldType([]), undefined);
+    assert.strictEqual(formatQueryFieldType(['xs:string']), 'Строка');
+    assert.strictEqual(formatQueryFieldType(['xs:decimal']), 'Число');
+    assert.strictEqual(formatQueryFieldType(['xs:dateTime']), 'Дата');
+    assert.strictEqual(formatQueryFieldType(['xs:boolean']), 'Булево');
+    assert.strictEqual(formatQueryFieldType(['xs:base64Binary']), 'ДвоичныеДанные');
+    assert.strictEqual(formatQueryFieldType(['xs:string', 'xs:decimal']), 'Составной');
+    assert.strictEqual(formatQueryFieldType(['cfg:CatalogRef.Товары']), 'Справочник.Товары');
+    assert.strictEqual(formatQueryFieldType(['cfg:DocumentObject.Заказ']), 'Документ.Заказ');
+    assert.strictEqual(formatQueryFieldType(['cfg:EnumRef.Статусы']), 'Перечисление.Статусы');
+    assert.strictEqual(formatQueryFieldType(['cfg:UnknownRef.X']), 'UnknownRef');
+    assert.strictEqual(formatQueryFieldType(['cfg:ValueTable']), 'ValueTable');
+    assert.strictEqual(formatQueryFieldType(['cfg:ValueTable.X']), 'ValueTable');
+    assert.strictEqual(formatQueryFieldType(['cfg:CatalogRef.']), 'CatalogRef.');
+    assert.strictEqual(formatQueryFieldType(['custom:Type']), 'custom:Type');
+    assert.strictEqual(formatQueryFieldType(['ValueTable']), 'ValueTable');
+    // Повреждённый XML не должен возвращать свойства Object.prototype как тип.
+    assert.strictEqual(formatQueryFieldType(['toString']), 'toString');
+    assert.strictEqual(formatQueryFieldType(['constructor']), 'constructor');
+    assert.strictEqual(formatQueryFieldType(['__proto__']), '__proto__');
+  });
+});

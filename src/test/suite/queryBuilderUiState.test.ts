@@ -1,41 +1,65 @@
 import * as assert from 'assert';
 import {
+  activeQueryStatement,
+  addQueryBuilderDropStatement,
+  addQueryBuilderSelectStatement,
+  applyQueryBuilderDocument,
   applyQueryBuilderHostPreview,
   applyQueryBuilderHostState,
   applyQueryBuilderHostStatus,
-  applyQueryBuilderModel,
   availableQueryBuilderFields,
+  cloneQueryDocument,
   createQueryBuilderUiState,
+  moveQueryBuilderStatement,
+  removeQueryBuilderStatement,
   requestInitialQueryBuilderFields,
   requestQueryBuilderTableFields,
+  selectQueryBuilderStatement,
   setQueryBuilderAutoOrder,
   setQueryBuilderDistinct,
+  setQueryBuilderTop,
   setQueryBuilderTrailingSemicolon,
+  updateQueryBuilderStatement,
 } from '../../domain/query/QueryBuilderUiState';
 import type {
   QueryBuilderHostMessage,
   QueryBuilderStateDto,
   QueryBuilderUiMessage,
 } from '../../domain/query/QueryBuilderProtocol';
-import { createEmptyQueryModel, type QueryModel } from '../../domain/query/QueryModel';
+import {
+  createEmptyQueryDocument,
+  createEmptySelectStatement,
+  type QueryDocument,
+  type QueryStatement,
+} from '../../domain/query/QueryModel';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
 
-function initialState(model: QueryModel = createEmptyQueryModel()): QueryBuilderStateDto {
+function parseOk(source: string): QueryDocument {
+  const result = parseQueryDocument(source);
+  if (!result.ok) {
+    assert.fail(`Ожидался разбор документа: ${source} (${result.reason})`);
+  }
+  return result.document;
+}
+
+function initialState(
+  document: QueryDocument = createEmptyQueryDocument(),
+  activeStatementIndex = 0,
+  fields: Readonly<Record<string, readonly { name: string; synonym?: string }[]>> = {}
+): QueryBuilderStateDto {
   return {
     mode: 'create',
-    model,
+    document,
+    activeStatementIndex,
     previewQuery: 'ВЫБРАТЬ',
-    validationErrors: ['Не выбрана таблица источника (ИЗ).'],
+    validationErrors: ['Инструкция 1: основная ветвь: список выбора пуст.'],
     tables: [{ name: 'Справочник.Т', kind: 'Catalog', objectName: 'Т' }],
-    fields: {},
+    fields,
   };
 }
 
-function baseModel(): QueryModel {
-  return {
-    ...createEmptyQueryModel(),
-    select: [{ expression: 'Т.Код' }],
-    from: { table: 'Справочник.Т', alias: 'Т' },
-  };
+function baseDocument(): QueryDocument {
+  return parseOk('ВЫБРАТЬ Т.Код ИЗ Справочник.Т КАК Т');
 }
 
 function createSink(): { messages: QueryBuilderUiMessage[]; send: (message: QueryBuilderUiMessage) => void } {
@@ -43,111 +67,396 @@ function createSink(): { messages: QueryBuilderUiMessage[]; send: (message: Quer
   return { messages, send: (message) => messages.push(message) };
 }
 
-suite('Конструктор запросов 1С: чистая UI-логика (#256)', () => {
-  test('начальное состояние клонирует модель и задаёт значения по умолчанию', () => {
-    const model = baseModel();
-    const input = initialState(model);
+function lastUpdate(messages: readonly QueryBuilderUiMessage[]): QueryDocument {
+  const message = messages[messages.length - 1];
+  if (message.type !== 'update') {
+    assert.fail(`ожидалось сообщение update, получено ${message.type}`);
+  }
+  return message.document;
+}
+
+function dropTableAt(document: QueryDocument, index: number): string | undefined {
+  const statement = document.statements[index];
+  return statement.kind === 'drop' ? statement.table : undefined;
+}
+
+suite('Конструктор запросов 1С: чистая UI-логика документа (#328)', () => {
+  test('начальное состояние клонирует документ, нормализует активную инструкцию и задаёт значения по умолчанию', () => {
+    const document = baseDocument();
+    const input = initialState(document, 99);
     const ui = createQueryBuilderUiState(input);
-    assert.notStrictEqual(ui.model, model);
-    assert.deepStrictEqual(ui.model, model);
+    assert.notStrictEqual(ui.document, document);
+    assert.deepStrictEqual(ui.document, document);
+    assert.strictEqual(ui.activeStatementIndex, 0);
     assert.strictEqual(ui.state, input);
     assert.strictEqual(ui.selectedField, '');
     assert.strictEqual(ui.statusMessage, '');
     assert.strictEqual(ui.statusKind, 'idle');
+
+    const empty = createQueryBuilderUiState(initialState({ statements: [] }, -5));
+    assert.strictEqual(empty.activeStatementIndex, 0);
+    assert.strictEqual(activeQueryStatement(empty), undefined);
+    assert.strictEqual(createQueryBuilderUiState(initialState(document, 1.5)).activeStatementIndex, 0);
+    assert.deepStrictEqual(cloneQueryDocument(document), document);
   });
 
-  test('availableFields учитывает источники, псевдонимы, синонимы и пустые таблицы', () => {
-    const model: QueryModel = {
-      ...baseModel(),
-      joins: [
-        { kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.Код = У.Код' },
-        { kind: 'inner', source: { table: '   ' }, condition: 'Т.Код = 1' },
-        { kind: 'inner', source: { table: 'Справочник.В', alias: '  ' }, condition: 'Т.Код = В.Код' },
-        { kind: 'inner', source: { table: 'Справочник.БезПолей' }, condition: 'Т.Код = 1' },
-      ],
+  test('выбор активной инструкции: границы и активная инструкция', () => {
+    const document = parseOk('ВЫБРАТЬ 1; УНИЧТОЖИТЬ Вт');
+    const ui = createQueryBuilderUiState(initialState(document));
+    assert.strictEqual(activeQueryStatement(ui)?.kind, 'select');
+    selectQueryBuilderStatement(ui, 1);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+    assert.strictEqual(activeQueryStatement(ui)?.kind, 'drop');
+    selectQueryBuilderStatement(ui, 2);
+    selectQueryBuilderStatement(ui, -1);
+    selectQueryBuilderStatement(ui, 1.5);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+  });
+
+  test('applyQueryBuilderDocument и updateQueryBuilderStatement отправляют копию и учитывают границы', () => {
+    const ui = createQueryBuilderUiState(initialState(parseOk('ВЫБРАТЬ 1; ВЫБРАТЬ 2')));
+    selectQueryBuilderStatement(ui, 1);
+    const sink = createSink();
+    const next = parseOk('ВЫБРАТЬ 3');
+    applyQueryBuilderDocument(ui, sink, next);
+    assert.strictEqual(ui.document, next);
+    assert.strictEqual(ui.activeStatementIndex, 0);
+    assert.deepStrictEqual(sink.messages, [{ type: 'update', document: next }]);
+    assert.notStrictEqual((sink.messages[0] as { document: QueryDocument }).document, next);
+
+    updateQueryBuilderStatement(ui, sink, 0, (statement) =>
+      statement.kind === 'select' ? { ...statement, terminated: true } : statement
+    );
+    assert.strictEqual(ui.document.statements[0].terminated, true);
+    assert.strictEqual(sink.messages.length, 2);
+    updateQueryBuilderStatement(ui, sink, 5, (statement) => statement);
+    updateQueryBuilderStatement(ui, sink, -1, (statement) => statement);
+    assert.strictEqual(sink.messages.length, 2);
+  });
+
+  test('переключатели активной инструкции: distinct, top, autoOrder и завершающая ;', () => {
+    const document = parseOk('ВЫБРАТЬ ПЕРВЫЕ 10 Т.Код ИЗ Справочник.Т КАК Т; ВЫБРАТЬ 2');
+    const ui = createQueryBuilderUiState(initialState(document));
+    const sink = createSink();
+    setQueryBuilderDistinct(ui, sink, true);
+    setQueryBuilderAutoOrder(ui, sink, true);
+    setQueryBuilderTop(ui, sink, ' 5 ');
+    setQueryBuilderTop(ui, sink, '5');
+    setQueryBuilderTrailingSemicolon(ui, sink, true);
+    assert.strictEqual(ui.document.statements.map((statement) => statement.kind)[0], 'select');
+    if (ui.document.statements[0].kind === 'select') {
+      assert.strictEqual(ui.document.statements[0].query.head.distinct, true);
+      assert.strictEqual(ui.document.statements[0].query.autoOrder, true);
+      assert.strictEqual(ui.document.statements[0].query.head.top?.count, '5');
+    }
+    assert.strictEqual(ui.document.statements[1].terminated, true);
+    assert.strictEqual(lastUpdate(sink.messages).statements[1].terminated, true);
+
+    setQueryBuilderTop(ui, sink, undefined);
+    assert.strictEqual(
+      ui.document.statements[0].kind === 'select'
+        ? ui.document.statements[0].query.head.top
+        : 'unexpected',
+      undefined
+    );
+    setQueryBuilderTop(ui, sink, undefined);
+    updateQueryBuilderStatement(ui, sink, 0, (statement) =>
+      statement.kind === 'select'
+        ? {
+            ...statement,
+            query: {
+              ...statement.query,
+              head: {
+                ...statement.query.head,
+                top: { count: '7', comments: [{ kind: 'line', raw: '// про топ' }] },
+              },
+            },
+          }
+        : statement
+    );
+    setQueryBuilderTop(ui, sink, '  ');
+    assert.strictEqual(
+      ui.document.statements[0].kind === 'select'
+        ? ui.document.statements[0].query.head.top
+        : 'unexpected',
+      undefined
+    );
+    updateQueryBuilderStatement(ui, sink, 0, (statement) =>
+      statement.kind === 'select'
+        ? {
+            ...statement,
+            query: {
+              ...statement.query,
+              head: {
+                ...statement.query.head,
+                top: { count: '7', comments: [{ kind: 'line', raw: '// про топ' }] },
+              },
+            },
+          }
+        : statement
+    );
+    setQueryBuilderTop(ui, sink, '8');
+    const top = ui.document.statements[0].kind === 'select'
+      ? ui.document.statements[0].query.head.top
+      : undefined;
+    assert.strictEqual(top?.count, '8');
+    assert.deepStrictEqual(top.comments, [{ kind: 'line', raw: '// про топ' }]);
+
+    const withoutTop = createQueryBuilderUiState(initialState(parseOk('ВЫБРАТЬ 1')));
+    const withoutTopSink = createSink();
+    setQueryBuilderTop(withoutTop, withoutTopSink, ' 3 ');
+    assert.strictEqual(
+      withoutTop.document.statements[0].kind === 'select'
+        ? withoutTop.document.statements[0].query.head.top?.count
+        : undefined,
+      '3'
+    );
+
+    const drop = parseOk('УНИЧТОЖИТЬ Вт');
+    const dropUi = createQueryBuilderUiState(initialState(drop));
+    const dropSink = createSink();
+    setQueryBuilderDistinct(dropUi, dropSink, true);
+    setQueryBuilderTop(dropUi, dropSink, '1');
+    setQueryBuilderAutoOrder(dropUi, dropSink, true);
+    assert.strictEqual(dropSink.messages.length, 0);
+
+    const emptyUi = createQueryBuilderUiState(initialState({ statements: [] }));
+    const emptySink = createSink();
+    setQueryBuilderDistinct(emptyUi, emptySink, true);
+    setQueryBuilderAutoOrder(emptyUi, emptySink, true);
+    setQueryBuilderTop(emptyUi, emptySink, '1');
+    setQueryBuilderTrailingSemicolon(emptyUi, emptySink, true);
+    assert.strictEqual(emptySink.messages.length, 0);
+  });
+
+  test('добавление, удаление и перемещение инструкций пакета сохраняют границы и активную', () => {
+    const ui = createQueryBuilderUiState(initialState({ statements: [] }));
+    const sink = createSink();
+    addQueryBuilderSelectStatement(ui, sink, ' Вт1 ');
+    assert.strictEqual(ui.document.statements.length, 1);
+    assert.strictEqual(ui.document.statements.map((statement) => statement.kind)[0], 'select');
+    assert.strictEqual(
+      ui.document.statements[0].kind === 'select' ? ui.document.statements[0].into : undefined,
+      'Вт1'
+    );
+    assert.strictEqual(ui.activeStatementIndex, 0);
+
+    addQueryBuilderSelectStatement(ui, sink);
+    assert.strictEqual(ui.document.statements.length, 2);
+    assert.strictEqual(ui.document.statements[0].terminated, true);
+    assert.strictEqual(ui.document.statements[1].terminated, false);
+    assert.strictEqual(
+      ui.document.statements[1].kind === 'select' ? ui.document.statements[1].into : 'unexpected',
+      undefined
+    );
+    assert.strictEqual(ui.activeStatementIndex, 1);
+
+    addQueryBuilderDropStatement(ui, sink, ' Вт2 ');
+    assert.strictEqual(ui.document.statements.length, 3);
+    assert.strictEqual(ui.document.statements[1].terminated, true);
+    assert.strictEqual(ui.document.statements[2].kind, 'drop');
+    assert.strictEqual(dropTableAt(ui.document, 2), 'Вт2');
+    addQueryBuilderDropStatement(ui, sink);
+    assert.strictEqual(
+      ui.document.statements[3].kind === 'drop' ? ui.document.statements[3].table : 'unexpected',
+      ''
+    );
+    assert.strictEqual(ui.activeStatementIndex, 3);
+
+    selectQueryBuilderStatement(ui, 2);
+    removeQueryBuilderStatement(ui, sink, 1);
+    assert.strictEqual(ui.document.statements.length, 3);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+    removeQueryBuilderStatement(ui, sink, 10);
+    removeQueryBuilderStatement(ui, sink, -1);
+    assert.strictEqual(ui.document.statements.length, 3);
+
+    selectQueryBuilderStatement(ui, 1);
+    moveQueryBuilderStatement(ui, sink, 1, -1);
+    assert.strictEqual(ui.document.statements.length, 3);
+    assert.strictEqual(ui.activeStatementIndex, 0);
+    assert.strictEqual(ui.document.statements[0].kind, 'drop');
+    moveQueryBuilderStatement(ui, sink, 0, 1);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+    assert.strictEqual(ui.document.statements[1].kind, 'drop');
+    moveQueryBuilderStatement(ui, sink, 0, -1);
+    moveQueryBuilderStatement(ui, sink, 2, 1);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+
+    selectQueryBuilderStatement(ui, 0);
+    moveQueryBuilderStatement(ui, sink, 2, -1);
+    assert.strictEqual(ui.activeStatementIndex, 0);
+    assert.strictEqual(ui.document.statements.map((statement) => statement.kind)[0], 'select');
+
+    const two = createQueryBuilderUiState(initialState(parseOk('ВЫБРАТЬ 1; ВЫБРАТЬ 2')));
+    selectQueryBuilderStatement(two, 0);
+    const twoSink = createSink();
+    moveQueryBuilderStatement(two, twoSink, 1, 1);
+    assert.strictEqual(two.activeStatementIndex, 0);
+    removeQueryBuilderStatement(two, twoSink, 0);
+    assert.strictEqual(two.document.statements.length, 1);
+    assert.strictEqual(two.activeStatementIndex, 0);
+
+    const targetActive = createQueryBuilderUiState(initialState(parseOk('ВЫБРАТЬ 1; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 2')));
+    selectQueryBuilderStatement(targetActive, 1);
+    const targetActiveSink = createSink();
+    moveQueryBuilderStatement(targetActive, targetActiveSink, 0, 1);
+    assert.strictEqual(targetActive.activeStatementIndex, 0);
+    assert.strictEqual(targetActive.document.statements[0].kind, 'drop');
+  });
+
+  test('availableFields учитывает источники активной инструкции, псевдонимы, синонимы и пустые таблицы', () => {
+    const parsedDocument = parseOk([
+      'ВЫБРАТЬ Т.Код',
+      'ИЗ Справочник.Т КАК Т',
+      'ЛЕВОЕ СОЕДИНЕНИЕ Справочник.У КАК У ПО Т.Код = У.Код',
+      'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.Пустая ПО Т.Код = 1',
+      'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.БезПолей ПО Т.Код = 1',
+      'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.Пробел ПО Т.Код = 1',
+      'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.НетПолей ПО Т.Код = 1',
+      'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.Белый ПО Т.Код = 1',
+    ].join('\n'));
+    const document: QueryDocument = {
+      ...parsedDocument,
+      statements: parsedDocument.statements.map((statement) => {
+        if (statement.kind !== 'select' || statement.query.head.from === null) {
+          return statement;
+        }
+        return {
+          ...statement,
+          query: {
+            ...statement.query,
+            head: {
+              ...statement.query.head,
+              from: {
+                ...statement.query.head.from,
+                joins: statement.query.head.from.joins.map((join) => {
+                  if (join.source.kind !== 'table') {
+                    return join;
+                  }
+                  if (join.source.table === 'Справочник.Пробел') {
+                    return { ...join, source: { ...join.source, alias: '  ' } };
+                  }
+                  if (join.source.table === 'Справочник.Белый') {
+                    return { ...join, source: { ...join.source, table: '   ' } };
+                  }
+                  return join;
+                }),
+              },
+            },
+          },
+        };
+      }),
     };
     const state = {
-      ...initialState(model),
-      fields: {
+      ...initialState(document, 0, {
         'Справочник.Т': [
           { name: 'Код', synonym: 'Код' },
           { name: 'Наименование', synonym: 'Наименование' },
         ],
         'Справочник.У': [{ name: 'Код' }, { name: 'Сумма', synonym: 'Сумма' }],
-        'Справочник.В': [{ name: 'Код', synonym: 'Код валюты' }],
-      },
+        'Справочник.Пустая': [],
+        'Справочник.БезПолей': [],
+        'Справочник.Пробел': [{ name: 'Код', synonym: 'Код пробел' }],
+      }),
     };
     const ui = createQueryBuilderUiState(state);
     assert.deepStrictEqual(availableQueryBuilderFields(ui), [
       { value: 'Т.Код', label: 'Т.Код — Код' },
       { value: 'Т.Наименование', label: 'Т.Наименование — Наименование' },
-      { value: 'Справочник.У.Код', label: 'Справочник.У.Код' },
-      { value: 'Справочник.У.Сумма', label: 'Справочник.У.Сумма — Сумма' },
-      { value: 'Справочник.В.Код', label: 'Справочник.В.Код — Код валюты' },
+      { value: 'У.Код', label: 'У.Код' },
+      { value: 'У.Сумма', label: 'У.Сумма — Сумма' },
+      { value: 'Справочник.Пробел.Код', label: 'Справочник.Пробел.Код — Код пробел' },
     ]);
 
-    ui.model = { ...ui.model, from: null, joins: [] };
-    assert.deepStrictEqual(availableQueryBuilderFields(ui), []);
+    const noFrom = parseOk('ВЫБРАТЬ 1');
+    const noFromUi = createQueryBuilderUiState({ ...state, document: noFrom });
+    assert.deepStrictEqual(availableQueryBuilderFields(noFromUi), []);
+    const dropUi = createQueryBuilderUiState({ ...state, document: parseOk('УНИЧТОЖИТЬ Вт') });
+    assert.deepStrictEqual(availableQueryBuilderFields(dropUi), []);
+    const emptyUi = createQueryBuilderUiState({ ...state, document: { statements: [] } });
+    assert.deepStrictEqual(availableQueryBuilderFields(emptyUi), []);
+    const subquery = parseOk('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П');
+    const subqueryUi = createQueryBuilderUiState({ ...state, document: subquery });
+    assert.deepStrictEqual(availableQueryBuilderFields(subqueryUi), []);
   });
 
-  test('изменение модели и переключатели отправляют update с копией модели', () => {
-    const ui = createQueryBuilderUiState(initialState(baseModel()));
+  test('availableFields не дублирует одинаковые поля источников', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код',
+      'ИЗ Справочник.Т КАК Т',
+      'ВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.Т КАК Т ПО Т.Код = Т.Код',
+    ].join('\n'));
+    const ui = createQueryBuilderUiState(
+      initialState(document, 0, { 'Справочник.Т': [{ name: 'Код' }] })
+    );
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), [{ value: 'Т.Код', label: 'Т.Код' }]);
+  });
+
+  test('запрос полей: таблицы, нормализация и рекурсивный сбор по всему документу', () => {
     const sink = createSink();
-    const next: QueryModel = { ...ui.model, where: 'Т.Код = &Код' };
-    applyQueryBuilderModel(ui, sink, next);
-    assert.strictEqual(ui.model, next);
-    assert.deepStrictEqual(sink.messages, [{ type: 'update', model: next }]);
-    assert.notStrictEqual((sink.messages[0] as { model: QueryModel }).model, next);
-
-    setQueryBuilderDistinct(ui, sink, true);
-    setQueryBuilderAutoOrder(ui, sink, true);
-    setQueryBuilderTrailingSemicolon(ui, sink, true);
-    assert.strictEqual(ui.model.distinct, true);
-    assert.strictEqual(ui.model.autoOrder, true);
-    assert.strictEqual(ui.model.trailingSemicolon, true);
-    const trailing = sink.messages[sink.messages.length - 1] as { type: string; model: QueryModel };
-    assert.strictEqual(trailing.type, 'update');
-    assert.strictEqual(trailing.model.trailingSemicolon, true);
-
     requestQueryBuilderTableFields(sink, '  Справочник.Т  ');
     requestQueryBuilderTableFields(sink, '   ');
-    assert.deepStrictEqual(sink.messages[sink.messages.length - 1], {
-      type: 'requestTableFields',
-      table: 'Справочник.Т',
-    });
-    assert.strictEqual(
-      sink.messages.filter((message) => message.type === 'requestTableFields').length,
-      1
+    assert.deepStrictEqual(sink.messages, [{ type: 'requestTableFields', table: 'Справочник.Т' }]);
+
+    const document = parseOk([
+      'ВЫБРАТЬ Т.А ПОМЕСТИТЬ Вт',
+      'ИЗ Справочник.Т КАК Т',
+      'ЛЕВОЕ СОЕДИНЕНИЕ Справочник.У КАК У ПО Т.А = У.А;',
+      'ВЫБРАТЬ П.А',
+      'ИЗ (ВЫБРАТЬ Б.А ИЗ Справочник.Б КАК Б) КАК П',
+      'ОБЪЕДИНИТЬ',
+      'ВЫБРАТЬ В2.А ИЗ Справочник.В КАК В2;',
+      'ВЫБРАТЬ * ИЗ Вт',
+    ].join('\n'));
+    const ui = createQueryBuilderUiState(
+      initialState(document, 0, { 'Справочник.Т': [{ name: 'А' }] })
     );
+    const initialSink = createSink();
+    requestInitialQueryBuilderFields(ui, initialSink);
+    assert.deepStrictEqual(initialSink.messages, [
+      { type: 'requestTableFields', table: 'Справочник.У' },
+      { type: 'requestTableFields', table: 'Справочник.Б' },
+      { type: 'requestTableFields', table: 'Справочник.В' },
+    ]);
+    const repeated = createSink();
+    requestInitialQueryBuilderFields(ui, repeated);
+    assert.deepStrictEqual(repeated.messages, initialSink.messages);
+    const emptySink = createSink();
+    requestInitialQueryBuilderFields(createQueryBuilderUiState(initialState()), emptySink);
+    assert.deepStrictEqual(emptySink.messages, []);
   });
 
-  test('обработчики host-сообщений не откатывают локальную модель без replaceModel', () => {
-    const ui = createQueryBuilderUiState(initialState(baseModel()));
-    const localModel: QueryModel = { ...ui.model, where: 'Т.Код = 1' };
-    ui.model = localModel;
+  test('обработчики host-сообщений не откатывают локальный документ без replaceDocument', () => {
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    const local = parseOk('ВЫБРАТЬ Т.Код ИЗ Справочник.Т КАК Т ГДЕ Т.Код = 1');
+    ui.document = local;
+    const hostDocument = parseOk('ВЫБРАТЬ 1; ВЫБРАТЬ 2');
     const hostState: QueryBuilderStateDto = {
-      ...initialState({ ...baseModel(), where: 'Т.Старое = 1' }),
+      ...initialState(hostDocument, 1),
       fields: { 'Справочник.Т': [{ name: 'Код' }] },
     };
     const stateMessage: Extract<QueryBuilderHostMessage, { type: 'queryBuilderState' }> = {
       type: 'queryBuilderState',
       state: hostState,
-      replaceModel: false,
+      replaceDocument: false,
     };
     applyQueryBuilderHostState(ui, stateMessage);
     assert.strictEqual(ui.state, hostState);
-    assert.strictEqual(ui.model, localModel);
+    assert.strictEqual(ui.document, local);
+    assert.strictEqual(ui.activeStatementIndex, 0);
 
     const replaceMessage: Extract<QueryBuilderHostMessage, { type: 'queryBuilderState' }> = {
       type: 'queryBuilderState',
       state: hostState,
-      replaceModel: true,
+      replaceDocument: true,
     };
     applyQueryBuilderHostState(ui, replaceMessage);
-    assert.deepStrictEqual(ui.model, hostState.model);
-    assert.notStrictEqual(ui.model, hostState.model);
+    assert.deepStrictEqual(ui.document, hostDocument);
+    assert.notStrictEqual(ui.document, hostDocument);
+    assert.strictEqual(ui.activeStatementIndex, 1);
 
-    const modelBeforePreview = ui.model;
+    const beforePreview = ui.document;
     applyQueryBuilderHostPreview(ui, {
       type: 'queryBuilderPreview',
       previewQuery: 'ВЫБРАТЬ\n\tТ.Код\nИЗ\n\tСправочник.Т КАК Т',
@@ -155,7 +464,7 @@ suite('Конструктор запросов 1С: чистая UI-логика
     });
     assert.strictEqual(ui.state.previewQuery, 'ВЫБРАТЬ\n\tТ.Код\nИЗ\n\tСправочник.Т КАК Т');
     assert.deepStrictEqual(ui.state.validationErrors, []);
-    assert.strictEqual(ui.model, modelBeforePreview);
+    assert.strictEqual(ui.document, beforePreview);
 
     applyQueryBuilderHostStatus(ui, {
       type: 'queryBuilderStatus',
@@ -166,29 +475,106 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assert.strictEqual(ui.statusMessage, 'Ошибка проверки');
   });
 
-  test('requestInitialQueryBuilderFields запрашивает только недостающие таблицы', () => {
-    const model: QueryModel = {
-      ...baseModel(),
-      joins: [
-        { kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.Код = У.Код' },
-        { kind: 'inner', source: { table: 'Справочник.Т' }, condition: 'Т.Код = 1' },
-        { kind: 'inner', source: { table: '   ' }, condition: 'Т.Код = 1' },
+  test('createEmptySelectStatement и updateQueryBuilderStatement работают с drop-инструкцией', () => {
+    const statement: QueryStatement = createEmptySelectStatement();
+    assert.strictEqual(statement.kind, 'select');
+    const ui = createQueryBuilderUiState(initialState({ statements: [statement, { kind: 'drop', table: 'Вт', terminated: false }] }));
+    selectQueryBuilderStatement(ui, 1);
+    const sink = createSink();
+    updateQueryBuilderStatement(ui, sink, 1, (current) =>
+      current.kind === 'drop' ? { ...current, table: 'Другая' } : current
+    );
+    assert.strictEqual(ui.document.statements[1].kind, 'drop');
+    assert.strictEqual(dropTableAt(ui.document, 1), 'Другая');
+  });
+
+  test('availableFields: ВТ предыдущей инструкции, виртуальные таблицы, подзапросы и активная УНИЧТОЖИТЬ', () => {
+    const document = parseOk([
+      'ВЫБРАТЬ Т.Код КАК Код, Т.Наименование КАК Наим ПОМЕСТИТЬ Вт ИЗ Справочник.Товары КАК Т;',
+      [
+        'ВЫБРАТЬ Вр.Код, П.Поле',
+        'ИЗ Вт КАК Вр',
+        'ЛЕВОЕ СОЕДИНЕНИЕ (ВЫБРАТЬ Ск.Поле ИЗ Справочник.Склады КАК Ск) КАК П ПО Вр.Код = П.Поле;',
+      ].join('\n'),
+      'ВЫБРАТЬ Ос.Количество ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК Ос;',
+      'УНИЧТОЖИТЬ Вт',
+    ].join('\n'));
+    const fields = {
+      'Справочник.Товары': [
+        { name: 'Код', synonym: 'Код товара', type: 'Строка' },
+        { name: 'Наименование', synonym: 'Наименование товара' },
+      ],
+      'Справочник.Склады': [{ name: 'Поле', synonym: 'Поле склада', type: 'Число' }],
+      'РегистрНакопления.ТоварыНаСкладах.Остатки': [
+        { name: 'Количество', synonym: 'Количество остаток', type: 'Число' },
       ],
     };
-    const state = {
-      ...initialState(model),
-      fields: { 'Справочник.Т': [{ name: 'Код' }] },
-    };
-    const ui = createQueryBuilderUiState(state);
-    const sink = createSink();
-    requestInitialQueryBuilderFields(ui, sink);
-    assert.deepStrictEqual(sink.messages, [{ type: 'requestTableFields', table: 'Справочник.У' }]);
+    const ui = createQueryBuilderUiState(initialState(document, 1, fields));
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), [
+      { value: 'Вр.Код', label: 'Вр.Код — Код товара' },
+      { value: 'Вр.Наим', label: 'Вр.Наим — Наименование товара' },
+      { value: 'П.Поле', label: 'П.Поле — Поле склада' },
+    ]);
+    selectQueryBuilderStatement(ui, 2);
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), [
+      { value: 'Ос.Количество', label: 'Ос.Количество — Количество остаток' },
+    ]);
+    selectQueryBuilderStatement(ui, 3);
+    assert.deepStrictEqual(availableQueryBuilderFields(ui), []);
+  });
 
-    const joinOnly = createQueryBuilderUiState({
-      ...initialState({ ...createEmptyQueryModel(), from: null, joins: [{ kind: 'left', source: { table: 'Справочник.У' }, condition: '1 = 1' }] }),
+  test('добавление, удаление и перемещение сохраняют комментарии и завершающие ;', () => {
+    const document = parseOk([
+      '// первый',
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт;',
+      '// второй',
+      'УНИЧТОЖИТЬ Вт;',
+    ].join('\n'));
+    const firstComments = document.statements[0].comments;
+    const secondComments = document.statements[1].comments;
+    assert.ok(firstComments !== undefined && secondComments !== undefined);
+    const ui = createQueryBuilderUiState(initialState(document));
+    const sink = createSink();
+    addQueryBuilderSelectStatement(ui, sink, 'Вт2');
+    assert.deepStrictEqual(ui.document.statements[0].comments, firstComments);
+    assert.deepStrictEqual(ui.document.statements[1].comments, secondComments);
+    assert.strictEqual(ui.document.statements[0].terminated, true);
+    assert.strictEqual(ui.document.statements[1].terminated, true);
+    assert.strictEqual(ui.document.statements[2].terminated, false);
+
+    moveQueryBuilderStatement(ui, sink, 2, -1);
+    assert.deepStrictEqual(ui.document.statements[2].comments, secondComments);
+    assert.strictEqual(ui.document.statements[2].terminated, true);
+    assert.strictEqual(ui.activeStatementIndex, 1);
+
+    removeQueryBuilderStatement(ui, sink, 1);
+    assert.deepStrictEqual(ui.document.statements[0].comments, firstComments);
+    assert.deepStrictEqual(ui.document.statements[1].comments, secondComments);
+    assert.strictEqual(ui.document.statements.length, 2);
+
+    setQueryBuilderTrailingSemicolon(ui, sink, false);
+    assert.strictEqual(ui.document.statements[1].terminated, false);
+    assert.deepStrictEqual(ui.document.statements[0].comments, firstComments);
+    setQueryBuilderTrailingSemicolon(ui, sink, true);
+    assert.strictEqual(ui.document.statements[1].terminated, true);
+  });
+
+  test('предпросмотр с ошибками валидации показывает их и не откатывает локальный документ', () => {
+    const ui = createQueryBuilderUiState(initialState(baseDocument()));
+    const local = parseOk('ВЫБРАТЬ Т.Код ИЗ Справочник.Т КАК Т; УНИЧТОЖИТЬ Вт');
+    ui.document = local;
+    applyQueryBuilderHostPreview(ui, {
+      type: 'queryBuilderPreview',
+      previewQuery: 'ВЫБРАТЬ\n\tТ.Код\nИЗ\n\tСправочник.Т КАК Т;\nУНИЧТОЖИТЬ Вт',
+      validationErrors: ['Инструкция 2: временная таблица «Вт» не существует.'],
     });
-    const joinSink = createSink();
-    requestInitialQueryBuilderFields(joinOnly, joinSink);
-    assert.deepStrictEqual(joinSink.messages, [{ type: 'requestTableFields', table: 'Справочник.У' }]);
+    assert.strictEqual(ui.document, local);
+    assert.strictEqual(
+      ui.state.previewQuery,
+      'ВЫБРАТЬ\n\tТ.Код\nИЗ\n\tСправочник.Т КАК Т;\nУНИЧТОЖИТЬ Вт'
+    );
+    assert.deepStrictEqual(ui.state.validationErrors, [
+      'Инструкция 2: временная таблица «Вт» не существует.',
+    ]);
   });
 });

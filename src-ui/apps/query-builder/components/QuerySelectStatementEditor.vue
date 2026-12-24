@@ -1,0 +1,304 @@
+<template>
+  <div class="statement-editor">
+    <label class="comments-label">Комментарии инструкции
+      <textarea
+        rows="2"
+        :value="commentsToText(statement.comments)"
+        placeholder="// комментарий"
+        @change="setStatementComments(($event.target as HTMLTextAreaElement).value)"
+      />
+    </label>
+    <div v-if="allowInto" class="row">
+      <label class="grow">ПОМЕСТИТЬ
+        <input
+          :value="statement.into ?? ''"
+          placeholder="Имя временной таблицы"
+          @input="setInto(($event.target as HTMLInputElement).value)"
+        />
+      </label>
+    </div>
+    <div class="row">
+      <label class="check">
+        <input
+          type="checkbox"
+          :checked="statement.query.autoOrder"
+          @change="setAutoOrder(($event.target as HTMLInputElement).checked)"
+        >
+        АВТОУПОРЯДОЧИВАНИЕ
+      </label>
+    </div>
+
+    <QuerySelectBranchEditor
+      :branch="statement.query.head"
+      :tables="tables"
+      :available-fields="availableFields"
+      @update:branch="setHead"
+      @request-table-fields="requestTableFields"
+    />
+
+    <div class="section">
+      <div class="section-title">ОБЪЕДИНЕНИЯ</div>
+      <div
+        v-for="(union, index) in statement.query.unions"
+        :key="`union-${index}`"
+        class="union-editor"
+      >
+        <div class="row">
+          <label class="check">
+            <input
+              type="checkbox"
+              :checked="union.all"
+              @change="setUnionAll(index, ($event.target as HTMLInputElement).checked)"
+            >
+            ОБЪЕДИНИТЬ ВСЕ
+          </label>
+          <button type="button" class="secondary" @click="removeUnion(index)">
+            Удалить объединение
+          </button>
+        </div>
+        <label class="comments-label">Комментарии объединения
+          <textarea
+            rows="1"
+            :value="commentsToText(union.comments)"
+            @change="setUnionComments(index, ($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+        <QuerySelectBranchEditor
+          :branch="union.branch"
+          :tables="tables"
+          :available-fields="availableFields"
+          @update:branch="setUnionBranch(index, $event)"
+          @request-table-fields="requestTableFields"
+        />
+      </div>
+      <button type="button" class="secondary" @click="addUnion">Добавить ОБЪЕДИНИТЬ</button>
+    </div>
+
+    <div class="section">
+      <div class="section-title">УПОРЯДОЧИТЬ ПО</div>
+      <div
+        v-for="(item, index) in statement.query.orderBy"
+        :key="`order-${index}`"
+        class="item-row"
+      >
+        <QueryExpressionInput
+          :model-value="item.expression"
+          :available-fields="availableFields"
+          @update:modelValue="setOrderExpression(index, $event)"
+        />
+        <select :value="item.direction ?? ''" @change="setOrderDirection(index, $event)">
+          <option value="">Направление</option>
+          <option value="asc">ВОЗР</option>
+          <option value="desc">УБЫВ</option>
+        </select>
+        <label class="comments-label">Комментарии
+          <textarea
+            rows="1"
+            :value="commentsToText(item.comments)"
+            @change="setOrderComments(index, ($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+        <button type="button" class="secondary" @click="removeOrder(index)">Удалить</button>
+      </div>
+      <button type="button" class="secondary" @click="addOrder">Добавить сортировку</button>
+    </div>
+
+    <div class="section">
+      <div class="section-title">ИТОГИ</div>
+      <template v-if="statement.query.totals">
+        <QueryTotalsEditor
+          :totals="statement.query.totals"
+          :available-fields="availableFields"
+          @update:totals="setTotals"
+        />
+        <button type="button" class="secondary" @click="removeTotals">Убрать ИТОГИ</button>
+      </template>
+      <button v-else type="button" class="secondary" @click="addTotals">Добавить ИТОГИ</button>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { QueryMetadataTableDto } from '@ui-shared/types/queryBuilder';
+import type { QueryBuilderFieldOption } from '../../../../src/domain/query/QueryBuilderUiState';
+import type {
+  QueryExpression,
+  QueryOrderItem,
+  QuerySelectBranch,
+  QuerySelectQuery,
+  QuerySelectStatement,
+  QueryTotals,
+  QueryUnionBranch,
+} from '../../../../src/domain/query/QueryModel';
+import { commentsToText, withComments } from '../comments';
+import QueryExpressionInput from './QueryExpressionInput.vue';
+import QuerySelectBranchEditor from './QuerySelectBranchEditor.vue';
+import QueryTotalsEditor from './QueryTotalsEditor.vue';
+
+const props = withDefaults(defineProps<{
+  statement: QuerySelectStatement;
+  tables: readonly QueryMetadataTableDto[];
+  availableFields: readonly QueryBuilderFieldOption[];
+  allowInto?: boolean;
+}>(), {
+  allowInto: true,
+});
+
+const emit = defineEmits<{
+  (event: 'update:statement', value: QuerySelectStatement): void;
+  (event: 'requestTableFields', table: string): void;
+}>();
+
+const statement = computed(() => props.statement);
+
+function defaultBranch(): QuerySelectBranch {
+  return {
+    distinct: false,
+    select: [{ expression: { kind: 'name', parts: ['Поле'] } }],
+    from: null,
+    groupBy: [],
+  };
+}
+
+function updateQuery(update: (current: QuerySelectQuery) => QuerySelectQuery): void {
+  emit('update:statement', { ...statement.value, query: update(statement.value.query) });
+}
+
+function setStatementComments(value: string): void {
+  emit('update:statement', withComments(statement.value, value));
+}
+
+function setInto(value: string): void {
+  if (value === '') {
+    const rest = { ...statement.value };
+    Reflect.deleteProperty(rest, 'into');
+    emit('update:statement', rest);
+    return;
+  }
+  emit('update:statement', { ...statement.value, into: value });
+}
+
+function setAutoOrder(value: boolean): void {
+  updateQuery((current) => ({ ...current, autoOrder: value }));
+}
+
+function setHead(branch: QuerySelectBranch): void {
+  updateQuery((current) => ({ ...current, head: branch }));
+}
+
+function updateUnion(
+  index: number,
+  update: (union: QueryUnionBranch) => QueryUnionBranch
+): void {
+  updateQuery((current) => ({
+    ...current,
+    unions: current.unions.map((union, position) =>
+      position === index ? update(union) : union
+    ),
+  }));
+}
+
+function setUnionAll(index: number, value: boolean): void {
+  updateUnion(index, (union) => ({ ...union, all: value }));
+}
+
+function setUnionBranch(index: number, branch: QuerySelectBranch): void {
+  updateUnion(index, (union) => ({ ...union, branch }));
+}
+
+function setUnionComments(index: number, value: string): void {
+  updateUnion(index, (union) => withComments(union, value));
+}
+
+function addUnion(): void {
+  updateQuery((current) => ({
+    ...current,
+    unions: [...current.unions, { all: false, branch: defaultBranch() }],
+  }));
+}
+
+function removeUnion(index: number): void {
+  updateQuery((current) => ({
+    ...current,
+    unions: current.unions.filter((_, position) => position !== index),
+  }));
+}
+
+function updateOrder(
+  index: number,
+  update: (item: QueryOrderItem) => QueryOrderItem
+): void {
+  updateQuery((current) => ({
+    ...current,
+    orderBy: current.orderBy.map((item, position) =>
+      position === index ? update(item) : item
+    ),
+  }));
+}
+
+function setOrderExpression(index: number, expression: QueryExpression): void {
+  updateOrder(index, (item) => ({ ...item, expression }));
+}
+
+function setOrderDirection(index: number, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  updateOrder(index, (item) => {
+    if (value !== 'asc' && value !== 'desc') {
+      const rest = { ...item };
+      Reflect.deleteProperty(rest, 'direction');
+      return rest;
+    }
+    return { ...item, direction: value };
+  });
+}
+
+function setOrderComments(index: number, value: string): void {
+  updateOrder(index, (item) => withComments(item, value));
+}
+
+function addOrder(): void {
+  updateQuery((current) => ({
+    ...current,
+    orderBy: [
+      ...current.orderBy,
+      { expression: { kind: 'name', parts: ['Поле'] } },
+    ],
+  }));
+}
+
+function removeOrder(index: number): void {
+  updateQuery((current) => ({
+    ...current,
+    orderBy: current.orderBy.filter((_, position) => position !== index),
+  }));
+}
+
+function setTotals(totals: QueryTotals): void {
+  updateQuery((current) => ({ ...current, totals }));
+}
+
+function addTotals(): void {
+  updateQuery((current) => ({
+    ...current,
+    totals: {
+      aggregates: [
+        { aggregate: 'СУММА', expression: { kind: 'name', parts: ['Поле'] } },
+      ],
+      groupBy: [{ kind: 'overall' }],
+    },
+  }));
+}
+
+function removeTotals(): void {
+  updateQuery((current) => {
+    const rest = { ...current };
+    Reflect.deleteProperty(rest, 'totals');
+    return rest;
+  });
+}
+
+function requestTableFields(table: string): void {
+  emit('requestTableFields', table);
+}
+</script>

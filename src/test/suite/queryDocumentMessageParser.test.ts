@@ -1,0 +1,714 @@
+import * as assert from 'assert';
+import type {
+  QueryDocument,
+  QueryExpression,
+  QuerySelectBranch,
+  QuerySelectQuery,
+  QuerySelectStatement,
+  QueryTableSource,
+} from '../../domain/query/QueryModel';
+import {
+  parseQueryBuilderUiMessage,
+  parseQueryDocumentDto,
+} from '../../ui/views/queryBuilder/queryDocumentMessageParser';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
+
+const LINE: { readonly kind: 'line'; readonly raw: string } = { kind: 'line', raw: '// комментарий' };
+const BLOCK: { readonly kind: 'block'; readonly raw: string } = { kind: 'block', raw: '/* блок */' };
+
+const NAME: QueryExpression = { kind: 'name', parts: ['Т', 'Поле'] };
+const LITERAL: QueryExpression = { kind: 'literal', literalKind: 'string', raw: '"x"', comments: [LINE] };
+const PARAM: QueryExpression = { kind: 'parameter', name: 'П', comments: [BLOCK] };
+const NUMBER: QueryExpression = { kind: 'literal', literalKind: 'number', raw: '1' };
+
+function minimalBranch(): QuerySelectBranch {
+  return {
+    distinct: false,
+    select: [{ expression: NAME }],
+    from: null,
+    groupBy: [],
+  };
+}
+
+function minimalQuery(): QuerySelectQuery {
+  return {
+    head: minimalBranch(),
+    unions: [],
+    orderBy: [],
+    autoOrder: false,
+  };
+}
+
+function buildFullDocument(): QueryDocument {
+  const subquerySource: QueryTableSource = {
+    kind: 'table',
+    table: 'Справочник.У',
+    alias: 'У',
+  };
+  const selectQuery: QuerySelectQuery = {
+    head: {
+      distinct: true,
+      top: { count: '10', comments: [LINE] },
+      select: [
+        { expression: LITERAL, alias: 'Литерал', comments: [BLOCK] },
+        { expression: PARAM },
+        { expression: NAME, alias: 'Поле' },
+        {
+          expression: { kind: 'unary', operator: 'NOT', operand: NAME, comments: [LINE] },
+        },
+        {
+          expression: {
+            kind: 'binary',
+            operator: '=',
+            left: NAME,
+            right: LITERAL,
+            comments: [BLOCK],
+          },
+        },
+        {
+          expression: {
+            kind: 'between',
+            value: NAME,
+            low: NUMBER,
+            high: { kind: 'literal', literalKind: 'number', raw: '2' },
+            negated: true,
+          },
+        },
+        {
+          expression: {
+            kind: 'in',
+            value: NAME,
+            target: {
+              items: [
+                NAME,
+                { kind: 'literal', literalKind: 'boolean', raw: 'ИСТИНА' },
+              ],
+            },
+            hierarchy: false,
+            negated: false,
+          },
+        },
+        {
+          expression: {
+            kind: 'in',
+            value: NAME,
+            target: minimalQuery(),
+            hierarchy: true,
+            negated: true,
+            comments: [BLOCK],
+          },
+        },
+        {
+          expression: {
+            kind: 'like',
+            value: NAME,
+            pattern: { kind: 'literal', literalKind: 'string', raw: '"%a%"' },
+            negated: false,
+          },
+        },
+        {
+          expression: { kind: 'isNull', value: NAME, negated: true, comments: [LINE] },
+        },
+        {
+          expression: {
+            kind: 'cast',
+            value: NAME,
+            type: {
+              parts: ['Справочник', 'Номенклатура'],
+              parameters: ['10', '2'],
+              comments: [LINE],
+            },
+            comments: [BLOCK],
+          },
+        },
+        {
+          expression: {
+            kind: 'case',
+            operand: NAME,
+            branches: [
+              {
+                when: { kind: 'binary', operator: '=', left: NAME, right: NUMBER },
+                then: LITERAL,
+                comments: [LINE],
+              },
+            ],
+            otherwise: { kind: 'literal', literalKind: 'null', raw: 'NULL' },
+            comments: [BLOCK],
+          },
+        },
+        {
+          expression: {
+            kind: 'call',
+            name: 'СУММА',
+            distinct: true,
+            star: false,
+            arguments: [NAME],
+            comments: [LINE],
+          },
+        },
+        {
+          expression: {
+            kind: 'call',
+            name: 'КОЛИЧЕСТВО',
+            distinct: false,
+            star: true,
+            arguments: [],
+            comments: [BLOCK],
+          },
+        },
+        { expression: { kind: 'subquery', query: minimalQuery(), comments: [LINE] } },
+        { expression: { kind: 'paren', expression: NAME, comments: [BLOCK] } },
+      ],
+      from: {
+        source: {
+          kind: 'table',
+          table: 'Справочник.Т',
+          parameters: [LITERAL, PARAM],
+          alias: 'Т',
+          comments: [BLOCK],
+        },
+        joins: [
+          {
+            kind: 'left',
+            source: { kind: 'subquery', query: minimalQuery(), alias: 'П', comments: [LINE] },
+            condition: { kind: 'binary', operator: '=', left: NAME, right: NAME },
+            comments: [BLOCK],
+          },
+          {
+            kind: 'inner',
+            source: subquerySource,
+            condition: { kind: 'isNull', value: NAME, negated: false },
+          },
+          {
+            kind: 'right',
+            source: subquerySource,
+            condition: { kind: 'isNull', value: NAME, negated: false },
+          },
+          {
+            kind: 'full',
+            source: subquerySource,
+            condition: { kind: 'isNull', value: NAME, negated: false },
+          },
+          {
+            kind: 'cross',
+            source: { kind: 'table', table: 'Справочник.Крест' },
+          },
+        ],
+      },
+      where: { kind: 'binary', operator: 'AND', left: NAME, right: LITERAL },
+      groupBy: [NAME],
+      having: { kind: 'call', name: 'ЕСТЬNULL', distinct: false, star: false, arguments: [NAME, NUMBER] },
+      comments: [BLOCK],
+    },
+    unions: [
+      {
+        all: true,
+        branch: minimalBranch(),
+        comments: [LINE],
+      },
+    ],
+    orderBy: [
+      { expression: NAME, direction: 'desc', comments: [BLOCK] },
+      { expression: NAME },
+    ],
+    autoOrder: true,
+    totals: {
+      aggregates: [
+        { aggregate: 'СУММА', expression: NAME, comments: [LINE] },
+        { aggregate: 'КОЛИЧЕСТВО', expression: { kind: 'name', parts: ['*'] } },
+      ],
+      groupBy: [
+        { kind: 'overall', comments: [BLOCK] },
+        { kind: 'field', expression: NAME, hierarchy: 'onlyHierarchy', comments: [LINE] },
+        { kind: 'field', expression: NAME, hierarchy: 'none' },
+        { kind: 'field', expression: NAME, hierarchy: 'hierarchy' },
+      ],
+      comments: [BLOCK],
+    },
+  };
+  const selectStatement: QuerySelectStatement = {
+    kind: 'select',
+    into: 'Вт',
+    query: selectQuery,
+    terminated: true,
+    comments: [LINE],
+  };
+  return {
+    statements: [
+      selectStatement,
+      { kind: 'drop', table: 'Вт', terminated: true, comments: [BLOCK] },
+    ],
+    trailingComments: [LINE, BLOCK],
+  };
+}
+
+function rawClone(): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(buildFullDocument())) as Record<string, unknown>;
+}
+
+function asObj(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('ожидался объект');
+  }
+  return value as Record<string, unknown>;
+}
+
+function asList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new Error('ожидался массив');
+  }
+  return value as unknown[];
+}
+
+function statement(doc: Record<string, unknown>, index = 0): Record<string, unknown> {
+  return asObj(asList(doc.statements)[index]);
+}
+
+function queryOf(doc: Record<string, unknown>): Record<string, unknown> {
+  return asObj(statement(doc).query);
+}
+
+function headOf(doc: Record<string, unknown>): Record<string, unknown> {
+  return asObj(queryOf(doc).head);
+}
+
+function fromOf(doc: Record<string, unknown>): Record<string, unknown> {
+  return asObj(headOf(doc).from);
+}
+
+function itemOf(doc: Record<string, unknown>, index: number): Record<string, unknown> {
+  return asObj(asList(headOf(doc).select)[index]);
+}
+
+function exprOf(doc: Record<string, unknown>, index: number): Record<string, unknown> {
+  return asObj(itemOf(doc, index).expression);
+}
+
+function withMutation(mutator: (doc: Record<string, unknown>) => void): unknown {
+  const doc = rawClone();
+  mutator(doc);
+  return doc;
+}
+
+suite('Конструктор запросов 1С: строгий разбор QueryDocument из webview (#328)', () => {
+  test('валидный полный документ проходит без потерь, минимальный документ сохраняет структуру', () => {
+    const full = buildFullDocument();
+    const parsedFull = parseQueryDocumentDto(JSON.parse(JSON.stringify(full)));
+    assert.deepStrictEqual(parsedFull, full);
+
+    const minimal: QueryDocument = {
+      statements: [
+        {
+          kind: 'select',
+          query: minimalQuery(),
+          terminated: false,
+        },
+        { kind: 'drop', table: 'Вт', terminated: false },
+      ],
+    };
+    assert.deepStrictEqual(parseQueryDocumentDto(JSON.parse(JSON.stringify(minimal))), minimal);
+
+    const mediumQuery: QuerySelectQuery = {
+      head: {
+        distinct: false,
+        top: { count: '1' },
+        select: [
+          { expression: { kind: 'literal', literalKind: 'number', raw: '1' } },
+          { expression: { kind: 'name', parts: [] } },
+          { expression: { kind: 'unary', operator: '+', operand: NAME } },
+          {
+            expression: {
+              kind: 'cast',
+              value: NAME,
+              type: { parts: ['ЧИСЛО'] },
+            },
+          },
+          {
+            expression: {
+              kind: 'case',
+              branches: [{ when: NUMBER, then: NAME }],
+            },
+          },
+          { expression: { kind: 'subquery', query: minimalQuery() } },
+          { expression: { kind: 'paren', expression: NAME } },
+        ],
+        from: {
+          source: { kind: 'table', table: 'Справочник.Т' },
+          joins: [
+            {
+              kind: 'inner',
+              source: { kind: 'subquery', query: minimalQuery(), alias: 'П' },
+              condition: NUMBER,
+            },
+            {
+              kind: 'cross',
+              source: { kind: 'table', table: 'Справочник.У' },
+            },
+          ],
+        },
+        where: NUMBER,
+        groupBy: [],
+        having: NUMBER,
+      },
+      unions: [{ all: false, branch: minimalBranch() }],
+      orderBy: [{ expression: NUMBER }],
+      autoOrder: false,
+      totals: {
+        aggregates: [{ aggregate: 'МИН', expression: NUMBER }],
+        groupBy: [{ kind: 'overall' }],
+      },
+    };
+    const medium: QueryDocument = {
+      statements: [
+        { kind: 'select', query: mediumQuery, terminated: false },
+        {
+          kind: 'select',
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression: NAME }],
+              from: { source: { kind: 'table', table: 'Справочник.Пусто' }, joins: [] },
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+          terminated: true,
+        },
+      ],
+    };
+    assert.deepStrictEqual(parseQueryDocumentDto(JSON.parse(JSON.stringify(medium))), medium);
+
+    const emptyStatements: QueryDocument = { statements: [] };
+    assert.deepStrictEqual(parseQueryDocumentDto({ statements: [] }), emptyStatements);
+
+    const emptyComments = withMutation((doc) => {
+      itemOf(doc, 0).comments = [];
+    });
+    const parsedEmptyComments = parseQueryDocumentDto(emptyComments);
+    assert.ok(parsedEmptyComments !== undefined);
+    assert.deepStrictEqual(parsedEmptyComments.statements[0].kind === 'select'
+      ? parsedEmptyComments.statements[0].query.head.select[0].comments
+      : null, []);
+  });
+
+  test('мусор на верхнем уровне и неверные типы обязательных полей отклоняются', () => {
+    const invalidRoots: readonly unknown[] = [
+      null,
+      undefined,
+      1,
+      'документ',
+      [],
+      {},
+      { statements: null },
+      { statements: {}, trailingComments: [] },
+      { statements: [] , extra: true },
+      { statements: [], trailingComments: {} },
+      { statements: [], trailingComments: [null] },
+      { statements: [null] },
+      { statements: [{}] },
+      { statements: [{ kind: 1 }] },
+      { statements: [{ kind: 'unknown' }] },
+    ];
+    for (const raw of invalidRoots) {
+      assert.strictEqual(parseQueryDocumentDto(raw), undefined, JSON.stringify(raw));
+    }
+
+    const invalidDocs: readonly [string, (doc: Record<string, unknown>) => void][] = [
+      ['select extra key', (d) => { statement(d).extra = 1; }],
+      ['select into type', (d) => { statement(d).into = 1; }],
+      ['select query null', (d) => { statement(d).query = null; }],
+      ['select terminated type', (d) => { statement(d).terminated = 'да'; }],
+      ['select comments type', (d) => { statement(d).comments = {}; }],
+      ['select comments item null', (d) => { statement(d).comments = [null]; }],
+      ['drop extra key', (d) => { statement(d, 1).extra = 1; }],
+      ['drop table type', (d) => { statement(d, 1).table = 1; }],
+      ['drop terminated type', (d) => { statement(d, 1).terminated = 1; }],
+      ['drop comments invalid kind', (d) => { statement(d, 1).comments = [{ kind: 'other', raw: 'x' }]; }],
+      ['comment extra key', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 'x', extra: 1 }]; }],
+      ['comment raw type', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: 1 }]; }],
+      ['comment empty raw', (d) => { statement(d, 1).comments = [{ kind: 'line', raw: '' }]; }],
+      ['query extra key', (d) => { queryOf(d).extra = 1; }],
+      ['query head null', (d) => { queryOf(d).head = null; }],
+      ['query unions type', (d) => { queryOf(d).unions = {}; }],
+      ['query orderBy type', (d) => { queryOf(d).orderBy = {}; }],
+      ['query autoOrder type', (d) => { queryOf(d).autoOrder = 'нет'; }],
+      ['query totals null', (d) => { queryOf(d).totals = null; }],
+      ['union item null', (d) => { asList(queryOf(d).unions)[0] = null; }],
+      ['union extra key', (d) => { asObj(asList(queryOf(d).unions)[0]).extra = 1; }],
+      ['union all type', (d) => { asObj(asList(queryOf(d).unions)[0]).all = 'да'; }],
+      ['union branch null', (d) => { asObj(asList(queryOf(d).unions)[0]).branch = null; }],
+      ['union comments type', (d) => { asObj(asList(queryOf(d).unions)[0]).comments = 1; }],
+      ['branch extra key', (d) => { headOf(d).extra = 1; }],
+      ['branch distinct type', (d) => { headOf(d).distinct = 1; }],
+      ['branch select type', (d) => { headOf(d).select = {}; }],
+      ['branch select null item', (d) => { asList(headOf(d).select)[0] = null; }],
+      ['branch from null?', (d) => { headOf(d).from = 'нет'; }],
+      ['branch groupBy type', (d) => { headOf(d).groupBy = {}; }],
+      ['branch top null', (d) => { headOf(d).top = null; }],
+      ['branch top count type', (d) => { asObj(headOf(d).top).count = 1; }],
+      ['branch top comments type', (d) => { asObj(headOf(d).top).comments = 1; }],
+      ['branch top extra', (d) => { asObj(headOf(d).top).extra = 1; }],
+      ['branch where null', (d) => { headOf(d).where = null; }],
+      ['branch having type', (d) => { headOf(d).having = 1; }],
+      ['branch comments type', (d) => { headOf(d).comments = 1; }],
+      ['from extra key', (d) => { fromOf(d).extra = 1; }],
+      ['from source null', (d) => { fromOf(d).source = null; }],
+      ['from joins type', (d) => { fromOf(d).joins = {}; }],
+      ['source unknown kind', (d) => { asObj(fromOf(d).source).kind = 'unknown'; }],
+      ['table source extra', (d) => { asObj(fromOf(d).source).extra = 1; }],
+      ['table source table type', (d) => { asObj(fromOf(d).source).table = 1; }],
+      ['table source alias type', (d) => { asObj(fromOf(d).source).alias = 1; }],
+      ['table source parameters type', (d) => { asObj(fromOf(d).source).parameters = {}; }],
+      ['table source parameter null', (d) => { asList(asObj(fromOf(d).source).parameters)[0] = null; }],
+      ['table source comments type', (d) => { asObj(fromOf(d).source).comments = 1; }],
+      ['join extra key', (d) => { asObj(asList(fromOf(d).joins)[0]).extra = 1; }],
+      ['join kind invalid', (d) => { asObj(asList(fromOf(d).joins)[0]).kind = 'bad'; }],
+      ['join source null', (d) => { asObj(asList(fromOf(d).joins)[0]).source = null; }],
+      ['join condition null', (d) => { asObj(asList(fromOf(d).joins)[0]).condition = null; }],
+      ['join condition missing', (d) => { delete asObj(asList(fromOf(d).joins)[0]).condition; }],
+      ['cross join with condition', (d) => { asObj(asList(fromOf(d).joins)[0]).kind = 'cross'; }],
+      ['join comments type', (d) => { asObj(asList(fromOf(d).joins)[0]).comments = 1; }],
+      ['subquery source extra', (d) => { asObj(asObj(asList(fromOf(d).joins)[0]).source).extra = 1; }],
+      ['subquery source alias type', (d) => { asObj(asObj(asList(fromOf(d).joins)[0]).source).alias = 1; }],
+      ['subquery source comments type', (d) => { asObj(asObj(asList(fromOf(d).joins)[0]).source).comments = 1; }],
+      ['subquery source missing alias', (d) => { asObj(asList(fromOf(d).joins)[0]).source = { kind: 'subquery', query: minimalQuery() }; }],
+      ['subquery source query invalid', (d) => { asObj(asList(fromOf(d).joins)[0]).source = { kind: 'subquery', query: null, alias: 'П' }; }],
+      ['select item extra', (d) => { itemOf(d, 0).extra = 1; }],
+      ['select item expression null', (d) => { itemOf(d, 0).expression = null; }],
+      ['select item alias type', (d) => { itemOf(d, 0).alias = 1; }],
+      ['select item comments type', (d) => { itemOf(d, 0).comments = 1; }],
+      ['order item extra', (d) => { asObj(asList(queryOf(d).orderBy)[0]).extra = 1; }],
+      ['order item expression null', (d) => { asObj(asList(queryOf(d).orderBy)[0]).expression = null; }],
+      ['order item direction invalid', (d) => { asObj(asList(queryOf(d).orderBy)[0]).direction = 'вверх'; }],
+      ['order item direction type', (d) => { asObj(asList(queryOf(d).orderBy)[0]).direction = 1; }],
+      ['order item comments type', (d) => { asObj(asList(queryOf(d).orderBy)[0]).comments = 1; }],
+      ['totals extra', (d) => { asObj(queryOf(d).totals).extra = 1; }],
+      ['totals aggregates type', (d) => { asObj(queryOf(d).totals).aggregates = {}; }],
+      ['totals aggregates item null', (d) => { asList(asObj(queryOf(d).totals).aggregates)[0] = null; }],
+      ['totals aggregate invalid', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).aggregate = 'ПЛОХО'; }],
+      ['totals aggregate type', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).aggregate = 1; }],
+      ['totals aggregate expression null', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).expression = null; }],
+      ['totals aggregate comments type', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).comments = 1; }],
+      ['totals aggregate extra', (d) => { asObj(asList(asObj(queryOf(d).totals).aggregates)[0]).extra = 1; }],
+      ['totals groupBy type', (d) => { asObj(queryOf(d).totals).groupBy = {}; }],
+      ['totals group null', (d) => { asList(asObj(queryOf(d).totals).groupBy)[0] = null; }],
+      ['totals group unknown kind', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[0]).kind = 'bad'; }],
+      ['totals overall extra', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[0]).extra = 1; }],
+      ['totals overall comments type', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[0]).comments = 1; }],
+      ['totals field expression null', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[1]).expression = null; }],
+      ['totals field hierarchy invalid', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[1]).hierarchy = 'wrong'; }],
+      ['totals field hierarchy type', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[1]).hierarchy = 1; }],
+      ['totals field comments type', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[1]).comments = 1; }],
+      ['totals field extra', (d) => { asObj(asList(asObj(queryOf(d).totals).groupBy)[1]).extra = 1; }],
+    ];
+    for (const [label, mutator] of invalidDocs) {
+      const raw = withMutation(mutator);
+      assert.strictEqual(parseQueryDocumentDto(raw), undefined, label);
+    }
+  });
+
+  test('все варианты AST выражений отклоняют лишние поля и неверные типы', () => {
+    const invalidExpressions: readonly [string, (doc: Record<string, unknown>) => void][] = [
+      ['expression non-object', (d) => { itemOf(d, 0).expression = 'x'; }],
+      ['expression without kind', (d) => { itemOf(d, 0).expression = {}; }],
+      ['expression unknown kind', (d) => { exprOf(d, 2).kind = 'unknown'; }],
+      ['literal extra', (d) => { exprOf(d, 0).extra = 1; }],
+      ['literal kind invalid', (d) => { exprOf(d, 0).literalKind = 'date'; }],
+      ['literal kind type', (d) => { exprOf(d, 0).literalKind = 1; }],
+      ['literal raw type', (d) => { exprOf(d, 0).raw = 1; }],
+      ['literal comments type', (d) => { exprOf(d, 0).comments = 1; }],
+      ['parameter extra', (d) => { exprOf(d, 1).extra = 1; }],
+      ['parameter name type', (d) => { exprOf(d, 1).name = 1; }],
+      ['parameter comments type', (d) => { exprOf(d, 1).comments = 1; }],
+      ['name extra', (d) => { exprOf(d, 2).extra = 1; }],
+      ['name parts type', (d) => { exprOf(d, 2).parts = 'Т'; }],
+      ['name part type', (d) => { exprOf(d, 2).parts = [1]; }],
+      ['name comments type', (d) => { exprOf(d, 2).comments = 1; }],
+      ['unary extra', (d) => { exprOf(d, 3).extra = 1; }],
+      ['unary operator invalid', (d) => { exprOf(d, 3).operator = '*'; }],
+      ['unary operand null', (d) => { exprOf(d, 3).operand = null; }],
+      ['unary comments type', (d) => { exprOf(d, 3).comments = 1; }],
+      ['binary extra', (d) => { exprOf(d, 4).extra = 1; }],
+      ['binary operator invalid', (d) => { exprOf(d, 4).operator = '=='; }],
+      ['binary left null', (d) => { exprOf(d, 4).left = null; }],
+      ['binary right null', (d) => { exprOf(d, 4).right = null; }],
+      ['binary comments type', (d) => { exprOf(d, 4).comments = 1; }],
+      ['between extra', (d) => { exprOf(d, 5).extra = 1; }],
+      ['between value null', (d) => { exprOf(d, 5).value = null; }],
+      ['between low null', (d) => { exprOf(d, 5).low = null; }],
+      ['between high null', (d) => { exprOf(d, 5).high = null; }],
+      ['between negated type', (d) => { exprOf(d, 5).negated = 'да'; }],
+      ['between comments type', (d) => { exprOf(d, 5).comments = 1; }],
+      ['in list extra', (d) => { exprOf(d, 6).extra = 1; }],
+      ['in value null', (d) => { exprOf(d, 6).value = null; }],
+      ['in target non-object', (d) => { exprOf(d, 6).target = 1; }],
+      ['in target items type', (d) => { exprOf(d, 6).target = { items: {} }; }],
+      ['in target item null', (d) => { exprOf(d, 6).target = { items: [null] }; }],
+      ['in target list extra', (d) => { exprOf(d, 6).target = { items: [], extra: 1 }; }],
+      ['in target subquery invalid', (d) => { exprOf(d, 6).target = { head: null }; }],
+      ['in hierarchy type', (d) => { exprOf(d, 6).hierarchy = 1; }],
+      ['in negated type', (d) => { exprOf(d, 6).negated = 1; }],
+      ['in comments type', (d) => { exprOf(d, 6).comments = 1; }],
+      ['in subquery target invalid', (d) => { exprOf(d, 7).target = null; }],
+      ['like extra', (d) => { exprOf(d, 8).extra = 1; }],
+      ['like value null', (d) => { exprOf(d, 8).value = null; }],
+      ['like pattern null', (d) => { exprOf(d, 8).pattern = null; }],
+      ['like negated type', (d) => { exprOf(d, 8).negated = 1; }],
+      ['like comments type', (d) => { exprOf(d, 8).comments = 1; }],
+      ['isNull extra', (d) => { exprOf(d, 9).extra = 1; }],
+      ['isNull value null', (d) => { exprOf(d, 9).value = null; }],
+      ['isNull negated type', (d) => { exprOf(d, 9).negated = 1; }],
+      ['isNull comments type', (d) => { exprOf(d, 9).comments = 1; }],
+      ['cast extra', (d) => { exprOf(d, 10).extra = 1; }],
+      ['cast value null', (d) => { exprOf(d, 10).value = null; }],
+      ['cast type null', (d) => { exprOf(d, 10).type = null; }],
+      ['cast type extra', (d) => { asObj(exprOf(d, 10).type).extra = 1; }],
+      ['cast type parts type', (d) => { asObj(exprOf(d, 10).type).parts = 'x'; }],
+      ['cast type part type', (d) => { asObj(exprOf(d, 10).type).parts = [1]; }],
+      ['cast type parameters type', (d) => { asObj(exprOf(d, 10).type).parameters = '10'; }],
+      ['cast type parameter type', (d) => { asObj(exprOf(d, 10).type).parameters = [1]; }],
+      ['cast type comments type', (d) => { asObj(exprOf(d, 10).type).comments = 1; }],
+      ['cast comments type', (d) => { exprOf(d, 10).comments = 1; }],
+      ['case extra', (d) => { exprOf(d, 11).extra = 1; }],
+      ['case operand invalid', (d) => { exprOf(d, 11).operand = 1; }],
+      ['case branches type', (d) => { exprOf(d, 11).branches = {}; }],
+      ['case branch null', (d) => { exprOf(d, 11).branches = [null]; }],
+      ['case branch extra', (d) => { asObj(asList(exprOf(d, 11).branches)[0]).extra = 1; }],
+      ['case branch when null', (d) => { asObj(asList(exprOf(d, 11).branches)[0]).when = null; }],
+      ['case branch then null', (d) => { asObj(asList(exprOf(d, 11).branches)[0]).then = null; }],
+      ['case branch comments type', (d) => { asObj(asList(exprOf(d, 11).branches)[0]).comments = 1; }],
+      ['case otherwise invalid', (d) => { exprOf(d, 11).otherwise = 1; }],
+      ['case comments type', (d) => { exprOf(d, 11).comments = 1; }],
+      ['call extra', (d) => { exprOf(d, 12).extra = 1; }],
+      ['call name type', (d) => { exprOf(d, 12).name = 1; }],
+      ['call distinct type', (d) => { exprOf(d, 12).distinct = 1; }],
+      ['call star type', (d) => { exprOf(d, 12).star = 1; }],
+      ['call arguments type', (d) => { exprOf(d, 12).arguments = {}; }],
+      ['call argument null', (d) => { exprOf(d, 12).arguments = [null]; }],
+      ['call comments type', (d) => { exprOf(d, 12).comments = 1; }],
+      ['subquery extra', (d) => { exprOf(d, 14).extra = 1; }],
+      ['subquery query null', (d) => { exprOf(d, 14).query = null; }],
+      ['subquery comments type', (d) => { exprOf(d, 14).comments = 1; }],
+      ['paren extra', (d) => { exprOf(d, 15).extra = 1; }],
+      ['paren expression null', (d) => { exprOf(d, 15).expression = null; }],
+      ['paren comments type', (d) => { exprOf(d, 15).comments = 1; }],
+    ];
+    for (const [label, mutator] of invalidExpressions) {
+      assert.strictEqual(parseQueryDocumentDto(withMutation(mutator)), undefined, label);
+    }
+  });
+
+  test('валидная для домена глубина подзапросов проходит DTO-парсер, глубже лимита — отказ', () => {
+    const nestedFrom = (depth: number): string => {
+      let source = 'Таблица';
+      for (let index = 1; index <= depth; index++) {
+        source = `(ВЫБРАТЬ 1 ИЗ ${source}) КАК В${String(index)}`;
+      }
+      return `ВЫБРАТЬ 1 ИЗ ${source}`;
+    };
+    const nestedIn = (depth: number): string => {
+      let query = 'ВЫБРАТЬ 1';
+      for (let index = 1; index <= depth; index++) {
+        query = `ВЫБРАТЬ 1 ГДЕ 1 В (${query})`;
+      }
+      return query;
+    };
+    for (const depth of [15, 16, 64]) {
+      for (const build of [nestedFrom, nestedIn]) {
+        const result = parseQueryDocument(build(depth));
+        if (!result.ok) {
+          assert.fail(`доменный парсер отклонил глубину ${String(depth)}: ${result.reason}`);
+        }
+        const raw = JSON.parse(JSON.stringify(result.document)) as unknown;
+        assert.deepStrictEqual(parseQueryDocumentDto(raw), result.document);
+        const message = parseQueryBuilderUiMessage({ type: 'update', document: raw });
+        if (message?.type !== 'update') {
+          assert.fail(`UI-сообщение отклонено на глубине ${String(depth)}`);
+        }
+        assert.deepStrictEqual(message.document, result.document);
+      }
+    }
+    assert.strictEqual(parseQueryDocument(nestedFrom(65)).ok, false);
+    assert.strictEqual(parseQueryDocument(nestedIn(65)).ok, false);
+  });
+
+  test('слишком глубокая вложенность выражений и подзапросов отклоняется без исключения', () => {
+    let expression: unknown = { kind: 'name', parts: ['А'] };
+    for (let index = 0; index < 600; index++) {
+      expression = { kind: 'paren', expression };
+    }
+    const raw = withMutation((doc) => {
+      itemOf(doc, 0).expression = expression;
+    });
+    assert.strictEqual(parseQueryDocumentDto(raw), undefined);
+
+    let nested: QuerySelectQuery = minimalQuery();
+    for (let index = 0; index < 200; index++) {
+      nested = {
+        head: {
+          distinct: false,
+          select: [{ expression: { kind: 'literal', literalKind: 'number', raw: '1' } }],
+          from: { source: { kind: 'subquery', query: nested, alias: `П${String(index)}` }, joins: [] },
+          groupBy: [],
+        },
+        unions: [],
+        orderBy: [],
+        autoOrder: false,
+      };
+    }
+    const deepSource: QueryDocument = {
+      statements: [{ kind: 'select', query: nested, terminated: false }],
+    };
+    assert.strictEqual(parseQueryDocumentDto(JSON.parse(JSON.stringify(deepSource))), undefined);
+  });
+
+  test('сообщения webview: строгие ключи, типы, пустые таблицы и валидный документ', () => {
+    const minimal: QueryDocument = {
+      statements: [{ kind: 'select', query: minimalQuery(), terminated: false }],
+    };
+    assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'ready' }), { type: 'ready' });
+    assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'cancel' }), { type: 'cancel' });
+    assert.deepStrictEqual(
+      parseQueryBuilderUiMessage({ type: 'requestTableFields', table: ' Справочник.Т ' }),
+      { type: 'requestTableFields', table: ' Справочник.Т ' }
+    );
+    const update = parseQueryBuilderUiMessage({ type: 'update', document: minimal });
+    if (update?.type !== 'update') {
+      assert.fail('ожидалось сообщение update');
+    }
+    assert.deepStrictEqual(update.document, minimal);
+    const confirm = parseQueryBuilderUiMessage({ type: 'confirm', document: minimal });
+    if (confirm?.type !== 'confirm') {
+      assert.fail('ожидалось сообщение confirm');
+    }
+    assert.deepStrictEqual(confirm.document, minimal);
+
+    const invalidMessages: readonly unknown[] = [
+      null,
+      'ready',
+      1,
+      [],
+      {},
+      { type: 1 },
+      { type: 'unknown' },
+      { type: 'ready', extra: 1 },
+      { type: 'cancel', extra: 1 },
+      { type: 'requestTableFields' },
+      { type: 'requestTableFields', table: '' },
+      { type: 'requestTableFields', table: '   ' },
+      { type: 'requestTableFields', table: 1 },
+      { type: 'requestTableFields', table: 'Т', extra: 1 },
+      { type: 'update' },
+      { type: 'update', document: null },
+      { type: 'update', document: minimal, extra: 1 },
+      { type: 'confirm' },
+      { type: 'confirm', document: {} },
+      { type: 'confirm', document: minimal, extra: 1 },
+    ];
+    for (const raw of invalidMessages) {
+      assert.strictEqual(parseQueryBuilderUiMessage(raw), undefined, JSON.stringify(raw));
+    }
+  });
+});

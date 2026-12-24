@@ -2,7 +2,19 @@
  * Чистое состояние UI конструктора запросов 1С: не зависит от Vue и vscode.
  * Vue-приложение использует эти функции, а поведенческие тесты проверяют их напрямую.
  */
-import type { QueryModel, QuerySource } from './QueryModel';
+import {
+  createEmptySelectStatement,
+  type QueryDocument,
+  type QuerySelectBranch,
+  type QuerySelectQuery,
+  type QuerySelectStatement,
+  type QueryStatement,
+  type QueryTopClause,
+} from './QueryModel';
+import {
+  collectQueryMetadataTables,
+  resolveQueryDocumentFields,
+} from './QueryFieldResolver';
 import type {
   QueryBuilderHostMessage,
   QueryBuilderStateDto,
@@ -17,7 +29,8 @@ export interface QueryBuilderFieldOption {
 
 export interface QueryBuilderUiState {
   state: QueryBuilderStateDto;
-  model: QueryModel;
+  document: QueryDocument;
+  activeStatementIndex: number;
   selectedField: string;
   statusMessage: string;
   statusKind: QueryBuilderStatusKind;
@@ -31,60 +44,258 @@ export type QueryBuilderStateHostMessage = Extract<QueryBuilderHostMessage, { ty
 export type QueryBuilderPreviewHostMessage = Extract<QueryBuilderHostMessage, { type: 'queryBuilderPreview' }>;
 export type QueryBuilderStatusHostMessage = Extract<QueryBuilderHostMessage, { type: 'queryBuilderStatus' }>;
 
+function clampActiveIndex(document: QueryDocument, index: number): number {
+  if (document.statements.length === 0) {
+    return 0;
+  }
+  if (!Number.isInteger(index) || index < 0) {
+    return 0;
+  }
+  if (index >= document.statements.length) {
+    return document.statements.length - 1;
+  }
+  return index;
+}
+
+function isStatementIndex(document: QueryDocument, index: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < document.statements.length;
+}
+
 export function createQueryBuilderUiState(initialState: QueryBuilderStateDto): QueryBuilderUiState {
   return {
     state: initialState,
-    model: cloneQueryModel(initialState.model),
+    document: cloneQueryDocument(initialState.document),
+    activeStatementIndex: clampActiveIndex(initialState.document, initialState.activeStatementIndex),
     selectedField: '',
     statusMessage: '',
     statusKind: 'idle',
   };
 }
 
-export function cloneQueryModel(model: QueryModel): QueryModel {
-  return JSON.parse(JSON.stringify(model)) as QueryModel;
+export function cloneQueryDocument(document: QueryDocument): QueryDocument {
+  return JSON.parse(JSON.stringify(document)) as QueryDocument;
+}
+
+export function activeQueryStatement(ui: QueryBuilderUiState): QueryStatement | undefined {
+  return isStatementIndex(ui.document, ui.activeStatementIndex)
+    ? ui.document.statements[ui.activeStatementIndex]
+    : undefined;
+}
+
+export function selectQueryBuilderStatement(ui: QueryBuilderUiState, index: number): void {
+  if (!isStatementIndex(ui.document, index)) {
+    return;
+  }
+  ui.activeStatementIndex = index;
+}
+
+export function applyQueryBuilderDocument(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  next: QueryDocument
+): void {
+  ui.document = next;
+  ui.activeStatementIndex = clampActiveIndex(next, ui.activeStatementIndex);
+  sink.send({ type: 'update', document: cloneQueryDocument(next) });
+}
+
+export function updateQueryBuilderStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  index: number,
+  update: (statement: QueryStatement) => QueryStatement
+): void {
+  if (!isStatementIndex(ui.document, index)) {
+    return;
+  }
+  const statements = ui.document.statements.map((statement, position) =>
+    position === index ? update(statement) : statement
+  );
+  applyQueryBuilderDocument(ui, sink, { ...ui.document, statements });
+}
+
+function updateActiveSelectStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  update: (statement: QuerySelectStatement) => QuerySelectStatement
+): void {
+  const statement = activeQueryStatement(ui);
+  if (statement?.kind !== 'select') {
+    return;
+  }
+  updateQueryBuilderStatement(ui, sink, ui.activeStatementIndex, () => update(statement));
+}
+
+function updateSelectHead(
+  statement: QuerySelectStatement,
+  update: (head: QuerySelectBranch) => QuerySelectBranch
+): QuerySelectStatement {
+  const query: QuerySelectQuery = { ...statement.query, head: update(statement.query.head) };
+  return { ...statement, query };
+}
+
+export function setQueryBuilderDistinct(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  value: boolean
+): void {
+  updateActiveSelectStatement(ui, sink, (statement) =>
+    updateSelectHead(statement, (head) => ({ ...head, distinct: value }))
+  );
+}
+
+export function setQueryBuilderTop(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  value: string | undefined
+): void {
+  const count = value?.trim() ?? '';
+  updateActiveSelectStatement(ui, sink, (statement) =>
+    updateSelectHead(statement, (head) => {
+      if (count === '') {
+        if (head.top === undefined) {
+          return head;
+        }
+        const rest = { ...head };
+        Reflect.deleteProperty(rest, 'top');
+        return rest;
+      }
+      const top: QueryTopClause =
+        head.top === undefined ? { count } : { ...head.top, count };
+      return { ...head, top };
+    })
+  );
+}
+
+export function setQueryBuilderAutoOrder(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  value: boolean
+): void {
+  updateActiveSelectStatement(ui, sink, (statement) => ({
+    ...statement,
+    query: { ...statement.query, autoOrder: value },
+  }));
+}
+
+export function setQueryBuilderTrailingSemicolon(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  value: boolean
+): void {
+  const lastIndex = ui.document.statements.length - 1;
+  if (lastIndex < 0) {
+    return;
+  }
+  updateQueryBuilderStatement(ui, sink, lastIndex, (statement) => ({
+    ...statement,
+    terminated: value,
+  }));
+}
+
+export function addQueryBuilderSelectStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  into?: string
+): void {
+  const base = createEmptySelectStatement();
+  const table = into?.trim() ?? '';
+  const statement: QueryStatement = table === '' ? base : { ...base, into: table };
+  appendStatement(ui, sink, statement);
+}
+
+export function addQueryBuilderDropStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  table?: string
+): void {
+  const statement: QueryStatement = {
+    kind: 'drop',
+    table: table?.trim() ?? '',
+    terminated: false,
+  };
+  appendStatement(ui, sink, statement);
+}
+
+function appendStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  statement: QueryStatement
+): void {
+  const statements = [...ui.document.statements];
+  if (statements.length > 0) {
+    const last = statements[statements.length - 1];
+    statements[statements.length - 1] = { ...last, terminated: true };
+  }
+  statements.push(statement);
+  applyQueryBuilderDocument(ui, sink, { ...ui.document, statements });
+  ui.activeStatementIndex = statements.length - 1;
+}
+
+export function removeQueryBuilderStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  index: number
+): void {
+  if (!isStatementIndex(ui.document, index)) {
+    return;
+  }
+  const nextActive = ui.activeStatementIndex > index
+    ? ui.activeStatementIndex - 1
+    : ui.activeStatementIndex;
+  const statements = ui.document.statements.filter((_, position) => position !== index);
+  ui.activeStatementIndex = nextActive;
+  applyQueryBuilderDocument(ui, sink, { ...ui.document, statements });
+}
+
+export function moveQueryBuilderStatement(
+  ui: QueryBuilderUiState,
+  sink: QueryBuilderUiSink,
+  index: number,
+  offset: -1 | 1
+): void {
+  const target = index + offset;
+  if (!isStatementIndex(ui.document, index) || !isStatementIndex(ui.document, target)) {
+    return;
+  }
+  const statements = [...ui.document.statements];
+  const moved = statements[index];
+  statements[index] = statements[target];
+  statements[target] = moved;
+  const active = ui.activeStatementIndex;
+  if (active === index) {
+    ui.activeStatementIndex = target;
+  } else if (active === target) {
+    ui.activeStatementIndex = index;
+  }
+  applyQueryBuilderDocument(ui, sink, { ...ui.document, statements });
 }
 
 export function availableQueryBuilderFields(ui: QueryBuilderUiState): readonly QueryBuilderFieldOption[] {
+  const statement = activeQueryStatement(ui);
+  if (statement?.kind !== 'select') {
+    return [];
+  }
+  const resolved = resolveQueryDocumentFields(ui.document, {
+    metadataFields: ui.state.fields,
+  });
+  const sources = resolved.statementSources[ui.activeStatementIndex];
   const options: QueryBuilderFieldOption[] = [];
-  const sources: QuerySource[] = [];
-  if (ui.model.from !== null) {
-    sources.push(ui.model.from);
-  }
-  for (const join of ui.model.joins) {
-    sources.push(join.source);
-  }
+  const seen = new Set<string>();
   for (const source of sources) {
-    if (source.table.trim() === '') {
-      continue;
-    }
-    const alias = source.alias && source.alias.trim() !== '' ? source.alias : source.table;
-    const fields = ui.state.fields[source.table] ?? [];
-    for (const field of fields) {
+    for (const field of source.fields) {
+      const value = field.qualifiedName;
+      if (seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
       options.push({
-        value: `${alias}.${field.name}`,
-        label: field.synonym ? `${alias}.${field.name} — ${field.synonym}` : `${alias}.${field.name}`,
+        value,
+        label: field.synonym === undefined ? value : `${value} — ${field.synonym}`,
       });
     }
   }
   return options;
-}
-
-export function applyQueryBuilderModel(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, next: QueryModel): void {
-  ui.model = next;
-  sink.send({ type: 'update', model: cloneQueryModel(next) });
-}
-
-export function setQueryBuilderDistinct(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, value: boolean): void {
-  applyQueryBuilderModel(ui, sink, { ...ui.model, distinct: value });
-}
-
-export function setQueryBuilderAutoOrder(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, value: boolean): void {
-  applyQueryBuilderModel(ui, sink, { ...ui.model, autoOrder: value });
-}
-
-export function setQueryBuilderTrailingSemicolon(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, value: boolean): void {
-  applyQueryBuilderModel(ui, sink, { ...ui.model, trailingSemicolon: value });
 }
 
 export function requestQueryBuilderTableFields(sink: QueryBuilderUiSink, table: string): void {
@@ -95,14 +306,29 @@ export function requestQueryBuilderTableFields(sink: QueryBuilderUiSink, table: 
   sink.send({ type: 'requestTableFields', table: name });
 }
 
-export function applyQueryBuilderHostState(ui: QueryBuilderUiState, message: QueryBuilderStateHostMessage): void {
-  ui.state = message.state;
-  if (message.replaceModel) {
-    ui.model = cloneQueryModel(message.state.model);
+export function requestInitialQueryBuilderFields(ui: QueryBuilderUiState, sink: QueryBuilderUiSink): void {
+  for (const table of collectQueryMetadataTables(ui.document)) {
+    if (!(table in ui.state.fields)) {
+      requestQueryBuilderTableFields(sink, table);
+    }
   }
 }
 
-export function applyQueryBuilderHostPreview(ui: QueryBuilderUiState, message: QueryBuilderPreviewHostMessage): void {
+export function applyQueryBuilderHostState(
+  ui: QueryBuilderUiState,
+  message: QueryBuilderStateHostMessage
+): void {
+  ui.state = message.state;
+  if (message.replaceDocument) {
+    ui.document = cloneQueryDocument(message.state.document);
+    ui.activeStatementIndex = clampActiveIndex(message.state.document, message.state.activeStatementIndex);
+  }
+}
+
+export function applyQueryBuilderHostPreview(
+  ui: QueryBuilderUiState,
+  message: QueryBuilderPreviewHostMessage
+): void {
   ui.state = {
     ...ui.state,
     previewQuery: message.previewQuery,
@@ -110,22 +336,10 @@ export function applyQueryBuilderHostPreview(ui: QueryBuilderUiState, message: Q
   };
 }
 
-export function applyQueryBuilderHostStatus(ui: QueryBuilderUiState, message: QueryBuilderStatusHostMessage): void {
+export function applyQueryBuilderHostStatus(
+  ui: QueryBuilderUiState,
+  message: QueryBuilderStatusHostMessage
+): void {
   ui.statusKind = message.kind;
   ui.statusMessage = message.message;
-}
-
-export function requestInitialQueryBuilderFields(ui: QueryBuilderUiState, sink: QueryBuilderUiSink): void {
-  const tables = new Set<string>();
-  if (ui.model.from !== null) {
-    tables.add(ui.model.from.table);
-  }
-  for (const join of ui.model.joins) {
-    tables.add(join.source.table);
-  }
-  for (const table of tables) {
-    if (!(table in ui.state.fields)) {
-      requestQueryBuilderTableFields(sink, table);
-    }
-  }
 }

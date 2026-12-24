@@ -1,0 +1,886 @@
+import * as assert from 'assert';
+import type {
+  QueryDocument,
+  QueryExpression,
+  QuerySelectBranch,
+  QuerySelectQuery,
+} from '../../domain/query/QueryModel';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
+import {
+  validateQueryDocument,
+  type QueryValidationOptions,
+} from '../../domain/query/QueryValidation';
+
+function parseOk(source: string): QueryDocument {
+  const result = parseQueryDocument(source);
+  if (!result.ok) {
+    assert.fail(`Ожидался разбор документа: ${source}\n${result.kind}: ${result.reason}`);
+  }
+  return result.document;
+}
+
+function validateUnknown(
+  value: unknown,
+  options?: QueryValidationOptions
+): string[] {
+  return validateQueryDocument(value as QueryDocument, options);
+}
+
+function assertValid(source: string, options?: QueryValidationOptions): void {
+  const errors = validateQueryDocument(parseOk(source), options);
+  assert.deepStrictEqual(errors, [], source);
+}
+
+function assertInvalid(
+  value: unknown,
+  expectedPart?: string,
+  options?: QueryValidationOptions
+): string[] {
+  const errors = validateUnknown(value, options);
+  assert.ok(errors.length > 0, `Ожидались ошибки валидации: ${JSON.stringify(value)}`);
+  if (expectedPart !== undefined) {
+    assert.ok(
+      errors.some((message) => message.includes(expectedPart)),
+      `Среди ошибок нет «${expectedPart}»:\n${errors.join('\n')}`
+    );
+  }
+  return errors;
+}
+
+function assertInvalidSource(
+  source: string,
+  expectedPart?: string,
+  options?: QueryValidationOptions
+): string[] {
+  return assertInvalid(parseOk(source), expectedPart, options);
+}
+
+function docWithExpression(expression: unknown): QueryDocument {
+  const branch = {
+    distinct: false,
+    select: [{ expression }],
+    from: null,
+    groupBy: [],
+  } as unknown as QuerySelectBranch;
+  const query = {
+    head: branch,
+    unions: [],
+    orderBy: [],
+    autoOrder: false,
+  } as QuerySelectQuery;
+  return { statements: [{ kind: 'select', query, terminated: false }] };
+}
+
+function docWithBranch(patch: Record<string, unknown>): QueryDocument {
+  const branch = {
+    distinct: false,
+    select: [{ expression: { kind: 'literal', literalKind: 'number', raw: '1' } }],
+    from: null,
+    groupBy: [],
+    ...patch,
+  } as unknown as QuerySelectBranch;
+  const query = {
+    head: branch,
+    unions: [],
+    orderBy: [],
+    autoOrder: false,
+  } as QuerySelectQuery;
+  return { statements: [{ kind: 'select', query, terminated: false }] };
+}
+
+const literal = (raw = '1'): QueryExpression => ({
+  kind: 'literal',
+  literalKind: 'number',
+  raw,
+});
+
+suite('Конструктор запросов 1С: валидация документа (#328, этап 3)', () => {
+  test('корректные документы проходят валидацию без ошибок', () => {
+    const validSources = [
+      'ВЫБРАТЬ 1',
+      'ВЫБРАТЬ *',
+      'ВЫБРАТЬ РАЗЛИЧНЫЕ *',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ЛЕВОЕ СОЕДИНЕНИЕ Справочник.У КАК У ПО Т.А = У.А, Справочник.Z КАК Z',
+      'ВЫБРАТЬ Т.* КАК ВсеПоля, КОЛИЧЕСТВО(*) КАК Кол, СУММА(РАЗЛИЧНЫЕ Т.Сумма) КАК С',
+      'ВЫБРАТЬ 1 ИТОГИ КОЛИЧЕСТВО(*), СУММА(А) ПО Т.А ИЕРАРХИЯ, Т.Б ТОЛЬКО ИЕРАРХИЯ, ОБЩИЕ',
+      'ВЫБРАТЬ 1 КАК П ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 2 КАК П УПОРЯДОЧИТЬ ПО П ВОЗР, П УБЫВ',
+      'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П',
+      'ВЫБРАТЬ 1 ИЗ Функция() КАК Ф ВНУТРЕННЕЕ СОЕДИНЕНИЕ Функция(1, &П) КАК Ф2 ПО Ф.А = Ф2.А',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А = -1 И НЕ (Т.Б В (1, 2)) И Т.В ЕСТЬ NULL',
+      'ВЫБРАТЬ Т.А, У.А ИЗ Справочник.Т КАК Т, Справочник.У КАК У ГДЕ Т.А = У.А',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А В (ВЫБРАТЬ 1)',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А В ИЕРАРХИИ (ВЫБРАТЬ 1)',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А = // комментарий\n 1',
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ГДЕ Т.А = /* комментарий */ 1',
+      '// перед\nВЫБРАТЬ /*c*/ 1 // хвост',
+      'ВЫБРАТЬ ПЕРВЫЕ 10 1',
+      'ВЫБРАТЬ ПЕРВЫЕ &Кол 1',
+      'ВЫБРАТЬ ВЫБОР КОГДА 1 = 1 ТОГДА 1 ИНАЧЕ 0 КОНЕЦ, ВЫБОР 1 КОГДА 1 ТОГДА 2 КОНЕЦ',
+      [
+        'ВЫБРАТЬ РАЗЛИЧНЫЕ ПЕРВЫЕ 10',
+        '\tТ.Поле КАК Поле,',
+        '\tКОЛИЧЕСТВО(*) КАК Кол',
+        'ИЗ',
+        '\tСправочник.Товары КАК Т',
+        '\tЛЕВОЕ ВНЕШНЕЕ СОЕДИНЕНИЕ Справочник.Виды КАК В2 ПО Т.Вид = В2.Ссылка',
+        '\tПОЛНОЕ СОЕДИНЕНИЕ Справочник.Цены КАК Ц ПО Ц.Товар = Т.Ссылка',
+        'ГДЕ',
+        '\tТ.Цена МЕЖДУ 1 И 100 И Т.Имя ПОДОБНО "%a%" И Т.Удалён ЕСТЬ НЕ NULL',
+        'СГРУППИРОВАТЬ ПО',
+        '\tТ.Поле',
+        'ИМЕЮЩИЕ',
+        '\tСУММА(Т.Цена) > 0',
+        'УПОРЯДОЧИТЬ ПО',
+        '\tТ.Поле ВОЗР,',
+        '\tТ.Цена',
+        'АВТОУПОРЯДОЧИВАНИЕ',
+        'ИТОГИ',
+        '\tСУММА(Т.Цена)',
+        'ПО',
+        '\tТ.Поле ИЕРАРХИЯ,',
+        '\tТ.Б ТОЛЬКО ИЕРАРХИЯ,',
+        '\tОБЩИЕ',
+      ].join('\n'),
+    ];
+    for (const source of validSources) {
+      assertValid(source);
+    }
+  });
+
+  test('пакет с временными таблицами: создание, использование, уничтожение и рекурсия подзапросов', () => {
+    assertValid(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; ВЫБРАТЬ 1 ИЗ вт КАК Вт; УНИЧТОЖИТЬ ВТ;'
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 2 ИЗ Вт) КАК П'
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 2 ПОМЕСТИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт'
+    );
+
+    const before = assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ Вт; ВЫБРАТЬ 2 ПОМЕСТИТЬ Вт',
+      'Вт'
+    );
+    assert.ok(before.some((message) => message.includes('Инструкция 1')));
+    assertInvalidSource('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИЗ Вт', 'не создана');
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт',
+      'уничтожена'
+    );
+    assertInvalidSource('УНИЧТОЖИТЬ Вт;', 'не существует');
+    assertInvalidSource('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Справочник.Т;', 'временной таблицы');
+    assertInvalidSource('ВЫБРАТЬ 1 ИЗ Чужая КАК Ч', 'Чужая');
+  });
+
+  test('metadataTables: известные и неизвестные таблицы, нормализация имён', () => {
+    const query = 'ВЫБРАТЬ 1 ИЗ Справочник.Товары КАК Т';
+    assertValid(query);
+    assertValid(query, { metadataTables: new Set(['справочник.товары']) });
+    assertValid(query, { metadataTables: new Set(['СПРАВОЧНИК.ТОВАРЫ']) });
+    assertInvalidSource(query, 'Справочник.Товары', {
+      metadataTables: new Set(['Справочник.Другие']),
+    });
+
+    const virtual =
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК О';
+    assertValid(virtual, {
+      metadataTables: new Set(['регистрнакопления.товарынаскладах.остатки']),
+    });
+    assertInvalidSource(virtual, 'РегистрНакопления.ТоварыНаСкладах.Остатки', {
+      metadataTables: new Set(['Справочник.Товары']),
+    });
+
+    assertValid('ВЫБРАТЬ 1 ИЗ Функция(1) КАК Ф', { metadataTables: new Set() });
+    assertInvalidSource('ВЫБРАТЬ 1 ИЗ Temp', 'Temp', {
+      metadataTables: new Set(['Temp']),
+    });
+  });
+
+  test('virtualTables: количество параметров по каталогу, обязательные и повторяемые', () => {
+    const period: QueryValidationOptions = {
+      virtualTables: {
+        'регистрнакопления.товарынаскладах.остатки': [
+          { name: 'Период', optional: true, repeatable: false, description: '' },
+        ],
+      },
+    };
+    assertValid('ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки КАК О', period);
+    assertValid('ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК О', period);
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК О',
+      { virtualTables: { 'РегистрСведений.Другой.СрезПоследних': [] } }
+    );
+    const tooMany = assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата, &Лишний) КАК О',
+      'не более 1 параметров',
+      period
+    );
+    assert.ok(tooMany.some((message) => message.includes('Инструкция 1')));
+
+    const turnover: QueryValidationOptions = {
+      virtualTables: {
+        'РегистрНакопления.ТоварыНаСкладах.Обороты': [
+          { name: 'НачалоПериода', optional: false, repeatable: false, description: '' },
+          { name: 'КонецПериода', optional: false, repeatable: false, description: '' },
+          { name: 'ВидРасчета', optional: true, repeatable: true, description: '' },
+          { name: 'Условие', optional: true, repeatable: false, description: '' },
+        ],
+      },
+    };
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Нач, &Кон) КАК О',
+      turnover
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Нач, &Кон, &В, &В2, &Еще) КАК О',
+      turnover
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Нач) КАК О',
+      'не менее 2 параметров',
+      turnover
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты КАК О',
+      'не менее 2 параметров',
+      turnover
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Нач, &Кон) КАК О',
+      { virtualTables: { 'РегистрНакопления.Другой.Обороты': [] } }
+    );
+  });
+
+  test('проверка структуры документа, инструкций и запроса', () => {
+    assertInvalid(null, 'структур');
+    assertInvalid({ statements: 'нет' }, 'список инструкций');
+    assertInvalid({ statements: [] }, 'не содержит инструкций');
+    assertInvalid({ statements: [null] }, 'структур');
+    assertInvalid({ statements: [{ kind: 'unknown' }] }, 'вид инструкции');
+    assertInvalid(
+      { statements: [{ kind: 'select', terminated: false, query: null }] },
+      'запрос'
+    );
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: null,
+              unions: [],
+              orderBy: [],
+              autoOrder: false,
+            },
+          },
+        ],
+      },
+      'ветвь'
+    );
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: null,
+              orderBy: [],
+              autoOrder: false,
+            },
+          },
+        ],
+      },
+      'объединений'
+    );
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: [null, { all: false, branch: null }],
+              orderBy: [],
+              autoOrder: false,
+            },
+          },
+        ],
+      },
+      'объединени'
+    );
+  });
+
+  test('пустые списки выбора, полей, группировок, сортировки и итогов', () => {
+    assertInvalid(docWithBranch({ select: [] }), 'список выбора');
+    assertInvalid(docWithBranch({ select: 'нет' }), 'список выбора');
+    assertInvalid(docWithBranch({ select: [null] }), 'структур');
+    assertInvalid(
+      docWithBranch({
+        select: [{ expression: { kind: 'literal', literalKind: 'number', raw: '' } }],
+      }),
+      'литерал'
+    );
+    assertInvalid(docWithBranch({ groupBy: null }), 'группировк');
+    assertInvalid(docWithBranch({ groupBy: [{ kind: 'name', parts: [] }] }), 'имя');
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: [],
+              orderBy: null,
+              autoOrder: false,
+            },
+          },
+        ],
+      },
+      'сортировк'
+    );
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: [],
+              orderBy: [
+                null,
+                { expression: { kind: 'literal', literalKind: 'number', raw: '1' }, direction: 'up' },
+                { expression: { kind: 'literal', literalKind: 'number', raw: '1' }, direction: 42 },
+              ],
+              autoOrder: false,
+            },
+          },
+        ],
+      },
+      'сортировк'
+    );
+
+    const noTotals = (totals: unknown): QueryDocument =>
+      ({
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: [],
+              orderBy: [],
+              autoOrder: false,
+              totals,
+            },
+          },
+        ],
+      }) as unknown as QueryDocument;
+
+    assertInvalid(noTotals(null), 'ИТОГИ');
+    assertInvalid(noTotals({ aggregates: 'нет', groupBy: [{ kind: 'overall' }] }), 'агрегат');
+    assertInvalid(noTotals({ aggregates: [], groupBy: [{ kind: 'overall' }] }), 'агрегат');
+    assertInvalid(noTotals({ aggregates: [{ aggregate: 'СУММА', expression: literal() }], groupBy: 'нет' }), 'группировок');
+    assertInvalid(noTotals({ aggregates: [{ aggregate: 'СУММА', expression: literal() }], groupBy: [] }), 'группировок');
+    assertInvalid(
+      noTotals({
+        aggregates: [
+          null,
+          { aggregate: 'НЕИЗВЕСТНО', expression: literal() },
+          { aggregate: 42, expression: literal() },
+          { aggregate: 'СУММА', expression: { kind: 'name', parts: ['*'] } },
+        ],
+        groupBy: [null, { kind: 'bad' }],
+      }),
+      'агрегат'
+    );
+    assertInvalid(
+      noTotals({
+        aggregates: [{ aggregate: 'СУММА', expression: literal() }],
+        groupBy: [
+          { kind: 'overall' },
+          { kind: 'field', expression: literal(), hierarchy: 'bad' },
+          { kind: 'field', expression: literal(), hierarchy: 42 },
+        ],
+      }),
+      'ИЕРАРХИЯ'
+    );
+    assert.deepStrictEqual(
+      validateQueryDocument(
+        noTotals({
+          aggregates: [{ aggregate: 'СУММА', expression: literal() }],
+          groupBy: [{ kind: 'field', expression: literal(), hierarchy: 'none' }],
+        })
+      ),
+      []
+    );
+  });
+
+  test('псевдонимы, имена таблиц, ПОМЕСТИТЬ и УНИЧТОЖИТЬ', () => {
+    assertInvalid(
+      docWithBranch({
+        select: [{ expression: literal(), alias: 'ГДЕ' }],
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({
+        select: [{ expression: literal(), alias: '1Имя' }],
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({
+        select: [{ expression: literal(), alias: 42 }],
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: { source: { kind: 'table', table: 'Т', alias: 'NULL' }, joins: [] },
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: { source: { kind: 'table', table: 'Т', alias: '1Т' }, joins: [] },
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({ from: { source: { kind: 'table', table: 'Справочник..Т' }, joins: [] } }),
+      'имя таблицы'
+    );
+    assertInvalid(
+      docWithBranch({ from: { source: { kind: 'table', table: '1.Т' }, joins: [] } }),
+      'имя таблицы'
+    );
+    assertInvalid(
+      docWithBranch({ from: { source: { kind: 'table', table: 'A.B.C.D' }, joins: [] } }),
+      'имя таблицы'
+    );
+    assertInvalid(docWithBranch({ from: { source: { kind: 'table', table: 42 }, joins: [] } }), 'имя таблицы');
+    assertInvalid(docWithBranch({ from: { source: { kind: 'table', table: '' }, joins: [] } }), 'имя таблицы');
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'subquery', query: null, alias: '' },
+          joins: [],
+        },
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'subquery', query: { head: null }, alias: 'ГДЕ' },
+          joins: [],
+        },
+      }),
+      'псевдоним'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'subquery', query: { head: null }, alias: 'П' },
+          joins: [],
+        },
+      }),
+      'ветвь'
+    );
+    assertInvalid(
+      docWithBranch({ from: { source: { kind: 'bad' }, joins: [] } }),
+      'источник'
+    );
+    assertInvalid(
+      docWithBranch({ from: { source: null, joins: [] } }),
+      'источник'
+    );
+    assertInvalid(
+      docWithBranch({ from: 'нет' }),
+      'ИЗ'
+    );
+    assertInvalid(
+      docWithBranch({ from: { source: { kind: 'table', table: 'Т' }, joins: null } }),
+      'соединений'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'table', table: 'Т', parameters: null },
+          joins: [],
+        },
+      }),
+      'параметры таблицы'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'table', table: 'Т' },
+          joins: [
+            null,
+            { kind: 'bad', source: { kind: 'table', table: 'У' }, condition: literal() },
+            { kind: 42, source: { kind: 'table', table: 'У' }, condition: literal() },
+          ],
+        },
+      }),
+      'соединен'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'table', table: 'Т' },
+          joins: [
+            {
+              kind: 'left',
+              source: { kind: 'table', table: 'У' },
+              condition: { kind: 'name', parts: [] },
+            },
+          ],
+        },
+      }),
+      'ПО'
+    );
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'table', table: 'Т' },
+          joins: [
+            {
+              kind: 'cross',
+              source: { kind: 'table', table: 'У' },
+              condition: literal(),
+            },
+          ],
+        },
+      }),
+      'условие ПО'
+    );
+    assertInvalid(
+      docWithBranch({
+        top: { count: '' },
+      }),
+      'ПЕРВЫЕ'
+    );
+    assertInvalid(
+      docWithBranch({
+        top: { count: 42 },
+      }),
+      'ПЕРВЫЕ'
+    );
+    assertInvalid(
+      docWithBranch({
+        top: null,
+      }),
+      'ПЕРВЫЕ'
+    );
+
+    for (const into of [42, '1Вт', 'ГДЕ', 'Вт.Имя']) {
+      const doc = {
+        statements: [
+          {
+            kind: 'select',
+            into,
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: [],
+              orderBy: [],
+              autoOrder: false,
+            },
+          },
+        ],
+      };
+      assertInvalid(doc, 'временной таблицы');
+    }
+    assertInvalid(
+      {
+        statements: [{ kind: 'drop', table: 42, terminated: false }],
+      },
+      'имя таблицы'
+    );
+    assertInvalid(
+      {
+        statements: [{ kind: 'drop', table: '1Вт', terminated: false }],
+      },
+      'имя таблицы'
+    );
+  });
+
+  test('непустое ПО и размещение ИТОГИ с ПОМЕСТИТЬ', () => {
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'table', table: 'Т' },
+          joins: [{ kind: 'inner', source: { kind: 'table', table: 'У' }, condition: null }],
+        },
+      }),
+      'ПО'
+    );
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            into: 'Вт',
+            terminated: false,
+            query: null,
+          },
+        ],
+      },
+      'запрос'
+    );
+    const doc = {
+      statements: [
+        {
+          kind: 'select',
+          into: 'Вт',
+          terminated: false,
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression: literal() }],
+              from: null,
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+            totals: { aggregates: [{ aggregate: 'СУММА', expression: literal() }], groupBy: [{ kind: 'overall' }] },
+          },
+        },
+      ],
+    };
+    assertInvalid(doc, 'ИТОГИ');
+  });
+
+  test('выражения: все структурные ошибки модели от webview без исключений', () => {
+    const invalidExpressions: readonly [unknown, string][] = [
+      [null, 'выражение'],
+      [{ kind: 'mystery' }, 'неизвестный вид выражения'],
+      [{ kind: 'literal', literalKind: 'date', raw: '1' }, 'литерал'],
+      [{ kind: 'literal', literalKind: 42, raw: '1' }, 'литерал'],
+      [{ kind: 'literal', literalKind: 'string', raw: 1 }, 'литерал'],
+      [{ kind: 'literal', literalKind: 'string', raw: ' ' }, 'литерал'],
+      [{ kind: 'parameter', name: '1Имя' }, 'параметр'],
+      [{ kind: 'parameter', name: 42 }, 'параметр'],
+      [{ kind: 'name', parts: 'Т.А' }, 'имя'],
+      [{ kind: 'name', parts: [] }, 'имя'],
+      [{ kind: 'name', parts: ['Т', '1А'] }, 'имя'],
+      [{ kind: 'name', parts: ['Т', 42] }, 'имя'],
+      [{ kind: 'name', parts: ['ГДЕ'] }, 'имя'],
+      [{ kind: 'name', parts: ['*', 'Т'] }, 'звёздочк'],
+      [{ kind: 'unary', operator: '~', operand: literal() }, 'оператор'],
+      [{ kind: 'unary', operator: 'NOT', operand: null }, 'выражение'],
+      [{ kind: 'binary', operator: '==', left: literal(), right: literal() }, 'оператор'],
+      [{ kind: 'binary', operator: '=', left: null, right: literal() }, 'выражение'],
+      [{ kind: 'binary', operator: '=', left: literal(), right: null }, 'выражение'],
+      [{ kind: 'between', value: literal(), low: null, high: literal(), negated: false }, 'выражение'],
+      [{ kind: 'between', value: literal(), low: literal(), high: null, negated: false }, 'выражение'],
+      [{ kind: 'in', value: literal(), target: null, hierarchy: false, negated: false }, 'выражение'],
+      [{ kind: 'in', value: literal(), target: {}, hierarchy: false, negated: false }, 'запрос'],
+      [{ kind: 'in', value: literal(), target: { items: null }, hierarchy: false, negated: false }, 'список В'],
+      [{ kind: 'in', value: literal(), target: { items: [] }, hierarchy: false, negated: false }, 'список В'],
+      [{ kind: 'in', value: literal(), target: { items: [null] }, hierarchy: false, negated: false }, 'выражение'],
+      [{ kind: 'like', value: literal(), pattern: null, negated: false }, 'выражение'],
+      [{ kind: 'isNull', value: null, negated: false }, 'выражение'],
+      [{ kind: 'cast', value: literal(), type: null }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: [] } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: ['1Т'] } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: ['СТРОКА'], parameters: '10' } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: ['СТРОКА'], parameters: [] } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: 'СТРОКА' } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: ['СТРОКА'], parameters: ['10', ''] } }, 'тип'],
+      [{ kind: 'cast', value: literal(), type: { parts: ['СТРОКА'], parameters: [42] } }, 'тип'],
+      [{ kind: 'case', branches: null }, 'ВЫБОР'],
+      [{ kind: 'case', branches: [] }, 'ВЫБОР'],
+      [{ kind: 'case', branches: [null] }, 'ВЫБОР'],
+      [{ kind: 'case', branches: [{ when: null, then: literal() }] }, 'выражение'],
+      [{ kind: 'case', branches: [{ when: literal(), then: literal() }], otherwise: null }, 'выражение'],
+      [{ kind: 'case', operand: null, branches: [{ when: literal(), then: literal() }] }, 'выражение'],
+      [{ kind: 'call', name: '', distinct: false, star: false, arguments: [] }, 'имя функции'],
+      [{ kind: 'call', name: 42, distinct: false, star: false, arguments: [] }, 'имя функции'],
+      [{ kind: 'call', name: '1Ф', distinct: false, star: false, arguments: [] }, 'имя функции'],
+      [{ kind: 'call', name: 'Функция', distinct: false, star: false, arguments: null }, 'аргументы'],
+      [{ kind: 'call', name: 'Функция', distinct: false, star: false, arguments: [null] }, 'выражение'],
+      [{ kind: 'call', name: 'СУММА', distinct: false, star: true, arguments: [] }, 'звёздочк'],
+      [{ kind: 'call', name: 'КОЛИЧЕСТВО', distinct: true, star: true, arguments: [] }, 'РАЗЛИЧНЫЕ'],
+      [{ kind: 'call', name: 'КОЛИЧЕСТВО', distinct: false, star: true, arguments: [literal()] }, 'звёздочк'],
+      [{ kind: 'call', name: 'КОЛИЧЕСТВО', distinct: false, star: true, arguments: null }, 'аргументы'],
+      [{ kind: 'call', name: 'Функция', distinct: true, star: false, arguments: [] }, 'РАЗЛИЧНЫЕ'],
+      [{ kind: 'call', name: 'СУММА', distinct: false, star: false, arguments: [] }, 'один аргумент'],
+      [{ kind: 'call', name: 'СУММА', distinct: false, star: false, arguments: null }, 'аргументы'],
+      [{ kind: 'call', name: 'СУММА', distinct: false, star: false, arguments: [literal(), literal()] }, 'один аргумент'],
+      [{ kind: 'subquery', query: null }, 'запрос'],
+      [{ kind: 'paren', expression: null }, 'выражение'],
+    ];
+    for (const [expression, part] of invalidExpressions) {
+      const errors = assertInvalid(docWithExpression(expression));
+      if (part.length > 0) {
+        assert.ok(
+          errors.some((message) => message.includes(part)),
+          `Выражение ${JSON.stringify(expression)}: нет «${part}» в ${errors.join('; ')}`
+        );
+      }
+    }
+
+    const validExpressions: readonly unknown[] = [
+      { kind: 'in', value: literal(), target: { items: [literal()] }, hierarchy: false, negated: false },
+      { kind: 'cast', value: literal(), type: { parts: ['СТРОКА'] } },
+      { kind: 'cast', value: literal(), type: { parts: ['ЧИСЛО'], parameters: ['15', '2'] } },
+      { kind: 'case', branches: [{ when: literal(), then: literal() }] },
+      { kind: 'case', operand: literal(), branches: [{ when: literal(), then: literal() }], otherwise: literal() },
+      { kind: 'call', name: 'КОЛИЧЕСТВО', distinct: false, star: true, arguments: [] },
+      { kind: 'call', name: 'Функция', distinct: false, star: false, arguments: [] },
+      { kind: 'name', parts: ['Т', 'Где'] },
+      { kind: 'name', parts: ['*'] },
+    ];
+    for (const expression of validExpressions) {
+      assert.deepStrictEqual(validateQueryDocument(docWithExpression(expression)), [], JSON.stringify(expression));
+    }
+
+    // Звёздочка как имя в ГДЕ и в аргументе агрегата ИТОГИ недопустима.
+    const starInWhere = {
+      statements: [
+        {
+          kind: 'select',
+          terminated: false,
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression: literal() }],
+              from: null,
+              where: { kind: 'name', parts: ['*'] },
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+        },
+      ],
+    };
+    assertInvalid(starInWhere, 'звёздочк');
+    assertInvalid(
+      {
+        statements: [
+          {
+            kind: 'select',
+            terminated: false,
+            query: {
+              head: {
+                distinct: false,
+                select: [{ expression: literal() }],
+                from: null,
+                groupBy: [],
+              },
+              unions: [],
+              orderBy: [],
+              autoOrder: false,
+              totals: {
+                aggregates: [
+                  { aggregate: 'СУММА', expression: { kind: 'name', parts: ['*'] } },
+                ],
+                groupBy: [{ kind: 'overall' }],
+              },
+            },
+          },
+        ],
+      },
+      'звёздочк'
+    );
+  });
+
+  test('комментарии с некорректной структурой отклоняются без исключения', () => {
+    const cases: readonly unknown[] = [
+      'строка',
+      [null],
+      [{ kind: 'line', raw: '' }],
+      [{ kind: 'line', raw: 1 }],
+      [{ kind: 'other', raw: '//x' }],
+    ];
+    for (const trailingComments of cases) {
+      assertInvalid({ statements: [{ kind: 'drop', table: 'Вт', terminated: false }], trailingComments }, 'комментари');
+    }
+    assertInvalid(
+      docWithBranch({
+        select: [
+          {
+            expression: { kind: 'literal', literalKind: 'number', raw: '1', comments: 'нет' },
+          },
+        ],
+      }),
+      'комментари'
+    );
+    assert.deepStrictEqual(
+      validateQueryDocument(
+        docWithBranch({
+          select: [
+            {
+              expression: literal(),
+              comments: [{ kind: 'block', raw: '/*c*/' }],
+            },
+          ],
+        })
+      ),
+      []
+    );
+  });
+
+  test('лимит глубины вложенности', () => {
+    const simple = parseOk('ВЫБРАТЬ 1');
+    assertInvalid(simple, 'лимит вложенности', { maxDepth: 0 });
+
+    const nested = parseOk(
+      'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П2) КАК П1'
+    );
+    assert.deepStrictEqual(validateQueryDocument(nested), []);
+    assertInvalid(nested, 'лимит вложенности', { maxDepth: 5 });
+  });
+
+  test('контрольный roundtrip сообщает причину, если генерация дала неразбираемый текст', () => {
+    const doc = docWithExpression({
+      kind: 'literal',
+      literalKind: 'string',
+      raw: '"незакрыта',
+    });
+    const errors = validateQueryDocument(doc);
+    assert.ok(errors.some((message) => message.includes('разбор')), errors.join('\n'));
+  });
+});

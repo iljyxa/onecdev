@@ -165,7 +165,7 @@ export class ObjectXmlReader {
       return undefined;
     }
     const nodes = getElementChildren(propertiesNode);
-    const result: { hierarchical?: boolean; hasOwners?: boolean } = {};
+    const result: { hierarchical?: boolean; hasOwners?: boolean; periodicity?: string } = {};
     const hierarchicalNode = findDirectChildren(nodes, 'Hierarchical').at(0);
     if (hierarchicalNode) {
       const value = collectDirectText(getElementChildren(hierarchicalNode));
@@ -178,6 +178,15 @@ export class ObjectXmlReader {
     const ownersNode = findDirectChildren(nodes, 'Owners').at(0);
     if (ownersNode) {
       result.hasOwners = hasNonEmptyContent(getElementChildren(ownersNode));
+    }
+    const periodicityNode =
+      findDirectChildren(nodes, 'InformationRegisterPeriodicity').at(0) ??
+      findDirectChildren(nodes, 'Periodicity').at(0);
+    if (periodicityNode) {
+      const value = collectDirectText(getElementChildren(periodicityNode));
+      if (value !== '') {
+        result.periodicity = value;
+      }
     }
     return Object.keys(result).length > 0 ? result : undefined;
   }
@@ -235,10 +244,12 @@ export class ObjectXmlReader {
   }
 
   private toMetaChild(tag: string, element: XmlElementNode): MetaChild {
+    const types = extractTypesFromElement(element);
     return {
       tag,
       name: extractSimpleTagFromElement(element, 'Name') ?? collectDirectText(getElementChildren(element)),
       synonym: extractSynonymFromElement(element),
+      ...(types === undefined ? {} : { types }),
     };
   }
 
@@ -516,6 +527,34 @@ export class ObjectXmlReader {
     writeTextFilePreservingBomAndEol(xmlPath, xml, updatedXml);
     return { status: 'changed' };
   }
+}
+
+function extractTypesFromElement(element: XmlElementNode): string[] | undefined {
+  const properties = findDirectChildren(getElementChildren(element), 'Properties').at(0);
+  if (!properties) {
+    return undefined;
+  }
+  const typeNode = findDirectChildren(getElementChildren(properties), 'Type').at(0);
+  if (!typeNode) {
+    return undefined;
+  }
+  const types: string[] = [];
+  for (const node of getElementChildren(typeNode)) {
+    const name = getElementName(node);
+    if (!name) {
+      continue;
+    }
+    const colon = name.indexOf(':');
+    const localName = colon === -1 ? name : name.slice(colon + 1);
+    if (localName !== 'Type') {
+      continue;
+    }
+    const value = collectDirectText(getElementChildren(node));
+    if (value !== '') {
+      types.push(value);
+    }
+  }
+  return types.length === 0 ? undefined : types;
 }
 
 function extractSimpleTagFromElement(element: XmlElementNode, tagName: string): string | undefined {

@@ -3,7 +3,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { createEmptyQueryModel, type QueryModel } from '../../domain/query/QueryModel';
+import {
+  createEmptyQueryDocument,
+  type QueryDocument,
+  type QuerySelectBranch,
+  type QuerySelectStatement,
+} from '../../domain/query/QueryModel';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { encodeBslStringLiteral } from '../../infra/sdbl/BslLiterals';
 import { QueryMetadataService } from '../../infra/query/QueryMetadataService';
 import {
   QueryBuilderViewProvider,
@@ -22,27 +29,60 @@ const EXTENSION_URI = vscode.Uri.file(ROOT);
 const CF_ROOT = path.resolve(ROOT, 'example/2.21/src/cf');
 const ENTRIES = [{ rootPath: CF_ROOT, kind: 'cf' as const }];
 
-const JOIN_MODEL: QueryModel = {
-  distinct: false,
-  select: [
-    { expression: 'Т.Наименование', alias: 'Наименование' },
-    { expression: 'Т.Код', alias: 'Код' },
-  ],
-  from: { table: 'Справочник.Валюты', alias: 'Т' },
-  joins: [
-    {
-      kind: 'left',
-      source: { table: 'Справочник.Контрагенты', alias: 'К' },
-      condition: 'Т.Ссылка = К.Ссылка',
-    },
-  ],
-  where: 'Т.Наименование = "Цена"',
-  groupBy: [],
-  having: '',
-  orderBy: [{ expression: 'Т.Наименование', direction: 'asc' }],
-  autoOrder: false,
-  trailingSemicolon: false,
-};
+function parseOk(source: string): QueryDocument {
+  const result = parseQueryDocument(source);
+  if (!result.ok) {
+    assert.fail(`Ожидался разбор документа: ${source} (${result.reason})`);
+  }
+  return result.document;
+}
+
+function selectAt(document: QueryDocument, index = 0): QuerySelectStatement {
+  const statement = document.statements[index];
+  if (statement.kind !== 'select') {
+    assert.fail('ожидалась инструкция ВЫБРАТЬ');
+  }
+  return statement;
+}
+
+function withTerminated(document: QueryDocument, terminated: boolean): QueryDocument {
+  return {
+    ...document,
+    statements: document.statements.map((statement) =>
+      statement.kind === 'select' ? { ...statement, terminated } : statement
+    ),
+  };
+}
+
+function withHead(
+  document: QueryDocument,
+  update: (head: QuerySelectBranch) => QuerySelectBranch
+): QueryDocument {
+  return {
+    ...document,
+    statements: document.statements.map((statement, index) =>
+      index === 0 && statement.kind === 'select'
+        ? { ...statement, query: { ...statement.query, head: update(statement.query.head) } }
+        : statement
+    ),
+  };
+}
+
+const JOIN_DOCUMENT = parseOk([
+  'ВЫБРАТЬ',
+  '\tТ.Наименование КАК Наименование,',
+  '\tТ.Код КАК Код',
+  'ИЗ',
+  '\tСправочник.Валюты КАК Т',
+  '\tЛЕВОЕ СОЕДИНЕНИЕ Справочник.Контрагенты КАК К',
+  '\t\tПО Т.Ссылка = К.Ссылка',
+  'ГДЕ',
+  '\tТ.Наименование = "Цена"',
+  'УПОРЯДОЧИТЬ ПО',
+  '\tТ.Наименование ВОЗР',
+].join('\n'));
+
+const SIMPLE_DOCUMENT = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
 
 function stateOf(panel: FakeWebviewPanel): QueryBuilderStateDto {
   const initial = readInitialState(panel.htmlHistory[0]) as QueryBuilderStateDto;
@@ -130,7 +170,7 @@ async function closeEditors(): Promise<void> {
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 }
 
-suite('Конструктор запросов 1С: панель и правки документа (#256)', () => {
+suite('Конструктор запросов 1С: панель и правки документа (#256, #328)', () => {
   let panels: FakeWebviewPanelFactory;
   let provider: QueryBuilderViewProvider;
   let warnings: string[];
@@ -155,7 +195,7 @@ suite('Конструктор запросов 1С: панель и правки
     await closeEditors();
   });
 
-  test('создание: состояние, поля таблиц, обновление модели и вставка с экранированием', async () => {
+  test('создание: состояние, поля таблиц, обновление документа и вставка с экранированием', async () => {
     const content = '\tЗапрос.Текст = ';
     const editor = await openEditor(content);
     editor.selection = new vscode.Selection(0, content.length, 0, content.length);
@@ -165,8 +205,12 @@ suite('Конструктор запросов 1С: панель и правки
     const panel = panels.panels[0];
     const initial = stateOf(panel);
     assert.strictEqual(initial.mode, 'create');
+    assert.strictEqual(initial.activeStatementIndex, 0);
+    assert.deepStrictEqual(initial.document, createEmptyQueryDocument());
     assert.strictEqual(initial.previewQuery, 'ВЫБРАТЬ');
-    assert.deepStrictEqual(initial.validationErrors, ['Не выбрана таблица источника (ИЗ).', 'Не выбрано ни одного поля.']);
+    assert.deepStrictEqual(initial.validationErrors, [
+      'Инструкция 1: основная ветвь: список выбора пуст.',
+    ]);
     assert.ok(initial.tables.some((table) => table.name === 'Справочник.Валюты'));
     assert.deepStrictEqual(initial.fields, {});
 
@@ -187,16 +231,16 @@ suite('Конструктор запросов 1С: панель и правки
     panel.receive(null);
     assert.strictEqual(lastStatus(panel).kind, 'error');
     assert.ok(lastStatus(panel).message.includes('Некорректное сообщение'));
-    panel.receive({ type: 'update', model: null });
+    panel.receive({ type: 'update', document: null });
     assert.strictEqual(lastStatus(panel).kind, 'error');
 
-    panel.receive({ type: 'update', model: JOIN_MODEL });
+    panel.receive({ type: 'update', document: JOIN_DOCUMENT });
     const updated = lastPreview(panel);
     assert.ok(updated.previewQuery.includes('ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Контрагенты КАК К'));
     assert.ok(updated.previewQuery.includes('ГДЕ\n\tТ.Наименование = "Цена"'));
     assert.deepStrictEqual(updated.validationErrors, []);
 
-    panel.receive({ type: 'confirm', model: { ...JOIN_MODEL, trailingSemicolon: true } });
+    panel.receive({ type: 'confirm', document: withTerminated(JOIN_DOCUMENT, true) });
     await waitFor(() => panel.isDisposed(), 'панель закрыта после вставки');
     const text = editor.document.getText();
     const eol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
@@ -245,24 +289,38 @@ suite('Конструктор запросов 1С: панель и правки
     const panel = panels.panels[0];
     const initial = stateOf(panel);
     assert.strictEqual(initial.mode, 'edit');
-    assert.strictEqual(initial.model.from?.table, 'Справочник.Валюты');
-    assert.deepStrictEqual(initial.model.groupBy, ['Т.Вид']);
-    assert.strictEqual(initial.model.select[1].aggregate, 'КОЛИЧЕСТВО');
+    const initialStatement = selectAt(initial.document);
+    assert.strictEqual(
+      initialStatement.query.head.from?.source.kind === 'table'
+        ? initialStatement.query.head.from.source.table
+        : '',
+      'Справочник.Валюты'
+    );
+    assert.strictEqual(initialStatement.query.head.groupBy.length, 1);
+    assert.strictEqual(initialStatement.query.head.groupBy[0].kind, 'name');
+    const countItem = initialStatement.query.head.select[1];
+    assert.strictEqual(countItem.expression.kind, 'call');
+    const countExpression = countItem.expression;
+    assert.strictEqual(countExpression.kind, 'call');
+    assert.strictEqual(countExpression.name, 'КОЛИЧЕСТВО');
+    assert.strictEqual(countExpression.star, true);
     assert.ok(initial.fields['Справочник.Валюты'].some((field) => field.name === 'Наименование'));
     assert.ok(initial.previewQuery.includes('СГРУППИРОВАТЬ ПО\n\tТ.Вид'));
 
-    const nextModel: QueryModel = {
-      ...initial.model,
-      select: [
-        { expression: 'Т.Вид', alias: 'ВидВалюты' },
-        { expression: '*', alias: 'Количество', aggregate: 'КОЛИЧЕСТВО' },
-      ],
-    };
-    panel.receive({ type: 'update', model: { ...nextModel, trailingSemicolon: true } });
+    const nextDocument = parseOk([
+      'ВЫБРАТЬ',
+      '\tТ.Вид КАК ВидВалюты,',
+      '\tКОЛИЧЕСТВО(*) КАК Количество',
+      'ИЗ',
+      '\tСправочник.Валюты КАК Т',
+      'СГРУППИРОВАТЬ ПО',
+      '\tТ.Вид;',
+    ].join('\n'));
+    panel.receive({ type: 'update', document: nextDocument });
     const preview = lastPreview(panel).previewQuery;
     assert.ok(preview.includes('Т.Вид КАК ВидВалюты,'));
     assert.ok(preview.endsWith('Т.Вид;'), preview);
-    panel.receive({ type: 'confirm', model: { ...nextModel, trailingSemicolon: true } });
+    panel.receive({ type: 'confirm', document: nextDocument });
     await waitFor(() => panel.isDisposed(), 'панель закрыта после замены литерала');
 
     const updated = editor.document.getText();
@@ -287,12 +345,7 @@ suite('Конструктор запросов 1С: панель и правки
     edit.insert(editor.document.uri, new vscode.Position(0, 0), '// правка\n');
     assert.ok(await vscode.workspace.applyEdit(edit));
     const changedText = editor.document.getText();
-    const model: QueryModel = {
-      ...createEmptyQueryModel(),
-      select: [{ expression: 'А' }],
-      from: { table: 'Т' },
-    };
-    panel.receive({ type: 'confirm', model });
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
     await waitFor(
       () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
       'сообщение о конфликте документа'
@@ -304,16 +357,16 @@ suite('Конструктор запросов 1С: панель и правки
     assert.strictEqual(editor.document.getText(), changedText);
   });
 
-  test('ошибки подтверждения: неполная модель, закрытый документ и отказ applyEdit', async () => {
+  test('ошибки подтверждения: неполный документ, закрытый документ и отказ applyEdit', async () => {
     const content = 'Исходный;';
     const editor = await openEditor(content);
     editor.selection = new vscode.Selection(0, 0, 0, 0);
     provider.create(editor, ENTRIES);
     const panel = panels.panels[0];
-    panel.receive({ type: 'confirm', model: createEmptyQueryModel() });
+    panel.receive({ type: 'confirm', document: createEmptyQueryDocument() });
     const invalidStatus = lastStatus(panel);
     assert.strictEqual(invalidStatus.kind, 'error');
-    assert.strictEqual(invalidStatus.message, 'Не выбрана таблица источника (ИЗ).');
+    assert.strictEqual(invalidStatus.message, 'Инструкция 1: основная ветвь: список выбора пуст.');
     assert.strictEqual(panel.isDisposed(), false);
     assert.strictEqual(editor.document.getText(), content);
     panel.receive({ type: 'cancel' });
@@ -327,12 +380,7 @@ suite('Конструктор запросов 1С: панель и правки
     const descriptor = Object.getOwnPropertyDescriptor(workspaceRef, 'textDocuments');
     try {
       Object.defineProperty(workspaceRef, 'textDocuments', { configurable: true, get: () => [] });
-      const model: QueryModel = {
-        ...createEmptyQueryModel(),
-        select: [{ expression: 'А' }],
-        from: { table: 'Т' },
-      };
-      editPanel.receive({ type: 'confirm', model });
+      editPanel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => editPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение о закрытом документе'
@@ -357,10 +405,7 @@ suite('Конструктор запросов 1С: панель и правки
     const originalApply = applyWorkspaceRef.applyEdit;
     applyWorkspaceRef.applyEdit = () => Promise.resolve(false);
     try {
-      applyPanel.receive({
-        type: 'confirm',
-        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
-      });
+      applyPanel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => applyPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение об ошибке applyEdit'
@@ -373,7 +418,7 @@ suite('Конструктор запросов 1С: панель и правки
     }
   });
 
-  test('открытие: предупреждения для отсутствующего литерала, конкатенации и неподдерживаемого запроса', async () => {
+  test('открытие: предупреждения для отсутствующего литерала, конкатенации и некорректного запроса', async () => {
     provider.open(undefined, ENTRIES);
     assert.ok(warnings[0].includes('Откройте редактор'));
 
@@ -389,11 +434,11 @@ suite('Конструктор запросов 1С: панель и правки
     provider.open(editor, ENTRIES);
     assert.ok(warnings[2].includes('не содержит запроса'));
 
-    const unsupported = await openEditor('Текст = "ВЫБРАТЬ А ИЗ РегистрНакопления.Остатки(&Дата)";');
-    cursor = unsupported.document.positionAt(unsupported.document.getText().indexOf('Остатки'));
-    unsupported.selection = new vscode.Selection(cursor, cursor);
-    provider.open(unsupported, ENTRIES);
-    assert.ok(warnings[3].includes('Виртуальные таблицы'));
+    const invalid = await openEditor('Текст = "ВЫБРАТЬ А ИЗ";');
+    cursor = invalid.document.positionAt(invalid.document.getText().indexOf('ВЫБРАТЬ'));
+    invalid.selection = new vscode.Selection(cursor, cursor);
+    provider.open(invalid, ENTRIES);
+    assert.ok(warnings[3].length > 0);
     assert.strictEqual(panels.panels.length, 0);
 
     const concat = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т" + Хвост;');
@@ -410,27 +455,90 @@ suite('Конструктор запросов 1С: панель и правки
     assert.strictEqual(panels.panels.length, 0);
   });
 
-  test('подтверждение невалидной и неподдерживаемой модели не меняет документ', async () => {
+  test('открытие виртуальной таблицы, комментариев и пакета предпросмотр и правка', async () => {
+    const query = [
+      '// ведущий комментарий',
+      'ВЫБРАТЬ',
+      '\tТ.Наименование',
+      'ПОМЕСТИТЬ Вт',
+      'ИЗ',
+      '\tСправочник.Валюты КАК Т;',
+      'ВЫБРАТЬ',
+      '\tВт.Наименование',
+      'ИЗ',
+      '\tВт;',
+      'ВЫБРАТЬ',
+      '\tО.Наименование',
+      'ИЗ',
+      '\tРегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК О',
+    ].join('\n');
+    const content = `Текст = ${encodeBslStringLiteral(query, '', '\n')};`;
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    const panel = panels.panels[0];
+    const initial = stateOf(panel);
+    assert.strictEqual(initial.mode, 'edit');
+    assert.strictEqual(initial.document.statements.length, 3);
+    assert.ok(initial.document.statements[0].comments?.some((comment) => comment.raw === '// ведущий комментарий'));
+    assert.ok(initial.fields['Справочник.Валюты'].length > 0);
+    assert.ok(initial.fields['РегистрНакопления.ТоварыНаСкладах.Остатки'].length > 0);
+    assert.ok(initial.previewQuery.startsWith('// ведущий комментарий\nВЫБРАТЬ'));
+    assert.ok(initial.previewQuery.includes('ПОМЕСТИТЬ Вт\n'));
+    assert.ok(initial.previewQuery.includes('Справочник.Валюты КАК Т;'));
+    assert.deepStrictEqual(initial.validationErrors, []);
+
+    panel.receive({ type: 'update', document: initial.document });
+    assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    panel.receive({ type: 'confirm', document: initial.document });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после пакета');
+    const updated = editor.document.getText();
+    assert.ok(updated.startsWith('Текст = "// ведущий комментарий\n|ВЫБРАТЬ'), updated);
+    assert.ok(updated.includes('\n|ПОМЕСТИТЬ Вт\n'), updated);
+    assert.ok(updated.includes('\n|\tРегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК О'), updated);
+  });
+
+  test('подтверждение семантически невалидного документа не меняет текст', async () => {
     const content = 'Исходный текст;';
     const editor = await openEditor(content);
     editor.selection = new vscode.Selection(0, 0, 0, 0);
     provider.create(editor, ENTRIES);
     const panel = panels.panels[0];
-    const cases: readonly [QueryModel, string][] = [
-      [{ ...JOIN_MODEL, select: [{ expression: 'Т.Наименование', alias: 'Поле один' }] }, 'Псевдоним'],
-      [{ ...JOIN_MODEL, from: { table: 'Справочник.Валюты КАК Х' } }, 'некорректное имя'],
-      [{ ...JOIN_MODEL, select: [{ expression: '(ВЫБРАТЬ Б ИЗ Т)' }] }, 'Вложенные запросы'],
-      [{ ...JOIN_MODEL, where: 'Т.Наименование = ' }, 'Некорректное выражение'],
-      [{ ...JOIN_MODEL, where: 'Т.А Т.Б' }, 'Некорректное выражение'],
-      [{ ...JOIN_MODEL, where: 'Т.А = "а" "б"' }, 'Некорректное выражение'],
-      [{ ...JOIN_MODEL, where: 'Т.А = 1 И (Т.Б = 2 И)' }, 'Некорректное выражение'],
-      [{ ...JOIN_MODEL, joins: [{ kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.А = У.А И' }] }, 'Некорректное выражение'],
+    const invalidAlias = withHead(JOIN_DOCUMENT, (head) => ({
+      ...head,
+      select: [{ expression: head.select[0].expression, alias: 'Поле один' }],
+    }));
+    const invalidTable = withHead(JOIN_DOCUMENT, (head) => ({
+      ...head,
+      from: {
+        source: { kind: 'table', table: 'Справочник.Валюты КАК Х' },
+        joins: [],
+      },
+    }));
+    const emptySelect = withHead(JOIN_DOCUMENT, (head) => ({ ...head, select: [] }));
+    const missingTemp = withHead(JOIN_DOCUMENT, (head) => ({
+      ...head,
+      from: { source: { kind: 'table', table: 'Отсутствующая' }, joins: [] },
+    }));
+    const invalidLiteral = withHead(JOIN_DOCUMENT, (head) => ({
+      ...head,
+      select: [{
+        expression: { kind: 'literal', literalKind: 'number', raw: '' },
+      }],
+    }));
+    const cases: readonly [QueryDocument, string][] = [
+      [invalidAlias, 'псевдоним'],
+      [invalidTable, 'некорректное имя'],
+      [emptySelect, 'список выбора пуст'],
+      [missingTemp, 'не создана'],
+      [invalidLiteral, 'пустой или некорректный литерал'],
     ];
-    for (const [model, expected] of cases) {
-      panel.receive({ type: 'confirm', model });
+    for (const [document, expected] of cases) {
+      panel.receive({ type: 'confirm', document });
       await waitFor(
         () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
-        `ошибка проверки модели: ${expected}`
+        `ошибка проверки документа: ${expected}`
       );
       const status = lastStatus(panel);
       assert.strictEqual(status.kind, 'error');
@@ -439,6 +547,9 @@ suite('Конструктор запросов 1С: панель и правки
       assert.strictEqual(editor.document.getText(), content);
       panel.posted.length = 0;
     }
+    panel.receive({ type: 'confirm', document: { statements: [{ kind: 'select' }] } });
+    assert.ok(lastStatus(panel).message.includes('Некорректное сообщение'));
+    assert.strictEqual(editor.document.getText(), content);
     panel.receive({ type: 'cancel' });
   });
 
@@ -450,11 +561,11 @@ suite('Конструктор запросов 1С: панель и правки
     const panel = panels.panels[0];
     panel.receive({
       type: 'confirm',
-      model: { ...createEmptyQueryModel(), select: [{ expression: '*' }], from: { table: 'Т' } },
+      document: parseOk('ВЫБРАТЬ * ИЗ Справочник.Валюты'),
     });
     await waitFor(() => panel.isDisposed(), 'панель закрыта после ВЫБРАТЬ *');
     const starEol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
-    assert.ok(editor.document.getText().startsWith(`Текст = "ВЫБРАТЬ${starEol}|\t*${starEol}|ИЗ${starEol}|\tТ"`));
+    assert.ok(editor.document.getText().startsWith(`Текст = "ВЫБРАТЬ${starEol}|\t*${starEol}|ИЗ${starEol}|\tСправочник.Валюты"`));
     await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 
     const countEditor = await openEditor('Текст = ');
@@ -463,16 +574,12 @@ suite('Конструктор запросов 1С: панель и правки
     const countPanel = panels.panels[1];
     countPanel.receive({
       type: 'confirm',
-      model: {
-        ...createEmptyQueryModel(),
-        select: [{ expression: '*', alias: 'Количество', aggregate: 'КОЛИЧЕСТВО' }],
-        from: { table: 'Т' },
-      },
+      document: parseOk('ВЫБРАТЬ КОЛИЧЕСТВО(*) КАК Количество ИЗ Справочник.Валюты'),
     });
     await waitFor(() => countPanel.isDisposed(), 'панель закрыта после КОЛИЧЕСТВО(*)');
     const countEol = countEditor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
     assert.ok(countEditor.document.getText().startsWith(
-      `Текст = "ВЫБРАТЬ${countEol}|\tКОЛИЧЕСТВО(*) КАК Количество${countEol}|ИЗ${countEol}|\tТ"`
+      `Текст = "ВЫБРАТЬ${countEol}|\tКОЛИЧЕСТВО(*) КАК Количество${countEol}|ИЗ${countEol}|\tСправочник.Валюты"`
     ));
   });
 
@@ -500,10 +607,7 @@ suite('Конструктор запросов 1С: панель и правки
       assert.strictEqual(document.isDirty, false);
       assert.strictEqual(document.version, versionBeforeSave);
 
-      panel.receive({
-        type: 'confirm',
-        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
-      });
+      panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(() => panel.isDisposed(), 'панель закрыта после сохранения dirty-документа');
       assert.ok(document.getText().startsWith(`// dirty${eol}Текст = "ВЫБРАТЬ`));
       assert.strictEqual(document.isDirty, true);
@@ -519,10 +623,7 @@ suite('Конструктор запросов 1С: панель и правки
       provider.open(externalEditor, ENTRIES);
       const externalPanel = panels.panels[1];
       fs.writeFileSync(externalFile, 'Текст = "ВЫБРАТЬ Б ИЗ У";', 'utf-8');
-      externalPanel.receive({
-        type: 'confirm',
-        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
-      });
+      externalPanel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => externalPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение о внешнем изменении файла'
@@ -549,15 +650,10 @@ suite('Конструктор запросов 1С: панель и правки
     } as unknown as vscode.TextEditor;
     provider.open(fakeEditor, ENTRIES);
     const panel = panels.panels[0];
-    const model: QueryModel = {
-      ...createEmptyQueryModel(),
-      select: [{ expression: 'А' }],
-      from: { table: 'Т' },
-    };
     const restoreDocuments = patchTextDocuments([fakeDocument.document]);
     try {
       fakeDocument.setText(`X${originalDocument.getText()}`);
-      panel.receive({ type: 'confirm', model });
+      panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение об устаревшей цели'
@@ -568,7 +664,7 @@ suite('Конструктор запросов 1С: панель и правки
       panel.posted.length = 0;
 
       fakeDocument.setText(`${originalDocument.getText()} `);
-      panel.receive({ type: 'confirm', model });
+      panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение об изменившемся тексте'
@@ -587,7 +683,7 @@ suite('Конструктор запросов 1С: панель и правки
     try {
       provider.open(fakeEditor, ENTRIES);
       const reopenedPanel = panels.panels[1];
-      reopenedPanel.receive({ type: 'confirm', model });
+      reopenedPanel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => reopenedPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение о повторном открытии документа'
@@ -613,10 +709,7 @@ suite('Конструктор запросов 1С: панель и правки
     const restoreCreateDocuments = patchTextDocuments([createFakeDocument.document]);
     try {
       createFakeDocument.setText('');
-      createPanel.receive({
-        type: 'confirm',
-        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
-      });
+      createPanel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => createPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение об устаревшей позиции вставки'
@@ -653,10 +746,7 @@ suite('Конструктор запросов 1С: панель и правки
       reopenedEditor.selection = new vscode.Selection(reopenedCursor, reopenedCursor);
       const beforeConfirm = reopenedDocument.getText();
 
-      panel.receive({
-        type: 'confirm',
-        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
-      });
+      panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение о повторном открытии документа'
@@ -682,10 +772,7 @@ suite('Конструктор запросов 1С: панель и правки
       const deletedPanel = panels.panels[1];
       const deletedBeforeConfirm = deletedDocument.getText();
       fs.unlinkSync(deletedFile);
-      deletedPanel.receive({
-        type: 'confirm',
-        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
-      });
+      deletedPanel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
       await waitFor(
         () => deletedPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
         'сообщение об удалённом файле'
@@ -725,7 +812,71 @@ suite('Конструктор запросов 1С: панель и правки
     }
   });
 
-  test('повторное открытие переиспользует панель, dispose закрывает, collectQueryTables убирает дубли', async () => {
+  test('поля виртуальных таблиц и подзапросов загружаются без дублей, валидация использует метаданные и параметры ВТ', async () => {
+    const query = [
+      'ВЫБРАТЬ Т.Наименование ПОМЕСТИТЬ Вт ИЗ Справочник.Валюты КАК Т;',
+      [
+        'ВЫБРАТЬ Вр.Наименование, П.Поле',
+        'ИЗ Вт КАК Вр',
+        'ВНУТРЕННЕЕ СОЕДИНЕНИЕ',
+        '\t(ВЫБРАТЬ К.Наименование КАК Поле ИЗ Справочник.Контрагенты КАК К) КАК П',
+        '\tПО Вр.Наименование = П.Поле;',
+      ].join('\n'),
+      'ВЫБРАТЬ О.Товар ИЗ РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата) КАК О',
+    ].join('\n');
+    const content = `Текст = ${encodeBslStringLiteral(query, '', '\n')};`;
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    const panel = panels.panels[0];
+    const initial = stateOf(panel);
+    assert.ok(initial.fields['Справочник.Валюты'].length > 0);
+    assert.ok(initial.fields['Справочник.Контрагенты'].length > 0);
+    assert.ok(initial.fields['РегистрНакопления.ТоварыНаСкладах.Остатки'].length > 0);
+    assert.strictEqual(initial.fields['Вт'], undefined);
+    assert.deepStrictEqual(initial.validationErrors, []);
+
+    const fieldsBefore = Object.keys(initial.fields).length;
+    panel.receive({
+      type: 'requestTableFields',
+      table: 'РегистрНакопления.ТоварыНаСкладах.Остатки',
+    });
+    const repeated = lastState(panel);
+    assert.strictEqual(Object.keys(repeated.fields).length, fieldsBefore);
+    assert.ok(repeated.fields['РегистрНакопления.ТоварыНаСкладах.Остатки'].length > 0);
+
+    panel.receive({ type: 'update', document: initial.document });
+    const preview = lastPreview(panel);
+    assert.ok(preview.previewQuery.includes('ПОМЕСТИТЬ Вт'));
+    assert.ok(preview.previewQuery.includes('РегистрНакопления.ТоварыНаСкладах.Остатки(&Дата)'));
+    assert.deepStrictEqual(preview.validationErrors, []);
+
+    panel.receive({
+      type: 'confirm',
+      document: parseOk('ВЫБРАТЬ 1 ИЗ Справочник.Несуществующая КАК Н'),
+    });
+    await waitFor(
+      () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+      'ошибка отсутствующей таблицы метаданных'
+    );
+    assert.ok(lastStatus(panel).message.includes('отсутствует в метаданных'));
+    panel.posted.length = 0;
+
+    panel.receive({
+      type: 'confirm',
+      document: parseOk('ВЫБРАТЬ 1 ИЗ РегистрНакопления.ТоварыНаСкладах.Обороты(&Дата) КАК О'),
+    });
+    await waitFor(
+      () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+      'ошибка количества параметров виртуальной таблицы'
+    );
+    assert.ok(lastStatus(panel).message.includes('не менее 2 параметров'));
+    assert.strictEqual(panel.isDisposed(), false);
+    panel.receive({ type: 'cancel' });
+  });
+
+  test('повторное открытие переиспользует панель, dispose закрывает, collectQueryTables рекурсивно собирает таблицы', async () => {
     const editor = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";');
     const cursor = editor.document.positionAt(editor.document.getText().indexOf('ВЫБРАТЬ'));
     editor.selection = new vscode.Selection(cursor, cursor);
@@ -741,17 +892,50 @@ suite('Конструктор запросов 1С: панель и правки
     provider.open(editor, ENTRIES);
     assert.strictEqual(panels.panels.length, 2);
 
-    assert.deepStrictEqual(collectQueryTables(createEmptyQueryModel()), []);
-    assert.deepStrictEqual(collectQueryTables(JOIN_MODEL), ['Справочник.Валюты', 'Справочник.Контрагенты']);
+    assert.deepStrictEqual(collectQueryTables(createEmptyQueryDocument()), []);
+    assert.deepStrictEqual(collectQueryTables(JOIN_DOCUMENT), [
+      'Справочник.Валюты',
+      'Справочник.Контрагенты',
+    ]);
     assert.deepStrictEqual(
       collectQueryTables({
-        ...JOIN_MODEL,
-        joins: [
-          ...JOIN_MODEL.joins,
-          { kind: 'inner', source: { table: 'Справочник.Валюты' }, condition: 'Т.Ссылка = Т.Ссылка' },
-        ],
+        ...JOIN_DOCUMENT,
+        statements: JOIN_DOCUMENT.statements.map((statement) =>
+          statement.kind === 'select'
+            ? {
+                ...statement,
+                query: {
+                  ...statement.query,
+                  head: {
+                    ...statement.query.head,
+                    from: {
+                      source: statement.query.head.from?.source ?? { kind: 'table', table: 'Справочник.Валюты' },
+                      joins: [
+                        ...(statement.query.head.from?.joins ?? []),
+                        {
+                          kind: 'inner',
+                          source: { kind: 'table', table: 'Справочник.Валюты' },
+                          condition: { kind: 'isNull', value: { kind: 'name', parts: ['Т', 'Код'] }, negated: true },
+                        },
+                      ],
+                    },
+                  },
+                },
+              }
+            : statement
+        ),
       }),
       ['Справочник.Валюты', 'Справочник.Контрагенты']
     );
+    const packageDocument = parseOk([
+      'ВЫБРАТЬ Т.А ПОМЕСТИТЬ Вт ИЗ Справочник.Валюты КАК Т;',
+      'ВЫБРАТЬ * ИЗ Вт;',
+      'ВЫБРАТЬ П.А ИЗ (ВЫБРАТЬ К.А ИЗ Справочник.Контрагенты КАК К) КАК П;',
+      'ВЫБРАТЬ В2.А ИЗ Справочник.Валюты КАК В2',
+    ].join('\n'));
+    assert.deepStrictEqual(collectQueryTables(packageDocument), [
+      'Справочник.Валюты',
+      'Справочник.Контрагенты',
+    ]);
   });
 });
