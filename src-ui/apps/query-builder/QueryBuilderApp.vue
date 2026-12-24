@@ -131,9 +131,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, toRefs } from 'vue';
 import { MessageBus } from '@ui-shared/api/messageBus';
-import type { HostStatusKind, HostToUiMessage } from '@ui-shared/protocol/hostMessages';
+import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type {
   QueryAggregateFunction,
   QueryBuilderStateDto,
@@ -145,6 +145,19 @@ import type {
   QuerySortDirection,
   QuerySourceDto,
 } from '@ui-shared/types/queryBuilder';
+import {
+  applyQueryBuilderHostPreview,
+  applyQueryBuilderHostState,
+  applyQueryBuilderHostStatus,
+  applyQueryBuilderModel,
+  availableQueryBuilderFields,
+  createQueryBuilderUiState,
+  requestInitialQueryBuilderFields,
+  requestQueryBuilderTableFields,
+  setQueryBuilderAutoOrder,
+  setQueryBuilderDistinct,
+  setQueryBuilderTrailingSemicolon,
+} from '../../../src/domain/query/QueryBuilderUiState';
 
 const AGGREGATE_FUNCTIONS: readonly QueryAggregateFunction[] = ['СУММА', 'КОЛИЧЕСТВО', 'МИН', 'МАКС', 'СРЕДНЕЕ'];
 
@@ -157,70 +170,30 @@ if (!props.initialState) {
   throw new Error('Начальное состояние конструктора запросов не передано');
 }
 
-const state = ref<QueryBuilderStateDto>(props.initialState);
-const model = ref<QueryModelDto>(cloneModel(props.initialState.model));
-const selectedField = ref('');
-const statusMessage = ref('');
-const statusKind = ref<HostStatusKind>('idle');
+const ui = reactive(createQueryBuilderUiState(props.initialState));
+const { state, model, selectedField, statusMessage, statusKind } = toRefs(ui);
 const aggregateFunctions = AGGREGATE_FUNCTIONS;
 
-interface FieldOption {
-  readonly value: string;
-  readonly label: string;
-}
-
-const availableFields = computed<readonly FieldOption[]>(() => {
-  const options: FieldOption[] = [];
-  const sources: QuerySourceDto[] = [];
-  if (model.value.from !== null) {
-    sources.push(model.value.from);
-  }
-  for (const join of model.value.joins) {
-    sources.push(join.source);
-  }
-  for (const source of sources) {
-    if (source.table.trim() === '') {
-      continue;
-    }
-    const alias = source.alias && source.alias.trim() !== '' ? source.alias : source.table;
-    const fields = state.value.fields[source.table] ?? [];
-    for (const field of fields) {
-      options.push({
-        value: `${alias}.${field.name}`,
-        label: field.synonym ? `${alias}.${field.name} — ${field.synonym}` : `${alias}.${field.name}`,
-      });
-    }
-  }
-  return options;
-});
-
-function cloneModel(source: QueryModelDto): QueryModelDto {
-  return JSON.parse(JSON.stringify(source)) as QueryModelDto;
-}
+const availableFields = computed(() => availableQueryBuilderFields(ui));
 
 function applyModel(next: QueryModelDto): void {
-  model.value = next;
-  props.messageBus.send({ type: 'update', model: cloneModel(next) });
+  applyQueryBuilderModel(ui, props.messageBus, next);
 }
 
 function requestFields(table: string): void {
-  const name = table.trim();
-  if (name === '') {
-    return;
-  }
-  props.messageBus.send({ type: 'requestTableFields', table: name });
+  requestQueryBuilderTableFields(props.messageBus, table);
 }
 
 function setDistinct(value: boolean): void {
-  applyModel({ ...model.value, distinct: value });
+  setQueryBuilderDistinct(ui, props.messageBus, value);
 }
 
 function setAutoOrder(value: boolean): void {
-  applyModel({ ...model.value, autoOrder: value });
+  setQueryBuilderAutoOrder(ui, props.messageBus, value);
 }
 
 function setTrailingSemicolon(value: boolean): void {
-  applyModel({ ...model.value, trailingSemicolon: value });
+  setQueryBuilderTrailingSemicolon(ui, props.messageBus, value);
 }
 
 function setFromTable(value: string): void {
@@ -374,7 +347,7 @@ function removeOrder(index: number): void {
 }
 
 function confirm(): void {
-  props.messageBus.send({ type: 'confirm', model: cloneModel(model.value) });
+  props.messageBus.send({ type: 'confirm', model: JSON.parse(JSON.stringify(model.value)) as QueryModelDto });
 }
 
 function cancel(): void {
@@ -383,42 +356,19 @@ function cancel(): void {
 
 function handleState(message: HostToUiMessage): void {
   if (message.type === 'queryBuilderState') {
-    state.value = message.state;
-    if (message.replaceModel) {
-      model.value = cloneModel(message.state.model);
-    }
+    applyQueryBuilderHostState(ui, message);
   }
 }
 
 function handlePreview(message: HostToUiMessage): void {
   if (message.type === 'queryBuilderPreview') {
-    state.value = {
-      ...state.value,
-      previewQuery: message.previewQuery,
-      validationErrors: message.validationErrors,
-    };
+    applyQueryBuilderHostPreview(ui, message);
   }
 }
 
 function handleStatus(message: HostToUiMessage): void {
   if (message.type === 'queryBuilderStatus') {
-    statusKind.value = message.kind;
-    statusMessage.value = message.message;
-  }
-}
-
-function requestInitialFields(): void {
-  const tables = new Set<string>();
-  if (model.value.from !== null) {
-    tables.add(model.value.from.table);
-  }
-  for (const join of model.value.joins) {
-    tables.add(join.source.table);
-  }
-  for (const table of tables) {
-    if (!(table in state.value.fields)) {
-      requestFields(table);
-    }
+    applyQueryBuilderHostStatus(ui, message);
   }
 }
 
@@ -426,7 +376,7 @@ onMounted(() => {
   props.messageBus.on('queryBuilderState', handleState);
   props.messageBus.on('queryBuilderPreview', handlePreview);
   props.messageBus.on('queryBuilderStatus', handleStatus);
-  requestInitialFields();
+  requestInitialQueryBuilderFields(ui, props.messageBus);
 });
 
 onUnmounted(() => {

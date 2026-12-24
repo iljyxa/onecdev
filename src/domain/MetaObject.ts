@@ -20,6 +20,12 @@ export interface MetaChild {
   columns?: MetaChild[];
 }
 
+/** Признаки объекта из `<Properties>`, нужные для построения запросов и UI. */
+export interface MetaObjectProperties {
+  readonly hierarchical?: boolean;
+  readonly hasOwners?: boolean;
+}
+
 /**
  * Описание объекта метаданных (справочник, документ, регистр, ...), полученное
  * парсингом `<Тип>/<Имя>/<Имя>.xml` или плоского `<Тип>/<Имя>.xml`.
@@ -32,4 +38,5 @@ export interface MetaObject {
   name: string;
   synonym: string;
   children: MetaChild[];
+  properties?: MetaObjectProperties;
 }

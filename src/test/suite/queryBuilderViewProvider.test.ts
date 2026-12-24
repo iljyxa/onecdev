@@ -421,6 +421,9 @@ suite('Конструктор запросов 1С: панель и правки
       [{ ...JOIN_MODEL, from: { table: 'Справочник.Валюты КАК Х' } }, 'некорректное имя'],
       [{ ...JOIN_MODEL, select: [{ expression: '(ВЫБРАТЬ Б ИЗ Т)' }] }, 'Вложенные запросы'],
       [{ ...JOIN_MODEL, where: 'Т.Наименование = ' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, where: 'Т.А Т.Б' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, where: 'Т.А = "а" "б"' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, where: 'Т.А = 1 И (Т.Б = 2 И)' }, 'Некорректное выражение'],
       [{ ...JOIN_MODEL, joins: [{ kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.А = У.А И' }] }, 'Некорректное выражение'],
     ];
     for (const [model, expected] of cases) {
@@ -437,6 +440,100 @@ suite('Конструктор запросов 1С: панель и правки
       panel.posted.length = 0;
     }
     panel.receive({ type: 'cancel' });
+  });
+
+  test('подтверждение ВЫБРАТЬ * и КОЛИЧЕСТВО(*) вставляет запрос', async () => {
+    const content = 'Текст = ';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, content.length, 0, content.length);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+    panel.receive({
+      type: 'confirm',
+      model: { ...createEmptyQueryModel(), select: [{ expression: '*' }], from: { table: 'Т' } },
+    });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после ВЫБРАТЬ *');
+    const starEol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    assert.ok(editor.document.getText().startsWith(`Текст = "ВЫБРАТЬ${starEol}|\t*${starEol}|ИЗ${starEol}|\tТ"`));
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+
+    const countEditor = await openEditor('Текст = ');
+    countEditor.selection = new vscode.Selection(0, 'Текст = '.length, 0, 'Текст = '.length);
+    provider.create(countEditor, ENTRIES);
+    const countPanel = panels.panels[1];
+    countPanel.receive({
+      type: 'confirm',
+      model: {
+        ...createEmptyQueryModel(),
+        select: [{ expression: '*', alias: 'Количество', aggregate: 'КОЛИЧЕСТВО' }],
+        from: { table: 'Т' },
+      },
+    });
+    await waitFor(() => countPanel.isDisposed(), 'панель закрыта после КОЛИЧЕСТВО(*)');
+    const countEol = countEditor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    assert.ok(countEditor.document.getText().startsWith(
+      `Текст = "ВЫБРАТЬ${countEol}|\tКОЛИЧЕСТВО(*) КАК Количество${countEol}|ИЗ${countEol}|\tТ"`
+    ));
+  });
+
+  test('сохранение dirty-документа не мешает подтверждению, внешнее изменение файла отклоняется', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-dirty-'));
+    try {
+      const file = path.join(temp, 'Грязный.bsl');
+      const original = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+      fs.writeFileSync(file, original, 'utf-8');
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const editor = await vscode.window.showTextDocument(document);
+      const dirtyEdit = new vscode.WorkspaceEdit();
+      dirtyEdit.insert(document.uri, new vscode.Position(0, 0), '// dirty\r\n');
+      assert.ok(await vscode.workspace.applyEdit(dirtyEdit));
+      assert.strictEqual(document.isDirty, true);
+      const dirtyText = document.getText();
+      assert.ok(dirtyText.startsWith('// dirty\r\n'));
+      const cursor = document.positionAt(dirtyText.indexOf('ВЫБРАТЬ'));
+      editor.selection = new vscode.Selection(cursor, cursor);
+      provider.open(editor, ENTRIES);
+      const panel = panels.panels[0];
+      const versionBeforeSave = document.version;
+      assert.ok(await document.save());
+      assert.strictEqual(document.isDirty, false);
+      assert.strictEqual(document.version, versionBeforeSave);
+
+      panel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(() => panel.isDisposed(), 'панель закрыта после сохранения dirty-документа');
+      assert.ok(document.getText().startsWith('// dirty\r\nТекст = "ВЫБРАТЬ'));
+      assert.strictEqual(document.isDirty, true);
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+
+      const externalFile = path.join(temp, 'Внешний.bsl');
+      const externalOriginal = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+      fs.writeFileSync(externalFile, externalOriginal, 'utf-8');
+      const externalDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(externalFile));
+      const externalEditor = await vscode.window.showTextDocument(externalDocument);
+      const externalCursor = externalDocument.positionAt(externalOriginal.indexOf('ВЫБРАТЬ'));
+      externalEditor.selection = new vscode.Selection(externalCursor, externalCursor);
+      provider.open(externalEditor, ENTRIES);
+      const externalPanel = panels.panels[1];
+      fs.writeFileSync(externalFile, 'Текст = "ВЫБРАТЬ Б ИЗ У";', 'utf-8');
+      externalPanel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(
+        () => externalPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение о внешнем изменении файла'
+      );
+      assert.ok(lastStatus(externalPanel).message.includes('на диске'));
+      assert.strictEqual(externalDocument.getText(), externalOriginal);
+      assert.strictEqual(externalPanel.isDisposed(), false);
+      externalPanel.receive({ type: 'cancel' });
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
   });
 
   test('снимок текста и цели правки защищают от устаревшей правки', async () => {

@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { selectQueryConfiguration } from '../../infra/query/QueryConfigSelector';
 import { QueryMetadataService } from '../../infra/query/QueryMetadataService';
+import { parseObjectXml } from '../../infra/xml';
 import { getStandardAttributePresentation, getStandardAttributeQueryName } from '../../domain/StandardAttribute';
 
 const CF_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cf');
@@ -20,12 +21,19 @@ function createTempConfig(): string {
       <Catalog>Отсутствует</Catalog>
       <Catalog>Битый</Catalog>
       <Catalog>СБитымКодом</Catalog>
+      <Catalog>БезСвойств</Catalog>
       <Catalog>СРеквизитами</Catalog>
     </ChildObjects>
   </Configuration>
 </MetaDataObject>`, 'utf-8');
   fs.writeFileSync(path.join(root, 'Catalogs', 'Битый.xml'), '<Other/>', 'utf-8');
   fs.writeFileSync(path.join(root, 'Catalogs', 'СБитымКодом.xml'), '<', 'utf-8');
+  fs.writeFileSync(path.join(root, 'Catalogs', 'БезСвойств.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Catalog>
+    <ChildObjects/>
+  </Catalog>
+</MetaDataObject>`, 'utf-8');
   fs.writeFileSync(path.join(root, 'Catalogs', 'СРеквизитами.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
   <Catalog>
@@ -96,6 +104,14 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.ok(warehouseNames.includes('Владелец'), warehouseNames.join(', '));
     assert.ok(!warehouseNames.includes('Родитель'));
     assert.ok(!warehouseNames.includes('ЭтоГруппа'));
+    assert.deepStrictEqual(parseObjectXml(path.join(CF_ROOT, 'Catalogs', 'Контрагенты.xml'))?.properties, {
+      hierarchical: false,
+      hasOwners: false,
+    });
+    assert.deepStrictEqual(parseObjectXml(path.join(CF_ROOT, 'Catalogs', 'Склады.xml'))?.properties, {
+      hierarchical: false,
+      hasOwners: true,
+    });
 
     const tabularFields = service.getTableFields(CF_ROOT, 'Документ.Заказ.ТабличнаяЧасть1');
     assert.deepStrictEqual(tabularFields.map((field) => field.name), ['Реквизит1', 'Реквизит2', 'Реквизит3']);
@@ -123,7 +139,11 @@ suite('Конструктор запросов 1С: метаданные и вы
   test('неизвестные таблицы, отсутствующие XML и псевдонимы полей', () => {
     tempRoot = createTempConfig();
     const tables = service.listTables(tempRoot).map((table) => table.name);
-    assert.deepStrictEqual(tables, ['Справочник.СРеквизитами', 'Справочник.СРеквизитами.ТЧ']);
+    assert.deepStrictEqual(tables, [
+      'Справочник.БезСвойств',
+      'Справочник.СРеквизитами',
+      'Справочник.СРеквизитами.ТЧ',
+    ]);
 
     const fields = service.getTableFields(tempRoot, `справочник.${'СРеквизитами'.toLowerCase()}`);
     const field1 = fields.find((field) => field.name === 'Поле1');
@@ -147,6 +167,9 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.deepStrictEqual(service.getTableFields(tempRoot, 'Справочник.Битый'), []);
     assert.deepStrictEqual(service.getTableFields(tempRoot, 'Справочник.СБитымКодом'), []);
     assert.deepStrictEqual(service.getTableFields(tempRoot, 'Справочник.СРеквизитами.НетТЧ'), []);
+    assert.strictEqual(parseObjectXml(path.join(tempRoot, 'Catalogs', 'СРеквизитами.xml'))?.properties, undefined);
+    assert.strictEqual(parseObjectXml(path.join(tempRoot, 'Catalogs', 'БезСвойств.xml'))?.properties, undefined);
+    assert.strictEqual(parseObjectXml(path.join(tempRoot, 'Catalogs', 'Битый.xml')), null);
   });
 
   test('фильтрация стандартных реквизитов по свойствам объекта и кэш таблиц', () => {
@@ -160,6 +183,7 @@ suite('Конструктор запросов 1С: метаданные и вы
     <ChildObjects>
       <Catalog>Иерархический</Catalog>
       <Catalog>Подчиненный</Catalog>
+      <Catalog>СВладельцемТекстом</Catalog>
     </ChildObjects>
   </Configuration>
 </MetaDataObject>`, 'utf-8');
@@ -188,14 +212,42 @@ suite('Конструктор запросов 1С: метаданные и вы
     <ChildObjects/>
   </Catalog>
 </MetaDataObject>`, 'utf-8');
+      fs.writeFileSync(path.join(root, 'Catalogs', 'СВладельцемТекстом.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Catalog>
+    <Properties>
+      <Name>СВладельцемТекстом</Name>
+      <Hierarchical>false</Hierarchical>
+      <Owners>Catalog.Иерархический</Owners>
+    </Properties>
+    <ChildObjects/>
+  </Catalog>
+</MetaDataObject>`, 'utf-8');
 
       const firstTables = service.listTables(root);
       const secondTables = service.listTables(root);
       assert.deepStrictEqual(firstTables.map((table) => table.name), [
         'Справочник.Иерархический',
         'Справочник.Подчиненный',
+        'Справочник.СВладельцемТекстом',
       ]);
       assert.deepStrictEqual(secondTables.map((table) => table.name), firstTables.map((table) => table.name));
+
+      assert.deepStrictEqual(parseObjectXml(path.join(root, 'Catalogs', 'Иерархический.xml'))?.properties, {
+        hierarchical: true,
+        hasOwners: false,
+      });
+      assert.deepStrictEqual(parseObjectXml(path.join(root, 'Catalogs', 'Подчиненный.xml'))?.properties, {
+        hierarchical: false,
+        hasOwners: true,
+      });
+      assert.deepStrictEqual(parseObjectXml(path.join(root, 'Catalogs', 'СВладельцемТекстом.xml'))?.properties, {
+        hierarchical: false,
+        hasOwners: true,
+      });
+      assert.ok(
+        service.getTableFields(root, 'Справочник.СВладельцемТекстом').some((field) => field.name === 'Владелец')
+      );
 
       const hierarchical = service.getTableFields(root, 'Справочник.Иерархический').map((field) => field.name);
       assert.ok(hierarchical.includes('Родитель'));

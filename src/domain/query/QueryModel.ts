@@ -2,9 +2,10 @@
  * Модель статического запроса 1С для визуального конструктора.
  * Чистый домен: без vscode, fs и path.
  */
-import { type QueryToken, tokenizeQuery } from './QueryTokenizer';
+import { tokenizeQuery } from './QueryTokenizer';
 import { generateQuery } from './QueryGenerator';
 import { parseQuery } from './QueryParser';
+import { findQueryExpressionProblem } from './QueryExpression';
 
 export type QueryAggregateFunction = 'СУММА' | 'КОЛИЧЕСТВО' | 'МИН' | 'МАКС' | 'СРЕДНЕЕ';
 
@@ -71,10 +72,6 @@ export function createEmptyQueryModel(): QueryModel {
 }
 
 const IDENTIFIER = /^[\p{L}_][\p{L}\p{N}_]*$/u;
-const BINARY_OPERATORS = new Set(['+', '-', '*', '/', '%', '=', '<>', '!=', '<=', '>=', '<', '>']);
-const TRAILING_BINARY_WORDS = new Set([
-  'И', 'ИЛИ', 'AND', 'OR', 'В', 'IN', 'МЕЖДУ', 'BETWEEN', 'ПОДОБНО', 'LIKE', 'ЕСТЬ', 'IS',
-]);
 const FORBIDDEN_TOP_LEVEL_WORDS = new Set([
   'ВЫБРАТЬ', 'SELECT', 'ИЗ', 'FROM', 'ГДЕ', 'WHERE', 'СГРУППИРОВАТЬ', 'GROUP', 'ИМЕЮЩИЕ', 'HAVING',
   'УПОРЯДОЧИТЬ', 'ORDER', 'АВТОУПОРЯДОЧИВАНИЕ', 'AUTOORDER', 'ОБЪЕДИНИТЬ', 'UNION',
@@ -99,15 +96,7 @@ export function validateQueryModel(model: QueryModel): string[] {
     errors.push('Не выбрано ни одного поля.');
   }
   for (const item of model.select) {
-    if (item.expression.trim() === '') {
-      errors.push('Поле в списке выбора не может быть пустым.');
-    } else if (item.aggregate !== undefined && !QUERY_AGGREGATE_FUNCTIONS.includes(item.aggregate)) {
-      errors.push(`Неизвестная агрегатная функция: ${item.aggregate}.`);
-    } else if (item.expression.trim() === '*' && item.aggregate === 'КОЛИЧЕСТВО') {
-      // КОЛИЧЕСТВО(*) — допустимый агрегат без операнда.
-    } else {
-      validateExpression(item.expression, 'поля выбора', errors);
-    }
+    validateSelectItem(item, errors);
     validateAlias(item.alias, 'Псевдоним поля', errors);
   }
   for (const join of model.joins) {
@@ -175,6 +164,38 @@ function validateAlias(alias: string | undefined, label: string, errors: string[
   }
 }
 
+function validateSelectItem(item: QuerySelectItem, errors: string[]): void {
+  const expression = item.expression.trim();
+  if (expression === '') {
+    errors.push('Поле в списке выбора не может быть пустым.');
+    return;
+  }
+  if (item.aggregate !== undefined && !QUERY_AGGREGATE_FUNCTIONS.includes(item.aggregate)) {
+    errors.push(`Неизвестная агрегатная функция: ${item.aggregate}.`);
+    return;
+  }
+  if (expression === '*') {
+    if (item.aggregate === undefined || item.aggregate === 'КОЛИЧЕСТВО') {
+      return;
+    }
+    errors.push('Символ * допустим только в списке выбора или в агрегате КОЛИЧЕСТВО(*).');
+    return;
+  }
+  if (item.aggregate !== undefined) {
+    const distinctMatch = /^(?:РАЗЛИЧНЫЕ|DISTINCT)\s+(.+)$/isu.exec(expression);
+    if (distinctMatch !== null) {
+      const argument = distinctMatch[1].trim();
+      if (argument === '*') {
+        errors.push('Аргумент * не допускается с РАЗЛИЧНЫЕ.');
+        return;
+      }
+      validateExpression(argument, 'поля выбора', errors);
+      return;
+    }
+  }
+  validateExpression(expression, 'поля выбора', errors);
+}
+
 function validateExpression(expression: string, label: string, errors: string[]): void {
   const tokens = tokenizeQuery(expression);
   if (tokens.some((item) => item.kind === 'comment')) {
@@ -185,101 +206,16 @@ function validateExpression(expression: string, label: string, errors: string[])
     errors.push(`Незакрытый строковый литерал в выражении ${label}.`);
     return;
   }
-  const problem = findExpressionProblem(tokens);
+  if (tokens.some((item, index) =>
+    item.kind === 'word' &&
+    (item.upper === 'ВЫБРАТЬ' || item.upper === 'SELECT') &&
+    (index === 0 || tokens[index - 1].raw !== '.')
+  )) {
+    errors.push('Вложенные запросы не поддерживаются.');
+    return;
+  }
+  const problem = findQueryExpressionProblem(tokens);
   if (problem !== undefined) {
     errors.push(`Некорректное выражение ${label}: ${problem}.`);
   }
-}
-
-function findExpressionProblem(tokens: readonly QueryToken[]): string | undefined {
-  let depth = 0;
-  for (const [index, current] of tokens.entries()) {
-    const previous = tokenAt(tokens, index - 1);
-    const next = tokenAt(tokens, index + 1);
-    if (current.raw === '(') {
-      depth++;
-      continue;
-    }
-    if (current.raw === ')') {
-      depth--;
-      if (depth < 0) {
-        return 'лишняя закрывающая скобка';
-      }
-      continue;
-    }
-    if (isQualified(tokens, index)) {
-      continue;
-    }
-    if (current.kind === 'word' && next?.raw === '.') {
-      continue;
-    }
-    if (current.kind === 'word' && depth === 0 && FORBIDDEN_TOP_LEVEL_WORDS.has(current.upper)) {
-      return `лишнее ключевое слово ${current.raw}`;
-    }
-    if (current.raw === '.') {
-      if (previous?.kind !== 'word' || next?.kind !== 'word') {
-        return 'незавершённое обращение к полю через точку';
-      }
-      continue;
-    }
-    if (current.raw === ',') {
-      if (
-        previous === undefined ||
-        next === undefined ||
-        previous.raw === '(' ||
-        BINARY_OPERATORS.has(previous.raw) ||
-        next.raw === ')' ||
-        next.raw === ',' ||
-        BINARY_OPERATORS.has(next.raw)
-      ) {
-        return 'пустой аргумент или лишняя запятая';
-      }
-      continue;
-    }
-    if (BINARY_OPERATORS.has(current.raw)) {
-      if (index === 0) {
-        if (!(current.raw === '+' || current.raw === '-')) {
-          return `выражение не может начинаться с оператора ${current.raw}`;
-        }
-        continue;
-      }
-      if (next === undefined) {
-        return `выражение не может заканчиваться оператором ${current.raw}`;
-      }
-      if (next.raw === ')' || next.raw === ',' || next.raw === '.') {
-        return `после оператора ${current.raw} ожидается операнд`;
-      }
-      if (BINARY_OPERATORS.has(next.raw) && next.raw !== '+' && next.raw !== '-') {
-        return `после оператора ${current.raw} ожидается операнд`;
-      }
-      if (previous?.raw === '(' && !(current.raw === '+' || current.raw === '-')) {
-        return `после ${previous.raw} ожидается операнд`;
-      }
-      continue;
-    }
-    if (current.kind === 'word' && depth === 0 && TRAILING_BINARY_WORDS.has(current.upper)) {
-      if (
-        index === 0 ||
-        next === undefined ||
-        next.raw === ')' ||
-        next.raw === ',' ||
-        BINARY_OPERATORS.has(next.raw) ||
-        (next.kind === 'word' && TRAILING_BINARY_WORDS.has(next.upper))
-      ) {
-        return `незавершённая операция ${current.raw}`;
-      }
-    }
-  }
-  if (depth !== 0) {
-    return 'несбалансированные скобки';
-  }
-  return undefined;
-}
-
-function tokenAt(tokens: readonly QueryToken[], index: number): QueryToken | undefined {
-  return index >= 0 && index < tokens.length ? tokens[index] : undefined;
-}
-
-function isQualified(tokens: readonly QueryToken[], index: number): boolean {
-  return index > 0 && tokens[index - 1].raw === '.';
 }

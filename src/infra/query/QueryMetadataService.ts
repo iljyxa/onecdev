@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ConfigInfo } from '../../domain/Configuration';
-import type { MetaChild } from '../../domain/MetaObject';
+import type { MetaChild, MetaObjectProperties } from '../../domain/MetaObject';
 import type { MetaKind } from '../../domain/MetaTypes';
 import type {
   QueryMetadataFieldDto,
@@ -172,11 +172,10 @@ export class QueryMetadataService {
         return columns.map((column) => field(column));
       }
 
-      const xmlText = fs.readFileSync(xmlPath, 'utf-8');
       const fields: QueryMetadataField[] = [];
       for (const child of objectInfo.children) {
         if (child.tag === 'StandardAttribute') {
-          if (!isStandardAttributeAvailable(kind, xmlText, child.name)) {
+          if (!isStandardAttributeAvailable(kind, objectInfo.properties, child.name)) {
             continue;
           }
           fields.push({
@@ -214,18 +213,16 @@ export class QueryMetadataService {
   }
 }
 
-function isStandardAttributeAvailable(kind: MetaKind, xmlText: string, name: string): boolean {
+function isStandardAttributeAvailable(
+  kind: MetaKind,
+  properties: MetaObjectProperties | undefined,
+  name: string
+): boolean {
   if (name === 'IsFolder' || name === 'Parent') {
-    return !/<Hierarchical>\s*false\s*<\/Hierarchical>/u.test(xmlText);
+    return properties?.hierarchical !== false;
   }
   if (name === 'Owner' && kind === 'Catalog') {
-    if (/<Owners\b[^>]*\/>/u.test(xmlText)) {
-      return false;
-    }
-    const owners = /<Owners\b[^>]*>([\s\S]*?)<\/Owners>/u.exec(xmlText);
-    if (owners !== null && owners[1].trim() === '') {
-      return false;
-    }
+    return properties?.hasOwners !== false;
   }
   return true;
 }

@@ -33,7 +33,7 @@ interface QueryBuilderSession {
   readonly document: vscode.TextDocument;
   readonly documentUri: vscode.Uri;
   readonly sourceText: string;
-  readonly fileStamp: string | undefined;
+  readonly diskText: string | undefined;
   readonly version: number;
   readonly mode: 'create' | 'edit';
   readonly target: QueryEditTarget;
@@ -84,7 +84,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       document,
       documentUri: document.uri,
       sourceText: source,
-      fileStamp: readFileStamp(document.uri),
+      diskText: readFileText(document.uri),
       version: document.version,
       mode: 'create',
       target: withDocumentEol(createQueryInsertionTarget(source, offset), document),
@@ -131,7 +131,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       document,
       documentUri: document.uri,
       sourceText: source,
-      fileStamp: readFileStamp(document.uri),
+      diskText: readFileText(document.uri),
       version: document.version,
       mode: 'edit',
       target: withDocumentEol(result.target, document),
@@ -277,9 +277,12 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       this.postStatus(panel, 'error', 'Документ был закрыт и открыт заново — изменение не применено.');
       return;
     }
-    if (session.fileStamp !== undefined && readFileStamp(session.documentUri) !== session.fileStamp) {
-      this.postStatus(panel, 'error', 'Файл документа изменён на диске — изменение не применено.');
-      return;
+    if (session.diskText !== undefined) {
+      const diskText = readFileText(session.documentUri);
+      if (diskText !== session.diskText && diskText !== session.sourceText) {
+        this.postStatus(panel, 'error', 'Файл документа изменён на диске — изменение не применено.');
+        return;
+      }
     }
     const currentText = document.getText();
     if (!isTargetStillActual(currentText, session.target)) {
@@ -352,13 +355,12 @@ function withDocumentEol<T extends QueryEditTarget>(target: T, document: vscode.
   return { ...target, eol };
 }
 
-function readFileStamp(uri: vscode.Uri): string | undefined {
+function readFileText(uri: vscode.Uri): string | undefined {
   if (uri.scheme !== 'file') {
     return undefined;
   }
   try {
-    const stat = fs.statSync(uri.fsPath);
-    return `${stat.mtimeMs.toString()}:${stat.size.toString()}`;
+    return fs.readFileSync(uri.fsPath, 'utf-8').replace(/^\uFEFF/u, '');
   } catch {
     return undefined;
   }

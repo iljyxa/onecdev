@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import { XMLParser } from 'fast-xml-parser';
-import type { MetaChild, MetaObject } from '../../domain/MetaObject';
+import type { MetaChild, MetaObject, MetaObjectProperties } from '../../domain/MetaObject';
 import {
   getStandardAttributesForKind,
   getStandardAttributePresentation,
@@ -149,12 +149,37 @@ export class ObjectXmlReader {
       return null;
     }
 
+    const properties = this.parseObjectProperties(rootElement as XmlElementNode);
     return {
       tag: rootTag,
       name: extractSimpleTag(xml, 'Name') ?? '',
       synonym: extractSynonym(xml),
       children: this.parseChildren(rootElement as XmlElementNode, rootTag),
+      ...(properties === undefined ? {} : { properties }),
     };
+  }
+
+  private parseObjectProperties(rootElement: XmlElementNode): MetaObjectProperties | undefined {
+    const propertiesNode = findDirectChildren(getElementChildren(rootElement), 'Properties').at(0);
+    if (!propertiesNode) {
+      return undefined;
+    }
+    const nodes = getElementChildren(propertiesNode);
+    const result: { hierarchical?: boolean; hasOwners?: boolean } = {};
+    const hierarchicalNode = findDirectChildren(nodes, 'Hierarchical').at(0);
+    if (hierarchicalNode) {
+      const value = collectDirectText(getElementChildren(hierarchicalNode));
+      if (value === 'true') {
+        result.hierarchical = true;
+      } else if (value === 'false') {
+        result.hierarchical = false;
+      }
+    }
+    const ownersNode = findDirectChildren(nodes, 'Owners').at(0);
+    if (ownersNode) {
+      result.hasOwners = hasNonEmptyContent(getElementChildren(ownersNode));
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
   }
 
   private parseChildren(rootElement: XmlNode, rootTag: string): MetaChild[] {
@@ -540,6 +565,19 @@ function collectDirectText(nodes: XmlNodeList): string {
     }
   }
   return result.trim();
+}
+
+function hasNonEmptyContent(nodes: XmlNodeList): boolean {
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      if (node['#text'].trim() !== '') {
+        return true;
+      }
+    } else {
+      return true;
+    }
+  }
+  return false;
 }
 
 function collectStandardAttributeNamesFromFieldRefs(element: XmlElementNode): string[] {
