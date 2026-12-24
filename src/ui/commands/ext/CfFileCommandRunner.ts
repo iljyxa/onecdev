@@ -13,6 +13,7 @@
  */
 import type * as vscode from 'vscode';
 import { validateCfFileRequest } from '../../../infra/cfFile';
+import type { ProjectSecretStorage } from '../../../infra/environment';
 import {
   buildConnectionCliArgs,
   resolveConnectionFromSettings,
@@ -23,6 +24,7 @@ import {
 interface CfFileRunnerContext {
   readonly workspaceFolder: vscode.WorkspaceFolder;
   readonly outputChannel: vscode.OutputChannel;
+  readonly secrets: ProjectSecretStorage;
   /** Имя расширения; пустое значение означает основную конфигурацию. */
   readonly extensionName?: string;
   /** MCP-вызовы подавляют popup-уведомления: результат возвращается вызывающему агенту. */
@@ -51,7 +53,7 @@ export async function runDumpConfigurationToCf(options: DumpCfFileOptions): Prom
     options.outputFile,
     ...(isExtension ? ['-Extension', extensionName] : []),
     ...(overwrite ? ['-Overwrite'] : []),
-    ...await resolveConnectionArgs(options.workspaceFolder),
+    ...await resolveConnectionArgs(options.workspaceFolder, options.secrets),
   ];
 
   const targetLabel = isExtension ? `расширения "${extensionName}"` : 'основной конфигурации';
@@ -87,7 +89,7 @@ export async function runLoadConfigurationFromCf(options: LoadCfFileOptions): Pr
     '-InputFile',
     options.inputFile,
     ...(isExtension ? ['-Extension', extensionName] : []),
-    ...await resolveConnectionArgs(options.workspaceFolder),
+    ...await resolveConnectionArgs(options.workspaceFolder, options.secrets),
   ];
 
   const targetLabel = isExtension ? `расширения "${extensionName}"` : 'основной конфигурации';
@@ -109,7 +111,10 @@ export async function runLoadConfigurationFromCf(options: LoadCfFileOptions): Pr
 }
 
 /** Параметры подключения к базе проекта — тем же путём, что `listConnectedDatabaseExtensions`. */
-async function resolveConnectionArgs(workspaceFolder: vscode.WorkspaceFolder): Promise<string[]> {
+async function resolveConnectionArgs(
+  workspaceFolder: vscode.WorkspaceFolder,
+  secrets: ProjectSecretStorage
+): Promise<string[]> {
   const settingsPath = resolveProjectSettingsPath(workspaceFolder.uri.fsPath);
-  return buildConnectionCliArgs(await resolveConnectionFromSettings(settingsPath));
+  return buildConnectionCliArgs(await resolveConnectionFromSettings(settingsPath, secrets));
 }

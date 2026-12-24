@@ -147,6 +147,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       const dumped = await withConfigurationOperationLock(services.configurationOperationGuard, 'MCP: выгрузка конфигурации в файл', () => runDumpConfigurationToCf({
         workspaceFolder: services.workspaceFolder,
         outputChannel: services.outputChannel,
+        secrets: services.projectSecretStorage,
         outputFile,
         extensionName,
         overwrite: overwrite ?? false,
@@ -195,6 +196,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         const loaded = await runLoadConfigurationFromCf({
           workspaceFolder: services.workspaceFolder,
           outputChannel: services.outputChannel,
+          secrets: services.projectSecretStorage,
           inputFile,
           extensionName,
           silent: true,
@@ -209,7 +211,8 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
           ? await runApplyDatabaseConfiguration(
               buildCfApplyTarget(services.workspaceFolder.uri.fsPath, extensionName ?? ''),
               services.workspaceFolder,
-              services.outputChannel
+              services.outputChannel,
+              services.projectSecretStorage
             )
           : false;
         // Конфигурация проекта НЕ помечается изменённой: файлы проекта не
@@ -252,6 +255,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       const result = await runDumpAllExtensionsToCfe({
         workspaceFolder: services.workspaceFolder,
         outputChannel: services.outputChannel,
+        secrets: services.projectSecretStorage,
         outputDir,
         overwrite: overwrite ?? false,
         silent: true,
@@ -307,6 +311,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         const result = await runLoadAllExtensionsFromCfe({
           workspaceFolder: services.workspaceFolder,
           outputChannel: services.outputChannel,
+          secrets: services.projectSecretStorage,
           inputDir,
           createMissing: createMissing ?? false,
           silent: true,
@@ -332,7 +337,8 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
             const ok = await runApplyDatabaseConfiguration(
               buildCfApplyTarget(services.workspaceFolder.uri.fsPath, extensionName),
               services.workspaceFolder,
-              services.outputChannel
+              services.outputChannel,
+              services.projectSecretStorage
             );
             if (!ok) {
               throw new Error(`Расширения загружены, но применение к базе не выполнено на "${extensionName}". Подробности — в журнале «1С Редактор».`);

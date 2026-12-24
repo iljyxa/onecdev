@@ -15,6 +15,7 @@ import {
 } from '../../cli/core/onecCommon';
 import { resolveConfigDir } from '../../cli/core/projectLayout';
 import { decodeProcessOutput, pickMostReadableText } from '../../infra/process/OutputDecoder';
+import { onecParamArgsToStrings, type OnecParamArg } from '../../infra/process/OnecParamFile';
 import { describeProcessInterruption, runProcess } from '../../infra/process/ProcessRunner';
 
 suite('CLI и запуск процессов', () => {
@@ -56,11 +57,11 @@ suite('CLI и запуск процессов', () => {
     assert.strictEqual(connection.infoBasePath, '');
     assert.strictEqual(connection.v8Path, v8Path);
 
-    const designerArgs: string[] = [];
+    const designerArgs: OnecParamArg[] = [];
     appendConnectionArgs(designerArgs, connection);
-    assert.deepStrictEqual(designerArgs, ['/S', 'server/base', '/Ntester', '/Psecret']);
+    assert.deepStrictEqual(onecParamArgsToStrings(designerArgs), ['/S', 'server/base', '/Ntester', '/Psecret']);
 
-    const fileArgs: string[] = [];
+    const fileArgs: OnecParamArg[] = [];
     appendConnectionArgs(fileArgs, {
       infoBasePath: '/tmp/base',
       infoBaseServer: '',
@@ -71,7 +72,7 @@ suite('CLI и запуск процессов', () => {
     });
     assert.deepStrictEqual(fileArgs, ['/F', '/tmp/base']);
 
-    const repoArgs: string[] = [];
+    const repoArgs: OnecParamArg[] = [];
     appendRepositoryArgs(repoArgs, { repoPath: '/repo', repoUser: 'dev', repoPassword: 'pwd' });
     assert.deepStrictEqual(repoArgs, ['/ConfigurationRepositoryF', '/repo', '/ConfigurationRepositoryN', 'dev', '/ConfigurationRepositoryP', 'pwd']);
     assert.throws(() => resolveConnection({ V8Path: v8Path }), /specify -InfoBasePath/);

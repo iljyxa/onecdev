@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { isPathInsideRoot } from '../fs/PathKey';
 import { findObjectXmlInFolder } from '../fs/ObjectLocation';
 import { isSubordinateObjectFolder } from '../fs/SubordinateObjectLayout';
 import type { Logger } from './Logger';
@@ -178,7 +179,7 @@ export class SupportInfoService {
     const normFilePath = normPath(filePath);
 
     for (const data of this.cache.values()) {
-      if (!normFilePath.startsWith(data.normalizedRoot + '/')) { continue; }
+      if (!isPathInsideRoot(data.originalRoot, filePath)) { continue; }
       if (data.changesForbidden) { return SupportMode.Locked; }
 
       // Служебные XML в Ext/ (Form.xml, Template.xml, Rights.xml, Help.xml, CommandInterface.xml)
@@ -233,10 +234,9 @@ export class SupportInfoService {
    * режим записи так же, как в {@link getSupportMode}.
    */
   getSupportModeByUuid(filePath: string, uuid: string): SupportMode {
-    const normFilePath = normPath(filePath);
     const normalizedUuid = uuid.toLowerCase();
     for (const data of this.cache.values()) {
-      if (!normFilePath.startsWith(data.normalizedRoot + '/')) {
+      if (!isPathInsideRoot(data.originalRoot, filePath)) {
         continue;
       }
       if (data.changesForbidden) { return SupportMode.Locked; }
@@ -248,9 +248,8 @@ export class SupportInfoService {
   // ── private ─────────────────────────────────────────────────────────────
 
   private findConfigData(filePath: string): ConfigSupportData | undefined {
-    const normFilePath = normPath(filePath);
     for (const data of this.cache.values()) {
-      if (normFilePath.startsWith(data.normalizedRoot + '/')) { return data; }
+      if (isPathInsideRoot(data.originalRoot, filePath)) { return data; }
     }
     return undefined;
   }

@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { pathKey } from './PathKey';
+import { isPathInsideRoot } from './PathKey';
 
 /**
  * Проверяет, что путь записи от недоверенного клиента (MCP-агента) лежит внутри корня
@@ -21,10 +21,7 @@ export function resolveWritePathInsideRoot(
   }
   const absoluteRoot = path.resolve(rootPath);
   const absoluteTarget = path.resolve(absoluteRoot, targetPath);
-  const rootKey = pathKey(realPathOfExistingPrefix(absoluteRoot), platform);
-  const targetKey = pathKey(realPathOfExistingPrefix(absoluteTarget), platform);
-  const rootPrefix = rootKey.endsWith(path.sep) ? rootKey : rootKey + path.sep;
-  if (targetKey !== rootKey && !targetKey.startsWith(rootPrefix)) {
+  if (!isPathInsideRoot(realPathOfExistingPrefix(absoluteRoot), realPathOfExistingPrefix(absoluteTarget), platform)) {
     throw new Error(
       `Путь записи «${targetPath}» вне рабочего пространства «${absoluteRoot}». `
       + 'MCP-инструменты пишут только внутри папки workspace; относительный путь отсчитывается от её корня.',
@@ -38,7 +35,7 @@ export function resolveWritePathInsideRoot(
  * Существование — через `lstat`: висячий симлинк не «пропускается» как несуществующий,
  * а валит `realpath` — запись через него отклоняется, а не проверяется лексически.
  */
-function realPathOfExistingPrefix(absolutePath: string): string {
+export function realPathOfExistingPrefix(absolutePath: string): string {
   const tail: string[] = [];
   let current = absolutePath;
   while (!entryExists(current) && path.dirname(current) !== current) {

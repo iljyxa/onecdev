@@ -143,6 +143,7 @@ export function registerExtensionCommands(
                     target.rootPath,
                     services.workspaceFolder,
                     services.outputChannel,
+                    services.projectSecretStorage,
                     hooks
                   )
                 : await deps.decompileExtension(
@@ -150,6 +151,7 @@ export function registerExtensionCommands(
                     target.rootPath,
                     services.workspaceFolder,
                     services.outputChannel,
+                    services.projectSecretStorage,
                     hooks
                   );
 
@@ -244,6 +246,7 @@ export function registerExtensionCommands(
                   target.rootPath,
                   services.workspaceFolder,
                   services.outputChannel,
+                  services.projectSecretStorage,
                   false,
                   hooks
                 )
@@ -252,6 +255,7 @@ export function registerExtensionCommands(
                   target.rootPath,
                   services.workspaceFolder,
                   services.outputChannel,
+                  services.projectSecretStorage,
                   false,
                   hooks
                 );
@@ -340,6 +344,7 @@ export function registerExtensionCommands(
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
+                services.projectSecretStorage,
                 hooks
               )
             : await deps.decompileExtension(
@@ -347,6 +352,7 @@ export function registerExtensionCommands(
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
+                services.projectSecretStorage,
                 hooks
               );
           return ok;
@@ -378,6 +384,7 @@ export function registerExtensionCommands(
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
+                services.projectSecretStorage,
                 false,
                 hooks
               )
@@ -386,6 +393,7 @@ export function registerExtensionCommands(
                 target.rootPath,
                 services.workspaceFolder,
                 services.outputChannel,
+                services.projectSecretStorage,
                 false,
                 hooks
               );
@@ -416,6 +424,7 @@ export function registerExtensionCommands(
             target.extensionRoot,
             services.workspaceFolder,
             services.outputChannel,
+            services.projectSecretStorage,
             hooks
           )
       );
@@ -441,6 +450,7 @@ export function registerExtensionCommands(
             target.extensionRoot,
             services.workspaceFolder,
             services.outputChannel,
+            services.projectSecretStorage,
             false,
             hooks
           )
@@ -468,6 +478,7 @@ export function registerExtensionCommands(
             target.extensionRoot,
             services.workspaceFolder,
             services.outputChannel,
+            services.projectSecretStorage,
             false,
             hooks
           );
@@ -480,6 +491,7 @@ export function registerExtensionCommands(
             target.extensionRoot,
             services.workspaceFolder,
             services.outputChannel,
+            services.projectSecretStorage,
             false,
             hooks
           );

@@ -1,6 +1,6 @@
-import * as path from 'path';
 import { META_TYPES } from '../../../domain/MetaTypes';
 import type { ConfigEntry } from '../../../domain/Configuration';
+import { isPathInsideRoot } from '../../../infra/fs/PathKey';
 import { canShowRepositoryHistory } from '../../../infra/repository/history/RepositoryHistoryTarget';
 import type { MetadataNode } from '../../tree/TreeNode';
 
@@ -358,8 +358,7 @@ function isMainConf(src: string, entries: readonly ConfigEntry[]): boolean {
 }
 
 function isInside(filePath: string, rootPath: string): boolean {
-  const rel = path.relative(path.resolve(rootPath), path.resolve(filePath));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return isPathInsideRoot(rootPath, filePath);
 }
 
 export function buildInlineNodeActions(node: MetadataNode): NodeMenuItemDto[] {

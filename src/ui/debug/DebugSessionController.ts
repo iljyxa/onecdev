@@ -6,6 +6,7 @@ import type { ConfigEntry } from '../../domain/Configuration';
 import { readDbLaunchContext, type DbLaunchContext } from '../../infra/environment/DbLaunchContext';
 import type { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
+import { isPathInsideRoot } from '../../infra/fs/PathKey';
 import { DebugSourceError, resolveDebugSources, isDebugSourceFile, type DebugSources } from '../../infra/debug/DebugSources';
 import { buildAdapterConfiguration, resolveFileDebugTarget, type AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
 import type { AdapterInstaller } from '../../infra/debug/AdapterInstaller';
@@ -291,6 +292,5 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
 }
 
 function isInside(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  return isPathInsideRoot(root, file);
 }

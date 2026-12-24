@@ -180,6 +180,11 @@
         "category": "onecdev"
       },
       {
+        "command": "onecdev.compareFile",
+        "title": "Сравнить с хранилищем / Git",
+        "enablement": "onecdev.canCompareFile"
+      },
+      {
         "command": "onecdev.formMenu.openFormModule",
         "title": "Модуль формы"
       },
@@ -612,6 +617,18 @@
         "title": "BSL Analyzer: Показать лог"
       },
       {
+        "command": "onecdev.bslBaseline.acceptDiagnostic",
+        "title": "BSL Analyzer: Принять замечание"
+      },
+      {
+        "command": "onecdev.bslBaseline.acceptFile",
+        "title": "BSL Analyzer: Принять текущие замечания файла"
+      },
+      {
+        "command": "onecdev.bslBaseline.restore",
+        "title": "BSL Analyzer: Восстановить принятые замечания файла"
+      },
+      {
         "command": "onecdev.repository.connect",
         "title": "Подключить к хранилищу",
         "icon": "$(plug)"
@@ -962,6 +979,18 @@
         {
           "command": "onecdev.bsl.surround.region",
           "when": "false"
+        },
+        {
+          "command": "onecdev.bslBaseline.acceptDiagnostic",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.bslBaseline.acceptFile",
+          "when": "editorLangId == bsl && resourceScheme == file"
+        },
+        {
+          "command": "onecdev.bslBaseline.restore",
+          "when": "editorLangId == bsl && resourceScheme == file"
         }
       ],
       "editor/context": [
@@ -971,14 +1000,29 @@
           "group": "1_modification@1"
         },
         {
+          "command": "onecdev.compareFile",
+          "when": "onecdev.canCompareFile",
+          "group": "1_modification@2"
+        },
+        {
           "command": "onecdev.queryBuilder.create",
           "when": "editorLangId == bsl && !editorReadonly",
-          "group": "1_modification@2"
+          "group": "1_modification@3"
         },
         {
           "command": "onecdev.queryBuilder.open",
           "when": "editorLangId == bsl && !editorReadonly",
-          "group": "1_modification@3"
+          "group": "1_modification@4"
+        },
+        {
+          "command": "onecdev.bslBaseline.acceptFile",
+          "when": "editorLangId == bsl && resourceScheme == file",
+          "group": "3_analysis@1"
+        },
+        {
+          "command": "onecdev.bslBaseline.restore",
+          "when": "editorLangId == bsl && resourceScheme == file",
+          "group": "3_analysis@2"
         }
       ],
       "onecdev.bslSurroundMenu": [

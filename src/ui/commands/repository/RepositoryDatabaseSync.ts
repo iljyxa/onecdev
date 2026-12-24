@@ -21,6 +21,7 @@ export type RepositoryDatabaseSyncServices = Pick<
   | 'configurationOperationGuard'
   | 'workspaceFolder'
   | 'outputChannel'
+  | 'projectSecretStorage'
   | 'getChangedConfigurations'
   | 'markConfigurationsClean'
   | 'reloadEntries'
@@ -127,7 +128,7 @@ async function runSyncChain(
     name: target.displayName,
     rootPath: target.configRoot,
     extensionName: target.extensionName,
-  }, services.workspaceFolder, services.outputChannel, false);
+  }, services.workspaceFolder, services.outputChannel, services.projectSecretStorage, false);
   if (!updated) {
     return 'apply-failed';
   }
@@ -140,6 +141,7 @@ async function runSyncChain(
         target.configRoot,
         services.workspaceFolder,
         services.outputChannel,
+        services.projectSecretStorage,
         hooks
       )
     : await deps.decompileMainConfiguration(
@@ -147,6 +149,7 @@ async function runSyncChain(
         target.configRoot,
         services.workspaceFolder,
         services.outputChannel,
+        services.projectSecretStorage,
         hooks
       );
   if (!imported) {
@@ -196,6 +199,7 @@ export async function ensureTargetUpdatedBeforeCommit(
           target.configRoot,
           services.workspaceFolder,
           services.outputChannel,
+          services.projectSecretStorage,
           false
         )
       : await deps.updateMainConfiguration(
@@ -203,6 +207,7 @@ export async function ensureTargetUpdatedBeforeCommit(
           target.configRoot,
           services.workspaceFolder,
           services.outputChannel,
+          services.projectSecretStorage,
           false
         );
     if (updated) {

@@ -30,6 +30,8 @@ import type {
   SubsystemXmlService,
 } from '../../infra/xml';
 import type { BslAnalyzerConfigService } from '../../infra/environment';
+import type { BslDiagnosticsBaselineService } from '../../infra/bsl/BslDiagnosticsBaselineService';
+import type { LspManager } from '../../lsp/LspManager';
 import type { MetadataTreeProvider } from '../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../tree/TreeNode';
 import type { PropertiesViewProvider } from '../views/properties/PropertiesViewProvider';
@@ -42,6 +44,7 @@ import type { StandaloneServerViewProvider } from '../views/standalone/Standalon
 import type { QueryBuilderViewProvider } from '../views/queryBuilder/QueryBuilderViewProvider';
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
+import type { FileCompareController } from './fileCompare/FileCompareController';
 
 export type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
 
@@ -78,9 +81,12 @@ export interface CommandServices {
   repositoryHistoryService: RepositoryHistoryService;
   repositoryHistoryViewProvider: RepositoryHistoryViewProvider;
   bslAnalyzerConfigService: BslAnalyzerConfigService;
+  bslBaselineService?: BslDiagnosticsBaselineService;
+  lspManager?: LspManager;
   projectEnvironmentViewProvider: ProjectEnvironmentViewProvider;
   aiMcpViewProvider?: AiMcpViewProvider;
   universalPanelViewProvider?: UniversalPanelViewProvider;
+  fileCompareController?: FileCompareController;
   standaloneServerService: StandaloneServerService;
   standaloneServerViewProvider: StandaloneServerViewProvider;
   queryBuilderViewProvider: QueryBuilderViewProvider;
