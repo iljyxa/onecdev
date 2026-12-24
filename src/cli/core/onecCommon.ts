@@ -2,7 +2,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { decode } from 'iconv-lite';
-import { resolveV8ExecutablePath, runProcess } from '../../infra/process';
+import {
+  fusedOnecParamArg,
+  resolveV8ExecutablePath,
+  runProcessWithOnecParamFile,
+  type OnecParamArg,
+} from '../../infra/process';
 import { buildRepositoryDesignerArgs, type RepositoryDesignerCredentials } from '../../infra/repository/RepositoryDesignerArgs';
 import type { OnecConnection } from './types';
 
@@ -12,21 +17,21 @@ export function resolveV8Path(v8Path: string): string {
   return resolveV8ExecutablePath(v8Path);
 }
 
-export function appendConnectionArgs(args: string[], connection: OnecConnection): void {
+export function appendConnectionArgs(args: OnecParamArg[], connection: OnecConnection): void {
   if (connection.infoBaseServer && connection.infoBaseRef) {
     args.push('/S', `${connection.infoBaseServer}/${connection.infoBaseRef}`);
   } else {
     args.push('/F', connection.infoBasePath);
   }
   if (connection.userName) {
-    args.push(`/N${connection.userName}`);
+    args.push(fusedOnecParamArg('/N', connection.userName));
   }
   if (connection.password) {
-    args.push(`/P${connection.password}`);
+    args.push(fusedOnecParamArg('/P', connection.password));
   }
 }
 
-export function appendRepositoryArgs(args: string[], repository: RepositoryDesignerCredentials): void {
+export function appendRepositoryArgs(args: OnecParamArg[], repository: RepositoryDesignerCredentials): void {
   args.push(...buildRepositoryDesignerArgs(repository));
 }
 
@@ -83,11 +88,11 @@ export async function runDesignerAndPrintResult(
   errorMessage: string,
   outFilePath?: string
 ): Promise<number> {
-  const args: string[] = ['DESIGNER'];
+  const args: OnecParamArg[] = ['DESIGNER'];
   appendConnectionArgs(args, connection);
   args.push(...designerArgs);
 
-  const result = await runProcess({ command: connection.v8Path, args });
+  const result = await runProcessWithOnecParamFile({ command: connection.v8Path, args });
   if (result.exitCode === 0) {
     console.log(successMessage);
   } else {

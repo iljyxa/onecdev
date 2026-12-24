@@ -26,6 +26,16 @@ function writeEnvJson(workspaceRoot: string, defaults: Record<string, unknown>):
   fs.writeFileSync(path.join(workspaceRoot, 'env.json'), JSON.stringify({ default: defaults }), 'utf-8');
 }
 
+async function waitForRemoval(filePath: string, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (fs.existsSync(filePath)) {
+    if (Date.now() > deadline) {
+      throw new Error(`временный файл параметров не удалён за ${String(timeoutMs)} мс: ${filePath}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 /**
  * Issue #8: если основная конфигурация подключена к хранилищу, интерактивный
  * конфигуратор запускается с параметрами хранилища, чтобы пользователь не
@@ -112,6 +122,7 @@ suite('Запуск конфигуратора с параметрами хра�
     let designer: ArgsRecordingDesigner;
     let outputLines: string[];
     let originalShowInformationMessage: typeof vscode.window.showInformationMessage;
+    let originalShowErrorMessage: typeof vscode.window.showErrorMessage;
     const infoBasePath = '/tmp/v8-designer-repo-база';
 
     suiteSetup(function () {
@@ -131,12 +142,14 @@ suite('Запуск конфигуратора с параметрами хра�
       });
       outputLines = [];
       originalShowInformationMessage = vscode.window.showInformationMessage;
+      originalShowErrorMessage = vscode.window.showErrorMessage;
       (vscode.window as Pick<typeof vscode.window, 'showInformationMessage'>).showInformationMessage =
         () => Promise.resolve(undefined);
     });
 
     teardown(() => {
       (vscode.window as Pick<typeof vscode.window, 'showInformationMessage'>).showInformationMessage = originalShowInformationMessage;
+      (vscode.window as Pick<typeof vscode.window, 'showErrorMessage'>).showErrorMessage = originalShowErrorMessage;
     });
 
     async function launch(mode: 'DESIGNER' | 'ENTERPRISE', repository: RepositoryBinding | null): Promise<string[]> {
@@ -168,6 +181,17 @@ suite('Запуск конфигуратора с параметрами хра�
       assert.ok(logLine.endsWith(
         `DESIGNER /F ${infoBasePath} /NАдмин /P******** /ConfigurationRepositoryF /srv/хранилище /ConfigurationRepositoryN Разработчик /ConfigurationRepositoryP ********`
       ), logLine);
+
+      const rawArgs = await designer.waitForRawArgs();
+      assert.strictEqual(rawArgs.length, 1, `в argv процесса только файл параметров: ${rawArgs.join(' ')}`);
+      assert.ok(rawArgs[0]?.startsWith('/@'), rawArgs[0]);
+      assert.ok(!rawArgs.join(' ').includes('пароль-базы'));
+      assert.ok(!rawArgs.join(' ').includes('пароль-хранилища'));
+      const param = await designer.waitForParamInfo();
+      assert.strictEqual(param.content.charCodeAt(0), 0xfeff);
+      assert.ok(param.content.includes('/P"пароль-базы"'), param.content);
+      assert.ok(param.content.includes('/ConfigurationRepositoryP "пароль-хранилища"'), param.content);
+      await waitForRemoval(param.filePath);
     });
 
     test('без сохранённого пароля хранилища параметр /ConfigurationRepositoryP не передаётся', async () => {
@@ -222,6 +246,53 @@ suite('Запуск конфигуратора с параметрами хра�
       const args = await launch('ENTERPRISE', { repoPath: '/srv/хранилище', repoUser: 'Разработчик', repoPassword: 'пароль-хранилища' });
 
       assert.deepStrictEqual(args, ['ENTERPRISE', '/F', infoBasePath, '/NАдмин', '/Pпароль-базы']);
+    });
+
+    test('асинхронная ошибка spawn логируется, показывается пользователю и убирает файл параметров', async function () {
+      this.timeout(15_000);
+      const binDir = path.join(workspaceRoot, 'bin-nonexec');
+      fs.mkdirSync(binDir, { recursive: true });
+      const nonExecutable = path.join(binDir, '1cv8');
+      fs.writeFileSync(nonExecutable, '', 'utf-8');
+      fs.chmodSync(nonExecutable, 0o644);
+      writeEnvJson(workspaceRoot, {
+        '--ibconnection': `/F${infoBasePath}`,
+        '--db-user': 'Админ',
+        '--path': nonExecutable,
+      });
+
+      const errors: string[] = [];
+      let resolveError!: () => void;
+      const errorShown = new Promise<void>((resolve) => { resolveError = resolve; });
+      (vscode.window as Pick<typeof vscode.window, 'showErrorMessage'>).showErrorMessage =
+        (message: string) => {
+          errors.push(message);
+          resolveError();
+          return Promise.resolve(undefined);
+        };
+      const paramDirsBefore = new Set(
+        fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('onecdev-onec-params-'))
+      );
+
+      await runDbClientFromWorkspace(
+        { uri: vscode.Uri.file(workspaceRoot), name: 'designer-repo', index: 0 },
+        { appendLine: (line: string) => { outputLines.push(line); } } as unknown as vscode.OutputChannel,
+        secrets,
+        { mode: 'ENTERPRISE', repository: null }
+      );
+      await errorShown;
+
+      assert.ok(
+        errors.some((message) => message.startsWith('Не удалось запустить 1С.') && /EACCES|EPERM|UNKNOWN/i.test(message)),
+        errors.join('\n')
+      );
+      assert.ok(
+        outputLines.some((line) => line.includes('[db-run][error] Не удалось запустить 1С:')),
+        outputLines.join('\n')
+      );
+      const leaked = fs.readdirSync(os.tmpdir())
+        .filter((name) => name.startsWith('onecdev-onec-params-') && !paramDirsBefore.has(name));
+      assert.deepStrictEqual(leaked, [], 'после ошибки spawn временный каталог параметров обязан быть удалён');
     });
   });
 });

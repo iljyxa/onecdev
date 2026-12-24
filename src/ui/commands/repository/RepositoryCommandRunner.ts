@@ -10,11 +10,14 @@ import { resolveDbPassword, type ProjectSecretStorage } from '../../../infra/env
 import {
   describeProcessInterruption,
   formatCommandLineForLog,
+  fusedOnecParamArg,
   normalizeInfoBasePath,
+  onecParamArgsToStrings,
   pickMostReadableText,
   resolveV8ExecutablePath,
   resolveV8PathHintFromVersion,
-  runProcess,
+  runProcessWithOnecParamFile,
+  type OnecParamArg,
 } from '../../../infra/process';
 import { notifyConfigurationOperationBusy } from '../ext/configurationOperationBusy';
 import { parseJsonObjectText } from '../../../infra/fs/JsonTextFile';
@@ -106,7 +109,7 @@ export async function executeRepositoryCli(
   launch: RepositoryDesignerLauncher = runRepositoryDesigner
 ): Promise<RepositoryCliResult> {
   const title = request.progressTitle ?? request.command;
-  let designerArgs: string[];
+  let designerArgs: OnecParamArg[];
   let v8Path: string;
   let secrets: string[];
   try {
@@ -149,7 +152,7 @@ export type RepositoryDesignerLauncher = (
   request: RepositoryCliRequest,
   title: string,
   v8Path: string,
-  designerArgs: string[],
+  designerArgs: OnecParamArg[],
   services: RepositoryCliServices,
   secrets: readonly string[]
 ) => Promise<RepositoryCliResult>;
@@ -158,23 +161,23 @@ async function runRepositoryDesigner(
   request: RepositoryCliRequest,
   title: string,
   v8Path: string,
-  designerArgs: string[],
+  designerArgs: OnecParamArg[],
   services: RepositoryCliServices,
   secrets: readonly string[]
 ): Promise<RepositoryCliResult> {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8repo_'));
   const outFile = path.join(tempDir, `${request.command}.log`);
-  const args = [...designerArgs, '/Out', outFile, '/DisableStartupDialogs'];
+  const args: OnecParamArg[] = [...designerArgs, '/Out', outFile, '/DisableStartupDialogs'];
   // В векторе два секрета: пароль базы (слитно, `/P<пароль>`) и пароль
   // хранилища (`/ConfigurationRepositoryP <пароль>`). Оба передаются маскеру
   // ЗНАЧЕНИЯМИ — это точнее правил по ключам и не зависит от формы записи.
-  const commandAsText = formatCommandLineForLog(v8Path, args, secrets);
+  const commandAsText = formatCommandLineForLog(v8Path, onecParamArgsToStrings(args), secrets);
   if (!request.externalProgress) { beginRepositoryOperationStatus(title, request.progressStartMessage ?? 'Выполняю команду хранилища...'); }
   try {
     services.outputChannel.appendLine(`[repository] Старт: ${commandAsText}`);
     const stdoutChunks: string[] = [];
     const stderrChunks: string[] = [];
-    const result = await withDelayedCancellation(title, token => runProcess({
+    const result = await withDelayedCancellation(title, token => runProcessWithOnecParamFile({
         command: v8Path,
         args,
         cwd: services.workspaceFolder.uri.fsPath,
@@ -393,7 +396,7 @@ export function buildRepositoryCommitRequest(
   };
 }
 
-function appendConnectionDesignerArgs(args: string[], connection: ConnectionParams): void {
+function appendConnectionDesignerArgs(args: OnecParamArg[], connection: ConnectionParams): void {
   if (connection.infoBaseServer && connection.infoBaseRef) {
     args.push('/S', `${connection.infoBaseServer}/${connection.infoBaseRef}`);
   } else if (connection.infoBasePath) {
@@ -402,14 +405,14 @@ function appendConnectionDesignerArgs(args: string[], connection: ConnectionPara
     throw new Error('Недостаточно параметров подключения к базе из env.json');
   }
   if (connection.userName) {
-    args.push(`/N${connection.userName}`);
+    args.push(fusedOnecParamArg('/N', connection.userName));
   }
   if (connection.password) {
-    args.push(`/P${connection.password}`);
+    args.push(fusedOnecParamArg('/P', connection.password));
   }
 }
 
-function appendRepositoryDesignerArgs(args: string[], binding: RepositoryBinding): void {
+function appendRepositoryDesignerArgs(args: OnecParamArg[], binding: RepositoryBinding): void {
   args.push(...buildRepositoryDesignerArgs(binding));
 }
 

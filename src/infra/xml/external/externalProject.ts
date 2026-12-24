@@ -2,7 +2,13 @@ import { validateXml } from '../XmlUtils';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { type CancellationLike, resolveV8ExecutablePath, runProcess } from '../../process';
+import {
+  type CancellationLike,
+  type ProcessRunOptions,
+  type ProcessRunResult,
+  resolveV8ExecutablePath,
+  runProcessWithOnecParamFile,
+} from '../../process';
 import { readProjectPlatformHint } from '../../environment/ProjectEnvironmentService';
 import { validateName } from './externalObjectShared';
 import { runValidation } from './externalObjectValidation';
@@ -76,9 +82,15 @@ async function convert(tmp: string, binary: string, xml: string, token: Cancella
   await runConversionSteps(command, conversionSteps(tmp, binary, xml), log, token);
 }
 
-export async function runConversionSteps(command: string, steps: string[][], log: string, token?: CancellationLike) {
+export async function runConversionSteps(
+  command: string,
+  steps: string[][],
+  log: string,
+  token?: CancellationLike,
+  runStep: (options: ProcessRunOptions) => Promise<ProcessRunResult> = runProcessWithOnecParamFile
+) {
   for (const step of steps) {
-    const result = await runProcess({
+    const result = await runStep({
       command, args: [...step, '/DisableStartupDialogs', '/Out', log],
       cancellationToken: token, timeoutMs: 300000,
     });

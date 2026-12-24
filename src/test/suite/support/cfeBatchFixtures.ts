@@ -16,8 +16,8 @@
  *
  * Управление заглушкой — файлами рядом с ней (а не переменными окружения):
  * так поведение одинаково работает и при прямом запуске CLI из теста, и через
- * `runInternalCliCommand` (у `runProcess` нет параметра `env`). Файлы (в каталоге
- * заглушки, по одному имени расширения на строку):
+ * `runInternalCliCommand`. Файлы (в каталоге заглушки, по одному имени
+ * расширения на строку):
  *  - `db-extensions.txt`   — байты, которые `/DumpDBCfgList` кладёт в `/Out`;
  *  - `list-fails`          — если файл есть, `/DumpDBCfgList` завершается с кодом 1;
  *  - `fail-dump.txt`       — `/DumpCfg -Extension <имя из файла>`: 16 байт мусора в целевой
@@ -34,6 +34,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { createFakeOnecExecutable } from './onecParamStub';
 
 export const IS_WINDOWS = process.platform === 'win32';
 
@@ -57,52 +58,45 @@ function assertCliBuilt(): void {
 /** Разделитель аргументов в строке argv.log (в именах расширений и путях табуляции не бывает). */
 const ARGV_SEPARATOR = '\t';
 
-const FAKE_DESIGNER_SCRIPT = [
-  '#!/bin/sh',
-  'dir=$(dirname "$0")',
-  'line=""',
-  'for arg in "$@"; do',
-  '  if [ -z "$line" ]; then line="$arg"; else line="$line' + ARGV_SEPARATOR + '$arg"; fi',
-  'done',
-  'printf \'%s\\n\' "$line" >> "$dir/argv.log"',
-  '',
-  'listed() { [ -f "$dir/$1" ] && grep -Fxq -- "$2" "$dir/$1"; }',
-  '',
-  'mode=""; ext=""; file=""; out=""; prev=""',
-  'for arg in "$@"; do',
-  '  case "$arg" in',
-  '    /DumpDBCfgList) mode=list ;;',
-  '    /UpdateDBCfg) mode=update ;;',
-  '  esac',
-  '  case "$prev" in',
-  '    /DumpCfg) mode=dump; file="$arg" ;;',
-  '    /LoadCfg) mode=load; file="$arg" ;;',
-  '    -Extension) ext="$arg" ;;',
-  '    /Out) out="$arg" ;;',
-  '  esac',
-  '  prev="$arg"',
-  'done',
-  '',
-  'case "$mode" in',
-  '  list)',
-  '    if [ -f "$dir/list-fails" ]; then printf \'boom\' > "$out"; exit 1; fi',
-  '    if [ -f "$dir/db-extensions.txt" ]; then cat "$dir/db-extensions.txt" > "$out"; else : > "$out"; fi',
-  '    exit 0 ;;',
-  '  dump)',
-  '    if listed fail-dump.txt "$ext"; then printf \'0123456789abcdef\' > "$file"; exit 1; fi',
-  '    printf \'cfe:%s\' "$ext" > "$file"',
-  '    if listed sigterm-dump.txt "$ext"; then kill -TERM $PPID; sleep 0.5; fi',
-  '    exit 0 ;;',
-  '  update)',
-  '    if listed fail-update.txt "$ext"; then exit 1; fi',
-  '    exit 0 ;;',
-  '  load)',
-  '    if listed fail-load.txt "$ext"; then exit 1; fi',
-  '    if listed sigterm-load.txt "$ext"; then kill -TERM $PPID; sleep 0.5; fi',
-  '    exit 0 ;;',
-  'esac',
-  'exit 0',
-  '',
+const FAKE_DESIGNER_HANDLER = [
+  `fs.appendFileSync(path.join(dir, 'argv.log'), args.join('${ARGV_SEPARATOR}') + '\\n');`,
+  `fs.appendFileSync(path.join(dir, 'raw-argv.log'), rawArgs.join('${ARGV_SEPARATOR}') + '\\n');`,
+  'const listed = (name, value) => {',
+  '  const control = path.join(dir, name);',
+  "  return fs.existsSync(control) && fs.readFileSync(control, 'utf-8').split('\\n').includes(value);",
+  '};',
+  'let mode = ""; let ext = ""; let file = ""; let out = ""; let prev = "";',
+  'for (const arg of args) {',
+  '  if (arg === "/DumpDBCfgList") mode = "list";',
+  '  if (arg === "/UpdateDBCfg") mode = "update";',
+  '  if (prev === "/DumpCfg") { mode = "dump"; file = arg; }',
+  '  if (prev === "/LoadCfg") { mode = "load"; file = arg; }',
+  '  if (prev === "-Extension") ext = arg;',
+  '  if (prev === "/Out") out = arg;',
+  '  prev = arg;',
+  '}',
+  'const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);',
+  'if (mode === "list") {',
+  '  if (fs.existsSync(path.join(dir, "list-fails"))) { fs.writeFileSync(out, "boom"); process.exit(1); }',
+  '  const source = path.join(dir, "db-extensions.txt");',
+  '  if (fs.existsSync(source)) { fs.copyFileSync(source, out); } else { fs.writeFileSync(out, ""); }',
+  '  process.exit(0);',
+  '}',
+  'if (mode === "dump") {',
+  '  if (listed("fail-dump.txt", ext)) { fs.writeFileSync(file, "0123456789abcdef"); process.exit(1); }',
+  '  fs.writeFileSync(file, `cfe:${ext}`);',
+  '  if (listed("sigterm-dump.txt", ext)) { process.kill(process.ppid, "SIGTERM"); wait(500); }',
+  '  process.exit(0);',
+  '}',
+  'if (mode === "update") {',
+  '  if (listed("fail-update.txt", ext)) process.exit(1);',
+  '  process.exit(0);',
+  '}',
+  'if (mode === "load") {',
+  '  if (listed("fail-load.txt", ext)) process.exit(1);',
+  '  if (listed("sigterm-load.txt", ext)) { process.kill(process.ppid, "SIGTERM"); wait(500); }',
+  '  process.exit(0);',
+  '}',
 ].join('\n');
 
 /**
@@ -133,8 +127,7 @@ export function createBatchWorkspace(): BatchWorkspace {
   fs.mkdirSync(dataDir);
   const v8Path = path.join(binDir, '1cv8');
   if (!IS_WINDOWS) {
-    fs.writeFileSync(v8Path, FAKE_DESIGNER_SCRIPT, 'utf-8');
-    fs.chmodSync(v8Path, 0o755);
+    createFakeOnecExecutable(binDir, FAKE_DESIGNER_HANDLER);
   }
   const infoBasePath = path.join(root, 'fake-infobase');
   fs.writeFileSync(
@@ -194,7 +187,16 @@ export function makeListFail(ws: BatchWorkspace): void {
 export type DesignerInvocation = readonly string[];
 
 export function readInvocations(ws: BatchWorkspace): DesignerInvocation[] {
-  const logPath = path.join(ws.binDir, 'argv.log');
+  return readInvocationLog(ws, 'argv.log');
+}
+
+/** Сырой argv процесса заглушки (до разворачивания `/@<файл параметров>`). */
+export function readRawInvocations(ws: BatchWorkspace): DesignerInvocation[] {
+  return readInvocationLog(ws, 'raw-argv.log');
+}
+
+function readInvocationLog(ws: BatchWorkspace, name: string): DesignerInvocation[] {
+  const logPath = path.join(ws.binDir, name);
   if (!fs.existsSync(logPath)) {
     return [];
   }

@@ -14,6 +14,7 @@ import {
   runRepositoryCliCommand,
   type RepositoryCliCommandServices,
 } from '../../ui/commands/repository/RepositoryCommandRunner';
+import { onecParamArgsToStrings } from '../../infra/process';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { RepositoryService, type RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
@@ -310,7 +311,7 @@ suite('RepositoryCommandRunner — executeRepositoryCli: гарантирова�
         },
         services,
         (_request, title, v8Path, designerArgs) => {
-          launched.push({ title, v8Path, designerArgs });
+          launched.push({ title, v8Path, designerArgs: onecParamArgsToStrings(designerArgs) });
           return Promise.resolve({ status: 'done' });
         }
       );
@@ -351,8 +352,10 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
       if (process.platform === 'win32') { this.skip(); }
       this.timeout(15000);
       const executable = path.join(workspaceRoot, '1cv8');
+      const dbPassword = 'секрет-базы 1';
       fs.writeFileSync(path.join(workspaceRoot, 'env.json'), JSON.stringify({ default: {
         '--ibconnection': '/Ffake', '--path': executable, '--repo-path': '/tmp/repo', '--repo-user': 'test',
+        '--db-pwd': dbPassword,
       } }));
       const projectSecretStorage = new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot);
       const lines: string[] = [];
@@ -365,12 +368,26 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
         repositoryService: new RepositoryService(workspaceRoot, projectSecretStorage),
         projectSecretStorage,
       });
-      const script = (command: string) => fs.writeFileSync(executable,
-        ['#!/bin/sh', 'echo started', 'echo diagnostic >&2', command].join('\n'), { mode: 0o755 });
+      const rawLog = path.join(workspaceRoot, 'raw-args.log');
+      const paramCopy = path.join(workspaceRoot, 'param-copy.txt');
+      const script = (command: string) => fs.writeFileSync(executable, [
+        '#!/bin/sh',
+        'echo started',
+        'echo diagnostic >&2',
+        `printf '%s\\n' "$*" >> '${rawLog}'`,
+        `case "$1" in /@*) cp "\${1#/@}" '${paramCopy}' ;; esac`,
+        command,
+      ].join('\n'), { mode: 0o755 });
       script('exit 0');
       assert.strictEqual((await run()).status, 'done', lines.join('\n'));
       assert.ok(lines.some(line => line.includes('[stdout] started')));
       assert.ok(lines.some(line => line.includes('[stderr] diagnostic')));
+      assert.ok(!lines.join('\n').includes(dbPassword), 'пароль не должен попасть в журнал');
+      const rawLine = fs.readFileSync(rawLog, 'utf-8').trim().split('\n')[0] ?? '';
+      assert.ok(rawLine.startsWith('/@'), `в argv только файл параметров: ${rawLine}`);
+      assert.ok(!rawLine.includes(dbPassword), 'пароль не должен быть в argv процесса');
+      assert.ok(!fs.existsSync(rawLine.slice(2)), 'файл параметров удалён после завершения процесса');
+      assert.ok(fs.readFileSync(paramCopy, 'utf-8').includes('/P"секрет-базы 1"'), 'пароль в файле параметров закавычен');
       script('exit 1');
       assert.strictEqual((await run()).status, 'failed');
       fs.chmodSync(executable, 0o644);
@@ -424,7 +441,7 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
         projectSecretStorage: secretStorage,
       },
       (_request, _title, _v8Path, designerArgs, _services, secrets) => {
-        launched.push({ designerArgs, secrets: [...secrets] });
+        launched.push({ designerArgs: onecParamArgsToStrings(designerArgs), secrets: [...secrets] });
         return Promise.resolve({ status: 'done' });
       }
     );
@@ -466,7 +483,7 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
         projectSecretStorage: secretStorage,
       },
       (_request, _title, _v8Path, designerArgs, _services, secrets) => {
-        launched.push({ designerArgs, secrets: [...secrets] });
+        launched.push({ designerArgs: onecParamArgsToStrings(designerArgs), secrets: [...secrets] });
         return Promise.resolve({ status: 'done' });
       }
     );
