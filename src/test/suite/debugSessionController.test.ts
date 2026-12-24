@@ -74,7 +74,7 @@ suite('DebugSessionController: подготовка и владение', functi
   function session(config:vscode.DebugConfiguration,id='id'):vscode.DebugSession{return {id,type:DEBUG_TYPE,workspaceFolder:folder,configuration:config} as vscode.DebugSession;}
   function installStart(reject=false){vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const resolved=await resolve(value as vscode.DebugConfiguration);if(!resolved){return false;}if(reject){return false;}await controller.createDebugAdapterDescriptor(session(resolved));return true;});}
   supportedTest('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
-    controller.register({subscriptions} as vscode.ExtensionContext);assert.ok(subscriptions.length>=5);
+    controller.register({subscriptions});assert.ok(subscriptions.length>=5);
     await controller.importAdapterArchive('archive');assert.equal(importCount,1);
     assert.equal(await resolve({...debugProfile(),password:'secret'}),undefined);
     assert.equal(await resolve(debugProfile('expired')),undefined);
@@ -151,7 +151,7 @@ suite('DebugSessionController: подготовка и владение', functi
   });
 
   supportedTest('tracker сообщает события и помечает исходник, изменённый в остановленном сеансе',async()=>{
-    controller.register({subscriptions} as vscode.ExtensionContext);
+    controller.register({subscriptions});
     const prepared=await resolve(debugProfile());assert.ok(prepared);
     const debugSession=session(prepared);
     await controller.createDebugAdapterDescriptor(debugSession);

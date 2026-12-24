@@ -52,21 +52,28 @@ export class WorkingSetFilterController {
   private fileTimer: NodeJS.Timeout | undefined;
   /** Номер полного пересчёта: результат устаревшего пересчёта отбрасывается. */
   private generation = 0;
+  private disposed = false;
   private readonly locksSubscription: { dispose(): void } | undefined;
 
   constructor(private readonly deps: WorkingSetFilterControllerDeps) {
     this.locksSubscription = deps.repositoryService?.onDidChangeLocks(() => {
-      if (this.active) {
+      if (this.active && !this.disposed) {
         this.applyIndex();
       }
     });
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.active = false;
     this.generation += 1;
     this.stopProgress();
     this.locksSubscription?.dispose();
     this.clearFileTimer();
+    this.pendingFiles.clear();
+    this.changes.clear();
+    this.unitCount = 0;
+    this.scanIncomplete = false;
   }
 
   getStatus(): WorkingSetFilterStatus {
@@ -77,6 +84,9 @@ export class WorkingSetFilterController {
   }
 
   async toggle(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     if (this.active) {
       this.active = false;
       this.stopProgress();
@@ -98,7 +108,7 @@ export class WorkingSetFilterController {
    * (хеш-кэш обновлён) и при смене состава конфигураций. У выключенного фильтра — no-op.
    */
   async rescan(): Promise<void> {
-    if (!this.active) {
+    if (this.disposed || !this.active) {
       return;
     }
     const generation = ++this.generation;
@@ -124,7 +134,7 @@ export class WorkingSetFilterController {
       progress.completed += 1;
       return item;
     }));
-    if (generation !== this.generation) {
+    if (this.isDisposed() || generation !== this.generation) {
       return;
     }
     this.scanIncomplete = scanned.includes(undefined);
@@ -146,7 +156,7 @@ export class WorkingSetFilterController {
 
   /** Событие файла выгрузки; пересчёт — пачкой после паузы. */
   notifyFileChanged(filePath: string): void {
-    if (!this.active) {
+    if (this.disposed || !this.active) {
       return;
     }
     this.pendingFiles.add(filePath);
@@ -161,7 +171,7 @@ export class WorkingSetFilterController {
 
   /** Точечный пересчёт по накопленным событиям файлов. */
   flushFileChanges(): void {
-    if (!this.active || this.progress || this.pendingFiles.size === 0) {
+    if (this.disposed || !this.active || this.progress || this.pendingFiles.size === 0) {
       return;
     }
     const files = [...this.pendingFiles];
@@ -258,6 +268,10 @@ export class WorkingSetFilterController {
       parts.push('список изменений может быть неполным');
     }
     return parts.join('; ');
+  }
+
+  private isDisposed(): boolean {
+    return this.disposed;
   }
 
   private stopProgress(): void {

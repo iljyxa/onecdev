@@ -10,15 +10,15 @@ const SUPPORT_WATCHER_DEBOUNCE_MS = 250;
  * изменении сбрасывается кэш `SupportInfoService` и обновляется дерево:
  * индикатор поддержки строится из `contextValue` узлов при их перерисовке.
  *
- * Вынос из `extension.ts` выполнен для того, чтобы активатор оставался тонкой
- * композицией, а инфраструктурная подписка жила в `ui/support/`.
+ * Возвращает собственный ресурс папки-проекта: закрытие контекста снимает
+ * watcher и отменяет ещё не выполненные таймеры обновления.
  */
 export function registerSupportWatcher(
   workspaceFolder: vscode.WorkspaceFolder,
-  context: vscode.ExtensionContext,
   supportService: SupportInfoService,
-  onTreeRefresh: () => void
-): void {
+  onTreeRefresh: () => void,
+  isForeignPath?: (filePath: string) => boolean
+): vscode.Disposable {
   const watcher = vscode.workspace.createFileSystemWatcher(
     new vscode.RelativePattern(workspaceFolder, '**/Ext/ParentConfigurations.bin'),
     false,
@@ -26,12 +26,20 @@ export function registerSupportWatcher(
     false
   );
 
-  const handlers = createParentConfigurationsHandlers(workspaceFolder.uri.fsPath, supportService, onTreeRefresh);
+  const handlers = createParentConfigurationsHandlers(
+    workspaceFolder.uri.fsPath,
+    supportService,
+    onTreeRefresh,
+    isForeignPath
+  );
 
-  watcher.onDidCreate(handlers.onChange, null, context.subscriptions);
-  watcher.onDidChange(handlers.onChange, null, context.subscriptions);
-  watcher.onDidDelete(handlers.onDelete, null, context.subscriptions);
-  context.subscriptions.push(watcher, handlers);
+  return vscode.Disposable.from(
+    watcher,
+    watcher.onDidCreate(handlers.onChange),
+    watcher.onDidChange(handlers.onChange),
+    watcher.onDidDelete(handlers.onDelete),
+    handlers
+  );
 }
 
 export interface ParentConfigurationsHandlers extends vscode.Disposable {
@@ -47,12 +55,13 @@ export interface ParentConfigurationsHandlers extends vscode.Disposable {
 export function createParentConfigurationsHandlers(
   workspaceRoot: string,
   supportService: SupportInfoService,
-  onTreeRefresh: () => void
+  onTreeRefresh: () => void,
+  isForeignPath?: (filePath: string) => boolean
 ): ParentConfigurationsHandlers {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   const scheduleRefresh = (uri: vscode.Uri): void => {
-    if (isWorkspaceServicePath(workspaceRoot, uri.fsPath)) {
+    if (isWorkspaceServicePath(workspaceRoot, uri.fsPath) || isForeignPath?.(uri.fsPath)) {
       return;
     }
 
@@ -60,6 +69,9 @@ export function createParentConfigurationsHandlers(
     clearTimeout(timers.get(configRoot));
     timers.set(configRoot, setTimeout(() => {
       timers.delete(configRoot);
+      if (isForeignPath?.(uri.fsPath)) {
+        return;
+      }
       // При замене каталога событие удаления может прийти уже после появления нового файла.
       if (supportService.loadConfig(configRoot, { invalidateCache: true })) {
         onTreeRefresh();

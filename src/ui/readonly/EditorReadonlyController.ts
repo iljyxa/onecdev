@@ -39,6 +39,7 @@ export class EditorReadonlyController {
   /** Документы, ждущие перехода в readonly до исчезновения несохранённых правок. */
   private readonly awaitingClean = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
+  private disposed = false;
 
   constructor(
     private readonly repositoryService: RepositoryService,
@@ -48,6 +49,7 @@ export class EditorReadonlyController {
   ) {}
 
   register(): vscode.Disposable {
+    this.disposed = false;
     const locks = this.repositoryService.onDidChangeLocks((event) => { this.onLocksChanged(event); });
     const active = vscode.window.onDidChangeActiveTextEditor((editor) => { this.onActiveEditorChanged(editor); });
     const close = vscode.workspace.onDidCloseTextDocument((document) => { this.onDocumentClosed(document); });
@@ -56,7 +58,13 @@ export class EditorReadonlyController {
     // Guard не ставит readonly несохранённому документу при открытии — ждать сохранения
     // или отката здесь же, чтобы не держать второй механизм ожидания.
     const skipped = this.bslReadonlyGuard.onDidSkipDirty((document) => { this.awaitClean(document.uri.toString()); });
-    return vscode.Disposable.from({ dispose: () => locks.dispose() }, active, close, change, skipped);
+    return vscode.Disposable.from({ dispose: () => locks.dispose() }, active, close, change, skipped, {
+      dispose: () => {
+        this.disposed = true;
+        this.pending.clear();
+        this.awaitingClean.clear();
+      },
+    });
   }
 
   /**
@@ -64,7 +72,7 @@ export class EditorReadonlyController {
    * запись снимается при первом применении, повторный вызов ничего не делает.
    */
   onActiveEditorChanged(editor: vscode.TextEditor | undefined): void {
-    if (!editor) {
+    if (this.disposed || !editor) {
       return;
     }
     const key = editor.document.uri.toString();
@@ -92,7 +100,7 @@ export class EditorReadonlyController {
    * решение более нового события захватов.
    */
   onDocumentChanged(document: vscode.TextDocument): void {
-    if (document.isDirty || !this.awaitingClean.delete(document.uri.toString())) {
+    if (this.disposed || document.isDirty || !this.awaitingClean.delete(document.uri.toString())) {
       return;
     }
     const tabs = collectOpenTabs();
@@ -106,6 +114,9 @@ export class EditorReadonlyController {
 
   /** Переходы выполняются последовательно: каждый временно меняет активный редактор. */
   private enqueue(task: () => Promise<void>): void {
+    if (this.disposed) {
+      return;
+    }
     this.track(this.queue.then(task));
   }
 
@@ -123,6 +134,9 @@ export class EditorReadonlyController {
    * или закрыть раньше, чем до события дойдёт очередь; активация видимых — в очереди.
    */
   private onLocksChanged(event: RepositoryLocksChangedNotice): void {
+    if (this.disposed) {
+      return;
+    }
     let planned: { tabs: OpenTab[]; applyNow: ReadonlyTransition[] };
     try {
       planned = this.planTransitions(event);
@@ -187,23 +201,36 @@ export class EditorReadonlyController {
     this.awaitingClean.add(key);
   }
 
+  private isDisposed(): boolean {
+    return this.disposed;
+  }
+
   private async applyToVisibleTabs(tabs: readonly OpenTab[], transitions: readonly ReadonlyTransition[]): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     const originalEditor = vscode.window.activeTextEditor;
     const originalGroup = vscode.window.tabGroups.activeTabGroup;
     const originalTab = originalGroup.activeTab;
     const originalColumn = originalGroup.viewColumn;
-    for (const transition of transitions) {
-      const route = selectReadonlyApplyRoute(tabs, transition.path);
-      if (route) {
-        const uri = route.tab.uri;
-        const outcome = await runWithResourceActive(route, uri, () => this.applyToActive(uri, transition.readonly));
-        const note = describeActivationOutcome(outcome, uri);
-        if (note) {
-          this.log.appendLine(note);
+    try {
+      for (const transition of transitions) {
+        if (this.isDisposed()) {
+          break;
+        }
+        const route = selectReadonlyApplyRoute(tabs, transition.path);
+        if (route) {
+          const uri = route.tab.uri;
+          const outcome = await runWithResourceActive(route, uri, () => this.applyToActive(uri, transition.readonly));
+          const note = describeActivationOutcome(outcome, uri);
+          if (note) {
+            this.log.appendLine(note);
+          }
         }
       }
+    } finally {
+      await restoreActiveEditor(originalTab, originalColumn, originalEditor);
     }
-    await restoreActiveEditor(originalTab, originalColumn, originalEditor);
   }
 
   private async applyToActive(uri: vscode.Uri, readonly: boolean): Promise<void> {

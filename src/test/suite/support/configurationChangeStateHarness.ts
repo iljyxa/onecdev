@@ -1,14 +1,14 @@
-import { Container } from '../../../Container';
 import { ConfigurationChangeDetector } from '../../../infra/fs/ConfigurationChangeDetector';
 import { ConfigurationCleanWindow } from '../../../infra/fs/ConfigurationCleanWindow';
 import { UnloadedChangesScanner } from '../../../infra/cache/UnloadedChangesScanner';
-import type { CommandServices } from '../../../ui/commands/_shared';
 import type { MetadataTreeProvider } from '../../../ui/tree/MetadataTreeProvider';
 import { WorkingSetFilterController } from '../../../ui/tree/WorkingSetFilterController';
+import { ProjectChangeState } from '../../../ui/workspace/ProjectChangeState';
 
 /**
- * Состояние изменений собрано из настоящих компонентов Container. Полный bootstrap
- * регистрирует команды глобально, а тесты команд уже используют свою регистрацию.
+ * Состояние изменений собрано из настоящих компонентов контекста проекта.
+ * Полный bootstrap регистрирует команды глобально, а тесты команд уже используют
+ * свою регистрацию.
  */
 export function createConfigurationChangeStateHarness(
   projectRoot: string,
@@ -20,21 +20,27 @@ export function createConfigurationChangeStateHarness(
     treeProvider,
     onDidChangeStatus: () => undefined,
   });
-  const container = Object.create(Container.prototype) as Pick<
-    CommandServices, 'getChangedConfigurations' | 'markConfigurationsClean'
-  > & { cleanWindowSettleTimer?: NodeJS.Timeout };
-  Object.assign(container, {
-    treeProvider,
+  const fullTreeProvider = {
+    ...treeProvider,
+    refresh: () => undefined,
+    refreshCacheForFiles: () => false,
+    refreshDecorations: () => undefined,
+  };
+  const state = new ProjectChangeState({
+    treeProvider: fullTreeProvider,
     changeDetector: new ConfigurationChangeDetector(projectRoot),
     cleanWindow: new ConfigurationCleanWindow(),
-    changedConfigurations: [],
     workingSetFilterController,
+    log: () => undefined,
+    setContext: () => undefined,
+    refreshGitMetadata: () => undefined,
+    refreshMetadataChanges: () => undefined,
   });
   return {
-    getChangedConfigurations: () => container.getChangedConfigurations(),
-    markConfigurationsClean: (roots: string[]) => container.markConfigurationsClean(roots),
+    getChangedConfigurations: () => state.getChangedConfigurations(),
+    markConfigurationsClean: (roots: string[]) => state.markConfigurationsClean(roots),
     dispose: () => {
-      clearTimeout(container.cleanWindowSettleTimer);
+      state.dispose();
       if (!filter) {
         workingSetFilterController.dispose();
       }

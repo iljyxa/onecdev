@@ -19,6 +19,8 @@ export class BslReadonlyGuard {
   // сам собой, readonly-статус применится заново (это корректно и нужно).
   private readonly appliedTo = new WeakSet<vscode.TextDocument>();
   private readonly skipDirtyEmitter = new vscode.EventEmitter<vscode.TextDocument>();
+  private readonly fallbackWatchers = new Set<vscode.Disposable>();
+  private disposed = false;
   /** Документ требует readonly, но не переведён из-за несохранённых правок. */
   readonly onDidSkipDirty = this.skipDirtyEmitter.event;
 
@@ -30,7 +32,11 @@ export class BslReadonlyGuard {
 
   /** Подписывается на открытия BSL-файлов и помечает редактор readonly в текущей сессии. */
   register(): vscode.Disposable {
+    this.disposed = false;
     const open = vscode.workspace.onDidOpenTextDocument(async (doc) => {
+      if (this.disposed) {
+        return;
+      }
       if (doc.uri.scheme !== 'file') {
         return;
       }
@@ -57,21 +63,35 @@ export class BslReadonlyGuard {
       }
 
       // Запасной путь: редактор может стать видимым позже (например, открытие в фоне).
+      let cleanup: () => void = () => undefined;
       const watcher = vscode.window.onDidChangeVisibleTextEditors(async (editors) => {
         const editor = editors.find((item) => item.document.uri.toString() === doc.uri.toString());
         if (!editor) {
           return;
         }
 
-        watcher.dispose();
+        cleanup();
         await this.applyReadonly(editor);
       });
-
-      setTimeout(() => {
-        watcher.dispose();
-      }, 5_000);
+      const timer = setTimeout(cleanup, 5_000);
+      const fallback = { dispose: () => { watcher.dispose(); clearTimeout(timer); } };
+      cleanup = () => {
+        fallback.dispose();
+        this.fallbackWatchers.delete(fallback);
+      };
+      this.fallbackWatchers.add(fallback);
     });
-    return vscode.Disposable.from(open, this.skipDirtyEmitter);
+    return vscode.Disposable.from(
+      open,
+      this.skipDirtyEmitter,
+      { dispose: () => {
+        this.disposed = true;
+        for (const fallback of [...this.fallbackWatchers]) {
+          fallback.dispose();
+          this.fallbackWatchers.delete(fallback);
+        }
+      } }
+    );
   }
 
   /**
@@ -87,8 +107,12 @@ export class BslReadonlyGuard {
   }
 
   /** Делает указанный видимый редактор readonly в текущей сессии. */
+  private isDisposed(): boolean {
+    return this.disposed;
+  }
+
   private async applyReadonly(editor: vscode.TextEditor): Promise<void> {
-    if (this.appliedTo.has(editor.document)) {
+    if (this.disposed || this.appliedTo.has(editor.document)) {
       return;
     }
     // Признак проверяется в момент применения, а не при открытии: к этому моменту
@@ -111,6 +135,9 @@ export class BslReadonlyGuard {
       viewColumn: editor.viewColumn,
       preserveFocus: true,
     });
+    if (this.isDisposed()) {
+      return;
+    }
     await vscode.commands.executeCommand('workbench.action.files.setActiveEditorReadonlyInSession');
   }
 }
