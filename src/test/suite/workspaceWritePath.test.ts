@@ -2,7 +2,11 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { resolveWritePathInsideRoot } from '../../infra/fs/WorkspaceWritePath';
+import {
+  findContainingWorkspaceRoot,
+  resolveWritePathInsideRoot,
+  resolveWritePathInsideRoots,
+} from '../../infra/fs/WorkspaceWritePath';
 
 /**
  * #174: путь записи от недоверенного клиента (MCP) обязан лежать внутри корня workspace.
@@ -101,5 +105,100 @@ suite('resolveWritePathInsideRoot — запись только внутри wor
     const target = path.join(root.toUpperCase(), 'src');
     assert.strictEqual(resolveWritePathInsideRoot(target, root, 'win32'), path.resolve(target));
     assert.throws(() => resolveWritePathInsideRoot(target, root, 'linux'), /вне рабочего пространства/);
+  });
+});
+
+suite('resolveWritePathInsideRoots — многопапочная рабочая область (#181)', () => {
+  let sandbox: string;
+  let projectA: string;
+  let projectB: string;
+  let nested: string;
+  let outside: string;
+
+  setup(() => {
+    sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-write-roots-')));
+    projectA = path.join(sandbox, 'project-a');
+    projectB = path.join(sandbox, 'project-b');
+    nested = path.join(projectA, 'nested');
+    outside = path.join(sandbox, 'outside');
+    fs.mkdirSync(path.join(projectA, 'src'), { recursive: true });
+    fs.mkdirSync(nested, { recursive: true });
+    fs.mkdirSync(path.join(projectB, 'src'), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+  });
+
+  teardown(() => {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  test('абсолютный путь во второй папке проходит и возвращает владеющий корень', () => {
+    const target = path.join(projectB, 'src', 'epf');
+    assert.deepStrictEqual(resolveWritePathInsideRoots(target, [projectA, projectB]), {
+      path: target,
+      rootPath: projectB,
+    });
+    assert.strictEqual(resolveWritePathInsideRoot(target, [projectA, projectB]), target);
+  });
+
+  test('вложенный корень выбирается как самый глубокий владелец', () => {
+    const target = path.join(nested, 'src');
+    const result = resolveWritePathInsideRoots(target, [projectA, nested, projectB]);
+    assert.strictEqual(result.path, target);
+    assert.strictEqual(result.rootPath, nested);
+    assert.strictEqual(
+      resolveWritePathInsideRoots(path.join(projectA, 'other'), [projectA, nested]).rootPath,
+      projectA
+    );
+    // Порядок корней не важен: более короткий предок не перебивает вложенный владельца.
+    assert.strictEqual(
+      resolveWritePathInsideRoots(path.join(nested, 'src'), [nested, projectA]).rootPath,
+      nested
+    );
+  });
+
+  test('дубликаты корней (в том числе алиас физического пути) не ломают выбор', () => {
+    const target = path.join(projectA, 'src');
+    assert.strictEqual(
+      resolveWritePathInsideRoots(target, [projectA, projectA]).rootPath,
+      projectA
+    );
+  });
+
+  test('путь вне всех корней отклоняется с перечислением допустимых корней', () => {
+    const target = path.join(outside, 'x');
+    assert.throws(
+      () => resolveWritePathInsideRoots(target, [projectA, projectB]),
+      (error: unknown) => error instanceof Error
+        && error.message.includes(target)
+        && error.message.includes(projectA)
+        && error.message.includes(projectB)
+        && error.message.includes('вне рабочего пространства')
+        && error.message.includes('Допустимые корни')
+    );
+  });
+
+  test('относительный путь при нескольких корнях отклоняется как неоднозначный', () => {
+    assert.throws(
+      () => resolveWritePathInsideRoots(path.join('src', 'target'), [projectA, projectB]),
+      (error: unknown) => error instanceof Error
+        && error.message.includes('неоднозначен')
+        && error.message.includes(projectA)
+        && error.message.includes(projectB)
+    );
+  });
+
+  test('пустой список корней отклоняется', () => {
+    assert.throws(
+      () => resolveWritePathInsideRoots(path.join(projectA, 'x'), []),
+      /нет папок/
+    );
+    assert.strictEqual(findContainingWorkspaceRoot(path.join(projectA, 'x'), []), undefined);
+  });
+
+  test('findContainingWorkspaceRoot определяет владельца только для абсолютного пути внутри корней', () => {
+    assert.strictEqual(findContainingWorkspaceRoot(path.join(projectA, 'x'), [projectA, projectB]), projectA);
+    assert.strictEqual(findContainingWorkspaceRoot(path.join(nested, 'x'), [projectA, nested]), nested);
+    assert.strictEqual(findContainingWorkspaceRoot(path.join(outside, 'x'), [projectA, projectB]), undefined);
+    assert.strictEqual(findContainingWorkspaceRoot(path.join('src', 'x'), [projectA]), undefined);
   });
 });

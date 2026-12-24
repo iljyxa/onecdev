@@ -413,7 +413,10 @@ export class Container {
       target.configurationXmlEditor,
       this.mcpPinnedPath ?? target.folder.uri.fsPath,
       typeof extensionPackageJson.version === 'string' ? extensionPackageJson.version : '0.0.0',
-      target.debugSessionController
+      target.debugSessionController,
+      () => this.workspaceProjects.list()
+        .filter((context) => !context.closing)
+        .map((context) => ({ rootPath: context.folder.uri.fsPath, services: context.services }))
     );
     this.mcpServerValue = mcpServer;
     const lspManager = this.requireLspManager();

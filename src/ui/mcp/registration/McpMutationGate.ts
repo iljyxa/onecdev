@@ -11,25 +11,49 @@
  * `ok`/`wrap`/`wrapAsync`/`toolError`) — байт-в-байт по логике.
  */
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { resolveWritePathInsideRoot } from '../../../infra/fs/WorkspaceWritePath';
+import * as path from 'path';
+import { pathKey } from '../../../infra/fs/PathKey';
+import {
+  findContainingWorkspaceRoot,
+  resolveWritePathInsideRoots,
+} from '../../../infra/fs/WorkspaceWritePath';
 import { SupportMode } from '../../../infra/support/SupportInfoService';
-import type { CommandServices } from '../../commands/_shared';
 import type { MetadataNode } from '../../tree/TreeNode';
 import { CHANGES_FORBIDDEN_REASON } from '../../support/supportLockReason';
 import { resolveRepositoryEditProbePath } from '../../views/properties/propertyEditLock';
+import type {
+  McpCommandServices,
+  McpProjectScope,
+  McpProjectScopeProvider,
+} from './McpProjectScope';
 
-type McpCommandServices = Omit<CommandServices, 'aiMcpViewProvider'>;
-
-/** Оговорка для описаний инструментов, принимающих путь записи (#174). */
+/** Статическая оговорка для описаний без конкретного списка корней (#174, #181). */
 export const WORKSPACE_WRITE_PATH_HINT =
-  'Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.';
+  'Пути записи — только внутри папок workspace: абсолютные или относительные от корня единственной папки; '
+  + 'в многопапочном окне относительный путь неоднозначен и отклоняется.';
+
+/** Оговорка для описаний инструментов, принимающих путь записи (#174, #181). */
+export function workspaceWritePathHint(roots: readonly string[]): string {
+  return `Пути записи — только внутри папок workspace (${formatRoots(roots)}): `
+    + 'абсолютные или относительные от корня единственной папки; '
+    + 'в многопапочном окне относительный путь неоднозначен и отклоняется.';
+}
+
+export interface McpResolvedWorkspaceWrite {
+  readonly path: string;
+  readonly rootPath: string;
+  readonly services: McpCommandServices;
+}
 
 /**
  * Общий шлюз мутаций и формат-хелперы, разделяемые всеми доменными модулями
  * регистрации MCP-инструментов.
  */
 export class McpMutationGate {
-  constructor(private readonly services: McpCommandServices) {}
+  constructor(
+    private readonly services: McpCommandServices,
+    private readonly getProjectScopes?: McpProjectScopeProvider
+  ) {}
 
   ok(data: unknown): CallToolResult {
     return {
@@ -111,31 +135,111 @@ export class McpMutationGate {
     this.assertMetadataEditable(node.metaContext?.ownerObjectXmlPath ?? node.xmlPath, resolveRepositoryEditProbePath(node));
   }
 
-  /**
-   * Путь, по которому инструмент СОЗДАЁТ или ПИШЕТ файлы, от агента принимается только внутри
-   * папки workspace (#174): клиент MCP может исполнять указания из недоверенного контента.
-   * Возвращает абсолютный путь — его и нужно передавать в сервис.
-   */
-  resolveWorkspaceWritePath(targetPath: string): string {
-    return resolveWritePathInsideRoot(targetPath, this.services.workspaceFolder.uri.fsPath);
+  /** Доступные корни записи: все активные папки окна или закреплённая папка в unit-окружении. */
+  workspaceRoots(): readonly string[] {
+    return this.allowedScopes().map((scope) => scope.rootPath);
   }
 
-  afterMutation(filePaths: readonly string[]): void {
+  /**
+   * Путь, по которому инструмент СОЗДАЁТ или ПИШЕТ файлы, от агента принимается только внутри
+   * папки workspace (#174, #181): клиент MCP может исполнять указания из недоверенного контента.
+   * Возвращает абсолютный путь и контекст проекта-владельца: выбранный проект применяется ко
+   * всей операции (настройки базы, секреты, изменения дерева).
+   */
+  resolveWorkspaceWriteTarget(targetPath: string): McpResolvedWorkspaceWrite {
+    const scopes = this.allowedScopes();
+    const resolved = resolveWritePathInsideRoots(
+      targetPath,
+      scopes.map((scope) => scope.rootPath)
+    );
+    const rootKey = pathKey(resolved.rootPath);
+    const index = scopes.findIndex((item) => pathKey(item.rootPath) === rootKey);
+    const scope = scopes[index];
+    scope.services.assertProjectWriteTarget?.(resolved.path);
+    return { path: resolved.path, rootPath: scope.rootPath, services: scope.services };
+  }
+
+  /** Сохраняет прежний контракт для одиночного пути: возвращает только абсолютный путь. */
+  resolveWorkspaceWritePath(targetPath: string): string {
+    return this.resolveWorkspaceWriteTarget(targetPath).path;
+  }
+
+  /**
+   * Второй путь записи того же инструмента обязан принадлежать выбранному проекту:
+   * иначе нельзя однозначно определить контекст операции.
+   */
+  resolveWorkspaceWritePathInScope(
+    targetPath: string,
+    scope: McpResolvedWorkspaceWrite,
+    argumentName: string
+  ): string {
+    const resolved = this.resolveWorkspaceWriteTarget(targetPath);
+    if (pathKey(resolved.rootPath) !== pathKey(scope.rootPath)) {
+      throw new Error(
+        `Параметр ${argumentName} относится к другой папке рабочей области (${resolved.rootPath}), `
+        + `чем основной путь записи (${scope.rootPath}). `
+        + `Допустимые корни: ${formatRoots(this.workspaceRoots())}.`
+      );
+    }
+    return resolved.path;
+  }
+
+  /**
+   * Необязательный путь чтения (configPath/configRoot): может лежать вне workspace,
+   * но если он внутри другой открытой папки-проекта, выбор контекста неоднозначен.
+   */
+  assertOptionalPathInScope(
+    targetPath: string | undefined,
+    scope: McpResolvedWorkspaceWrite,
+    argumentName: string
+  ): void {
+    if (targetPath === undefined) {
+      return;
+    }
+    const roots = this.workspaceRoots();
+    if (!path.isAbsolute(targetPath) && roots.length > 1) {
+      throw new Error(
+        `Параметр ${argumentName} задан относительным путём «${targetPath}» при нескольких папках `
+        + `рабочей области — путь неоднозначен. Укажите абсолютный путь внутри выбранного проекта: ${formatRoots(roots)}.`
+      );
+    }
+    const containingRoot = findContainingWorkspaceRoot(targetPath, roots);
+    if (containingRoot !== undefined && pathKey(containingRoot) !== pathKey(scope.rootPath)) {
+      throw new Error(
+        `Параметр ${argumentName} относится к другой папке рабочей области (${containingRoot}), `
+        + `чем путь записи (${scope.rootPath}). `
+        + `Допустимые корни: ${formatRoots(this.workspaceRoots())}.`
+      );
+    }
+  }
+
+  private allowedScopes(): readonly McpProjectScope[] {
+    if (this.getProjectScopes) {
+      return this.getProjectScopes();
+    }
+    const services: Partial<McpCommandServices> = this.services;
+    if (!services.workspaceFolder) {
+      return [];
+    }
+    return [{ rootPath: services.workspaceFolder.uri.fsPath, services: this.services }];
+  }
+
+  afterMutation(filePaths: readonly string[], services: McpCommandServices = this.services): void {
     if (filePaths.length === 0) {
       return;
     }
-    this.services.suppressConfigurationReloadForFiles([...filePaths]);
-    this.services.markChangedConfigurationByFiles([...filePaths]);
+    services.suppressConfigurationReloadForFiles([...filePaths]);
+    services.markChangedConfigurationByFiles([...filePaths]);
     // refreshCacheForFiles сам эмитит onDidChangeTreeData (точечно для изменённых
     // узлов или полным refresh внутри). Дополнительный refresh() дублировал бы
     // работу — десятки тысяч new MetadataNode на больших конфигурациях. Делаем
     // его только если refreshCacheForFiles ничего не обновил (нет совпавших
     // конфигураций — например, файлы вне дерева).
-    const refreshed = this.services.treeProvider.refreshCacheForFiles([...filePaths]);
+    const refreshed = services.treeProvider.refreshCacheForFiles([...filePaths]);
     if (!refreshed) {
-      this.services.treeProvider.refresh();
+      services.treeProvider.refresh();
     }
-    this.services.refreshActionsView();
+    services.refreshActionsView();
   }
 
   /**
@@ -147,7 +251,11 @@ export class McpMutationGate {
    * `wrap`/`wrapAsync`), проходят с `succeeded=true`, а фактический гейт для них
    * даёт пустой список изменённых файлов (см. `afterMutation`).
    */
-  afterMutationIfSucceeded(changedFiles: readonly string[] | undefined, succeeded = true): void {
+  afterMutationIfSucceeded(
+    changedFiles: readonly string[] | undefined,
+    succeeded = true,
+    services: McpCommandServices = this.services
+  ): void {
     if (!succeeded) {
       return;
     }
@@ -155,6 +263,10 @@ export class McpMutationGate {
     if (files.length === 0) {
       return;
     }
-    this.afterMutation([...files]);
+    this.afterMutation([...files], services);
   }
+}
+
+function formatRoots(roots: readonly string[]): string {
+  return roots.length > 0 ? roots.map((root) => `«${root}»`).join(', ') : 'папки не открыты';
 }
