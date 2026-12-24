@@ -12,7 +12,7 @@ import { writeFileAtomic } from '../fs/AtomicFileWriter';
 import { getObjectLocationFromXml, resolveObjectXmlPath } from '../fs/MetaPathResolver';
 import { findObjectXmlInFolder } from '../fs/ObjectLocation';
 import { parseConfigXml, parseObjectXml, readTemplateTypeFromXml } from '../xml';
-import { pathKey } from '../fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 import { packNode, restoreNode, relativeCachePath, type CompactNode } from './MetadataCacheFormat';
 
@@ -277,7 +277,7 @@ export function updateMetadataCacheForChangedFiles(
   entry: ConfigEntry,
   filePaths: string[]
 ): MetadataCacheUpdateResult | null {
-  const relatedFiles = filePaths.filter((filePath) => isPathInside(filePath, entry.rootPath));
+  const relatedFiles = filePaths.filter((filePath) => isPathInsideRoot(entry.rootPath, filePath));
   if (relatedFiles.length === 0) {
     return null;
   }
@@ -774,12 +774,6 @@ function isConfigurationXml(filePath: string): boolean {
   return path.basename(filePath).toLowerCase() === 'configuration.xml';
 }
 
-function isPathInside(filePath: string, rootPath: string): boolean {
-  const normalizedFilePath = pathKey(filePath);
-  const normalizedRootPath = pathKey(rootPath);
-  return normalizedFilePath === normalizedRootPath ||
-    normalizedFilePath.startsWith(`${normalizedRootPath}${path.sep}`);
-}
 
 
 export async function saveMetadataCacheForEntryAsync(projectRoot: string, scopeKey: string, entry: ConfigEntry): Promise<void> {

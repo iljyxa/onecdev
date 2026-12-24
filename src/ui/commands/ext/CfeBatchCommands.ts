@@ -115,6 +115,7 @@ async function dumpAllExtensionsToCfe(services: CommandServices): Promise<void> 
       workspaceFolder: services.workspaceFolder,
       report: progress.report,
       outputChannel: services.outputChannel,
+      secrets: services.projectSecretStorage,
       outputDir,
       overwrite,
     })).report;
@@ -157,6 +158,7 @@ async function loadAllExtensionsFromCfe(services: CommandServices): Promise<void
       workspaceFolder: services.workspaceFolder,
       report: progress.report,
       outputChannel: services.outputChannel,
+      secrets: services.projectSecretStorage,
       inputDir,
       createMissing,
     })).report;

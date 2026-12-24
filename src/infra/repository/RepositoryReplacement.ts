@@ -1,5 +1,6 @@
 import * as path from 'path';
 import type { UnloadedChangesScanner } from '../cache/UnloadedChangesScanner';
+import { isPathInsideRoot } from '../fs/PathKey';
 import { hashScopeFiles } from './RepositoryLockSnapshotStore';
 import { resolveLockUnitByRelativePath, resolveObjectScope } from './RepositoryObjectScope';
 import type { RepositoryService, RepositoryTarget } from './RepositoryService';
@@ -15,8 +16,8 @@ export async function inspectRepositoryReplacement(
   const relativeRoot = path.relative(projectRoot, target.configRoot);
   const unloaded = await scanUnloadedChanges({ kind: target.configKind, rootPath: target.configRoot });
   const dirtyFiles = new Set(dirtyPaths
-    .map((file) => path.relative(target.configRoot, file))
-    .filter((relative) => relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)));
+    .filter((file) => isPathInsideRoot(target.configRoot, file))
+    .map((file) => path.relative(target.configRoot, file)));
   const modifiedUnits = new Set<string>();
   for (const relative of [...unloaded.changed, ...unloaded.deleted, ...dirtyFiles]) {
     const owner = resolveLockUnitByRelativePath(relative, target);

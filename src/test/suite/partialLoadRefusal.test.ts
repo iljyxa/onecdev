@@ -10,6 +10,7 @@ import {
 import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../../infra/cache/HashCache';
 import { runUpdateExtension, runUpdateMainConfiguration } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createFakeOnecExecutable } from './support/onecParamStub';
 
 /**
@@ -170,7 +171,14 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
     const { channel, lines, shown } = createChannel();
     errorAnswer = 'Открыть журнал';
 
-    const result = await runUpdateMainConfiguration('cf', path.join(tempDir, 'src', 'cf'), workspaceFolder, channel, false);
+    const result = await runUpdateMainConfiguration(
+      'cf',
+      path.join(tempDir, 'src', 'cf'),
+      workspaceFolder,
+      channel,
+      createTestProjectSecretStorage(tempDir),
+      false
+    );
 
     assert.strictEqual(result, false);
     assert.deepStrictEqual(warnings, [], 'модальное предложение полной загрузки показываться не должно');
@@ -186,7 +194,7 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
     const workspaceFolder = prepareWorkspace(fs.readFileSync(IN_REPOSITORY_OUT, 'utf-8'));
     const { channel, shown } = createChannel();
 
-    const result = await runUpdateExtension('EVOLC', path.join(tempDir, 'src', 'cfe', 'EVOLC'), workspaceFolder, channel, false);
+    const result = await runUpdateExtension('EVOLC', path.join(tempDir, 'src', 'cfe', 'EVOLC'), workspaceFolder, channel, createTestProjectSecretStorage(tempDir), false);
 
     assert.strictEqual(result, false);
     assert.deepStrictEqual(warnings, []);
@@ -203,7 +211,7 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
     const file = path.join(root, 'Configuration.xml');
     saveHashCache(tempDir, buildHashSnapshot(buildScopeKey('cf', root), root));
     fs.appendFileSync(file, '\n');
-    const result = await runUpdateMainConfiguration('cf', root, workspaceFolder, channel, false, undefined, ['__configuration_root__']);
+    const result = await runUpdateMainConfiguration('cf', root, workspaceFolder, channel, createTestProjectSecretStorage(tempDir), false, undefined, ['__configuration_root__']);
     assert.strictEqual(result, false);
     assert.deepStrictEqual(warnings, []);
     assert.strictEqual(errors.length, 1);
@@ -215,7 +223,7 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
     const workspaceFolder = prepareWorkspace('\uFEFFНепредвиденная ошибка Конфигуратора\n');
     const { channel, lines } = createChannel();
 
-    const result = await runUpdateMainConfiguration('cf', path.join(tempDir, 'src', 'cf'), workspaceFolder, channel, false);
+    const result = await runUpdateMainConfiguration('cf', path.join(tempDir, 'src', 'cf'), workspaceFolder, channel, createTestProjectSecretStorage(tempDir), false);
 
     assert.strictEqual(result, false);
     assert.strictEqual(warnings.length, 1);

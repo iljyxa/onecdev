@@ -310,6 +310,14 @@ suite('SupportInfoService — изменения запрещены (реаль�
     );
   });
 
+  test('getSupportModeByUuid не применяет запрет к файлу в соседней папке с общим префиксом', () => {
+    const siblingRoot = `${configRoot}-other`;
+    const objectUuid = fixtureUuid('sibling-catalog');
+    const xmlPath = writeObjectXml(siblingRoot, 'Catalogs', 'Соседний', 'Catalog', objectUuid, 'flat');
+
+    assert.strictEqual(service.getSupportModeByUuid(xmlPath, objectUuid), SupportMode.None);
+  });
+
   test('лог содержит сообщение о запрете изменений', () => {
     assert.ok(
       logger.messages.some((m) => m.includes('изменения конфигурации запрещены')),

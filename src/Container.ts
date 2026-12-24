@@ -103,12 +103,12 @@ import { buildMcpConflictPrompt, resolveMcpConflictAction } from './infra/mcp/Mc
 import { BslAnalyzerMcpService } from './ui/mcp/BslAnalyzerMcpService';
 import { AiMcpViewProvider } from './ui/views/ai/AiMcpViewProvider';
 import { AiSecretStorage } from './infra/ai/AiSecretStorage';
-import { disposeCachedAgentOperationServices, setProjectSecretStorage } from './ui/commands/ext/ExtensionCommandRunner';
+import { disposeCachedAgentOperationServices } from './ui/commands/ext/ExtensionCommandRunner';
 import { disposeRepositoryCommandStatusBar } from './ui/commands/repository/RepositoryCommandRunner';
 import { registerRepositoryLockStatusPolling } from './ui/commands/repository/RepositoryLockStatusPolling';
 import { GitStateObserver } from './ui/git/GitStateObserver';
 import type { GitApiLike, GitExtensionLike } from './ui/git/gitExtensionApi';
-import { pathKey } from './infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from './infra/fs/PathKey';
 
 /**
  * Композиционный корень расширения. Собирает зависимости в одном месте,
@@ -221,9 +221,6 @@ export class Container {
 
     this.supportService = new SupportInfoService(this.outputChannel);
     this.projectSecretStorage = new ProjectSecretStorage(context.secrets, workspaceFolder.uri.fsPath);
-    // ExtensionCommandRunner запускает 1С из множества функций и читает пароль БД
-    // только через внедрённое хранилище секретов (env.json больше не хранит пароль).
-    setProjectSecretStorage(this.projectSecretStorage);
     this.repositoryService = new RepositoryService(workspaceFolder.uri.fsPath, this.projectSecretStorage, {
       operationGuard: this.configurationOperationGuard,
     });
@@ -1320,10 +1317,7 @@ export class Container {
 }
 
 function isPathInside(filePath: string, rootPath: string): boolean {
-  const normalizedFilePath = pathKey(filePath);
-  const normalizedRootPath = pathKey(rootPath);
-  const relative = path.relative(normalizedRootPath, normalizedFilePath);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return isPathInsideRoot(rootPath, filePath);
 }
 
 function getExtensionRootPaths(entries: ConfigEntry[]): string[] {

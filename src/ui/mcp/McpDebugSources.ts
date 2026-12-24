@@ -5,7 +5,7 @@ import { canonicalConfigurationModulePath, canonicalModulePath, canonicalRootPat
 import { META_TYPES, isModuleSlotValid } from '../../domain/MetaTypes';
 import type { DebugSources } from '../../infra/debug/DebugSources';
 import { MetaPathResolver, resolveChildFormDescriptor, resolveFormXmlByModule } from '../../infra/fs/MetaPathResolver';
-import { pathKey } from '../../infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
 import { resolveFilePart } from '../../infra/git/MetadataChangeResolver';
 import type { McpConfigurationOverview, McpMetadataPathService } from './McpMetadataPathService';
 
@@ -101,8 +101,7 @@ function allowedRoot(root: string, sources: DebugSources): boolean {
 }
 
 function contains(root: string, file: string): boolean {
-  const relative = path.relative(pathKey(root), pathKey(file));
-  return !!relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  return isPathInsideRoot(root, file);
 }
 
 function moduleError(): McpDebugSourceError { return new McpDebugSourceError('NOT_FOUND', 'Модуль не найден в выбранной конфигурации'); }

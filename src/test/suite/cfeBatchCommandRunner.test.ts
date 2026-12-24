@@ -34,6 +34,7 @@ import {
   runDumpAllExtensionsToCfe,
   runLoadAllExtensionsFromCfe,
 } from '../../ui/commands/ext/CfeBatchCommandRunner';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 import {
   IS_WINDOWS,
   TEST_PASSWORD,
@@ -122,9 +123,11 @@ function seedBackups(ws: BatchWorkspace, names: readonly string[]): void {
 suite('CfeBatchCommandRunner — валидация ДО любых приготовлений', function () {
   this.timeout(30_000);
   let ws: BatchWorkspace;
+  let secrets: ReturnType<typeof createTestProjectSecretStorage>;
 
   setup(() => {
     ws = createBatchWorkspace();
+    secrets = createTestProjectSecretStorage(ws.root);
   });
 
   teardown(() => {
@@ -139,7 +142,7 @@ suite('CfeBatchCommandRunner — валидация ДО любых пригот
     const outputDir = path.join(ws.root, 'no-such-dir');
 
     await assert.rejects(
-      async () => runDumpAllExtensionsToCfe({ workspaceFolder: bogus, outputChannel: channel, outputDir, silent: true }),
+      async () => runDumpAllExtensionsToCfe({ workspaceFolder: bogus, outputChannel: channel, secrets, outputDir, silent: true }),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.ok(error.message.includes(outputDir), error.message);
@@ -155,7 +158,7 @@ suite('CfeBatchCommandRunner — валидация ДО любых пригот
     const filePath = path.join(ws.root, 'file.txt');
     fs.writeFileSync(filePath, 'x');
 
-    await assert.rejects(async () => runDumpAllExtensionsToCfe({ workspaceFolder: bogus, outputChannel: channel, outputDir: filePath, silent: true }));
+    await assert.rejects(async () => runDumpAllExtensionsToCfe({ workspaceFolder: bogus, outputChannel: channel, secrets, outputDir: filePath, silent: true }));
     assert.deepStrictEqual(lines, []);
   });
 
@@ -165,7 +168,7 @@ suite('CfeBatchCommandRunner — валидация ДО любых пригот
     const inputDir = path.join(ws.root, 'no-such-dir');
 
     await assert.rejects(
-      async () => runLoadAllExtensionsFromCfe({ workspaceFolder: bogus, outputChannel: channel, inputDir, silent: true }),
+      async () => runLoadAllExtensionsFromCfe({ workspaceFolder: bogus, outputChannel: channel, secrets, inputDir, silent: true }),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.ok(error.message.includes(inputDir), error.message);
@@ -181,7 +184,7 @@ suite('CfeBatchCommandRunner — валидация ДО любых пригот
     const filePath = path.join(ws.root, 'file.cfe');
     fs.writeFileSync(filePath, 'x');
 
-    await assert.rejects(async () => runLoadAllExtensionsFromCfe({ workspaceFolder: bogus, outputChannel: channel, inputDir: filePath, silent: true }));
+    await assert.rejects(async () => runLoadAllExtensionsFromCfe({ workspaceFolder: bogus, outputChannel: channel, secrets, inputDir: filePath, silent: true }));
     assert.deepStrictEqual(lines, []);
   });
 });
@@ -189,9 +192,11 @@ suite('CfeBatchCommandRunner — валидация ДО любых пригот
 suite('CfeBatchCommandRunner — сборка cliArgs (по журналу старта CLI)', function () {
   this.timeout(30_000);
   let ws: BatchWorkspace;
+  let secrets: ReturnType<typeof createTestProjectSecretStorage>;
 
   setup(() => {
     ws = createBatchWorkspace();
+    secrets = createTestProjectSecretStorage(ws.root);
     pointEnvToAbsentPlatform(ws);
   });
 
@@ -206,6 +211,7 @@ suite('CfeBatchCommandRunner — сборка cliArgs (по журналу ст�
       const result = await runDumpAllExtensionsToCfe({
         workspaceFolder: fakeWorkspaceFolder(ws.root),
         outputChannel: channel,
+        secrets,
         outputDir: ws.dataDir,
         overwrite,
         silent: true,
@@ -237,6 +243,7 @@ suite('CfeBatchCommandRunner — сборка cliArgs (по журналу ст�
       const result = await runLoadAllExtensionsFromCfe({
         workspaceFolder: fakeWorkspaceFolder(ws.root),
         outputChannel: channel,
+        secrets,
         inputDir: ws.dataDir,
         createMissing,
         silent: true,
@@ -261,8 +268,8 @@ suite('CfeBatchCommandRunner — сборка cliArgs (по журналу ст�
   test('платформа недоступна (CLI падает до записи отчёта): результат осмысленный — success=false, исключения нет, отчёта с успехами нет', async () => {
     const { channel } = createOutputChannel();
 
-    const dump = await runDumpAllExtensionsToCfe({ workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, outputDir: ws.dataDir, silent: true });
-    const load = await runLoadAllExtensionsFromCfe({ workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, inputDir: ws.dataDir, silent: true });
+    const dump = await runDumpAllExtensionsToCfe({ workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, secrets, outputDir: ws.dataDir, silent: true });
+    const load = await runLoadAllExtensionsFromCfe({ workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, secrets, inputDir: ws.dataDir, silent: true });
 
     for (const result of [dump, load]) {
       assert.strictEqual(result.success, false);
@@ -277,6 +284,7 @@ suite('CfeBatchCommandRunner — сборка cliArgs (по журналу ст�
 suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтение отчёта (заглушка Конфигуратора)', function () {
   this.timeout(60_000);
   let ws: BatchWorkspace;
+  let secrets: ReturnType<typeof createTestProjectSecretStorage>;
 
   suiteSetup(function () {
     if (IS_WINDOWS) {
@@ -286,6 +294,7 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
 
   setup(() => {
     ws = createBatchWorkspace();
+    secrets = createTestProjectSecretStorage(ws.root);
   });
 
   teardown(() => {
@@ -293,9 +302,9 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
   });
 
   /** Контекст запуска обёртки и журнал, который можно разобрать после прогона. */
-  function options(): { context: { workspaceFolder: vscode.WorkspaceFolder; outputChannel: vscode.OutputChannel }; lines: string[] } {
+  function options(): { context: { workspaceFolder: vscode.WorkspaceFolder; outputChannel: vscode.OutputChannel; secrets: ReturnType<typeof createTestProjectSecretStorage> }; lines: string[] } {
     const { channel, lines } = createOutputChannel();
-    return { context: { workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel }, lines };
+    return { context: { workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, secrets }, lines };
   }
 
   for (const action of ['dump', 'load'] as const) {

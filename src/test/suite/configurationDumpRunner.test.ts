@@ -9,6 +9,7 @@ import {
   runDecompileMainConfiguration,
 } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { cliPath } from './support/cfeBatchFixtures';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 
 /**
  * `buildExportToTempCliArgs` — чистая сборка аргументов для уже существующего
@@ -172,9 +173,10 @@ suite('Полная выгрузка из базы — общий CLI импор
       fs.writeFileSync(path.join(root, 'env.json'), JSON.stringify({
         default: { '--ibconnection': '/Ffake', '--path': path.join(root, 'missing', '1cv8') },
       }));
+      const secrets = createTestProjectSecretStorage(root);
       const ok = kind === 'cf'
-        ? await runDecompileMainConfiguration('ТорговыйУчет', configRoot, workspace, output)
-        : await runDecompileExtension(extension, configRoot, workspace, output);
+        ? await runDecompileMainConfiguration('ТорговыйУчет', configRoot, workspace, output, secrets)
+        : await runDecompileExtension(extension, configRoot, workspace, output, secrets);
 
       assert.strictEqual(ok, false);
       const start = lines.find((line) => line.includes(' export-configuration '));

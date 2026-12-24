@@ -26,7 +26,7 @@ import type { WorkingSetIndex } from '../../infra/repository/WorkingSetIndex';
 import { GitMetadataDecorationProvider } from './decorations/GitMetadataDecorationProvider';
 import { SUPPORT_CHANGES_FORBIDDEN_SUFFIX, SUPPORT_SUFFIX_RE, supportModeSuffix } from '../support/supportLockReason';
 import type { RepositoryLockInfo } from '../../infra/repository/RepositoryLockState';
-import { pathKey } from '../../infra/fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
 
 /** Все суффиксы состояния хранилища в contextValue: снимаются перед повторной декорацией. */
 const REPOSITORY_CONTEXT_SUFFIX_RE = /-repo(?:Connected|Disconnected|EditRestricted|EditAllowed|ForeignLocked|Locked|Unlocked)/g;
@@ -769,12 +769,10 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
 
     const loc = getObjectLocationFromXml(objectXmlPath);
     const normalizedObjectDir = this.normalizePath(loc.objectDir);
-    return normalizedChangedPath.startsWith(`${normalizedObjectDir}${path.sep}`);
+    return isPathInsideRoot(normalizedObjectDir, normalizedChangedPath);
   }
 
   private isPathInside(filePath: string, rootPath: string): boolean {
-    const normalizedFilePath = this.normalizePath(filePath);
-    const normalizedRootPath = this.normalizePath(rootPath);
-    return normalizedFilePath === normalizedRootPath || normalizedFilePath.startsWith(`${normalizedRootPath}${path.sep}`);
+    return isPathInsideRoot(rootPath, filePath);
   }
 }

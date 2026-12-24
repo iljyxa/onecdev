@@ -45,6 +45,7 @@ import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
 import type { McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
 import { EXTENSION_MCP_TOOLS } from '../../infra/ai/AiMcpConfiguration';
 import { tryRequireProductionModule } from './support/tryRequireProductionModule';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createFakeOnecExecutable } from './support/onecParamStub';
 
 type CfFileOperation = 'dump' | 'load';
@@ -119,7 +120,11 @@ function isErrorResult(result: unknown): boolean {
  */
 function createDeps(workspaceRoot: string, configurationOperationGuard = new ConfigurationOperationGuard()): McpRegistrationDeps {
   // workspaceFolder нужен гейту: путь записи проверяется на вложенность в workspace (#174).
-  const services = { configurationOperationGuard, workspaceFolder: fakeWorkspaceFolder(workspaceRoot) };
+  const services = {
+    configurationOperationGuard,
+    workspaceFolder: fakeWorkspaceFolder(workspaceRoot),
+    projectSecretStorage: createTestProjectSecretStorage(workspaceRoot),
+  };
   return {
     services,
     xmlEditor: {},
@@ -396,7 +401,12 @@ function createFakeDesignerExecutable(dir: string, variant: 'noop' | 'dump'): st
  * останется непокрытым (см. шапку файла).
  */
 function createDepsWithWorkspace(workspaceFolder: vscode.WorkspaceFolder, outputChannel: vscode.OutputChannel): McpRegistrationDeps {
-  const services = { workspaceFolder, outputChannel, configurationOperationGuard: new ConfigurationOperationGuard() };
+  const services = {
+    workspaceFolder,
+    outputChannel,
+    configurationOperationGuard: new ConfigurationOperationGuard(),
+    projectSecretStorage: createTestProjectSecretStorage(workspaceFolder.uri.fsPath),
+  };
   return {
     services,
     xmlEditor: {},

@@ -52,7 +52,16 @@ export async function loadSelectedObjects(services: CommandServices, deps: Pick<
     for (const target of targets) {
       const names = selected.filter(item => item.target === target).map(item => item.name);
       const update = target.configKind === 'cf' ? deps.updateMainConfiguration : deps.updateExtension;
-      if (!await update(target.displayName, target.configRoot, services.workspaceFolder, services.outputChannel, false, hooks, names)) {
+      if (!await update(
+        target.displayName,
+        target.configRoot,
+        services.workspaceFolder,
+        services.outputChannel,
+        services.projectSecretStorage,
+        false,
+        hooks,
+        names
+      )) {
         return false;
       }
     }

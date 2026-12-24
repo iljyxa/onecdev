@@ -39,7 +39,7 @@ export async function runDbClientFromWorkspace(
     const v8Path = connection.executable;
     const args = buildLaunchArguments(options, connection);
     const agentService = options.mode === 'DESIGNER' && isAgentConfigurationOperationMode()
-      ? await getAgentOperationServiceForInteractiveDesigner(workspaceFolder, outputChannel)
+      ? await getAgentOperationServiceForInteractiveDesigner(workspaceFolder, outputChannel, secrets)
       : undefined;
 
     // Пароли базы (слитно, `/P<пароль>`) и хранилища (`/ConfigurationRepositoryP <пароль>`)

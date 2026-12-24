@@ -29,7 +29,7 @@ import {
 } from './RepositoryObjectScope';
 import type { RemoveTree } from '../fs/PathRemoval';
 import { getRepositoryObjectsDir } from './RepositoryTempCleanup';
-import { pathKey } from '../fs/PathKey';
+import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 
 export interface RepositoryBinding {
   repoPath: string;
@@ -662,14 +662,13 @@ export class RepositoryService {
       return this.configRootByDirCache.get(startKey) ?? null;
     }
 
-    const workspaceRoot = pathKey(this.workspaceRoot);
     // Подъём по дереву с накоплением промежуточных директорий. После того
     // как корень найден (или подъём завершился), все посещённые директории
     // получают одно и то же значение — следующие запросы для соседних
     // файлов того же объекта не делают повторных syscall.
     const visited: string[] = [];
     let resolved: string | null = null;
-    while (pathKey(current).startsWith(workspaceRoot)) {
+    while (isPathInsideRoot(this.workspaceRoot, current)) {
       const cached = this.configRootByDirCache.get(pathKey(current));
       if (cached !== undefined) {
         resolved = cached;

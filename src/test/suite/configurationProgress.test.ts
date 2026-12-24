@@ -18,6 +18,7 @@ import * as vscode from 'vscode';
 import type { OperationProgress } from '../../domain/OperationProgress';
 import { consumeCliProgress, reportCliProgress } from '../../infra/process/CliProgress';
 import { withDelayedCancellation } from '../../ui/commands/cancellableProgress';
+import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createFakeOnecExecutable } from './support/onecParamStub';
 
 suite('ConfigurationProgress #282', () => {
@@ -63,6 +64,7 @@ suite('ConfigurationProgress #282', () => {
 suite('ConfigurationProgress #282 — Конфигуратор', () => {
   let project: string;
   let workspace: vscode.WorkspaceFolder;
+  let secrets: ReturnType<typeof createTestProjectSecretStorage>;
   let output: vscode.OutputChannel;
   let events: OperationProgress[];
   let lines: string[];
@@ -74,6 +76,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     if (process.platform === 'win32') { this.skip(); }
     project = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-configuration-progress-'));
     workspace = { uri: vscode.Uri.file(project), name: 'Проект', index: 0 };
+    secrets = createTestProjectSecretStorage(project);
     events = [];
     lines = [];
     output = { appendLine: (line: string) => { lines.push(line); } } as vscode.OutputChannel;
@@ -196,15 +199,15 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
       assert.strictEqual(await importGitChanges({ ...args, SelectedObjects: '[]' }), 0);
       assert.ok(!fs.existsSync(path.join(project, 'last-list.txt')));
       const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
-      assert.ok(await update('EVOLC', root, workspace, output, false, hooks, selection), lines.join('\n'));
+      assert.ok(await update('EVOLC', root, workspace, output, secrets, false, hooks, selection), lines.join('\n'));
       assert.strictEqual(fs.readFileSync(path.join(project, 'last-list.txt'), 'utf8').replace(/^\uFEFF/, ''), first);
       assert.deepStrictEqual(diffHashSnapshots(loadHashCache(project, scope), buildHashSnapshot(scope, root)).modified, [second]);
       const marker = path.join(project, 'apply-error');
       fs.writeFileSync(marker, '');
-      assert.ok(await update('EVOLC', root, workspace, output, false, hooks, selection), 'Устаревший выбор не должен запускать UpdateDBCfg');
+      assert.ok(await update('EVOLC', root, workspace, output, secrets, false, hooks, selection), 'Устаревший выбор не должен запускать UpdateDBCfg');
       fs.unlinkSync(marker);
       fs.writeFileSync(path.join(project, 'refuse'), '');
-      assert.strictEqual(await update('EVOLC', root, workspace, output, false, hooks, ['Справочник.Второй']), false);
+      assert.strictEqual(await update('EVOLC', root, workspace, output, secrets, false, hooks, ['Справочник.Второй']), false);
       assert.deepStrictEqual(diffHashSnapshots(loadHashCache(project, scope), buildHashSnapshot(scope, root)).modified, [second]);
       assert.ok(!lines.some(line => line.includes('sync-configuration-full')));
     });
@@ -216,7 +219,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
       const root = prepare(kind);
       const decompile = kind === 'cf' ? runDecompileMainConfiguration : runDecompileExtension;
       const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
-      assert.ok(await decompile('EVOLC', root, workspace, output, hooks), lines.join('\n'));
+      assert.ok(await decompile('EVOLC', root, workspace, output, secrets, hooks), lines.join('\n'));
       assert.deepStrictEqual([...new Set(events.map(e => e.step))], [2, 3, 4], lines.join('\n'));
       assert.ok(events.some(e => e.files?.done === 1), lines.join('\n'));
       assert.ok(events.some(e => e.phase.includes('метаданных')));
@@ -225,15 +228,15 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
         events.length = 0;
         fs.appendFileSync(path.join(root, 'Configuration.xml'), '\n');
         if (refused) { fs.writeFileSync(path.join(project, 'refuse'), ''); }
-        assert.ok(await update('EVOLC', root, workspace, output, false, hooks), lines.join('\n'));
+        assert.ok(await update('EVOLC', root, workspace, output, secrets, false, hooks), lines.join('\n'));
         assert.deepStrictEqual([...new Set(events.map(e => e.step))], [1, 2, 3, 4]);
         assert.strictEqual(events.some(e => e.phase === 'полная загрузка'), refused);
       }
       if (kind === 'cfe') {
-        assert.ok(await runCompileExtension('EVOLC', root, workspace, output, false, hooks));
+        assert.ok(await runCompileExtension('EVOLC', root, workspace, output, secrets, false, hooks));
       }
       fs.writeFileSync(path.join(project, 'apply-error'), '');
-      assert.strictEqual(await update('EVOLC', root, workspace, output, false, hooks), false);
+      assert.strictEqual(await update('EVOLC', root, workspace, output, secrets, false, hooks), false);
       assert.strictEqual(events.at(-1)?.step, 4);
     });
   }
@@ -256,7 +259,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
           fs.writeFileSync(path.join(project, '.onecdev', 'cache'), 'место каталога занято');
         }
         const decompile = kind === 'cf' ? runDecompileMainConfiguration : runDecompileExtension;
-        const ok = await decompile('EVOLC', root, workspace, output, {
+        const ok = await decompile('EVOLC', root, workspace, output, secrets, {
           onProgress: kind === 'cf' ? undefined : hooks.onProgress,
           onImportIncomplete: reason => reasons.push(reason),
         });
@@ -288,7 +291,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
         };
         try {
           const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
-          assert.strictEqual(await update('EVOLC', prepare(kind), workspace, output, false, kind === 'cf' ? hooks : undefined), false);
+          assert.strictEqual(await update('EVOLC', prepare(kind), workspace, output, secrets, false, kind === 'cf' ? hooks : undefined), false);
           assert.ok(lines.some(line => line.includes('отменена пользователем')), lines.join('\n'));
           assert.ok(lines.every(line => !line.includes('update-configuration')));
         } finally {
@@ -318,7 +321,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
         for (const fail of [false, true]) {
           const result = await configurationProcessPort.runAgentConfigurationOperation({
             progressTitle: 'Импорт', progressStartMessage: 'Начало', successMessage: 'Готово', errorTitle: 'Ошибка',
-            showSuccessMessage: false, workspaceFolder: workspace, rootPath, outputChannel: output,
+            showSuccessMessage: false, workspaceFolder: workspace, rootPath, outputChannel: output, secrets,
             hooks: external ? hooks : undefined,
           }, (_, operationHooks) => {
             operationHooks.onMessage('Выгрузка');
@@ -334,10 +337,10 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
         refreshHashCache({ ProjectRoot: project, ConfigDir: root, Target: kind, Extension: kind === 'cf' ? '' : 'EVOLC' });
         const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
         events.length = 0;
-        assert.ok(await update('EVOLC', root, workspace, output, false, hooks));
+        assert.ok(await update('EVOLC', root, workspace, output, secrets, false, hooks));
         assert.strictEqual(events.at(-1)?.phase, 'поиск изменений');
       }
-      assert.strictEqual(await runCompileExtension('EVOLC', path.join(project, 'missing'), workspace, output, false, hooks), false);
+      assert.strictEqual(await runCompileExtension('EVOLC', path.join(project, 'missing'), workspace, output, secrets, false, hooks), false);
       assert.strictEqual(events.at(-1)?.phase, 'подготовка полной загрузки');
     } finally {
       vscode.workspace.getConfiguration = getConfiguration;

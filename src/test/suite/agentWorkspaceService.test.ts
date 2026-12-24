@@ -36,6 +36,8 @@ suite('AgentWorkspaceService', () => {
       assert.deepStrictEqual([...data.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
       assert.strictEqual(data.subarray(3).toString('utf-8'), 'Configuration.xml\nCatalogs/Контрагенты.xml');
       assert.strictEqual(service.toAgentPath(listPath), 'lists/operation-1.txt');
+      assert.throws(() => service.toAgentPath(service.getAgentFileRoot()), /внутри проекта/);
+      assert.throws(() => service.toAgentPath(path.join(root, 'other.txt')), /внутри проекта/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
