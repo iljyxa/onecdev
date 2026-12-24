@@ -52,6 +52,7 @@ suite('ProjectContextRuntime — изоляция двух папок-проек
     });
     try {
       await Promise.all([runtimeA.ready, runtimeB.ready]);
+      assert.ok(runtimeA.changesConfigRoots.length > 0);
       assert.strictEqual(runtimeA.treeProvider.getEntries().length, 2);
       assert.strictEqual(runtimeB.treeProvider.getEntries().length, 2);
       assert.ok(fs.existsSync(path.join(rootA, 'env.json')));

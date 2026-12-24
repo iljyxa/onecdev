@@ -62,6 +62,34 @@ suite('Readonly-подписки контекста папки отменяют�
     assert.ok(!logLines.some((line) => line.includes(uri2.fsPath)));
   });
 
+  test('BslReadonlyGuard: поздний вызов обработчика открытия после dispose игнорируется', async () => {
+    const logLines: string[] = [];
+    const guard = new BslReadonlyGuard(
+      { isLocked: () => true } as unknown as SupportInfoService,
+      { isEditRestricted: () => false } as unknown as RepositoryService,
+      { appendLine: (line: string) => logLines.push(line) } as unknown as vscode.OutputChannel
+    );
+    let listener: ((doc: vscode.TextDocument) => unknown) | undefined;
+    const original = vscode.workspace.onDidOpenTextDocument;
+    (vscode.workspace as { onDidOpenTextDocument: typeof vscode.workspace.onDidOpenTextDocument }).onDidOpenTextDocument = ((callback: (doc: vscode.TextDocument) => unknown) => {
+      listener = callback;
+      return { dispose: () => undefined };
+    }) as typeof vscode.workspace.onDidOpenTextDocument;
+    try {
+      const disposable = guard.register();
+      disposable.dispose();
+      assert.ok(listener);
+      const filePath = path.join(tmpDir, 'Late.bsl');
+      await listener({
+        uri: vscode.Uri.file(filePath),
+        fileName: filePath,
+      } as unknown as vscode.TextDocument);
+    } finally {
+      (vscode.workspace as { onDidOpenTextDocument: typeof vscode.workspace.onDidOpenTextDocument }).onDidOpenTextDocument = original;
+    }
+    assert.deepStrictEqual(logLines, []);
+  });
+
   test('dispose во время showTextDocument прерывает применение readonly и снимает fallback', async function () {
     this.timeout(10_000);
     const uri = writeFile('Во_время.bin.bsl');
