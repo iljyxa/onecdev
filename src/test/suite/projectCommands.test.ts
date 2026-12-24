@@ -1,0 +1,783 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import type { CommandServices } from '../../ui/commands/_shared';
+import {
+  ProjectCommandRegistry,
+  projectCommandTargetFor,
+  registerProjectCommand,
+  resourceFromArg,
+  withProjectCommandRegistry,
+  type ProjectPickItem,
+} from '../../ui/commands/ProjectCommandRegistry';
+import type { ProjectContext } from '../../ui/workspace/ProjectContext';
+import { WorkspaceProjects } from '../../ui/workspace/WorkspaceProjects';
+import {
+  assertProjectWriteTarget,
+  checkProjectWriteTarget,
+} from '../../ui/workspace/ProjectPathGuard';
+import { syncDirectorySnapshot, syncDirectorySnapshotAsync } from '../../infra/agent/DirectorySnapshot';
+import { configurationHooks } from '../../ui/commands/ext/configurationOperation';
+import { createUniversalPanelFixture, createFakeMemento } from './support/universalPanelHarness';
+import {
+  createTempProject,
+  createTestProjectRuntime,
+  workspaceFolderOf,
+} from './support/projectContextHarness';
+
+function makeTempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function removeTempDir(directory: string): void {
+  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
+function fakeContext(
+  folder: vscode.WorkspaceFolder,
+  id: string,
+  marker: string,
+  options: { readonly closing?: boolean } = {},
+): ProjectContext {
+  const services = {
+    workspaceFolder: folder,
+    marker,
+  } as unknown as Readonly<CommandServices>;
+  let closing = options.closing ?? false;
+  return {
+    id,
+    folder,
+    services,
+    ready: Promise.resolve(),
+    get closing() { return closing; },
+    close: () => {
+      closing = true;
+      return Promise.resolve();
+    },
+  };
+}
+
+suite('ProjectCommandRegistry — выбор проекта, отмена и чужие цели', () => {
+  let parent: string;
+  let rootA: string;
+  let rootB: string;
+  let outside: string;
+  let projects: WorkspaceProjects;
+  let registry: ProjectCommandRegistry;
+  let errors: string[];
+  let pickedItems: readonly ProjectPickItem[] | undefined;
+  let pickResult: ((items: readonly ProjectPickItem[]) => ProjectContext | undefined) | undefined;
+  let pickCalls: number;
+  const disposables: vscode.Disposable[] = [];
+
+  setup(async () => {
+    parent = makeTempDir('onecdev-project-commands-');
+    rootA = path.join(parent, 'project-a');
+    rootB = path.join(parent, 'project-b');
+    outside = path.join(parent, 'outside');
+    fs.mkdirSync(rootA, { recursive: true });
+    fs.mkdirSync(rootB, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    projects = new WorkspaceProjects((folder, id) => fakeContext(folder, id, path.basename(folder.uri.fsPath)));
+    await projects.updateFolders([workspaceFolderOf(rootA, 0), workspaceFolderOf(rootB, 1)]);
+    errors = [];
+    pickCalls = 0;
+    pickedItems = undefined;
+    pickResult = undefined;
+    registry = new ProjectCommandRegistry({
+      projects,
+      pickProject: (_command, items) => {
+        pickCalls += 1;
+        pickedItems = items;
+        return Promise.resolve(pickResult?.(items));
+      },
+      notifyError: (message) => { errors.push(message); },
+    });
+  });
+
+  teardown(async () => {
+    for (const disposable of disposables.splice(0)) {
+      disposable.dispose();
+    }
+    await projects.close();
+    removeTempDir(parent);
+  });
+
+  test('палитра без цели: выбор, отмена и единственный кандидат', async () => {
+    const calls: string[] = [];
+    disposables.push(registry.register('test.palette', () => ({ kind: 'prompt' }), (services) => {
+      const context = registry.currentProject;
+      calls.push(`${context?.folder.name ?? '?'}:${services.workspaceFolder.name}`);
+      return context?.id;
+    }));
+
+    await vscode.commands.executeCommand('test.palette');
+    assert.strictEqual(pickCalls, 1);
+    assert.deepStrictEqual(pickedItems?.map((item) => [item.label, item.description]), [
+      ['project-a', vscode.Uri.file(rootA).fsPath],
+      ['project-b', vscode.Uri.file(rootB).fsPath],
+    ]);
+    assert.strictEqual(calls.length, 0);
+
+    pickResult = (items) => items[1]?.context;
+    const result = await vscode.commands.executeCommand('test.palette');
+    assert.strictEqual(result, projects.list()[1].id);
+    assert.deepStrictEqual(calls, ['project-b:project-b']);
+
+    // Вложенный вызов из запущенной команды наследует проект без нового выбора.
+    pickCalls = 0;
+    disposables.push(registry.register('test.nested', () => ({ kind: 'prompt' }), () => {
+      calls.push(`nested:${registry.currentProject?.folder.name ?? '?'}`);
+      return 'ok';
+    }));
+    disposables.push(registry.register('test.outer', () => ({ kind: 'prompt' }), async () => {
+      return await vscode.commands.executeCommand('test.nested');
+    }));
+    pickResult = (items) => items[0]?.context;
+    assert.strictEqual(await vscode.commands.executeCommand('test.outer'), 'ok');
+    assert.strictEqual(pickCalls, 1);
+    assert.ok(calls.includes('nested:project-a'));
+
+    // Если исходный контекст закрылся во время команды, вложенный вызов выбирает заново.
+    disposables.push(registry.register('test.outerClosing', () => ({ kind: 'prompt' }), async () => {
+      await projects.updateFolders([workspaceFolderOf(rootB, 0)]);
+      return await vscode.commands.executeCommand('test.nested');
+    }));
+    pickResult = (items) => items[0]?.context;
+    pickCalls = 0;
+    assert.strictEqual(await vscode.commands.executeCommand('test.outerClosing'), 'ok');
+    assert.ok(calls.includes('nested:project-b'));
+    assert.strictEqual(pickCalls, 1);
+
+    // Единственный кандидат выбирается без Quick Pick.
+    await projects.updateFolders([workspaceFolderOf(rootA, 0)]);
+    pickCalls = 0;
+    const single = await vscode.commands.executeCommand('test.palette');
+    assert.strictEqual(single, projects.list()[0].id);
+    assert.strictEqual(pickCalls, 0);
+  });
+
+  test('цель-ресурс: владелец по самому глубокому корню, ресурс вне папок отклоняется', async () => {
+    const calls: string[] = [];
+    disposables.push(registry.register<[unknown], string>(
+      'test.resource',
+      (arg) => {
+        const node = arg as { xmlPath?: string };
+        return node.xmlPath
+          ? { kind: 'resource', resource: vscode.Uri.file(node.xmlPath) }
+          : { kind: 'invalid', reason: 'нет пути' };
+      },
+      (services) => {
+        calls.push(services.workspaceFolder.uri.fsPath);
+        return registry.currentProject?.folder.name ?? '';
+      },
+    ));
+
+    assert.strictEqual(
+      await vscode.commands.executeCommand('test.resource', { xmlPath: path.join(rootB, 'src', 'cf', 'Configuration.xml') }),
+      'project-b'
+    );
+    assert.deepStrictEqual(calls, [vscode.Uri.file(rootB).fsPath]);
+    assert.strictEqual(pickCalls, 0);
+
+    // Цель вне папок не доходит до обработчика.
+    calls.length = 0;
+    await vscode.commands.executeCommand('test.resource', { xmlPath: path.join(outside, 'Configuration.xml') });
+    assert.strictEqual(calls.length, 0);
+    assert.ok(errors.some((message) => message.includes('вне открытого проекта')));
+
+    // Устаревший/закрывающийся проект не запускает обработчик.
+    errors.length = 0;
+    const removed = projects.list()[1];
+    await projects.updateFolders([workspaceFolderOf(rootA, 0)]);
+    disposables.push(registry.register('test.project', () => ({ kind: 'project', project: removed }), () => {
+      calls.push('stale');
+    }));
+    await vscode.commands.executeCommand('test.project');
+    assert.strictEqual(calls.length, 0);
+    assert.ok(errors.some((message) => message.includes('больше не открыт')));
+  });
+
+  test('registerProjectCommand направляет команду от узла другого проекта', async () => {
+    const calls: string[] = [];
+    const command = 'onecdev.test.nodeCommand';
+    withProjectCommandRegistry(registry, () => {
+      disposables.push(registerProjectCommand(command, (arg: unknown) => {
+        const node = arg as { xmlPath?: string };
+        calls.push(`${node.xmlPath ?? '?'}:${registry.currentProject?.folder.name ?? '?'}`);
+        return registry.currentProject?.folder.uri.fsPath;
+      }));
+    });
+    const result = await vscode.commands.executeCommand(command, {
+      xmlPath: path.join(rootB, 'src', 'cf', 'Catalogs', 'X.xml'),
+    });
+    assert.strictEqual(result, vscode.Uri.file(rootB).fsPath);
+    assert.deepStrictEqual(calls, [`${path.join(rootB, 'src', 'cf', 'Catalogs', 'X.xml')}:project-b`]);
+    assert.strictEqual(pickCalls, 0);
+
+    const entity = await vscode.commands.executeCommand(command, { nodeKind: 'Catalog' });
+    assert.strictEqual(entity, undefined);
+    assert.ok(errors.some((message) => message.includes('нет пути в проекте')));
+  });
+
+  test('перехват vscode.commands.registerCommand, явная цель и команды без проекта', async () => {
+    const calls: string[] = [];
+    const disposables: vscode.Disposable[] = [];
+    withProjectCommandRegistry(registry, () => {
+      const register = vscode.commands.registerCommand as unknown as (
+        command: string,
+        callback: (...args: unknown[]) => unknown,
+        thisArgs?: unknown,
+        disposables?: vscode.Disposable[]
+      ) => vscode.Disposable;
+      disposables.push(register(
+        'onecdev.test.patched',
+        (arg: unknown) => {
+          const node = arg as { xmlPath?: string };
+          calls.push(`patched:${node.xmlPath ?? '?'}:${registry.currentProject?.folder.name ?? '?'}`);
+          return registry.currentProject?.id;
+        },
+        undefined,
+        disposables
+      ));
+      disposables.push(registerProjectCommand('onecdev.test.explicit', () => 'explicit', () =>
+        ({ kind: 'project', project: projects.list()[0] })
+      ));
+      disposables.push(registerProjectCommand('onecdev.openAiSettings', () => 'global-settings'));
+      disposables.push(vscode.commands.registerCommand('onecdev.installAiSkills', () => 'global-skills'));
+    });
+    // Вызов вне области реестра регистрирует команду напрямую.
+    disposables.push(registerProjectCommand('onecdev.test.direct', () => 'direct'));
+    assert.strictEqual(await vscode.commands.executeCommand('onecdev.test.direct'), 'direct');
+    assert.strictEqual(await vscode.commands.executeCommand('onecdev.test.explicit'), 'explicit');
+    assert.strictEqual(await vscode.commands.executeCommand('onecdev.openAiSettings'), 'global-settings');
+    assert.strictEqual(await vscode.commands.executeCommand('onecdev.installAiSkills'), 'global-skills');
+    assert.strictEqual(
+      await vscode.commands.executeCommand('onecdev.test.patched', { xmlPath: path.join(rootB, 'Configuration.xml') }),
+      projects.list()[1].id
+    );
+    assert.deepStrictEqual(calls, [`patched:${path.join(rootB, 'Configuration.xml')}:project-b`]);
+    for (const disposable of disposables) {
+      disposable.dispose();
+    }
+  });
+
+  test('ветки resolve: нет проектов, устаревший выбор, закрывающиеся проекты и runInProject', async () => {
+    // Неизвестная цель без причины получает общий текст ошибки.
+    disposables.push(registry.register('test.invalid', () => ({ kind: 'invalid' }), () => 'never'));
+    assert.strictEqual(await vscode.commands.executeCommand('test.invalid'), undefined);
+    assert.ok(errors.some((message) => message.includes('цель не принадлежит открытому проекту')));
+
+    // Наследование контекста через runInProject.
+    const contextA = projects.list()[0];
+    assert.strictEqual(registry.runInProject(contextA, () => registry.currentProject?.id), contextA.id);
+
+    // Устаревший выбор отменяется: выбранный экземпляр уже удалён и заменён новым.
+    const staleB = projects.list()[1];
+    await projects.updateFolders([workspaceFolderOf(rootA, 0)]);
+    await projects.updateFolders([workspaceFolderOf(rootA, 0), workspaceFolderOf(rootB, 1)]);
+    pickResult = () => staleB;
+    disposables.push(registry.register('test.palette', () => ({ kind: 'prompt' }), () => 'stale'));
+    errors.length = 0;
+    assert.strictEqual(await vscode.commands.executeCommand('test.palette'), undefined);
+    assert.strictEqual(errors.length, 0);
+
+    // Закрывающийся проект в списке не участвует в выборе и отклоняется как цель.
+    const rootC = path.join(parent, 'project-c');
+    fs.mkdirSync(rootC, { recursive: true });
+    const closingContext = {
+      ...fakeContext(workspaceFolderOf(rootB, 1), 'closing-project', 'closing'),
+      closing: true,
+    };
+    const closingProjects = new WorkspaceProjects((folder, id) => (
+      folder.uri.fsPath.toLowerCase().includes('project-b')
+        ? closingContext
+        : fakeContext(folder, id, path.basename(folder.uri.fsPath))
+    ));
+    const closingErrors: string[] = [];
+    const closingRegistry = new ProjectCommandRegistry({
+      projects: closingProjects,
+      // Picker намеренно возвращает закрывающийся проект, чтобы проверить отсечение.
+      pickProject: () => Promise.resolve(closingContext),
+      notifyError: (message) => { closingErrors.push(message); },
+    });
+    const d1 = closingRegistry.register('test.closingPalette', () => ({ kind: 'prompt' }), () => 'x');
+    const d2 = closingRegistry.register(
+      'test.closingProject',
+      () => ({ kind: 'project', project: closingContext }),
+      () => 'x'
+    );
+    try {
+      await closingProjects.updateFolders([
+        workspaceFolderOf(rootA, 0),
+        workspaceFolderOf(rootB, 1),
+        workspaceFolderOf(rootC, 2),
+      ]);
+      await vscode.commands.executeCommand('test.closingProject');
+      assert.ok(closingErrors.some((message) => message.includes('проект больше не открыт')));
+      assert.strictEqual(await vscode.commands.executeCommand('test.closingPalette'), undefined);
+      await closingProjects.updateFolders([]);
+      closingErrors.length = 0;
+      assert.strictEqual(await vscode.commands.executeCommand('test.closingPalette'), undefined);
+      assert.ok(closingErrors.some((message) => message.includes('нет открытых проектов')));
+    } finally {
+      d1.dispose();
+      d2.dispose();
+      await closingProjects.close();
+    }
+  });
+
+  test('resourceFromArg и projectCommandTargetFor разбирают URI, узлы и активный редактор', () => {
+    const filePath = path.join(rootB, 'src', 'cf', 'Configuration.xml');
+    assert.strictEqual(resourceFromArg(undefined), undefined);
+    assert.strictEqual(resourceFromArg('str'), undefined);
+    assert.strictEqual(resourceFromArg(42), undefined);
+    assert.strictEqual(resourceFromArg(vscode.Uri.file(filePath))?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg(vscode.Uri.parse('untitled:doc')), undefined);
+    assert.strictEqual(resourceFromArg({ resourceUri: vscode.Uri.file(filePath) })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ resourceUri: vscode.Uri.parse('http://x') }), undefined);
+    assert.strictEqual(resourceFromArg({ uri: vscode.Uri.file(filePath) })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ uri: vscode.Uri.parse('http://x') }), undefined);
+    assert.strictEqual(resourceFromArg({ decorationPath: filePath })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ xmlPath: '' }) , undefined);
+    assert.strictEqual(resourceFromArg({ xmlPath: filePath })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ metaContext: { ownerObjectXmlPath: filePath } })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ addMetadataTarget: { ownerObjectXmlPath: filePath } })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ addMetadataTarget: { configRoot: filePath } })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ rootPath: filePath })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ configRoot: filePath })?.fsPath, vscode.Uri.file(filePath).fsPath);
+    assert.strictEqual(resourceFromArg({ decorationPath: '', xmlPath: '' }), undefined);
+
+    assert.deepStrictEqual(projectCommandTargetFor('onecdev.refresh', []), { kind: 'prompt' });
+    assert.deepStrictEqual(projectCommandTargetFor('unknown.cmd', []), { kind: 'prompt' });
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ xmlPath: filePath }]).kind, 'resource');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ nodeKind: 'Catalog' }]).kind, 'invalid');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ xmlPath: '' }]).kind, 'invalid');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ label: 'x' }]).kind, 'invalid');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ model: {} }]).kind, 'invalid');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ model: null }]).kind, 'prompt');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ model: 'x' }]).kind, 'prompt');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{}]).kind, 'prompt');
+    assert.strictEqual(projectCommandTargetFor('unknown.cmd', ['str']).kind, 'prompt');
+
+    const fileUri = vscode.Uri.file(filePath);
+    assert.strictEqual(projectCommandTargetFor('onecdev.queryBuilder.create', [fileUri]).kind, 'resource');
+    const descriptor = Object.getOwnPropertyDescriptor(vscode.window, 'activeTextEditor');
+    try {
+      Object.defineProperty(vscode.window, 'activeTextEditor', {
+        configurable: true,
+        value: { document: { uri: vscode.Uri.parse('untitled:other') } },
+      });
+      assert.deepStrictEqual(projectCommandTargetFor('onecdev.compareFile', []), { kind: 'prompt' });
+      Object.defineProperty(vscode.window, 'activeTextEditor', {
+        configurable: true,
+        value: { document: { uri: fileUri } },
+      });
+      assert.deepStrictEqual(projectCommandTargetFor('onecdev.compareFile', []), { kind: 'resource', resource: fileUri });
+      Object.defineProperty(vscode.window, 'activeTextEditor', { configurable: true, value: undefined });
+      assert.deepStrictEqual(projectCommandTargetFor('onecdev.compareFile', []), { kind: 'prompt' });
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(vscode.window, 'activeTextEditor', descriptor);
+      }
+    }
+  });
+});
+
+suite('ProjectPathGuard — владение путём и вложенная папка во время операции', () => {
+  let parent: string;
+  let rootA: string;
+  let rootB: string;
+  let projects: WorkspaceProjects;
+
+  setup(async () => {
+    parent = makeTempDir('onecdev-project-path-guard-');
+    rootA = path.join(parent, 'a');
+    rootB = path.join(parent, 'b');
+    fs.mkdirSync(path.join(rootA, 'src', 'cf'), { recursive: true });
+    fs.mkdirSync(path.join(rootB, 'src', 'cf'), { recursive: true });
+    projects = new WorkspaceProjects((folder, id) => fakeContext(folder, id, path.basename(folder.uri.fsPath)));
+    await projects.updateFolders([workspaceFolderOf(rootA, 0), workspaceFolderOf(rootB, 1)]);
+  });
+
+  teardown(async () => {
+    await projects.close();
+    removeTempDir(parent);
+  });
+
+  test('чужой проект и вложенный корень отклоняются, свой путь разрешён', () => {
+    const contextA = projects.list()[0];
+    const contextB = projects.list()[1];
+    assert.strictEqual(checkProjectWriteTarget(projects.list(), contextA, path.join(rootA, 'src', 'cf')), undefined);
+    assert.match(
+      checkProjectWriteTarget(projects.list(), contextA, path.join(rootB, 'src', 'cf')) ?? '',
+      /вне проекта/u
+    );
+    assert.match(
+      checkProjectWriteTarget(projects.list(), contextB, path.join(rootB, 'src', 'cf')) ?? '',
+      /^$/u
+    );
+    assert.ok(
+      checkProjectWriteTarget(projects.list(), contextB, path.join(rootA, 'src', 'cf')) !== undefined
+    );
+  });
+
+  test('закрывающийся/удалённый проект и вложенный чужой корень отклоняются', async () => {
+    const contextA = projects.list()[0];
+    const contextB = projects.list()[1];
+    assert.doesNotThrow(() => assertProjectWriteTarget(
+      projects.list(),
+      contextA,
+      path.join(rootA, 'src', 'cf'),
+      { replaceDirectory: true }
+    ));
+    const closingContext = { ...contextA, closing: true };
+    assert.match(
+      checkProjectWriteTarget(projects.list(), closingContext, path.join(rootA, 'src', 'cf')) ?? '',
+      /закрывается/u
+    );
+    const removedContext = fakeContext(workspaceFolderOf(rootA, 0), 'removed', 'a');
+    assert.match(
+      checkProjectWriteTarget(projects.list(), removedContext, path.join(rootA, 'src', 'cf')) ?? '',
+      /больше не открыт/u
+    );
+
+    const nestedRoot = path.join(rootA, 'src', 'cf', 'nested-project');
+    fs.mkdirSync(nestedRoot, { recursive: true });
+    await projects.updateFolders([
+      workspaceFolderOf(rootA, 0),
+      workspaceFolderOf(rootB, 1),
+      workspaceFolderOf(nestedRoot, 2),
+    ]);
+    const nestedContext = projects.list()[2];
+    assert.match(
+      checkProjectWriteTarget(projects.list(), contextA, nestedRoot, { replaceDirectory: true }) ?? '',
+      /открытая папка-проект/u
+    );
+    assert.match(
+      checkProjectWriteTarget(projects.list(), contextA, path.join(nestedRoot, 'File.xml')) ?? '',
+      /принадлежит проекту/u
+    );
+    // Для вложенного проекта родительский корень не делает путь чужим.
+    assert.strictEqual(
+      checkProjectWriteTarget(projects.list(), nestedContext, path.join(nestedRoot, 'File.xml')),
+      undefined
+    );
+    assert.strictEqual(
+      checkProjectWriteTarget(projects.list(), contextB, path.join(rootB, 'src', 'cf'), { replaceDirectory: true }),
+      undefined
+    );
+    // Закрывающийся сосед не мешает операции.
+    const closingOther = { ...contextB, closing: true };
+    assert.strictEqual(
+      checkProjectWriteTarget(
+        [...projects.list().filter((context) => context !== contextB), closingOther],
+        contextA,
+        path.join(rootA, 'src', 'cf')
+      ),
+      undefined
+    );
+  });
+
+  test('вложенная папка, добавленная во время операции, обрывает замену каталога до записи', async () => {
+    const contextA = projects.list()[0];
+    const targetDir = path.join(rootA, 'src', 'cf');
+    fs.writeFileSync(path.join(targetDir, 'Old.xml'), 'old', 'utf-8');
+    const nestedRoot = path.join(targetDir, 'nested-project');
+    const sourceDir = path.join(parent, 'dump');
+    fs.mkdirSync(sourceDir, { recursive: true });
+    fs.writeFileSync(path.join(sourceDir, 'New.xml'), 'new', 'utf-8');
+
+    async function runOperation(): Promise<void> {
+      // Асинхронная подготовка операции.
+      await Promise.resolve();
+      fs.mkdirSync(nestedRoot, { recursive: true });
+      fs.writeFileSync(path.join(nestedRoot, 'Marker.bsl'), 'keep', 'utf-8');
+      await projects.updateFolders([workspaceFolderOf(rootA, 0), workspaceFolderOf(nestedRoot, 2)]);
+      await syncDirectorySnapshotAsync(sourceDir, targetDir, undefined, {
+        beforeWrite: (directory) => assertProjectWriteTarget(
+          projects.list(),
+          contextA,
+          directory,
+          { replaceDirectory: true }
+        ),
+      });
+    }
+
+    await assert.rejects(runOperation, /открытая папка-проект/u);
+    assert.strictEqual(fs.readFileSync(path.join(targetDir, 'Old.xml'), 'utf-8'), 'old');
+    assert.strictEqual(fs.readFileSync(path.join(nestedRoot, 'Marker.bsl'), 'utf-8'), 'keep');
+    assert.ok(!fs.existsSync(path.join(targetDir, 'New.xml')));
+  });
+
+  test('configurationHooks передаёт проверку владельца пути в хуки импорта', () => {
+    const check = (): void => undefined;
+    const hooks = configurationHooks(
+      {
+        suppressConfigurationReloadForFiles: undefined,
+        assertProjectWriteTarget: check,
+      } as unknown as CommandServices,
+      () => undefined,
+      'Импорт'
+    );
+    assert.strictEqual(hooks.assertProjectWriteTarget, check);
+  });
+
+  test('ProjectContextRuntime пробрасывает проверку владельца пути в сервисы команд', async () => {
+    const root = createTempProject(parent, 'runtime-guard', { cf: false });
+    const calls: { readonly targetPath: string; readonly replaceDirectory?: boolean }[] = [];
+    const { runtime: guarded } = createTestProjectRuntime(root, {
+      storageRoot: path.join(parent, 'storage-guarded'),
+      checkWriteTarget: (targetPath, options) => {
+        calls.push({ targetPath, replaceDirectory: options?.replaceDirectory });
+      },
+    });
+    const { runtime: unguarded } = createTestProjectRuntime(root, {
+      storageRoot: path.join(parent, 'storage-unguarded'),
+    });
+    try {
+      await Promise.all([guarded.ready, unguarded.ready]);
+      guarded.services.assertProjectWriteTarget?.(path.join(root, 'src'), { replaceDirectory: true });
+      unguarded.services.assertProjectWriteTarget?.(path.join(root, 'src'));
+      assert.deepStrictEqual(calls, [{ targetPath: path.join(root, 'src'), replaceDirectory: true }]);
+    } finally {
+      await guarded.close();
+      await unguarded.close();
+    }
+  });
+
+  test('syncDirectorySnapshot проверяет владельца повторно перед пофайловым путём', () => {
+    const targetDir = path.join(parent, 'target');
+    const sourceDir = path.join(parent, 'source');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(sourceDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'old.txt'), 'old', 'utf-8');
+    fs.writeFileSync(path.join(sourceDir, 'new.txt'), 'new', 'utf-8');
+    const calls: string[] = [];
+    const fsModule = require('fs') as { renameSync: typeof fs.renameSync };
+    const originalRename = fsModule.renameSync;
+    let renameAttempts = 0;
+    fsModule.renameSync = (oldPath: fs.PathLike, newPath: fs.PathLike): void => {
+      renameAttempts += 1;
+      if (renameAttempts <= 2) {
+        throw Object.assign(new Error('busy'), { code: 'EPERM' });
+      }
+      originalRename(oldPath, newPath);
+    };
+    try {
+      syncDirectorySnapshot(sourceDir, targetDir, undefined, {
+        beforeWrite: (directory) => {
+          calls.push(directory);
+          if (calls.length === 2) {
+            throw new Error('nested-project-added');
+          }
+        },
+      });
+    } catch (error) {
+      // Запасной пофайловый путь не должен начаться после смены топологии.
+      assert.match(String(error), /nested-project-added/u);
+    } finally {
+      fsModule.renameSync = originalRename;
+    }
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(fs.readFileSync(path.join(targetDir, 'old.txt'), 'utf-8'), 'old');
+    assert.ok(!fs.existsSync(path.join(targetDir, 'new.txt')));
+  });
+});
+
+suite('Панель навигатора — переключение проекта и устаревшие сообщения webview', () => {
+  const panelCommand = 'onecdev.test.panelCommand';
+  let fixture: ReturnType<typeof createUniversalPanelFixture> | undefined;
+  let registeredCommand: vscode.Disposable | undefined;
+  let activeId: string;
+  let projects: readonly { id: string; name: string; path: string }[];
+  let listeners: (() => void)[];
+  let executed: { projectId: string; command: string; nodeId?: string }[];
+
+  setup(() => {
+    registeredCommand = vscode.commands.registerCommand(panelCommand, () => undefined);
+  });
+
+  teardown(() => {
+    fixture?.dispose();
+    fixture = undefined;
+    registeredCommand?.dispose();
+    registeredCommand = undefined;
+  });
+
+  test('переключение меняет проект, а поздние сообщения старого webview отбрасываются', async () => {
+    const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+    activeId = 'p1';
+    projects = [
+      { id: 'p1', name: 'A', path: '/workspace/A' },
+      { id: 'p2', name: 'B', path: '/workspace/B' },
+    ];
+    listeners = [];
+    executed = [];
+    fixture = createUniversalPanelFixture(
+      createFakeMemento(),
+      () => undefined,
+      undefined,
+      {
+        list: () => projects,
+        activeId: () => activeId,
+        select: (projectId) => {
+          if (!projects.some((project) => project.id === projectId)) {
+            return false;
+          }
+          activeId = projectId;
+          for (const listener of listeners) {
+            listener();
+          }
+          return true;
+        },
+        onDidChange: (listener) => {
+          listeners.push(listener);
+          return { dispose: () => undefined };
+        },
+        executeCommand: (projectId, command, node) => {
+          executed.push(node ? { projectId, command, nodeId: 'node' } : { projectId, command });
+          return Promise.resolve();
+        },
+      }
+    );
+    const nodeId = fixture.rootNodes[0]?.id;
+    assert.ok(nodeId);
+
+    // Сообщение текущего проекта проходит.
+    const allCommands = await vscode.commands.getCommands(true);
+    assert.ok(allCommands.includes(panelCommand), 'тестовая команда должна быть зарегистрирована');
+    fixture.send({ type: 'command', command: panelCommand, projectId: 'p1' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepStrictEqual(executed, [{ projectId: 'p1', command: panelCommand }]);
+
+    // Переключение на B по проверенному ключу.
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p2' } });
+    await flush();
+    assert.strictEqual(activeId, 'p2');
+    const lastState = fixture.postedMessages.at(-1) as { state?: { projectId?: string } } | undefined;
+    assert.strictEqual(lastState?.state?.projectId, 'p2');
+
+    // Позднее сообщение старого webview проекта A не выполняется.
+    executed.length = 0;
+    fixture.send({ type: 'command', command: panelCommand, projectId: 'p1' });
+    fixture.send({ type: 'command', command: 'executeNodeAction', projectId: 'p1', payload: { nodeId, actionId: 'onecdev.repository.lock' } });
+    fixture.send({ type: 'request', requestId: '1', name: 'search', projectId: 'p1', payload: { query: 'x' } });
+    await flush();
+    assert.deepStrictEqual(executed, []);
+
+    // Неизвестный проект или некорректный payload выбора не меняют активный.
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'unknown' } });
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 123 } });
+    fixture.send({ type: 'command', command: 'selectProject' });
+    assert.strictEqual(activeId, 'p2');
+
+    // Повторное событие с тем же проектом и пустой идентификатор ничего не меняют.
+    listeners[0]?.();
+    activeId = '';
+    listeners[0]?.();
+    activeId = 'p2';
+    assert.strictEqual(activeId, 'p2');
+
+    // Свежее сообщение B выполняется в проекте B.
+    fixture.send({ type: 'command', command: panelCommand, projectId: 'p2' });
+    await flush();
+    assert.deepStrictEqual(executed, [{ projectId: 'p2', command: panelCommand }]);
+  });
+
+  test('старое сохранённое выделение принимается однократно для единственной папки', async () => {
+    activeId = 'p1';
+    const probeState = createFakeMemento();
+    projects = [{ id: 'p1', name: 'A', path: '/workspace/A' }];
+    listeners = [];
+    executed = [];
+    const probe = createUniversalPanelFixture(probeState, () => undefined, undefined, {
+      list: () => projects,
+      activeId: () => activeId,
+      select: () => true,
+      onDidChange: () => ({ dispose: () => undefined }),
+    });
+    const legacyKey = probe.rootNodes[0]?.key;
+    assert.ok(legacyKey);
+    probe.dispose();
+    const state = createFakeMemento();
+    await state.update('onecdev.universalPanel.selectedNodeKey', legacyKey);
+    fixture = createUniversalPanelFixture(state, () => undefined, undefined, {
+      list: () => projects,
+      activeId: () => activeId,
+      select: () => true,
+      onDidChange: () => ({ dispose: () => undefined }),
+    });
+    assert.strictEqual(fixture.initialState.state.selectedNodeId, fixture.rootNodes[0]?.id);
+    assert.strictEqual(fixture.initialState.state.projectId, 'p1');
+    fixture.dispose();
+    fixture = undefined;
+
+    // Проектное сохранённое значение читается напрямую.
+    const projectState = createFakeMemento();
+    await projectState.update('onecdev.universalPanel.selectedNodeKey:p1', legacyKey);
+    fixture = createUniversalPanelFixture(projectState, () => undefined, undefined, {
+      list: () => projects,
+      activeId: () => activeId,
+      select: () => true,
+      onDidChange: () => ({ dispose: () => undefined }),
+    });
+    assert.strictEqual(fixture.initialState.state.selectedNodeId, fixture.rootNodes[0]?.id);
+    fixture.dispose();
+    fixture = undefined;
+
+    // Старое сохранение не принимается, если первым идёт другой проект.
+    const mismatchedState = createFakeMemento();
+    await mismatchedState.update('onecdev.universalPanel.selectedNodeKey', legacyKey);
+    activeId = 'p2';
+    fixture = createUniversalPanelFixture(mismatchedState, () => undefined, undefined, {
+      list: () => [{ id: 'p1', name: 'A', path: '/workspace/A' }, { id: 'p2', name: 'B', path: '/workspace/B' }],
+      activeId: () => activeId,
+      select: () => true,
+      onDidChange: () => ({ dispose: () => undefined }),
+    });
+    assert.strictEqual(fixture.initialState.state.selectedNodeId ?? null, null);
+    fixture.dispose();
+    fixture = undefined;
+    activeId = 'p1';
+  });
+
+  test('выбор узла сохраняется отдельно для каждого проекта', () => {
+    activeId = 'p1';
+    const state = createFakeMemento();
+    projects = [
+      { id: 'p1', name: 'A', path: '/workspace/A' },
+      { id: 'p2', name: 'B', path: '/workspace/B' },
+    ];
+    listeners = [];
+    executed = [];
+    fixture = createUniversalPanelFixture(state, () => undefined, undefined, {
+      list: () => projects,
+      activeId: () => activeId,
+      select: (projectId) => {
+        activeId = projectId;
+        for (const listener of listeners) {
+          listener();
+        }
+        return true;
+      },
+      onDidChange: (listener) => {
+        listeners.push(listener);
+        return { dispose: () => undefined };
+      },
+    });
+    const nodeId = fixture.rootNodes[0]?.id;
+    assert.ok(nodeId);
+    fixture.send({ type: 'command', command: 'selectNode', projectId: 'p1', payload: { nodeId } });
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p2' } });
+    fixture.send({ type: 'command', command: 'selectNode', projectId: 'p2', payload: { nodeId } });
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p1' } });
+    // Ключи выбора хранятся в workspaceState с привязкой к проекту.
+    const keyP1 = state.get<string>('onecdev.universalPanel.selectedNodeKey:p1');
+    const keyP2 = state.get<string>('onecdev.universalPanel.selectedNodeKey:p2');
+    assert.ok(keyP1);
+    assert.strictEqual(keyP2, keyP1);
+  });
+});

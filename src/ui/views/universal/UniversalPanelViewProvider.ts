@@ -14,6 +14,25 @@ import type { WorkingSetFilterController, WorkingSetFilterStatus } from '../../t
 
 export type RevealNodeResult = 'revealed' | 'filtered' | 'missing';
 
+export interface UniversalProjectDto {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface UniversalPanelProjectServices {
+  list(): readonly UniversalProjectDto[];
+  activeId(): string;
+  select(projectId: string): boolean;
+  onDidChange(listener: () => void): vscode.Disposable;
+  executeCommand?(
+    projectId: string,
+    command: string,
+    node?: MetadataNode,
+    options?: Record<string, unknown>
+  ): Promise<void>;
+}
+
 interface UniversalPanelState {
   readonly initialized: boolean;
   readonly processing: boolean;
@@ -31,6 +50,8 @@ interface UniversalPanelState {
     readonly pid?: number;
     readonly name?: string;
   };
+  readonly projectId?: string;
+  readonly projects?: readonly UniversalProjectDto[];
 }
 
 interface UniversalPanelServices {
@@ -46,6 +67,7 @@ interface UniversalPanelServices {
   readonly workingSetFilter: Pick<WorkingSetFilterController, 'getStatus' | 'toggle'>;
   readonly selectPropertiesNode: (node: MetadataNode | undefined) => void;
   readonly log?: (message: string) => void;
+  readonly projects?: UniversalPanelProjectServices;
 }
 
 export interface UniversalPanelProcessingState {
@@ -62,6 +84,7 @@ interface WebviewMessage {
   readonly requestId?: string;
   readonly name?: string;
   readonly payload?: unknown;
+  readonly projectId?: string;
 }
 
 const FALLBACK_HTML =
@@ -94,7 +117,11 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private readonly nodeById = new Map<string, MetadataNode>();
   private readonly nodeKeyById = new Map<string, string>();
   private readonly openNodeKeys = new Set<string>();
+  private readonly openNodeKeysByProject = new Map<string, Set<string>>();
+  private readonly selectedNodeKeyByProject = new Map<string, string | undefined>();
   private readonly treeListener: vscode.Disposable;
+  private readonly projectListener: vscode.Disposable | undefined;
+  private activeProjectId: string;
   private viewDisposables: vscode.Disposable[] = [];
   /** Кэш зарегистрированных команд для guard'а webview (S2); команды расширения стабильны после активации. */
   private registeredCommandsCache: readonly string[] | undefined;
@@ -116,10 +143,58 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     private readonly extensionUri: vscode.Uri,
     private readonly services: UniversalPanelServices
   ) {
-    this.selectedNodeKey = services.state.get<string>(UniversalPanelViewProvider.selectedNodeStateKey);
+    this.activeProjectId = services.projects?.activeId() ?? 'default';
+    this.selectedNodeKey = this.readSelectedNodeKey(this.activeProjectId);
     this.treeListener = this.services.treeProvider.onDidChangeTreeData(() => {
       this.refresh();
     });
+    this.projectListener = services.projects?.onDidChange(() => {
+      this.handleProjectChanged();
+    });
+  }
+
+  private selectedStateKey(projectId: string): string {
+    return this.services.projects
+      ? `${UniversalPanelViewProvider.selectedNodeStateKey}:${projectId}`
+      : UniversalPanelViewProvider.selectedNodeStateKey;
+  }
+
+  private readSelectedNodeKey(projectId: string): string | undefined {
+    const key = this.selectedStateKey(projectId);
+    const stored = this.services.state.get<string>(key);
+    if (stored !== undefined) {
+      return stored;
+    }
+    if (!this.services.projects) {
+      return undefined;
+    }
+    const legacy = this.services.state.get<string>(UniversalPanelViewProvider.selectedNodeStateKey);
+    if (legacy === undefined) {
+      return undefined;
+    }
+    return this.services.projects.list()[0]?.id === projectId ? legacy : undefined;
+  }
+
+  private handleProjectChanged(): void {
+    const nextId = this.services.projects?.activeId();
+    if (!nextId || nextId === this.activeProjectId) {
+      return;
+    }
+    this.openNodeKeysByProject.set(this.activeProjectId, new Set(this.openNodeKeys));
+    this.selectedNodeKeyByProject.set(this.activeProjectId, this.selectedNodeKey);
+    this.activeProjectId = nextId;
+    this.openNodeKeys.clear();
+    for (const key of this.openNodeKeysByProject.get(nextId) ?? []) {
+      this.openNodeKeys.add(key);
+    }
+    this.selectedNodeKey = this.selectedNodeKeyByProject.get(nextId) ?? this.readSelectedNodeKey(nextId);
+    this.selectedNodeKeyByProject.delete(nextId);
+    // Все id узлов прежнего поколения истекают: сообщения старого webview отсекаются.
+    this.treeGeneration += 1;
+    this.currentOpenNodeIds = new Set<string>();
+    this.currentSelectedNodeId = undefined;
+    this.restorePropertiesSelection = true;
+    this.postState();
   }
 
   // ── WebviewViewProvider ──
@@ -258,6 +333,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   dispose(): void {
     this.treeGeneration += 1;
     this.treeListener.dispose();
+    this.projectListener?.dispose();
     this.clearHealTimer();
     this.disposeViewSubscriptions();
   }
@@ -292,6 +368,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       selectedNodeId: this.currentSelectedNodeId,
       rootNodes: this.cachedRootNodes,
       standaloneStatus: this.toStatusDto(this.services.getStandaloneServerStatus()),
+      projectId: this.activeProjectId,
+      projects: this.services.projects?.list(),
     };
   }
 
@@ -317,6 +395,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         revealNodeId,
         rootNodes: this.cachedRootNodes,
         standaloneStatus: this.toStatusDto(this.services.getStandaloneServerStatus()),
+        projectId: this.activeProjectId,
+        projects: this.services.projects?.list(),
       },
     });
   }
@@ -332,6 +412,21 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
 
     if (this.services.getProcessingState().active) {return;}
+
+    if (msg.type === 'command' || msg.type === 'request') {
+      const command = msg.command ?? '';
+      const selectPayload = msg.payload as { projectId?: unknown } | undefined;
+      if (msg.type === 'command' && command === 'selectProject') {
+        const targetId = typeof selectPayload?.projectId === 'string' ? selectPayload.projectId : '';
+        if (this.services.projects?.select(targetId)) {
+          this.postState();
+        }
+        return;
+      }
+      if (this.services.projects && msg.projectId !== this.activeProjectId) {
+        return;
+      }
+    }
 
     if (msg.type === 'command') {
       await this.handleCommand(msg.command ?? '', msg.payload);
@@ -571,9 +666,13 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private rememberSelection(nodeKey: string): void {
     this.selectedNodeKey = nodeKey;
     this.openSelectedAncestors(nodeKey);
-    void this.services.state
-      .update(UniversalPanelViewProvider.selectedNodeStateKey, nodeKey)
-      .then(undefined, () => undefined);
+    const updates = [
+      this.services.state.update(this.selectedStateKey(this.activeProjectId), nodeKey),
+    ];
+    if (!this.services.projects) {
+      updates.push(this.services.state.update(UniversalPanelViewProvider.selectedNodeStateKey, nodeKey));
+    }
+    void Promise.all(updates).then(undefined, () => undefined);
   }
 
   private async executeNodeDefault(nodeId: string): Promise<void> {
@@ -599,7 +698,13 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       this.services.log?.(`[webview][guard] Отклонена команда из webview: ${command}`);
       return;
     }
+    const projectId = this.activeProjectId;
     try {
+      if (this.services.projects?.executeCommand) {
+        // Команда без узла выполняется в проекте, показанном в момент сообщения.
+        await this.services.projects.executeCommand(projectId, command, node, options);
+        return;
+      }
       if (node) {
         if (options !== undefined) {
           await vscode.commands.executeCommand(command, node, options);

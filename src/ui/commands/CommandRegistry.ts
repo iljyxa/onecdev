@@ -1,5 +1,10 @@
 import { refreshWithProgress } from './operationProgress';
-import * as vscode from 'vscode';
+import type * as vscode from 'vscode';
+import {
+  registerProjectCommand,
+  withProjectCommandRegistry,
+  type ProjectCommandRegistry,
+} from './ProjectCommandRegistry';
 import { NATIVE_FORM_MENU_COMMANDS, nativeFormMenuCommandId } from '../views/universal/nativeFormMenu';
 import type { DebugSessionController } from '../debug/DebugSessionController';
 import type { CommandServices } from './_shared';
@@ -43,9 +48,23 @@ export function registerCommands(
   context: vscode.ExtensionContext,
   services: CommandServices,
   debugController?: DebugSessionController,
+  registry?: ProjectCommandRegistry,
+): void {
+  const registerAll = (): void => registerAllCommands(context, services, debugController);
+  if (registry) {
+    withProjectCommandRegistry(registry, registerAll);
+  } else {
+    registerAll();
+  }
+}
+
+function registerAllCommands(
+  context: vscode.ExtensionContext,
+  services: CommandServices,
+  debugController?: DebugSessionController,
 ): void {
   context.subscriptions.push(
-    vscode.commands.registerCommand('onecdev.refresh', () => {
+    registerProjectCommand('onecdev.refresh', () => {
       return refreshWithProgress(services);
     })
   );
@@ -54,7 +73,7 @@ export function registerCommands(
   if (panel) {
     registerRevealActiveModuleCommand(context, services.treeProvider, panel);
     for (const action of NATIVE_FORM_MENU_COMMANDS) {
-      context.subscriptions.push(vscode.commands.registerCommand(
+      context.subscriptions.push(registerProjectCommand(
         nativeFormMenuCommandId(action),
         (target: unknown) => panel.executeNativeFormMenuAction(action, target),
       ));

@@ -120,6 +120,10 @@ export interface ProjectContextRuntimeDeps {
   readonly loadGitApi: () => Promise<GitApiLike | undefined>;
   readonly describeAnalyzerBinary: () => BslBaselineBinaryInfo;
   readonly getOtherProjectRoots?: () => readonly string[];
+  readonly checkWriteTarget?: (
+    targetPath: string,
+    options?: { readonly replaceDirectory?: boolean }
+  ) => void;
   readonly runInitialReload?: (reload: (report?: ReportProgress) => Promise<void>) => Promise<void>;
 }
 
@@ -704,6 +708,9 @@ export class ProjectContextRuntime implements ProjectContext {
       suppressConfigurationReloadForFiles: (filePaths) => this.suppressConfigurationReloadForFiles(filePaths),
       setTreeMessage: () => undefined,
       configurationOperationGuard: this.deps.operationGuard,
+      assertProjectWriteTarget: this.deps.checkWriteTarget
+        ? (targetPath, options) => this.deps.checkWriteTarget?.(targetPath, options)
+        : undefined,
       setTreeProcessingState: (state) => this.setTreeProcessingState(state),
       // Оконные поля заполняет Container через bindSharedServices; в тестовом
       // контексте команды не регистрируются, а проектные поля доступны сразу.

@@ -71,7 +71,7 @@ export type RepositoryFileSyncServices = Pick<
   | 'treeProvider'
   | 'refreshActionsView'
   | 'reloadEntries'
-> & RepositoryProgressServices;
+> & RepositoryProgressServices & Partial<Pick<CommandServices, 'assertProjectWriteTarget'>>;
 
 export type RepositoryProgressServices = Partial<Pick<CommandServices, 'setTreeProcessingState'>>;
 

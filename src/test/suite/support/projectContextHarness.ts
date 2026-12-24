@@ -98,6 +98,10 @@ export interface TestRuntimeOptions {
   readonly outputLines?: string[];
   readonly guard?: ConfigurationOperationGuard;
   readonly getOtherProjectRoots?: () => readonly string[];
+  readonly checkWriteTarget?: (
+    targetPath: string,
+    options?: { readonly replaceDirectory?: boolean }
+  ) => void;
   readonly loadGitApi?: () => Promise<GitApiLike | undefined>;
   readonly storageRoot?: string;
   readonly runInitialReload?: (reload: (report?: ReportProgress) => Promise<void>) => Promise<void>;
@@ -122,6 +126,7 @@ export function createTestProjectRuntime(
     loadGitApi: options.loadGitApi ?? (() => Promise.resolve(undefined)),
     describeAnalyzerBinary: () => ({ execPath: '', custom: false, installedVersion: undefined }),
     getOtherProjectRoots: options.getOtherProjectRoots,
+    checkWriteTarget: options.checkWriteTarget,
     runInitialReload: options.runInitialReload,
   });
   return { runtime, outputLines, hooks };

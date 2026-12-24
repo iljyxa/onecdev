@@ -2385,10 +2385,14 @@ suite('#281 — пакетное продолжение собственных �
       let disposed = false;
       const scanner = new UnloadedChangesScanner(h.workspaceRoot);
       const events: OperationProgress[] = [];
+      const writeChecks: { readonly targetPath: string; readonly replaceDirectory?: boolean }[] = [];
       await runRepositoryFullUpdate(h.target, {
         ...h.services,
         scanUnloadedChanges: (entry) => scanner.scan(entry),
         markConfigurationsClean: () => undefined,
+        assertProjectWriteTarget: (targetPath, options) => {
+          writeChecks.push({ targetPath, replaceDirectory: options?.replaceDirectory });
+        },
       }, baseDeps({
         runRepositoryCli: () => Promise.resolve({ status: 'done' }),
         dumpToTemp: (target, request, services) => {
@@ -2405,6 +2409,10 @@ suite('#281 — пакетное продолжение собственных �
       assert.deepStrictEqual(events[events.length - 1]?.targets, { done: 3, total: 3 });
       assert.strictEqual(h.guard.heldBy, undefined);
       assert.strictEqual(disposed, true);
+      assert.deepStrictEqual(writeChecks, [
+        { targetPath: h.target.configRoot, replaceDirectory: true },
+        { targetPath: h.target.configRoot, replaceDirectory: true },
+      ]);
       assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
     } finally {
       fixture.disposeAll();

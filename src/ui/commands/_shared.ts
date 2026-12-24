@@ -105,4 +105,9 @@ export interface CommandServices {
   setTreeProcessingState: (state: UniversalPanelProcessingState) => void;
   refreshActionsView: () => void;
   configurationOperationGuard: ConfigurationOperationGuard;
+  /** Проверка владельца пути перед записью по актуальной топологии папок окна. */
+  assertProjectWriteTarget?: (
+    targetPath: string,
+    options?: { readonly replaceDirectory?: boolean }
+  ) => void;
 }
