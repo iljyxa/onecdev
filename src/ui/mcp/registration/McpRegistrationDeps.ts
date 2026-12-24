@@ -7,14 +7,13 @@
  * `MetadataMutationService`) и ОДНИМ post-mutation шлюзом `McpMutationGate`.
  */
 import type { ConfigurationXmlEditor } from '../../../infra/xml';
-import type { CommandServices } from '../../commands/_shared';
 import type { MetadataMutationService } from '../../commands/metadata/MetadataMutationService';
 import type { McpMetadataPathService } from '../McpMetadataPathService';
 import type { McpPropertyService } from '../McpPropertyService';
 import type { McpMutationGate } from './McpMutationGate';
+import type { McpCommandServices } from './McpProjectScope';
 
-/** Сервисы, доступные MCP-инструментам (без UI-провайдера AI-панели). */
-export type McpCommandServices = Omit<CommandServices, 'aiMcpViewProvider'>;
+export type { McpCommandServices } from './McpProjectScope';
 
 /** Набор зависимостей, разделяемых всеми доменными модулями регистрации. */
 export interface McpRegistrationDeps {

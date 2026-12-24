@@ -7,11 +7,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
 import { resolveObjectXmlByCanonical } from '../McpPathResolvers';
-import { WORKSPACE_WRITE_PATH_HINT } from './McpMutationGate';
+import { workspaceWritePathHint } from './McpMutationGate';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 export function registerExternalObjectTools(server: McpServer, deps: McpRegistrationDeps): void {
   const { paths, services, gate } = deps;
+  const writePathHint = workspaceWritePathHint(gate.workspaceRoots());
 
   server.registerTool(
     'onecdev_add_help',
@@ -46,7 +47,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_create_epf',
     {
       title: 'Создать внешнюю обработку EPF',
-      description: `Создаёт минимальные XML-исходники внешней обработки: корневой XML, каталог Ext и ObjectModule.bsl. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Создаёт минимальные XML-исходники внешней обработки: корневой XML, каталог Ext и ObjectModule.bsl. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -57,10 +58,10 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
       },
     },
     (args) => gate.wrap(() => {
-      const outputDir = gate.resolveWorkspaceWritePath(args.outputDir);
-      const result = services.externalObjectService.createExternalDataProcessor({ ...args, outputDir });
+      const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
+      const result = target.services.externalObjectService.createExternalDataProcessor({ ...args, outputDir: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );
@@ -69,7 +70,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_create_erf',
     {
       title: 'Создать внешний отчёт ERF',
-      description: `Создаёт минимальные XML-исходники внешнего отчёта; опционально добавляет основную СКД и привязку MainDataCompositionSchema. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Создаёт минимальные XML-исходники внешнего отчёта; опционально добавляет основную СКД и привязку MainDataCompositionSchema. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -81,10 +82,10 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
       },
     },
     (args) => gate.wrap(() => {
-      const outputDir = gate.resolveWorkspaceWritePath(args.outputDir);
-      const result = services.externalObjectService.createExternalReport({ ...args, outputDir });
+      const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
+      const result = target.services.externalObjectService.createExternalReport({ ...args, outputDir: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );
@@ -107,7 +108,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_epf_bsp_init',
     {
       title: 'Добавить регистрацию БСП',
-      description: `Добавляет функцию СведенияОВнешнейОбработке в ObjectModule.bsl внешней обработки/отчёта и базовый обработчик команды. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Добавляет функцию СведенияОВнешнейОбработке в ObjectModule.bsl внешней обработки/отчёта и базовый обработчик команды. ${writePathHint}`,
       inputSchema: z.object({
         objectPath: z.string(),
         kind: z.string(),
@@ -118,10 +119,10 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
       },
     },
     (args) => gate.wrap(() => {
-      const objectPath = gate.resolveWorkspaceWritePath(args.objectPath);
-      const result = services.externalObjectService.initBspRegistration({ ...args, objectPath });
+      const target = gate.resolveWorkspaceWriteTarget(args.objectPath);
+      const result = target.services.externalObjectService.initBspRegistration({ ...args, objectPath: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );
@@ -130,7 +131,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_epf_bsp_add_command',
     {
       title: 'Добавить команду БСП',
-      description: `Добавляет команду в СведенияОВнешнейОбработке и создаёт/дополняет серверный, клиентский или печатный обработчик. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Добавляет команду в СведенияОВнешнейОбработке и создаёт/дополняет серверный, клиентский или печатный обработчик. ${writePathHint}`,
       inputSchema: z.object({
         objectPath: z.string(),
         identifier: z.string(),
@@ -143,11 +144,17 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
       },
     },
     (args) => gate.wrap(() => {
-      const objectPath = gate.resolveWorkspaceWritePath(args.objectPath);
-      const formModulePath = args.formModulePath === undefined ? undefined : gate.resolveWorkspaceWritePath(args.formModulePath);
-      const result = services.externalObjectService.addBspCommand({ ...args, objectPath, formModulePath });
+      const target = gate.resolveWorkspaceWriteTarget(args.objectPath);
+      const formModulePath = args.formModulePath === undefined
+        ? undefined
+        : gate.resolveWorkspaceWritePathInScope(args.formModulePath, target, 'formModulePath');
+      const result = target.services.externalObjectService.addBspCommand({
+        ...args,
+        objectPath: target.path,
+        formModulePath,
+      });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );

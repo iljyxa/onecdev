@@ -24,7 +24,7 @@ import { buildCfApplyTarget } from '../../commands/ext/CfFileTarget';
 import { runApplyDatabaseConfiguration } from '../../commands/ext/ExtensionCommandRunner';
 import type { ConfigurationOperationGuard } from '../../../infra/process/ConfigurationOperationGuard';
 import { CONFIGURATION_OPERATION_BUSY_MESSAGE } from '../../commands/ext/configurationOperationBusy';
-import { WORKSPACE_WRITE_PATH_HINT } from './McpMutationGate';
+import { workspaceWritePathHint } from './McpMutationGate';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 const ALLOWED_COMMANDS = [
@@ -63,12 +63,13 @@ function toExecuteCommandResponse(
 
 export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistrationDeps): void {
   const { services, gate, paths } = deps;
+  const writePathHint = workspaceWritePathHint(gate.workspaceRoots());
 
   server.registerTool(
     'onecdev_create_configuration',
     {
       title: 'Создать пустую конфигурацию',
-      description: `Создаёт scaffold CF: Configuration.xml и Languages/Русский.xml. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Создаёт scaffold CF: Configuration.xml и Languages/Русский.xml. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -82,10 +83,10 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       },
     },
     (args) => gate.wrap(() => {
-      const outputDir = gate.resolveWorkspaceWritePath(args.outputDir);
-      const result = services.configurationScaffoldService.createConfiguration({ ...args, outputDir });
+      const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
+      const result = target.services.configurationScaffoldService.createConfiguration({ ...args, outputDir: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );
@@ -94,7 +95,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_create_extension',
     {
       title: 'Создать расширение',
-      description: `Создаёт scaffold CFE: Configuration.xml, язык и опциональную основную роль. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Создаёт scaffold CFE: Configuration.xml, язык и опциональную основную роль. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -112,10 +113,11 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       },
     },
     (args) => gate.wrap(() => {
-      const outputDir = gate.resolveWorkspaceWritePath(args.outputDir);
-      const result = services.configurationScaffoldService.createExtension({ ...args, outputDir });
+      const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
+      gate.assertOptionalPathInScope(args.configPath, target, 'configPath');
+      const result = target.services.configurationScaffoldService.createExtension({ ...args, outputDir: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );
@@ -129,7 +131,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         'расширение — в .cfe (если задан extensionName).',
         'Файл появляется на целевом пути только при успешном завершении; overwrite разрешает заменить существующий файл.',
         'Для выгрузки ВСЕХ расширений базы одной операцией используйте onecdev_dump_all_cfe — этот инструмент работает с одним объектом за вызов.',
-        WORKSPACE_WRITE_PATH_HINT,
+        writePathHint,
       ].join(' '),
       inputSchema: z.object({
         outputFile: z.string(),
@@ -143,12 +145,12 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       },
     },
     async ({ outputFile: requestedFile, extensionName, overwrite }) => gate.wrapAsync(async () => {
-      const outputFile = gate.resolveWorkspaceWritePath(requestedFile);
-      const dumped = await withConfigurationOperationLock(services.configurationOperationGuard, 'MCP: выгрузка конфигурации в файл', () => runDumpConfigurationToCf({
-        workspaceFolder: services.workspaceFolder,
-        outputChannel: services.outputChannel,
-        secrets: services.projectSecretStorage,
-        outputFile,
+      const target = gate.resolveWorkspaceWriteTarget(requestedFile);
+      const dumped = await withConfigurationOperationLock(target.services.configurationOperationGuard, 'MCP: выгрузка конфигурации в файл', () => runDumpConfigurationToCf({
+        workspaceFolder: target.services.workspaceFolder,
+        outputChannel: target.services.outputChannel,
+        secrets: target.services.projectSecretStorage,
+        outputFile: target.path,
         extensionName,
         overwrite: overwrite ?? false,
         silent: true,
@@ -156,7 +158,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       if (!dumped) {
         throw new Error('Выгрузка в файл не выполнена. Подробности — в журнале «1С Редактор».');
       }
-      return { outputFile, extensionName: extensionName ?? '', overwrite: overwrite ?? false };
+      return { outputFile: target.path, extensionName: extensionName ?? '', overwrite: overwrite ?? false };
     })
   );
 
@@ -239,7 +241,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         'по которому загрузка восстанавливает исходные имена расширений (имя файла санитизируется необратимо).',
         'Отказ по отдельному расширению не останавливает операцию: такие расширения возвращаются в failed,',
         'их прежние файлы остаются нетронутыми. overwrite разрешает заменять уже существующие файлы каталога.',
-        WORKSPACE_WRITE_PATH_HINT,
+        writePathHint,
       ].join(' '),
       inputSchema: z.object({
         outputDir: z.string(),
@@ -250,29 +252,31 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         destructiveHint: false,
       },
     },
-    async ({ outputDir: requestedDir, overwrite }) => gate.wrapAsync(async () => withConfigurationOperationLock(services.configurationOperationGuard, 'MCP: выгрузка всех расширений в CFE', async () => {
-      const outputDir = gate.resolveWorkspaceWritePath(requestedDir);
-      const result = await runDumpAllExtensionsToCfe({
-        workspaceFolder: services.workspaceFolder,
-        outputChannel: services.outputChannel,
-        secrets: services.projectSecretStorage,
-        outputDir,
-        overwrite: overwrite ?? false,
-        silent: true,
+    async ({ outputDir: requestedDir, overwrite }) => gate.wrapAsync(async () => {
+      const target = gate.resolveWorkspaceWriteTarget(requestedDir);
+      return withConfigurationOperationLock(target.services.configurationOperationGuard, 'MCP: выгрузка всех расширений в CFE', async () => {
+        const result = await runDumpAllExtensionsToCfe({
+          workspaceFolder: target.services.workspaceFolder,
+          outputChannel: target.services.outputChannel,
+          secrets: target.services.projectSecretStorage,
+          outputDir: target.path,
+          overwrite: overwrite ?? false,
+          silent: true,
+        });
+        const report = assertBatchReport(result.report, 'Пакетная выгрузка расширений не выполнена.');
+        // Частичный отказ — УСПЕХ со списком failed: выгрузка базу не меняет, а
+        // готовые бэкапы ценны сами по себе и исключение их бы скрыло.
+        return {
+          outputDir: target.path,
+          overwrite: overwrite ?? false,
+          manifestFile: CFE_MANIFEST_FILE_NAME,
+          dumped: report.items.filter((item) => item.status === 'ok').map((item) => ({ extensionName: item.extensionName, fileName: item.fileName })),
+          failed: report.items
+            .filter((item) => item.status !== 'ok')
+            .map((item) => ({ extensionName: item.extensionName, fileName: item.fileName, status: item.status, message: item.message })),
+        };
       });
-      const report = assertBatchReport(result.report, 'Пакетная выгрузка расширений не выполнена.');
-      // Частичный отказ — УСПЕХ со списком failed: выгрузка базу не меняет, а
-      // готовые бэкапы ценны сами по себе и исключение их бы скрыло.
-      return {
-        outputDir,
-        overwrite: overwrite ?? false,
-        manifestFile: CFE_MANIFEST_FILE_NAME,
-        dumped: report.items.filter((item) => item.status === 'ok').map((item) => ({ extensionName: item.extensionName, fileName: item.fileName })),
-        failed: report.items
-          .filter((item) => item.status !== 'ok')
-          .map((item) => ({ extensionName: item.extensionName, fileName: item.fileName, status: item.status, message: item.message })),
-      };
-    }))
+    })
   );
 
   server.registerTool(
@@ -370,7 +374,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_cfe_borrow',
     {
       title: 'Заимствовать объект в расширение',
-      description: `Заимствует объект, форму или дочерний элемент из CF в CFE через CfeBorrowService. ${WORKSPACE_WRITE_PATH_HINT}`,
+      description: `Заимствует объект, форму или дочерний элемент из CF в CFE через CfeBorrowService. ${writePathHint}`,
       inputSchema: z.object({
         configRoot: z.string(),
         extensionRoot: z.string(),
@@ -385,15 +389,16 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
       },
     },
     ({ configRoot, extensionRoot: requestedRoot, typeName, objectName, formName, childTag, childName }) => gate.wrap(() => {
-      const extensionRoot = gate.resolveWorkspaceWritePath(requestedRoot);
+      const target = gate.resolveWorkspaceWriteTarget(requestedRoot);
+      gate.assertOptionalPathInScope(configRoot, target, 'configRoot');
       const result = formName
-        ? services.cfeBorrowService.borrowForm(configRoot, extensionRoot, typeName, objectName, formName)
+        ? target.services.cfeBorrowService.borrowForm(configRoot, target.path, typeName, objectName, formName)
         : childTag && childName
-          ? services.cfeBorrowService.borrowChild(configRoot, extensionRoot, typeName, objectName, childTag, childName)
-          : services.cfeBorrowService.borrowObject(configRoot, extensionRoot, typeName, objectName);
+          ? target.services.cfeBorrowService.borrowChild(configRoot, target.path, typeName, objectName, childTag, childName)
+          : target.services.cfeBorrowService.borrowObject(configRoot, target.path, typeName, objectName);
       // CfeBorrowService сигналит провал исключением (перехват в wrap), а при
       // alreadyBorrowed возвращает пустой files — гейт по списку изменённых файлов.
-      gate.afterMutationIfSucceeded(result.files);
+      gate.afterMutationIfSucceeded(result.files, true, target.services);
       return result;
     })
   );

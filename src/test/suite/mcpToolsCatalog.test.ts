@@ -47,6 +47,7 @@ import * as path from 'path';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as vscode from 'vscode';
 import { V8McpServer } from '../../ui/mcp/V8McpServer';
+import { workspaceWritePathHint } from '../../ui/mcp/registration/McpMutationGate';
 import type { DebugProtocolObservation } from '../../ui/debug/DebugSessionController';
 import { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
@@ -233,6 +234,8 @@ interface ExpectedTool {
   readonly schemaKeys: Record<string, boolean>;
 }
 
+const WRITE_PATH_HINT = workspaceWritePathHint([vscode.Uri.file('/tmp/onecdev-fixture').fsPath]);
+
 const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_workspace_overview',
@@ -366,13 +369,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_create_epf',
     title: 'Создать внешнюю обработку EPF',
-    description: 'Создаёт минимальные XML-исходники внешней обработки: корневой XML, каталог Ext и ObjectModule.bsl. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Создаёт минимальные XML-исходники внешней обработки: корневой XML, каталог Ext и ObjectModule.bsl. ' + WRITE_PATH_HINT,
     schemaKeys: { name: false, synonym: true, outputDir: false },
   },
   {
     name: 'onecdev_create_erf',
     title: 'Создать внешний отчёт ERF',
-    description: 'Создаёт минимальные XML-исходники внешнего отчёта; опционально добавляет основную СКД и привязку MainDataCompositionSchema. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Создаёт минимальные XML-исходники внешнего отчёта; опционально добавляет основную СКД и привязку MainDataCompositionSchema. ' + WRITE_PATH_HINT,
     schemaKeys: { name: false, synonym: true, outputDir: false, withSkd: true },
   },
   {
@@ -384,13 +387,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_epf_bsp_init',
     title: 'Добавить регистрацию БСП',
-    description: 'Добавляет функцию СведенияОВнешнейОбработке в ObjectModule.bsl внешней обработки/отчёта и базовый обработчик команды. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Добавляет функцию СведенияОВнешнейОбработке в ObjectModule.bsl внешней обработки/отчёта и базовый обработчик команды. ' + WRITE_PATH_HINT,
     schemaKeys: { objectPath: false, kind: false, targets: true },
   },
   {
     name: 'onecdev_epf_bsp_add_command',
     title: 'Добавить команду БСП',
-    description: 'Добавляет команду в СведенияОВнешнейОбработке и создаёт/дополняет серверный, клиентский или печатный обработчик. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Добавляет команду в СведенияОВнешнейОбработке и создаёт/дополняет серверный, клиентский или печатный обработчик. ' + WRITE_PATH_HINT,
     schemaKeys: { objectPath: false, identifier: false, commandType: true, presentation: true, formModulePath: true },
   },
   {
@@ -507,7 +510,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_create_configuration',
     title: 'Создать пустую конфигурацию',
-    description: 'Создаёт scaffold CF: Configuration.xml и Languages/Русский.xml. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Создаёт scaffold CF: Configuration.xml и Languages/Русский.xml. ' + WRITE_PATH_HINT,
     schemaKeys: {
       name: false, synonym: true, outputDir: false, version: true,
       vendor: true, compatibilityMode: true,
@@ -516,7 +519,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_create_extension',
     title: 'Создать расширение',
-    description: 'Создаёт scaffold CFE: Configuration.xml, язык и опциональную основную роль. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Создаёт scaffold CFE: Configuration.xml, язык и опциональную основную роль. ' + WRITE_PATH_HINT,
     schemaKeys: {
       name: false, synonym: true, namePrefix: true, outputDir: false, purpose: true,
       version: true, vendor: true, compatibilityMode: true, configPath: true, noRole: true,
@@ -525,7 +528,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_dump_cf',
     title: 'Выгрузить конфигурацию в CF-файл',
-    description: 'Выгружает конфигурацию базы в бинарный файл через пакетный Конфигуратор: основную конфигурацию в .cf, расширение — в .cfe (если задан extensionName). Файл появляется на целевом пути только при успешном завершении; overwrite разрешает заменить существующий файл. Для выгрузки ВСЕХ расширений базы одной операцией используйте onecdev_dump_all_cfe — этот инструмент работает с одним объектом за вызов. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Выгружает конфигурацию базы в бинарный файл через пакетный Конфигуратор: основную конфигурацию в .cf, расширение — в .cfe (если задан extensionName). Файл появляется на целевом пути только при успешном завершении; overwrite разрешает заменить существующий файл. Для выгрузки ВСЕХ расширений базы одной операцией используйте onecdev_dump_all_cfe — этот инструмент работает с одним объектом за вызов. ' + WRITE_PATH_HINT,
     schemaKeys: { outputFile: false, extensionName: true, overwrite: true },
   },
   {
@@ -537,7 +540,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_dump_all_cfe',
     title: 'Выгрузить все расширения базы в CFE-файлы',
-    description: 'Выгружает КАЖДОЕ подключённое к базе расширение в отдельный .cfe-файл каталога outputDir. Список расширений берётся у самой базы; рядом с файлами пишется манифест cfe-dump.json, по которому загрузка восстанавливает исходные имена расширений (имя файла санитизируется необратимо). Отказ по отдельному расширению не останавливает операцию: такие расширения возвращаются в failed, их прежние файлы остаются нетронутыми. overwrite разрешает заменять уже существующие файлы каталога. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Выгружает КАЖДОЕ подключённое к базе расширение в отдельный .cfe-файл каталога outputDir. Список расширений берётся у самой базы; рядом с файлами пишется манифест cfe-dump.json, по которому загрузка восстанавливает исходные имена расширений (имя файла санитизируется необратимо). Отказ по отдельному расширению не останавливает операцию: такие расширения возвращаются в failed, их прежние файлы остаются нетронутыми. overwrite разрешает заменять уже существующие файлы каталога. ' + WRITE_PATH_HINT,
     schemaKeys: { outputDir: false, overwrite: true },
   },
   {
@@ -595,7 +598,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_cfe_borrow',
     title: 'Заимствовать объект в расширение',
-    description: 'Заимствует объект, форму или дочерний элемент из CF в CFE через CfeBorrowService. Пути записи — только внутри папки workspace: абсолютные или относительные от её корня; путь вне workspace отклоняется.',
+    description: 'Заимствует объект, форму или дочерний элемент из CF в CFE через CfeBorrowService. ' + WRITE_PATH_HINT,
     schemaKeys: {
       configRoot: false, extensionRoot: false, typeName: false, objectName: false,
       formName: true, childTag: true, childName: true,

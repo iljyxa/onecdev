@@ -6,10 +6,10 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import type { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataMutationService } from '../commands/metadata/MetadataMutationService';
-import type { CommandServices } from '../commands/_shared';
 import { registerAllAddTools } from './McpAddToolsRegistration';
 import { McpMutationGate } from './registration/McpMutationGate';
 import type { McpRegistrationDeps } from './registration/McpRegistrationDeps';
+import type { McpCommandServices, McpProjectScopeProvider } from './registration/McpProjectScope';
 import { registerNavigationTools } from './registration/McpNavigationTools';
 import { registerConfigInfoTools } from './registration/McpConfigInfoTools';
 import { registerTemplateTools } from './registration/McpTemplateTools';
@@ -60,8 +60,6 @@ export interface McpOperationGuard {
   readonly isCurrent: () => boolean;
 }
 
-type McpCommandServices = Omit<CommandServices, 'aiMcpViewProvider'>;
-
 interface McpSession {
   readonly server: McpServer;
   readonly transport: StreamableHTTPServerTransport;
@@ -90,7 +88,8 @@ export class V8McpServer implements vscode.Disposable {
     private readonly xmlEditor: ConfigurationXmlEditor,
     private readonly projectRoot: string,
     private readonly version: string,
-    private readonly debugController?: ConstructorParameters<typeof McpDebugService>[0]
+    private readonly debugController?: ConstructorParameters<typeof McpDebugService>[0],
+    private readonly getProjectScopes?: McpProjectScopeProvider
   ) {}
 
   getStatus(): V8McpServerStatus {
@@ -202,7 +201,7 @@ export class V8McpServer implements vscode.Disposable {
     const paths = new McpMetadataPathService(this.services.treeProvider);
     const properties = new McpPropertyService(this.xmlEditor, this.services.subsystemXmlService);
     const mutations = new MetadataMutationService(this.services);
-    const gate = new McpMutationGate(this.services);
+    const gate = new McpMutationGate(this.services, this.getProjectScopes);
     const deps: McpRegistrationDeps = {
       services: this.services,
       xmlEditor: this.xmlEditor,
