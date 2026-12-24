@@ -186,6 +186,26 @@ export class RepositoryLockSnapshotStore {
   }
 
   /**
+   * Содержимое файла из снимка — версии хранилища на момент захвата. `undefined` —
+   * снимка единицы нет; `null` — снимок есть, но файла в нём нет (файл добавлен
+   * локально); сбой чтения копии пробрасывается как ошибка эталонной версии.
+   */
+  readSnapshotFile(target: RepositoryTarget, fullName: string, scope: ObjectScope, rel: string): string | null | undefined {
+    const snapshotDir = this.resolveSnapshotDir(target, fullName);
+    const manifest = readSnapshotManifest(snapshotDir);
+    if (!manifest) {
+      return undefined;
+    }
+    const projectLayout = detectScopeLayout(target.configRoot, scope);
+    const snapshotRel = manifest.files.find((candidate) =>
+      isPathInScope(candidate, scope) && mapDumpPathToProject(candidate, scope, projectLayout) === rel);
+    if (!snapshotRel) {
+      return null;
+    }
+    return fs.readFileSync(path.join(snapshotDir, 'files', snapshotRel), 'utf-8');
+  }
+
+  /**
    * Возвращает область объекта к снимку: изменённые/удалённые файлы восстанавливаются,
    * лишние (появившиеся после захвата) удаляются. Всё, что перезаписывается или
    * удаляется, предварительно копируется в `backupDir`. Файлы снимка вне области не

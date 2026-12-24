@@ -19,6 +19,7 @@ import type { OperationProgress } from '../../domain/OperationProgress';
 import { consumeCliProgress, reportCliProgress } from '../../infra/process/CliProgress';
 import { withDelayedCancellation } from '../../ui/commands/cancellableProgress';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
+import { createFakeOnecExecutable } from './support/onecParamStub';
 
 suite('ConfigurationProgress #282', () => {
   test('CLI передаёт прогресс только по запросу и не поглощает строки журнала', () => {
@@ -79,20 +80,17 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     events = [];
     lines = [];
     output = { appendLine: (line: string) => { lines.push(line); } } as vscode.OutputChannel;
-    designer = path.join(project, '1cv8');
     // В CI нет платформы 1С. Остальная цепочка проходит через настоящие CLI, файловую систему и worker.
-    fs.writeFileSync(designer, [
-      '#!/bin/sh',
-      'prev=""',
-      'for arg in "$@"; do',
-      '  if [ "$prev" = "-listFile" ]; then cp "$arg" "$(dirname "$0")/last-list.txt"; fi',
-      '  if [ "$prev" = "/DumpConfigToFiles" ]; then cp "$(dirname "$0")/Configuration.xml" "$arg/"; fi',
-      '  if [ "$arg" = "-partial" ] && [ -f "$(dirname "$0")/refuse" ]; then exit 1; fi',
-      '  if [ "$arg" = "/UpdateDBCfg" ] && [ -f "$(dirname "$0")/apply-error" ]; then exit 1; fi',
-      '  prev="$arg"',
-      'done',
-      'exit 0',
-    ].join('\n'), { mode: 0o755 });
+    designer = createFakeOnecExecutable(project, [
+      'let prev = "";',
+      'for (const arg of args) {',
+      '  if (prev === "-listFile") { fs.copyFileSync(arg, path.join(dir, "last-list.txt")); }',
+      '  if (prev === "/DumpConfigToFiles") { fs.copyFileSync(path.join(dir, "Configuration.xml"), path.join(arg, "Configuration.xml")); }',
+      '  if (arg === "-partial" && fs.existsSync(path.join(dir, "refuse"))) { process.exit(1); }',
+      '  if (arg === "/UpdateDBCfg" && fs.existsSync(path.join(dir, "apply-error"))) { process.exit(1); }',
+      '  prev = arg;',
+      '}',
+    ].join('\n'));
     fs.writeFileSync(path.join(project, 'env.json'), JSON.stringify({
       default: { '--ibconnection': '/Ffake', '--path': designer },
     }));

@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import { appendRepositoryArgs } from '../../cli/core/onecCommon';
+import type { OnecParamArg } from '../../infra/process';
 import { buildRepositoryDesignerArgs } from '../../infra/repository/RepositoryDesignerArgs';
 
 /** Один формат параметров хранилища для Конфигуратора: UI-запуск, операции хранилища и CLI (#86). */
@@ -19,7 +20,7 @@ suite('buildRepositoryDesignerArgs (#86)', () => {
   });
 
   test('CLI дописывает те же аргументы после уже собранных', () => {
-    const args = ['DESIGNER'];
+    const args: OnecParamArg[] = ['DESIGNER'];
     appendRepositoryArgs(args, { repoPath: '/srv/repo', repoUser: 'Admin', repoPassword: 'x' });
     assert.deepStrictEqual(args, [
       'DESIGNER', '/ConfigurationRepositoryF', '/srv/repo', '/ConfigurationRepositoryN', 'Admin', '/ConfigurationRepositoryP', 'x',

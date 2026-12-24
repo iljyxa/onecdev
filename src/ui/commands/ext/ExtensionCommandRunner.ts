@@ -20,7 +20,9 @@ import {
   type DesignerAgentConnectionOptions,
 } from '../../../infra/agent';
 import {
+  buildCliSecretEnv,
   describeProcessInterruption,
+  extractCliPassword,
   getOrCreate,
   maskSensitiveCliArgs,
   normalizeInfoBasePath,
@@ -1020,12 +1022,14 @@ export async function runInternalCliCommand(
   outputChannel: vscode.OutputChannel
 ): Promise<boolean> {
   const cliPath = resolveInternalCliPath(workspaceFolder.uri.fsPath);
-  const processArgs = [cliPath, ...options.cliArgs];
-  if (options.onProgress) { processArgs.push('-OnecdevProgress'); }
-  // В журнал пишем МАСКИРОВАННЫЙ вектор: buildConnectionCliArgs кладёт в
-  // аргументы `-Password <пароль базы>`, и без маскирования он попадал бы в
-  // OutputChannel открытым текстом. В процесс уходит исходный processArgs.
-  const commandAsText = `node ${maskSensitiveCliArgs(processArgs).join(' ')}`;
+  const loggedArgs = [...options.cliArgs, ...(options.onProgress ? ['-OnecdevProgress'] : [])];
+  // Пароль базы уходит дочернему CLI через окружение, а не через argv:
+  // командная строка процесса node видна другим процессам. В журнал по-прежнему
+  // пишем МАСКИРОВАННЫЙ вектор (с `-Password ********`), чтобы формат лога и
+  // обратная совместимость ручного запуска CLI сохранялись.
+  const { args: safeCliArgs, password } = extractCliPassword(loggedArgs);
+  const processArgs = [cliPath, ...safeCliArgs];
+  const commandAsText = `node ${maskSensitiveCliArgs([cliPath, ...loggedArgs]).join(' ')}`;
   outputChannel.appendLine(`[actions] Старт: ${commandAsText}`);
   if (!options.onProgress) { beginConfigurationOperationStatus(options.progressTitle, options.progressStartMessage); }
   options.onProgressMessage?.(options.progressStartMessage);
@@ -1040,6 +1044,7 @@ export async function runInternalCliCommand(
       args: processArgs,
       cwd: workspaceFolder.uri.fsPath,
       shell: false,
+      env: buildCliSecretEnv(password),
       cancellationToken: token,
       onStdout: (text) => {
         const line = text.trim();
