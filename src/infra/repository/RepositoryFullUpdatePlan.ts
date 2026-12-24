@@ -128,8 +128,8 @@ function lookupHash(hashes: Readonly<Record<string, string>> | undefined, rel: s
 
 /**
  * Базовая линия файла: для поддерживаемых — HashCache/снимок захватов, для
- * неподдерживаемых (их нет в HashCache) — baselineHash из stat-индекса, затем
- * внешние хеши и для старых индексов — последний известный хеш записи.
+ * неподдерживаемых (их нет в HashCache) — явный baselineHash из stat-индекса
+ * (включая tombstone) или внешние хеши; локальный хеш записи baseline не задаёт.
  */
 function resolveBaseHash(options: FullUpdatePlanOptions, rel: string): string | null {
   if (isSupportedConfigFile(rel)) {
@@ -139,9 +139,7 @@ function resolveBaseHash(options: FullUpdatePlanOptions, rel: string): string | 
   if (indexEntry !== undefined && typeof indexEntry.baselineHash === 'string') {
     return indexEntry.baselineHash;
   }
-  return lookupHash(options.baseHashes, rel)
-    ?? lookupHash(options.snapshotHashes, rel)
-    ?? (indexEntry !== undefined ? indexEntry.hash : null);
+  return lookupHash(options.baseHashes, rel) ?? lookupHash(options.snapshotHashes, rel);
 }
 
 function collectUnchangedUnits(
@@ -236,6 +234,23 @@ export async function planRepositoryFullUpdate(options: FullUpdatePlanOptions): 
       entries[rel] = known;
       reportFile();
     }
+    // Tombstone неподдерживаемого файла хранит baseline удалённого локально файла:
+    // без него следующий проход потеряет базовую линию после сохранения индекса.
+    for (const [rel, indexEntry] of Object.entries(options.statIndex?.files ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(entries, rel) || isSupportedConfigFile(rel)) {
+        continue;
+      }
+      const baseline = indexEntry.baselineHash;
+      if (typeof baseline !== 'string') {
+        continue;
+      }
+      entries[rel] = {
+        hash: '',
+        stat: { size: 0, mtimeMs: 0, ctimeMs: 0 },
+        baselineHash: baseline,
+        deleted: true,
+      };
+    }
     return { files, byRel, entries };
   });
 
@@ -309,6 +324,21 @@ export async function planRepositoryFullUpdate(options: FullUpdatePlanOptions): 
     states.push(state);
   }
   const plan = planRepositoryMerge(states);
+  // После полного обновления HashCache фиксирует версию выгрузки (R), поэтому
+  // локальный baseline неподдерживаемых файлов тоже переводится на R; tombstone
+  // сохраняет прежний baseline до явного решения по конфликту.
+  for (const entry of plan.entries) {
+    if (!Object.prototype.hasOwnProperty.call(projectScan.entries, entry.rel)) {
+      continue;
+    }
+    const known = projectScan.entries[entry.rel];
+    if (known.deleted === true || isSupportedConfigFile(entry.rel)) {
+      continue;
+    }
+    if (entry.repositoryHash !== null) {
+      known.baselineHash = entry.repositoryHash;
+    }
+  }
 
   const projectDumpInfoExists = fs.existsSync(projectInfoPath);
   const dumpDumpInfoExists = fs.existsSync(dumpInfoPath);

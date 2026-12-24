@@ -53,6 +53,13 @@ suite('FileStatIndex', () => {
       assert.strictEqual(isFileStatEntryReusable(baseEntry, baseStat), true);
     });
 
+    test('tombstone не переиспользуется как локальный хеш', () => {
+      const tombstone: FileStatEntry = {
+        size: 100, mtimeMs: 1000, ctimeMs: 1000, hash: 'h', baselineHash: 'base', deleted: true,
+      };
+      assert.strictEqual(isFileStatEntryReusable(tombstone, baseStat), false);
+    });
+
     for (const field of ['size', 'mtimeMs', 'ctimeMs'] as const) {
       test(`отличие поля ${field} -> false`, () => {
         const stat = { ...baseStat, [field]: baseStat[field] + 1 };
@@ -92,6 +99,9 @@ suite('FileStatIndex', () => {
           'Catalogs/Тест.xml': { size: 42, mtimeMs: 1700000000123.456, ctimeMs: 1700000000000.789, hash: 'abc' },
           'Catalogs/Валюты/Ext/Help/ru.html': {
             size: 7, mtimeMs: 1700000000123.456, ctimeMs: 1700000000000.789, hash: 'local-abc', baselineHash: 'base-abc',
+          },
+          'Catalogs/Валюты/Ext/Help/deleted.html': {
+            size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true,
           },
         },
       };
@@ -192,6 +202,11 @@ suite('FileStatIndex', () => {
       ['baselineHash — число', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":5}'],
       ['baselineHash — пустая строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":""}'],
       ['baselineHash — null', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":null}'],
+      ['deleted — false', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","deleted":false}'],
+      ['deleted — строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","deleted":"yes"}'],
+      ['tombstone без baselineHash', '{"size":0,"mtimeMs":0,"ctimeMs":0,"hash":"","deleted":true}'],
+      ['tombstone с пустым baselineHash', '{"size":0,"mtimeMs":0,"ctimeMs":0,"hash":"","baselineHash":"","deleted":true}'],
+      ['tombstone с нестроковым hash', '{"size":0,"mtimeMs":0,"ctimeMs":0,"hash":5,"baselineHash":"b","deleted":true}'],
     ];
 
     for (const [title, badEntryJson] of badEntryCases) {
@@ -427,17 +442,20 @@ suite('FileStatIndex', () => {
       assert.strictEqual(second.indexChanged, true);
     });
 
-    test('пересборка индекса сканером сохраняет записи неподдерживаемых файлов и их baselineHash', () => {
+    test('пересборка индекса сканером сохраняет записи неподдерживаемых файлов, tombstone и их baselineHash', () => {
       const farFuture = Date.now() + 3_600_000;
       const empty = createEmptyFileStatIndex(scopeKey);
       const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
       const unsupportedEntry: FileStatEntry = {
         size: 6, mtimeMs: 1000, ctimeMs: 1000, hash: 'local-readme', baselineHash: 'base-readme',
       };
+      const tombstoneEntry: FileStatEntry = {
+        size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true,
+      };
       const withUnsupported: FileStatIndex = {
         schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
         scopeKey,
-        files: { ...first.index.files, 'README.md': unsupportedEntry },
+        files: { ...first.index.files, 'README.md': unsupportedEntry, 'Help/deleted.html': tombstoneEntry },
       };
       saveFileStatIndex(tempRoot, withUnsupported);
       const loaded = loadFileStatIndex(tempRoot, scopeKey);
@@ -447,7 +465,31 @@ suite('FileStatIndex', () => {
       assert.strictEqual(second.hashedCount, 0);
       assert.strictEqual(second.indexChanged, false);
       assert.deepStrictEqual(second.index.files['README.md'], unsupportedEntry);
+      assert.deepStrictEqual(second.index.files['Help/deleted.html'], tombstoneEntry);
       assert.strictEqual('README.md' in second.snapshot.files, false, 'неподдерживаемый файл не попадает в HashCache-снапшот');
+      assert.strictEqual('Help/deleted.html' in second.snapshot.files, false);
+    });
+
+    test('tombstone поддерживаемой записи не переиспользуется и сбрасывается сканером', () => {
+      const farFuture = Date.now() + 3_600_000;
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
+      const supportRel = 'Catalogs/Тест.xml';
+      const forged: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          ...first.index.files,
+          [supportRel]: { ...first.index.files[supportRel], baselineHash: 'b', deleted: true },
+        },
+      };
+
+      const second = buildHashSnapshotWithStatIndex(scopeKey, configDir, forged, farFuture + 1000);
+
+      assert.strictEqual(second.hashedCount, 1);
+      assert.strictEqual(second.indexChanged, true);
+      assert.strictEqual(second.index.files[supportRel].deleted, undefined);
+      assert.strictEqual(second.index.files[supportRel].hash, first.index.files[supportRel].hash);
     });
 
     test('появление/исчезновение baselineHash у поддерживаемой записи считается изменением индекса', () => {
@@ -493,6 +535,7 @@ suite('FileStatIndex', () => {
         'Help/ru.html': { hash: 'h-local', stat: oldStat, baselineHash: 'h-base' },
         'Catalogs/БезBaseline.html': { hash: 'h-local-2', stat: oldStat, baselineHash: null },
         'Catalogs/ПустойBaseline.html': { hash: 'h-local-3', stat: oldStat, baselineHash: '' },
+        'Catalogs/Tombstone.html': { hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'h-deleted', deleted: true },
         'Catalogs/Racy.xml': { hash: 'h-racy', stat: racyStat },
         'Catalogs/Будущий.xml': { hash: 'h-future', stat: futureStat },
       };
@@ -507,6 +550,9 @@ suite('FileStatIndex', () => {
           'Help/ru.html': { ...oldStat, hash: 'h-local', baselineHash: 'h-base' },
           'Catalogs/БезBaseline.html': { ...oldStat, hash: 'h-local-2' },
           'Catalogs/ПустойBaseline.html': { ...oldStat, hash: 'h-local-3' },
+          'Catalogs/Tombstone.html': {
+            size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'h-deleted', deleted: true,
+          },
         },
       });
     });
@@ -553,6 +599,19 @@ suite('FileStatIndex', () => {
       );
       assert.strictEqual(cleared.files['Help/ru.html'].baselineHash, undefined);
       assert.strictEqual(cleared.files['Help/ru.html'].hash, 'local-2');
+
+      const tombstone = { hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'base-deleted', deleted: true as const };
+      const withTombstone = upsertFileStatEntry(cleared, 'Help/deleted.html', tombstone, nowMs);
+      assert.deepStrictEqual(withTombstone.files['Help/deleted.html'], {
+        size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true,
+      });
+      const racyTombstone = upsertFileStatEntry(
+        createEmptyFileStatIndex(scopeKey),
+        'Help/racy.html',
+        { hash: '', stat: racyStat, baselineHash: 'base-racy', deleted: true },
+        nowMs
+      );
+      assert.strictEqual(racyTombstone.files['Help/racy.html'].deleted, true);
     });
 
     test('upsertFileStatEntry с null удаляет запись (в том числе отсутствующую)', () => {

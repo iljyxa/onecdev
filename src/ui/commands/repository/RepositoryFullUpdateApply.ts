@@ -144,7 +144,12 @@ export function updateLocalEntriesAfterApply(
     const isConflict = entry.action === 'conflict-write' || entry.action === 'conflict-delete';
     if (isConflict && choice === 'keep-local') {
       if (entry.localHash === null || !entry.localStat) {
-        Reflect.deleteProperty(next, entry.rel);
+        const tombstone = tombstoneIfUnsupported(entry, entry.repositoryHash);
+        if (tombstone !== null) {
+          next[entry.rel] = tombstone;
+        } else {
+          Reflect.deleteProperty(next, entry.rel);
+        }
       } else {
         next[entry.rel] = keepLocalKnown(entry, entry.localHash, entry.localStat);
       }
@@ -189,14 +194,14 @@ function refreshSkippedLocalEntry(
 ): void {
   const stat = readStatView(absolutePath);
   if (!stat) {
-    Reflect.deleteProperty(next, entry.rel);
+    forgetLocalEntry(next, entry, previous);
     return;
   }
   let hash: string;
   try {
     hash = computeFileHash(absolutePath);
   } catch {
-    Reflect.deleteProperty(next, entry.rel);
+    forgetLocalEntry(next, entry, previous);
     return;
   }
   const known: KnownFileStat = { hash, stat };
@@ -207,6 +212,32 @@ function refreshSkippedLocalEntry(
     }
   }
   next[entry.rel] = known;
+}
+
+/** Локального файла нет: неподдерживаемый baseline храним как tombstone, остальное удаляем. */
+function forgetLocalEntry(
+  next: Record<string, KnownFileStat>,
+  entry: MergePlanEntry,
+  previous: Readonly<Record<string, KnownFileStat>>
+): void {
+  const tombstone = tombstoneIfUnsupported(entry, entry.baseHash ?? existingBaseline(previous, entry.rel));
+  if (tombstone !== null) {
+    next[entry.rel] = tombstone;
+  } else {
+    Reflect.deleteProperty(next, entry.rel);
+  }
+}
+
+function tombstoneIfUnsupported(entry: MergePlanEntry, baseline: string | null): KnownFileStat | null {
+  if (!isSupportedConfigFile(entry.rel) && baseline !== null) {
+    return {
+      hash: '',
+      stat: { size: 0, mtimeMs: 0, ctimeMs: 0 },
+      baselineHash: baseline,
+      deleted: true,
+    };
+  }
+  return null;
 }
 
 function existingBaseline(
@@ -257,7 +288,12 @@ function refreshEntryState(
   const inspection = inspectMergeEntryLocalChange(entry, configRoot, nowMs);
   const previousBaseline = existingBaseline(localEntries, entry.rel);
   if (inspection.currentHash === null || !stat) {
-    Reflect.deleteProperty(localEntries, entry.rel);
+    const tombstone = tombstoneIfUnsupported(entry, entry.baseHash ?? previousBaseline);
+    if (tombstone !== null) {
+      localEntries[entry.rel] = tombstone;
+    } else {
+      Reflect.deleteProperty(localEntries, entry.rel);
+    }
   } else if (isSupportedConfigFile(entry.rel)) {
     localEntries[entry.rel] = { hash: inspection.currentHash, stat };
   } else {
@@ -548,7 +584,7 @@ export function applyFullUpdatePendingInLease(
         index = upsertFileStatEntry(index, entry.rel, null, nowMs);
       } else if (request.choice === 'keep-local') {
         if (entry.localHash === null) {
-          index = upsertFileStatEntry(index, entry.rel, null, nowMs);
+          index = upsertFileStatEntry(index, entry.rel, tombstoneIfUnsupported(entry, entry.repositoryHash), nowMs);
         } else {
           const stat = fs.statSync(absolutePath);
           index = upsertFileStatEntry(

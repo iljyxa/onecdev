@@ -320,7 +320,11 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
       assert.strictEqual(entry.hash, computeFileHash(path.join(projectDir, rel)));
       const stat = fs.statSync(path.join(projectDir, rel));
       assert.deepStrictEqual(entry.stat, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
-      assert.strictEqual(entry.baselineHash, undefined, 'без базовой линии baselineHash не выдумывается');
+      if (isSupportedConfigFile(rel)) {
+        assert.strictEqual(entry.baselineHash, undefined, 'у поддерживаемых baseline хранится в HashCache');
+      } else {
+        assert.strictEqual(entry.baselineHash, result.dumpHashes[rel], 'неподдерживаемый файл получает baseline выгрузки');
+      }
     }
     assert.ok(supportedProject.length > 0);
     assert.deepStrictEqual(Object.keys(result.dumpRelByProjectRel).sort(byName), expectedProject);
@@ -611,14 +615,24 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(warm.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootFiles.length);
     assert.ok(warm.plan.entries.every((entry) => entry.action === 'noop'));
 
-    const legacyIndex = createFileStatIndexFromKnown(scopeKey, first.localEntries, nowMs);
+    const legacyEntries = Object.fromEntries(Object.entries(first.localEntries).map(([rel, known]) => [
+      rel,
+      isSupportedConfigFile(rel) ? known : { hash: known.hash, stat: known.stat },
+    ]));
+    const legacyIndex = createFileStatIndexFromKnown(scopeKey, legacyEntries, nowMs);
     const fallback = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
       baseHashes: supportedBase,
       statIndex: legacyIndex,
     }));
     assert.strictEqual(fallback.metrics.hashedProjectFiles, 0);
-    assert.strictEqual(fallback.metrics.hashedDumpFiles, rootFiles.length);
-    assert.strictEqual(fallback.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootFiles.length);
+    assert.strictEqual(fallback.metrics.hashedDumpFiles, rootFiles.length + 1, 'локальный хеш старого индекса не считается baseline');
+    assert.strictEqual(fallback.metrics.skippedUnchangedDumpFiles, expectedDump.length - rootFiles.length - 1);
+
+    const fromBase = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: first.dumpHashes,
+      statIndex: legacyIndex,
+    }));
+    assert.strictEqual(fromBase.metrics.hashedDumpFiles, rootFiles.length, 'baseline неподдерживаемого файла берётся из baseHashes');
 
     const fromSnapshot = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
       baseHashes: supportedBase,
@@ -769,6 +783,75 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(deleteEntry.action, 'delete');
     assert.strictEqual(deleteEntry.repositoryHash, null);
     assert.strictEqual(deleteEntry.baseHash, deleteFirst.dumpHashes[relHelp]);
+  });
+
+  test('tombstone неподдерживаемого файла сохраняет baseline в localEntries и даёт конфликт удаления', async function () {
+    this.timeout(15000);
+    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-tombstone-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-tombstone-dump-');
+    const target = cfTarget(projectDir);
+    const nowMs = Date.now() + 3_600_000;
+    const relDeleted = 'Catalogs/Валюты/Ext/Help/ru.html';
+    const relPresent = 'Ext/ParentConfigurations.bin';
+    const relAbsent = 'Catalogs/Нет/Ext/Help/gone.html';
+    const relConverted = 'Catalogs/Нет/Ext/Help/converted.html';
+    const relLegacyAbsent = 'Catalogs/Нет/Ext/Help/legacy.html';
+
+    const first = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs));
+    const scopeKey = buildScopeKey('cf', projectDir, '');
+    const tombstone = (baselineHash: string) => ({
+      size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash, deleted: true as const,
+    });
+    const relSupportedAbsent = 'Catalogs/Отсутствует.xml';
+    const statIndex: FileStatIndex = {
+      schemaVersion: 1,
+      scopeKey,
+      files: {
+        [relDeleted]: tombstone(first.dumpHashes[relDeleted]),
+        [relAbsent]: tombstone(first.dumpHashes[relDeleted]),
+        [relConverted]: {
+          size: 5, mtimeMs: 5, ctimeMs: 5, hash: 'local-converted', baselineHash: first.dumpHashes[relDeleted],
+        },
+        [relPresent]: tombstone(first.dumpHashes[relPresent]),
+        [relSupportedAbsent]: tombstone('поддерживаемый-tombstone-игнорируется'),
+        [relLegacyAbsent]: { size: 0, mtimeMs: 0, ctimeMs: 0, hash: 'old-local-hash' },
+      },
+    };
+    fs.rmSync(path.join(projectDir, relDeleted));
+
+    const result = await planRepositoryFullUpdate(optionsFor(target, projectDir, dumpDir, nowMs, {
+      baseHashes: first.dumpHashes,
+      statIndex,
+    }));
+
+    const deletedEntry = result.plan.entries.find((entry) => entry.rel === relDeleted);
+    assert.ok(deletedEntry);
+    assert.strictEqual(deletedEntry.action, 'conflict-write');
+    assert.strictEqual(classifyMergeConflict(deletedEntry), 'deleted');
+    assert.strictEqual(deletedEntry.localHash, null);
+    assert.strictEqual(deletedEntry.baseHash, first.dumpHashes[relDeleted]);
+    assert.deepStrictEqual(result.localEntries[relDeleted], {
+      hash: '',
+      stat: { size: 0, mtimeMs: 0, ctimeMs: 0 },
+      baselineHash: first.dumpHashes[relDeleted],
+      deleted: true,
+    });
+    assert.deepStrictEqual(result.localEntries[relAbsent], {
+      hash: '',
+      stat: { size: 0, mtimeMs: 0, ctimeMs: 0 },
+      baselineHash: first.dumpHashes[relDeleted],
+      deleted: true,
+    });
+    assert.deepStrictEqual(result.localEntries[relConverted], {
+      hash: '',
+      stat: { size: 0, mtimeMs: 0, ctimeMs: 0 },
+      baselineHash: first.dumpHashes[relDeleted],
+      deleted: true,
+    });
+    assert.strictEqual(result.localEntries[relSupportedAbsent], undefined, 'tombstone поддерживаемого пути не сохраняется');
+    assert.strictEqual(result.localEntries[relLegacyAbsent], undefined, 'запись без baselineHash не сохраняется');
+    assert.strictEqual(result.localEntries[relPresent].deleted, undefined, 'локальный файл заменяет tombstone');
+    assert.strictEqual(result.localEntries[relPresent].baselineHash, first.dumpHashes[relPresent]);
   });
 });
 

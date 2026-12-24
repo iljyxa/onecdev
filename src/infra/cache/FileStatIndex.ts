@@ -30,6 +30,8 @@ export interface FileStatEntry {
   hash: string;
   /** Базовая линия версии хранилища для файлов вне HashCache (неподдерживаемые пути). */
   baselineHash?: string;
+  /** Tombstone: локального файла нет, запись хранит только baselineHash неподдерживаемого пути. */
+  deleted?: true;
 }
 
 /**
@@ -59,6 +61,7 @@ export interface KnownFileStat {
   hash: string;
   stat: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>;
   baselineHash?: string | null;
+  deleted?: true;
 }
 
 /** Строит индекс из уже известных хешей и stat без чтения файлов; racy-файлы не попадают в индекс. */
@@ -69,7 +72,7 @@ export function createFileStatIndexFromKnown(
 ): FileStatIndex {
   const files: Record<string, FileStatEntry> = {};
   for (const [relativePath, known] of Object.entries(entries)) {
-    if (!isRacyFileStat(known.stat, nowMs)) {
+    if (known.deleted === true || !isRacyFileStat(known.stat, nowMs)) {
       files[relativePath] = toFileStatEntry(known);
     }
   }
@@ -84,7 +87,7 @@ export function upsertFileStatEntry(
   nowMs: number
 ): FileStatIndex {
   const files: Record<string, FileStatEntry> = { ...index.files };
-  if (known === null || isRacyFileStat(known.stat, nowMs)) {
+  if (known === null || (known.deleted !== true && isRacyFileStat(known.stat, nowMs))) {
     Reflect.deleteProperty(files, rel);
   } else {
     files[rel] = toFileStatEntry(known);
@@ -101,6 +104,9 @@ function toFileStatEntry(known: KnownFileStat): FileStatEntry {
   };
   if (typeof known.baselineHash === 'string' && known.baselineHash.length > 0) {
     entry.baselineHash = known.baselineHash;
+  }
+  if (known.deleted === true) {
+    entry.deleted = true;
   }
   return entry;
 }
@@ -135,6 +141,9 @@ export function loadFileStatIndex(projectRoot: string, scopeKey: string): FileSt
       if (value.baselineHash !== undefined) {
         entry.baselineHash = value.baselineHash;
       }
+      if (value.deleted === true) {
+        entry.deleted = true;
+      }
       files[relativePath] = entry;
     }
   }
@@ -155,7 +164,7 @@ export function isFileStatEntryReusable(
   entry: FileStatEntry | undefined,
   stat: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>
 ): entry is FileStatEntry {
-  if (!entry) {
+  if (!entry || entry.deleted === true) {
     return false;
   }
   // ctime входит в критерий, т.к. его нельзя выставить utimes: подмена mtime
@@ -288,7 +297,8 @@ function hasSameEntries(
       && left.mtimeMs === right.mtimeMs
       && left.ctimeMs === right.ctimeMs
       && left.hash === right.hash
-      && left.baselineHash === right.baselineHash;
+      && left.baselineHash === right.baselineHash
+      && left.deleted === right.deleted;
   });
 }
 
@@ -297,14 +307,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isFileStatEntry(value: unknown): value is FileStatEntry {
-  return isPlainObject(value)
-    && isFiniteNumber(value.size)
-    && isFiniteNumber(value.mtimeMs)
-    && isFiniteNumber(value.ctimeMs)
-    && typeof value.hash === 'string'
-    && value.hash.length > 0
-    && (value.baselineHash === undefined
-      || (typeof value.baselineHash === 'string' && value.baselineHash.length > 0));
+  if (
+    !isPlainObject(value)
+    || !isFiniteNumber(value.size)
+    || !isFiniteNumber(value.mtimeMs)
+    || !isFiniteNumber(value.ctimeMs)
+    || typeof value.hash !== 'string'
+    || (value.deleted !== undefined && value.deleted !== true)
+    || (value.baselineHash !== undefined
+      && (typeof value.baselineHash !== 'string' || value.baselineHash.length === 0))
+  ) {
+    return false;
+  }
+  if (value.deleted === true) {
+    return value.baselineHash !== undefined;
+  }
+  return value.hash.length > 0;
 }
 
 function isFiniteNumber(value: unknown): value is number {

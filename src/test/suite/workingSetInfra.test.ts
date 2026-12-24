@@ -258,11 +258,18 @@ suite('#189 UnloadedChangesScanner — не загруженные в базу �
     const unsupportedEntry = {
       size: 12, mtimeMs: 1000, ctimeMs: 1000, hash: 'local-html', baselineHash: 'base-html',
     };
+    const tombstoneEntry = {
+      size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true as const,
+    };
     const loaded = loadFileStatIndex(ws.projectRoot, scopeKey);
     saveFileStatIndex(ws.projectRoot, {
       schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
       scopeKey,
-      files: { ...loaded.files, 'Catalogs/Валюты/Ext/Help/ru.html': unsupportedEntry },
+      files: {
+        ...loaded.files,
+        'Catalogs/Валюты/Ext/Help/ru.html': unsupportedEntry,
+        'Catalogs/Валюты/Ext/Help/deleted.html': tombstoneEntry,
+      },
     });
 
     const second = await scanner.scan({ kind: 'cf', rootPath: ws.configRoot });
@@ -271,6 +278,7 @@ suite('#189 UnloadedChangesScanner — не загруженные в базу �
     assert.strictEqual(second.changed.size, 0);
     assert.strictEqual(second.deleted.size, 0);
     assert.deepStrictEqual(index.files['Catalogs/Валюты/Ext/Help/ru.html'], unsupportedEntry);
+    assert.deepStrictEqual(index.files['Catalogs/Валюты/Ext/Help/deleted.html'], tombstoneEntry);
   });
 
   test('сбой записи stat-индекса не обрывает подсчёт', async () => {

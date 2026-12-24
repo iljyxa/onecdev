@@ -333,6 +333,11 @@ suite('RepositoryFullUpdatePerformance — крупная конфигураци
       assert.ok(unsupportedProject.length > 0);
       for (const rel of unsupportedProject) {
         assert.ok(savedStatIndex.files[rel], `неподдерживаемый файл ${rel} должен быть в stat-индексе`);
+        assert.strictEqual(
+          savedStatIndex.files[rel].baselineHash,
+          computeFileHash(path.join(dumpDir, rel)),
+          `неподдерживаемый файл ${rel} должен получить baseline выгрузки`
+        );
       }
 
       h.outputLines.length = 0;

@@ -1124,6 +1124,120 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
       h.cleanup();
     }
   });
+
+  test('локально добавленный неподдерживаемый файл: keep-local два обновления дают конфликт, replace удаляет', async () => {
+    const h = createHarness(EXAMPLE_CF_221);
+    roots.push(h.workspaceRoot);
+    try {
+      const key = saveBaseline(h);
+      const rel = 'Catalogs/Валюты/Ext/Help/local.html';
+      const localPath = path.join(h.configRoot, rel);
+      fs.mkdirSync(path.dirname(localPath), { recursive: true });
+      fs.writeFileSync(localPath, '<html>локальный</html>', 'utf-8');
+      const localHash = computeFileHash(localPath);
+      const dumpDir = makeDump(h);
+      roots.push(dumpDir);
+      let choice: 'keep-local' | 'replace' = 'keep-local';
+      const d = createDeps(h, dumpDir, {
+        chooseConflictResolution: (summary) => {
+          d.summaries.push(summary);
+          return Promise.resolve(choice);
+        },
+      });
+
+      const first = await runUpdate(h, d);
+      assert.strictEqual(first.outcome, 'done');
+      assert.deepStrictEqual(d.summaries[0].files, [rel]);
+      assert.strictEqual(first.conflicts.find((item) => item.path === rel)?.kind, 'added');
+      assert.ok(fs.existsSync(localPath));
+      const afterFirst = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterFirst.files[rel].hash, localHash);
+      assert.strictEqual(afterFirst.files[rel].baselineHash, undefined, 'локально добавленный файл не получает baseline');
+      assert.strictEqual(afterFirst.files[rel].deleted, undefined);
+
+      const second = await runUpdate(h, d);
+      assert.strictEqual(second.outcome, 'done');
+      assert.strictEqual(d.summaries.length, 2);
+      assert.deepStrictEqual(d.summaries[1].files, [rel]);
+      const secondConflict = second.conflicts.find((item) => item.path === rel);
+      assert.ok(secondConflict);
+      assert.strictEqual(secondConflict.kind, 'added');
+      assert.ok(fs.existsSync(localPath), 'повторное обновление не удаляет локально добавленный файл молча');
+
+      choice = 'replace';
+      const third = await runUpdate(h, d);
+      assert.strictEqual(third.outcome, 'done');
+      assert.strictEqual(d.summaries.length, 3);
+      assert.strictEqual(fs.existsSync(localPath), false);
+      assert.ok(third.deletedFiles.includes(localPath));
+      assert.strictEqual(loadFileStatIndex(h.workspaceRoot, key).files[rel], undefined);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  test('локально удалённый неподдерживаемый файл: keep-local оставляет tombstone и конфликт, replace восстанавливает', async () => {
+    const h = createHarness(EXAMPLE_CF_221);
+    roots.push(h.workspaceRoot);
+    try {
+      const key = saveBaseline(h);
+      const rel = 'Catalogs/Валюты/Ext/Help/ru.html';
+      const localPath = path.join(h.configRoot, rel);
+      const dumpDir = makeDump(h);
+      roots.push(dumpDir);
+      const dumpHash = computeFileHash(path.join(dumpDir, rel));
+      const warm = await runUpdate(h, createDeps(h, dumpDir));
+      assert.strictEqual(warm.outcome, 'done', `ожидался успех: ${[...warm.warnings, ...warm.messages].join(' | ')}`);
+      const baselineIndex = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(baselineIndex.files[rel].baselineHash, dumpHash);
+      fs.rmSync(localPath, { force: true });
+
+      let choice: 'keep-local' | 'replace' = 'keep-local';
+      const d = createDeps(h, dumpDir, {
+        chooseConflictResolution: (summary) => {
+          d.summaries.push(summary);
+          return Promise.resolve(choice);
+        },
+      });
+      const first = await runUpdate(h, d);
+      assert.strictEqual(first.outcome, 'done');
+      assert.deepStrictEqual(d.summaries[0].files, [rel]);
+      const firstConflict = first.conflicts.find((item) => item.path === rel);
+      assert.ok(firstConflict);
+      assert.strictEqual(firstConflict.kind, 'deleted');
+      assert.strictEqual(firstConflict.hasBaseline, true);
+      assert.strictEqual(firstConflict.baseHash, dumpHash);
+      assert.strictEqual(fs.existsSync(localPath), false);
+      const afterFirst = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterFirst.files[rel].deleted, true);
+      assert.strictEqual(afterFirst.files[rel].baselineHash, dumpHash);
+
+      const second = await runUpdate(h, d);
+      assert.strictEqual(second.outcome, 'done');
+      assert.strictEqual(d.summaries.length, 2);
+      assert.deepStrictEqual(d.summaries[1].files, [rel]);
+      const secondConflict = second.conflicts.find((item) => item.path === rel);
+      assert.ok(secondConflict);
+      assert.strictEqual(secondConflict.kind, 'deleted');
+      assert.strictEqual(fs.existsSync(localPath), false, 'удаление пользователя не должно затираться молча');
+      const afterSecond = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterSecond.files[rel].deleted, true);
+      assert.strictEqual(afterSecond.files[rel].baselineHash, dumpHash);
+
+      choice = 'replace';
+      const third = await runUpdate(h, d);
+      assert.strictEqual(third.outcome, 'done');
+      assert.strictEqual(d.summaries.length, 3);
+      assert.ok(fs.existsSync(localPath));
+      assert.strictEqual(fs.readFileSync(localPath, 'utf-8'), fs.readFileSync(path.join(dumpDir, rel), 'utf-8'));
+      const afterReplace = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterReplace.files[rel].deleted, undefined);
+      assert.strictEqual(afterReplace.files[rel].hash, dumpHash);
+      assert.strictEqual(afterReplace.files[rel].baselineHash, dumpHash);
+    } finally {
+      h.cleanup();
+    }
+  });
 });
 
 suite('RepositoryFullUpdate — занятость guard, ошибки и восстановление', function () {
@@ -1921,6 +2035,93 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
     }
   });
 
+  test('MCP: локально удалённый неподдерживаемый файл сохраняет tombstone при keep-local и восстанавливается replace', async () => {
+    const h = createHarness(EXAMPLE_CF_221);
+    roots.push(h.workspaceRoot);
+    try {
+      const key = saveBaseline(h);
+      const rel = 'Catalogs/Валюты/Ext/Help/ru.html';
+      const localPath = path.join(h.configRoot, rel);
+      const dumpDir = makeDump(h);
+      roots.push(dumpDir);
+      const dumpHash = computeFileHash(path.join(dumpDir, rel));
+      const warm = await runUpdate(h, createDeps(h, dumpDir), { mode: 'mcp' });
+      assert.strictEqual(warm.outcome, 'done', `ожидался успех: ${[...warm.warnings, ...warm.messages].join(' | ')}`);
+      assert.strictEqual(loadFileStatIndex(h.workspaceRoot, key).files[rel].baselineHash, dumpHash);
+      fs.rmSync(localPath, { force: true });
+
+      const first = await runUpdate(
+        h,
+        createDeps(h, dumpDir, {
+          chooseConflictResolution: notCalled('chooseConflictResolution'),
+          openDiffs: notCalled('openDiffs'),
+        }),
+        { mode: 'mcp' }
+      );
+      assert.strictEqual(first.outcome, 'conflict');
+      assert.ok(first.pending);
+      const firstConflict = first.conflicts.find((item) => item.path === rel);
+      assert.ok(firstConflict);
+      assert.strictEqual(firstConflict.kind, 'deleted');
+      assert.strictEqual(fs.existsSync(localPath), false);
+      const afterFirst = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterFirst.files[rel].deleted, true);
+      assert.strictEqual(afterFirst.files[rel].baselineHash, dumpHash);
+
+      const keepLocal = await runUpdate(
+        h,
+        createDeps(h, dumpDir, {
+          chooseConflictResolution: notCalled('chooseConflictResolution'),
+          openDiffs: notCalled('openDiffs'),
+        }),
+        { mode: 'mcp', pending: { id: first.pending.id, choice: 'keep-local' } }
+      );
+      assert.strictEqual(keepLocal.outcome, 'done', `ожидался успех: ${[...keepLocal.warnings, ...keepLocal.messages].join(' | ')}`);
+      assert.strictEqual(fs.existsSync(localPath), false);
+      const afterKeepLocal = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterKeepLocal.files[rel].deleted, true);
+      assert.strictEqual(afterKeepLocal.files[rel].baselineHash, dumpHash);
+
+      const second = await runUpdate(
+        h,
+        createDeps(h, dumpDir, {
+          chooseConflictResolution: notCalled('chooseConflictResolution'),
+          openDiffs: notCalled('openDiffs'),
+        }),
+        { mode: 'mcp' }
+      );
+      assert.strictEqual(second.outcome, 'conflict');
+      assert.ok(second.pending);
+      const secondConflict = second.conflicts.find((item) => item.path === rel);
+      assert.ok(secondConflict);
+      assert.strictEqual(secondConflict.kind, 'deleted');
+      assert.strictEqual(fs.existsSync(localPath), false, 'выгрузка не должна молча вернуть удалённый файл');
+
+      const replace = await runUpdate(
+        h,
+        createDeps(h, dumpDir, {
+          chooseConflictResolution: notCalled('chooseConflictResolution'),
+          openDiffs: notCalled('openDiffs'),
+        }),
+        { mode: 'mcp', pending: { id: second.pending.id, choice: 'replace' } }
+      );
+      assert.strictEqual(replace.outcome, 'done', `ожидался успех: ${[...replace.warnings, ...replace.messages].join(' | ')}`);
+      assert.ok(fs.existsSync(localPath));
+      assert.strictEqual(fs.readFileSync(localPath, 'utf-8'), fs.readFileSync(path.join(dumpDir, rel), 'utf-8'));
+      const afterReplace = loadFileStatIndex(h.workspaceRoot, key);
+      assert.strictEqual(afterReplace.files[rel].deleted, undefined);
+      assert.strictEqual(afterReplace.files[rel].hash, dumpHash);
+      assert.strictEqual(afterReplace.files[rel].baselineHash, dumpHash);
+
+      const finalRun = await runUpdate(h, createDeps(h, dumpDir), { mode: 'mcp' });
+      assert.strictEqual(finalRun.outcome, 'done');
+      assert.deepStrictEqual(finalRun.conflicts, []);
+      assert.deepStrictEqual(finalRun.changedFiles, []);
+    } finally {
+      h.cleanup();
+    }
+  });
+
   test('повреждённый pending с небезопасным путём даёт stale и не меняет файлы вне configRoot', async () => {
     const h = createHarness(EXAMPLE_CF_221);
     roots.push(h.workspaceRoot);
@@ -2150,6 +2351,8 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
       const keepAddedUnsupported = 'Catalogs/Добавлен.html';
       const keepSupported = 'Catalogs/Валюты.xml';
       const keepDeletedSupported = 'Catalogs/УдалёнЛокально.xml';
+      const keepDeletedUnsupported = 'Catalogs/Удалён/Ext/Help/deleted.html';
+      const keepDeletedUnsupportedNoRepo = 'Catalogs/Удалён/Ext/Help/no-repo.html';
       const keepMissingStat = 'Catalogs/БезStat.xml';
       const writtenNullRepo = 'Catalogs/БезВерсии.xml';
       const writePath = (rel: string, content: string): { hash: string; stat: { size: number; mtimeMs: number; ctimeMs: number } } => {
@@ -2182,6 +2385,14 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
           localHash: keepSupportedFile.hash, localStat: keepSupportedFile.stat, baseHash: 'base',
         },
         { rel: keepDeletedSupported, action: 'conflict-write', repositoryHash: 'repo-deleted', localHash: null, baseHash: 'base' },
+        {
+          rel: keepDeletedUnsupported, action: 'conflict-write', repositoryHash: 'repo-deleted-html',
+          localHash: null, baseHash: 'old-html',
+        },
+        {
+          rel: keepDeletedUnsupportedNoRepo, action: 'conflict-write', repositoryHash: null,
+          localHash: null, baseHash: null,
+        },
         { rel: keepMissingStat, action: 'conflict-write', repositoryHash: 'repo-stat', localHash: 'local', baseHash: 'base' },
         { rel: writtenNullRepo, action: 'write', repositoryHash: null, localHash: 'old', baseHash: 'old' },
       ];
@@ -2194,6 +2405,8 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
           [keepUnsupported]: { hash: 'old-local', stat: oldStat, baselineHash: 'old-base' },
           [keepSupported]: { hash: 'old-local', stat: oldStat },
           [keepDeletedSupported]: { hash: 'old', stat: oldStat },
+          [keepDeletedUnsupported]: { hash: 'old', stat: oldStat, baselineHash: 'old-html' },
+          [keepDeletedUnsupportedNoRepo]: { hash: 'old', stat: oldStat, baselineHash: 'old-no-repo' },
           [keepMissingStat]: { hash: 'old', stat: oldStat },
           [writtenNullRepo]: { hash: 'old', stat: oldStat },
         },
@@ -2228,6 +2441,13 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
       assert.strictEqual(next[keepSupported].hash, keepSupportedFile.hash);
       assert.strictEqual(next[keepSupported].baselineHash, undefined);
       assert.strictEqual(next[keepDeletedSupported], undefined);
+      assert.deepStrictEqual(next[keepDeletedUnsupported], {
+        hash: '',
+        stat: { size: 0, mtimeMs: 0, ctimeMs: 0 },
+        baselineHash: 'repo-deleted-html',
+        deleted: true,
+      });
+      assert.strictEqual(next[keepDeletedUnsupportedNoRepo], undefined);
       assert.strictEqual(next[keepMissingStat], undefined);
       assert.strictEqual(next[writtenNullRepo], undefined);
     } finally {
@@ -2251,7 +2471,11 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
       const unsupportedPrevRel = 'Catalogs/Валюты/Ext/Help/prev.html';
       const unsupportedNoBaselineRel = 'Catalogs/Валюты/Ext/Help/new.html';
       const missingRel = 'Catalogs/Пропал.xml';
+      const missingUnsupportedRel = 'Catalogs/Пропал.html';
+      const missingUnsupportedPrevRel = 'Catalogs/ПропалPrev.html';
+      const missingUnsupportedNoBaseRel = 'Catalogs/ПропалNoBase.html';
       const directoryRel = 'Catalogs/Каталог.html';
+      const supportedDirectoryRel = 'Catalogs/Каталог.xml';
       const leftoverRel = 'Catalogs/Остаток.html';
       const supportedFile = write(supportedRel, 'новый supported');
       const unsupportedFile = write(unsupportedRel, 'новый unsupported');
@@ -2259,6 +2483,7 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
       const unsupportedNoBaselineFile = write(unsupportedNoBaselineRel, 'новый без baseline');
       const leftoverFile = write(leftoverRel, 'новый остаток');
       fs.mkdirSync(path.join(root, directoryRel), { recursive: true });
+      fs.mkdirSync(path.join(root, supportedDirectoryRel), { recursive: true });
       const skipped = (rel: string, patch: Partial<MergePlanEntry> = {}): MergePlanEntry => ({
         rel, action: 'write', repositoryHash: 'repo-new', localHash: 'old-local', baseHash: 'base-old', localStat: oldStat, ...patch,
       });
@@ -2268,11 +2493,15 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
         skipped(unsupportedPrevRel, { baseHash: null }),
         skipped(unsupportedNoBaselineRel, { baseHash: null }),
         skipped(missingRel),
+        skipped(missingUnsupportedRel, { baseHash: 'base-missing' }),
+        skipped(missingUnsupportedPrevRel, { baseHash: null }),
+        skipped(missingUnsupportedNoBaseRel, { baseHash: null }),
         skipped(directoryRel),
+        skipped(supportedDirectoryRel),
         skipped(leftoverRel, { baseHash: 'base-leftover' }),
       ];
       const plan: MergePlan = {
-        entries: skippedEntries.slice(0, 6),
+        entries: skippedEntries.filter((entry) => entry.rel !== leftoverRel),
         conflicts: [], silent: [], skipped: [], hasConflicts: false,
       };
 
@@ -2282,6 +2511,7 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
           [unsupportedRel]: { hash: 'old-local', stat: oldStat, baselineHash: 'previous-base' },
           [unsupportedPrevRel]: { hash: 'old-local', stat: oldStat, baselineHash: 'prev-index-base' },
           [missingRel]: { hash: 'old-local', stat: oldStat },
+          [missingUnsupportedPrevRel]: { hash: 'old-local', stat: oldStat, baselineHash: 'prev-missing-base' },
           [directoryRel]: { hash: 'old-local', stat: oldStat },
         },
         plan,
@@ -2308,7 +2538,17 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
       assert.strictEqual(next[unsupportedNoBaselineRel].hash, unsupportedNoBaselineFile.hash);
       assert.strictEqual(next[unsupportedNoBaselineRel].baselineHash, undefined);
       assert.strictEqual(next[missingRel], undefined);
-      assert.strictEqual(next[directoryRel], undefined);
+      assert.deepStrictEqual(next[missingUnsupportedRel], {
+        hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'base-missing', deleted: true,
+      });
+      assert.deepStrictEqual(next[missingUnsupportedPrevRel], {
+        hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'prev-missing-base', deleted: true,
+      });
+      assert.strictEqual(next[missingUnsupportedNoBaseRel], undefined);
+      assert.deepStrictEqual(next[directoryRel], {
+        hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'base-old', deleted: true,
+      });
+      assert.strictEqual(next[supportedDirectoryRel], undefined);
       assert.strictEqual(next[leftoverRel].hash, leftoverFile.hash);
       assert.strictEqual(next[leftoverRel].baselineHash, 'base-leftover');
     } finally {
@@ -2355,7 +2595,43 @@ suite('RepositoryFullUpdateApply — граничные состояния FileS
       const missingRel = 'Catalogs/Валюты/Ext/Help/missing.html';
       const missingEntries: typeof localEntries = { [missingRel]: { hash: 'old', stat: oldStat } };
       planSkippedConcurrentEntries([{ ...entry, rel: missingRel, baseHash: 'x' }], root, Date.now() + 3_600_000, missingEntries);
-      assert.strictEqual(missingEntries[missingRel], undefined);
+      assert.deepStrictEqual(missingEntries[missingRel], {
+        hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'x', deleted: true,
+      });
+
+      const missingPrevRel = 'Catalogs/Валюты/Ext/Help/missing-prev.html';
+      const missingPrevEntries: typeof localEntries = {
+        [missingPrevRel]: { hash: 'old', stat: oldStat, baselineHash: 'prev-deleted-base' },
+      };
+      planSkippedConcurrentEntries(
+        [{ ...entry, rel: missingPrevRel, baseHash: null }],
+        root,
+        Date.now() + 3_600_000,
+        missingPrevEntries
+      );
+      assert.deepStrictEqual(missingPrevEntries[missingPrevRel], {
+        hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'prev-deleted-base', deleted: true,
+      });
+
+      const missingSupportedRel = 'Catalogs/Пропал.xml';
+      const missingSupportedEntries: typeof localEntries = { [missingSupportedRel]: { hash: 'old', stat: oldStat } };
+      planSkippedConcurrentEntries(
+        [{ ...entry, rel: missingSupportedRel, baseHash: 'x' }],
+        root,
+        Date.now() + 3_600_000,
+        missingSupportedEntries
+      );
+      assert.strictEqual(missingSupportedEntries[missingSupportedRel], undefined);
+
+      const missingNoBaseRel = 'Catalogs/Валюты/Ext/Help/missing-no-base.html';
+      const missingNoBaseEntries: typeof localEntries = { [missingNoBaseRel]: { hash: 'old', stat: oldStat } };
+      planSkippedConcurrentEntries(
+        [{ ...entry, rel: missingNoBaseRel, baseHash: null }],
+        root,
+        Date.now() + 3_600_000,
+        missingNoBaseEntries
+      );
+      assert.strictEqual(missingNoBaseEntries[missingNoBaseRel], undefined);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
