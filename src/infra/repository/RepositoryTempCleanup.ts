@@ -38,6 +38,11 @@ export function getRepositoryMergeRoot(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'merge');
 }
 
+/** Ожидающие разрешения конфликтов MCP-сессии полного обновления. */
+export function getRepositoryPendingDir(workspaceRoot: string): string {
+  return path.join(getRepositoryTempRoot(workspaceRoot), 'pending');
+}
+
 /** Отсутствие каталога — нормальное состояние «чистить нечего»; прочие сбои — наружу. */
 export function readDirOrEmpty(dir: string): fs.Dirent[] {
   try {

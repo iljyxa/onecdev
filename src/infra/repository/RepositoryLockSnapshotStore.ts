@@ -93,7 +93,8 @@ export class RepositoryLockSnapshotStore {
     scope: ObjectScope,
     keepFromProject: readonly string[] = [],
     depth: ScopeDepth = 'unit',
-    subordinates?: readonly string[]
+    subordinates?: readonly string[],
+    knownHashes?: Readonly<Record<string, string>>
   ): Record<string, string> {
     const snapshotDir = this.resolveSnapshotDir(target, fullName);
     // Актуален только снимок последнего захвата — предыдущий затирается.
@@ -111,7 +112,7 @@ export class RepositoryLockSnapshotStore {
       const destination = path.join(snapshotDir, 'files', rel);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(source, destination);
-      hashes[rel] = computeFileHash(source);
+      hashes[rel] = lookupKnownHash(knownHashes, rel) ?? computeFileHash(source);
     }
     this.writeManifest(snapshotDir, {
       version: SNAPSHOT_MANIFEST_VERSION,
@@ -288,14 +289,23 @@ export class RepositoryLockSnapshotStore {
     overrides: Readonly<Record<string, string>> = {},
     excludeRels: readonly string[] = []
   ): void {
-    const filePath = this.resolveRootManifestPath(target);
-    // Старый манифест описывает прошлый захват: при сбое записи он не должен остаться эталоном.
-    this.removeTree(filePath);
     const excluded = new Set(excludeRels);
     const hashes = Object.fromEntries(
       Object.entries({ ...hashScopeFiles(target.configRoot, ALL_SCOPE), ...overrides }).filter(([rel]) => !excluded.has(rel))
     );
-    const manifest: RootManifest = { version: 1, hashes };
+    this.writeRootManifest(target, hashes);
+  }
+
+  /** Root-манифест из уже известных хешей выгрузки — без повторного чтения файлов. */
+  captureRootManifestFromHashes(target: RepositoryTarget, hashes: Readonly<Record<string, string>>): void {
+    this.writeRootManifest(target, { ...hashes });
+  }
+
+  private writeRootManifest(target: RepositoryTarget, hashes: Readonly<Record<string, string>>): void {
+    const filePath = this.resolveRootManifestPath(target);
+    // Старый манифест описывает прошлый захват: при сбое записи он не должен остаться эталоном.
+    this.removeTree(filePath);
+    const manifest: RootManifest = { version: 1, hashes: { ...hashes } };
     mkdirInsideServiceDir(this.workspaceRoot, path.dirname(filePath));
     fs.writeFileSync(filePath, `${JSON.stringify(manifest)}\n`, 'utf-8');
   }
@@ -382,6 +392,10 @@ export function hashScopeFiles(baseDir: string, scope: ObjectScope): Record<stri
     hashes[rel] = computeFileHash(path.join(baseDir, rel));
   }
   return hashes;
+}
+
+function lookupKnownHash(hashes: Readonly<Record<string, string>> | undefined, rel: string): string | undefined {
+  return hashes && Object.prototype.hasOwnProperty.call(hashes, rel) ? hashes[rel] : undefined;
 }
 
 function hashIfExists(filePath: string): string | undefined {

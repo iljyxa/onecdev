@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { computeFileHash } from '../cache/HashCache';
+import { isRacyFileStat } from '../cache/FileStatIndex';
 import {
   collectScopeFiles,
   detectScopeLayout,
@@ -29,6 +30,8 @@ export interface MergeFileState {
   incomplete?: boolean;
   /** Несохранённый редактор: молча перезаписывать/удалять файл нельзя. */
   forceConflict?: boolean;
+  /** Статистика локального файла на момент плана — быстрый фильтр перепроверки перед записью. */
+  localStat?: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>;
 }
 
 export type MergeAction = 'noop' | 'write' | 'delete' | 'conflict-write' | 'conflict-delete' | 'skip-incomplete';
@@ -102,6 +105,56 @@ export function planRepositoryMerge(states: readonly MergeFileState[]): MergePla
     skipped: entries.filter((entry) => entry.action === 'skip-incomplete'),
     hasConflicts: conflicts.length > 0,
   };
+}
+
+export type FullUpdateConflictKind = 'modified' | 'added' | 'deleted';
+
+/** Классификация конфликта для диалога/структурированного ответа MCP. */
+export function classifyMergeConflict(entry: MergePlanEntry): FullUpdateConflictKind {
+  if (entry.localHash === null && entry.baseHash !== null) {
+    return 'deleted';
+  }
+  if (entry.localHash !== null && entry.baseHash === null) {
+    return 'added';
+  }
+  return 'modified';
+}
+
+/**
+ * Проверяет, изменился ли локальный файл относительно состояния в плане.
+ * `localStat` — лишь быстрый фильтр: совпадение stat внутри racy-окна или его
+ * отсутствие заставляют прочитать файл и сравнить хеш.
+ */
+export function inspectMergeEntryLocalChange(
+  entry: MergeFileState,
+  configRoot: string,
+  nowMs: number
+): { changed: boolean; currentHash: string | null } {
+  const projectPath = path.join(configRoot, entry.rel);
+  let stat: fs.Stats | null;
+  try {
+    stat = fs.statSync(projectPath);
+  } catch {
+    stat = null;
+  }
+  if (stat === null) {
+    return { changed: entry.localHash !== null, currentHash: null };
+  }
+  if (entry.localHash === null) {
+    return { changed: true, currentHash: computeFileHash(projectPath) };
+  }
+  if (entry.localStat && sameStat(entry.localStat, stat) && !isRacyFileStat(stat, nowMs)) {
+    return { changed: false, currentHash: entry.localHash };
+  }
+  const currentHash = computeFileHash(projectPath);
+  return { changed: currentHash !== entry.localHash, currentHash };
+}
+
+function sameStat(
+  left: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>,
+  right: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>
+): boolean {
+  return left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
 /** Файл, который имеет смысл показывать в текстовом диффе. */

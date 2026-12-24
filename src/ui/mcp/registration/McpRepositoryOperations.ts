@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
+import type { MergeChoice } from '../../../infra/repository/RepositoryMergeApplier';
 import { getRootLockName, isRootLockName } from '../../../infra/repository/RepositoryObjectNames';
 import { isRepositoryUnitNode, type RepositoryNodeRef } from '../../../infra/repository/RepositoryService';
 import { confirmRepositoryOperation } from '../../commands/repository/RepositoryCommandDialogs';
@@ -11,6 +12,7 @@ import {
   type RepositoryFileSyncDeps,
   type RepositoryFlowOutcome,
 } from '../../commands/repository/RepositoryFileSyncShared';
+import { runRepositoryFullUpdate } from '../../commands/repository/RepositoryFullUpdate';
 import { runRepositoryLockFlow, runRepositoryUpdateFlow } from '../../commands/repository/RepositoryLockSync';
 import { syncTargets } from '../../commands/repository/RepositoryLockStatusCommands';
 import { runRepositoryUnlockFlow } from '../../commands/repository/RepositoryUnlockSync';
@@ -23,7 +25,12 @@ interface RepositoryOperationInput {
   version?: number;
   force?: boolean;
   rollbackFiles?: boolean;
+  full?: boolean;
+  pendingId?: string;
+  resolution?: MergeChoice;
 }
+
+const ROOT_NODE_KINDS: ReadonlySet<string> = new Set(['configuration', 'extension']);
 
 type RepositoryOperation = 'lock' | 'unlock' | 'update';
 
@@ -98,9 +105,129 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_update', {
     title: 'Получить из хранилища',
-    description: 'Получает актуальную или указанную версию единицы хранилища. Требует подтверждения пользователя в редакторе до запуска.',
-    inputSchema: z.object({ ...subjectInput, version: z.number().int().positive().optional() }),
-  }, (input, { signal }) => gate.wrapAsync(() => runOperation('update', input, deps, repositoryDeps, signal)));
+    description: 'Получает актуальную или указанную версию единицы хранилища; обычный вызов требует подтверждения в редакторе. '
+      + 'full: true — полное обновление корня конфигурации или расширения без подтверждения и предпроверки: при конфликтах '
+      + 'возвращает outcome conflict, conflictDetails и pending, продолжите вызов с full: true, pendingId и resolution '
+      + '(compare/replace/keep-local).',
+    inputSchema: z.object({
+      ...subjectInput,
+      version: z.number().int().positive().optional(),
+      full: z.boolean().optional(),
+      pendingId: z.string().min(1).optional(),
+      resolution: z.enum(['compare', 'replace', 'keep-local']).optional(),
+    }),
+  }, (input, { signal }) => gate.wrapAsync(() => {
+    validateUpdateArguments(input);
+    return input.full === true
+      ? runFullUpdate(input, deps, repositoryDeps, signal)
+      : runOperation('update', input, deps, repositoryDeps, signal);
+  }));
+}
+
+function validateUpdateArguments(input: RepositoryOperationInput): void {
+  if (input.pendingId !== undefined && input.resolution === undefined) {
+    throw new Error('Параметры pendingId и resolution передаются только вместе.');
+  }
+  if (input.pendingId === undefined && input.resolution !== undefined) {
+    throw new Error('Параметры pendingId и resolution передаются только вместе.');
+  }
+  if (input.resolution !== undefined && input.full !== true) {
+    throw new Error('Параметры pendingId и resolution допустимы только при full: true.');
+  }
+  if (input.full === true && input.version !== undefined) {
+    throw new Error('Полное обновление (full: true) несовместимо с параметром version.');
+  }
+}
+
+async function runFullUpdate(
+  input: RepositoryOperationInput,
+  deps: McpRegistrationDeps,
+  repositoryDeps: McpRepositoryOperationDeps,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const { services } = deps;
+  const { path, node, target } = resolveSubject(input.path, input.configuration, deps);
+  if (!ROOT_NODE_KINDS.has(String(node.nodeKind))) {
+    throw new Error(
+      `Полное обновление (full: true) доступно только для корня конфигурации или расширения `
+      + `(«Конфигурация» или «Расширение»); путь «${input.path}» указывает на ${String(node.nodeKind)}. `
+      + 'Укажите канонический путь корня.'
+    );
+  }
+  if (signal.aborted) {
+    return {
+      path,
+      target: target.displayName,
+      outcome: 'cancelled',
+      fullUpdate: true,
+      recursive: false,
+      units: [],
+      changedFiles: [],
+      deletedFiles: [],
+      conflicts: [],
+      warnings: [],
+      messages: ['Операция отменена.'],
+    };
+  }
+  const messages: string[] = [];
+  const warnings: string[] = [];
+  const flow: RepositoryFileSyncDeps = {
+    ...repositoryDeps.flow,
+    notifyBusy: (message) => { messages.push(message); },
+    notifyInfo: (message) => { messages.push(message); },
+    notifyWarning: (message) => { warnings.push(message); },
+    notifyError: (message) => { warnings.push(message); },
+  };
+  const options = input.pendingId !== undefined && input.resolution !== undefined
+    ? { mode: 'mcp' as const, pending: { id: input.pendingId, choice: input.resolution } }
+    : { mode: 'mcp' as const };
+  const result = await runRepositoryFullUpdate(target, services, flow, options);
+  if (result.outcome === 'done') {
+    refreshRepositoryUi(services);
+  }
+  const pending = result.pending
+    ? {
+        ...result.pending,
+        nextCall: {
+          ...result.pending.nextCall,
+          arguments: {
+            ...result.pending.nextCall.arguments,
+            path: input.path,
+            ...(input.configuration !== undefined ? { configuration: input.configuration } : {}),
+          },
+        },
+      }
+    : undefined;
+  const response: Record<string, unknown> = {
+    path,
+    target: target.displayName,
+    outcome: result.outcome,
+    fullUpdate: true,
+    recursive: false,
+    units: [],
+    changedFiles: result.changedFiles,
+    deletedFiles: result.deletedFiles,
+    conflicts: result.conflicts.map((conflict) => conflict.path),
+    warnings,
+    messages,
+    databaseUpdated: result.databaseUpdated,
+    fileSyncCompleted: result.fileSyncCompleted,
+    locksResumed: result.locksResumed,
+    metrics: result.metrics,
+  };
+  if (result.conflicts.length > 0) {
+    response.conflictDetails = result.conflicts;
+  }
+  if (pending) {
+    response.pending = pending;
+  }
+  if (result.staleReasons) {
+    response.staleReasons = result.staleReasons;
+  }
+  if (result.backupDir) {
+    response.backupDir = result.backupDir;
+  }
+  return response;
 }
 
 function resolveSubject(path: string, configuration: string | undefined, { paths, services }: McpRegistrationDeps) {

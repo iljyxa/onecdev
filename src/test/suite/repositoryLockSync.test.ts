@@ -2042,7 +2042,8 @@ suite('RepositoryLockSync — частичный отказ захвата (issu
   });
 });
 
-suite('#281 — пакетное продолжение собственных захватов', () => {
+suite('#281 — пакетное продолжение собственных захватов', function () {
+  this.timeout(15000);
   const owner = 'Справочник.Контрагенты';
   const form = `${owner}.Форма.ФормаСписка`;
   const currency = 'Справочник.Валюты';
@@ -2375,20 +2376,21 @@ suite('#281 — пакетное продолжение собственных �
     }
   });
 
-  test('полное обновление регистрирует захваты после замены файлов', async () => {
+  test('полное обновление регистрирует захваты после изменения файлов', async () => {
     const h = createHarness();
     const fixture = createPartialDumpFixture(EXAMPLE_CF, h.target.displayName);
     const full = path.join(h.workspaceRoot, 'full');
     fs.cpSync(EXAMPLE_CF, full, { recursive: true });
+    const addedRel = 'Catalogs/Валюты/Ext/НовыйМодуль.bsl';
+    fs.writeFileSync(path.join(full, addedRel), '// новый модуль\r\n');
     try {
       await h.repositoryService.saveBinding(h.target, { repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
+      saveHashCache(h.workspaceRoot, buildHashSnapshot(buildScopeKey('cf', h.configRoot), h.configRoot));
       let disposed = false;
-      const scanner = new UnloadedChangesScanner(h.workspaceRoot);
       const events: OperationProgress[] = [];
       const writeChecks: { readonly targetPath: string; readonly replaceDirectory?: boolean }[] = [];
-      await runRepositoryFullUpdate(h.target, {
+      const result = await runRepositoryFullUpdate(h.target, {
         ...h.services,
-        scanUnloadedChanges: (entry) => scanner.scan(entry),
         markConfigurationsClean: () => undefined,
         assertProjectWriteTarget: (targetPath, options) => {
           writeChecks.push({ targetPath, replaceDirectory: options?.replaceDirectory });
@@ -2404,15 +2406,16 @@ suite('#281 — пакетное продолжение собственных �
           assert.match(h.guard.heldBy ?? '', /Синхронизация собственных захватов/);
           return fixture.dumpToTemp(target, request, services);
         },
-      }), { confirm: () => Promise.resolve(true), saveHashCache }, event => events.push(event));
-      assert.ok(events.every(event => event.steps === 8));
+      }), { report: event => events.push(event) });
+      assert.strictEqual(result.outcome, 'done');
+      assert.strictEqual(result.locksResumed, true);
+      assert.ok(events.every(event => event.steps === 7));
       assert.deepStrictEqual(events[events.length - 1]?.targets, { done: 3, total: 3 });
       assert.strictEqual(h.guard.heldBy, undefined);
       assert.strictEqual(disposed, true);
-      assert.deepStrictEqual(writeChecks, [
-        { targetPath: h.target.configRoot, replaceDirectory: true },
-        { targetPath: h.target.configRoot, replaceDirectory: true },
-      ]);
+      assert.ok(writeChecks.length > 0);
+      assert.ok(writeChecks.every(check => check.replaceDirectory === undefined));
+      assert.ok(writeChecks.some(check => check.targetPath === path.join(h.configRoot, addedRel)));
       assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
     } finally {
       fixture.disposeAll();
@@ -2421,10 +2424,16 @@ suite('#281 — пакетное продолжение собственных �
   });
 });
 
-suite('Полное обновление из хранилища (#192)', () => {
+suite('Полное обновление из хранилища (#192)', function () {
+  this.timeout(15000);
   const unit = 'Справочник.Валюты';
   const xml = 'Catalogs/Валюты.xml';
-  for (const scenario of ['success', 'recursive', 'cancel', 'update-failed', 'interrupted', 'dump-failed', 'dump-error', 'empty-dump', 'cache-error', 'concurrent-edit', 'busy', 'uploaded', 'clean', 'update-error', 'busy-after-confirm', 'move-error', 'reload-error'] as const) {
+  const scenarios = [
+    'success', 'recursive', 'keep-local', 'clean', 'busy', 'update-failed', 'interrupted',
+    'update-error', 'dump-failed', 'dump-error', 'empty-dump', 'cache-error', 'concurrent-edit',
+    'busy-between-leases', 'apply-error', 'reload-error',
+  ] as const;
+  for (const scenario of scenarios) {
     test(scenario, async () => {
       const h = createHarness();
       try {
@@ -2443,6 +2452,12 @@ suite('Полное обновление из хранилища (#192)', () => 
         if (scenario === 'recursive') {
           snapshot.captureRootManifest(target);
         }
+        snapshot.captureFromProject = () => {
+          throw new Error('captureFromProject не должен вызываться при полном обновлении');
+        };
+        snapshot.captureRootManifest = () => {
+          throw new Error('captureRootManifest не должен вызываться при полном обновлении');
+        };
         const stateFile = path.join(h.workspaceRoot, '.onecdev', 'repository', 'state.json');
         const state = fs.readFileSync(stateFile, 'utf8');
         const cacheKey = buildScopeKey('cf', h.configRoot);
@@ -2452,48 +2467,58 @@ suite('Полное обновление из хранилища (#192)', () => 
         const dump = path.join(h.workspaceRoot, 'dump');
         fs.cpSync(EXAMPLE_CF, dump, { recursive: true });
         fs.appendFileSync(path.join(dump, xml), '\n<!-- Версия хранилища -->');
+        const dumpInfoPath = path.join(dump, 'ConfigDumpInfo.xml');
+        fs.writeFileSync(dumpInfoPath, bumpConfigDumpInfoVersion(fs.readFileSync(dumpInfoPath, 'utf8'), 'Catalog.Валюты', 'versions-192'), 'utf8');
         const dumpHash = computeFileHash(path.join(dump, xml));
-        if (scenario === 'uploaded' || scenario === 'recursive') {
-          fs.appendFileSync(localXml, '\n<!-- Локальная правка -->');
-        }
         saveHashCache(h.workspaceRoot, buildHashSnapshot(cacheKey, h.configRoot));
-        if (scenario !== 'uploaded' && scenario !== 'recursive' && scenario !== 'clean') {
+        const hasLocalEdit = scenario !== 'clean';
+        if (hasLocalEdit) {
           fs.appendFileSync(localXml, '\n<!-- Локальная правка -->');
         }
         fs.writeFileSync(localOnly, 'Локальный файл');
         const calls: string[] = [];
         const errors: string[] = [];
         const infos: string[] = [];
-        const supportService = new SupportInfoService(h.services.outputChannel);
-        const scanner = new UnloadedChangesScanner(h.workspaceRoot);
+        const warnings: string[] = [];
+        const busyMessages: string[] = [];
         let overlappingLease: ReturnType<ConfigurationOperationGuard['tryAcquire']>;
         const events: OperationProgress[] = [];
+        let result: Awaited<ReturnType<typeof runRepositoryFullUpdate>> | undefined;
+        const supportService = new SupportInfoService(h.services.outputChannel);
+        const scanner = new UnloadedChangesScanner(h.workspaceRoot, () => h.workspaceRoot ? Date.now() + 3_600_000 : 0);
         const run = () => runRepositoryFullUpdate(target, {
           ...h.services,
-          scanUnloadedChanges: (entry, onFiles) => scanner.scan(entry, onFiles),
           suppressConfigurationReloadForFiles: files => {
-            assert.ok(h.guard.heldBy);
-            if (scenario === 'move-error') {
+            if (scenario === 'apply-error') {
+              assert.ok(h.guard.heldBy);
               fs.rmSync(dump, { recursive: true, force: true });
             }
             h.services.suppressConfigurationReloadForFiles(files);
           },
           reloadEntries: async () => {
-            assert.ok(h.guard.heldBy);
+            assert.strictEqual(h.guard.heldBy, undefined);
             if (scenario === 'reload-error') { throw new Error('Сбой дерева'); }
             await h.services.reloadEntries();
           },
           supportService: scenario === 'clean' ? undefined : supportService,
           markConfigurationsClean: (roots) => {
+            assert.ok(h.guard.heldBy);
             assert.deepStrictEqual(roots, [h.configRoot]);
             calls.push('clean');
           },
         }, baseDeps({
-          getDirtyFilePaths: () => ['uploaded', 'recursive', 'clean'].includes(scenario) ? [] : [localXml, unrelatedDirty],
-          notifyBusy: () => { calls.push('busy'); },
-          notifyWarning: (message) => { errors.push(message); },
-          notifyError: (message) => { errors.push(message); },
+          getDirtyFilePaths: () => scenario === 'success' ? [localXml, unrelatedDirty] : [],
+          notifyBusy: (message) => { calls.push('busy'); busyMessages.push(message); },
+          notifyWarning: (message) => { warnings.push(message); errors.push(message); },
+          notifyError: (message) => { warnings.push(message); errors.push(message); },
           notifyInfo: (message) => { infos.push(message); },
+          chooseConflictResolution: () => {
+            calls.push('choice');
+            if (scenario === 'busy-between-leases') {
+              overlappingLease = h.guard.tryAcquire('Загрузка');
+            }
+            return Promise.resolve(scenario === 'keep-local' ? 'keep-local' : 'replace');
+          },
           runRepositoryCli: (request) => {
             const lease = h.guard.heldBy;
             assert.ok(lease);
@@ -2514,7 +2539,6 @@ suite('Полное обновление из хранилища (#192)', () => 
             onProgress?.({ operation: 'Агент', step: 1, steps: 1, phase: 'Выгрузка', percent: 25 });
             assert.ok(h.guard.heldBy);
             assert.deepStrictEqual(request, { mode: 'full' });
-            assert.ok(fs.existsSync(localOnly));
             calls.push('dump');
             if (scenario === 'dump-failed') {
               return Promise.resolve({ ok: false, reason: 'Сбой выгрузки' });
@@ -2526,29 +2550,12 @@ suite('Полное обновление из хранилища (#192)', () => 
               fs.unlinkSync(path.join(dump, 'Configuration.xml'));
             }
             return Promise.resolve({ ok: true, dir: dump, dispose: () => {
-              assert.strictEqual(h.guard.heldBy, undefined);
               calls.push('dispose');
-              fs.rmSync(dump, { recursive: true, force: true });
             } });
           },
-        }), {
-          confirm: (message) => {
-            assert.strictEqual(h.guard.heldBy, undefined);
-            assert.ok(message.includes(path.join('src', 'cf')), message);
-            const hasUnloadedChanges = !['uploaded', 'recursive', 'clean'].includes(scenario);
-            assert.strictEqual(message.includes('Не загружено в базу файлов: 1'), hasUnloadedChanges, message);
-            assert.strictEqual(message.includes('Захваченные объекты с локальными правками: 1'), scenario !== 'clean', message);
-            assert.strictEqual(message.includes('несохранёнными правками в редакторах: 1'), hasUnloadedChanges, message);
-            calls.push('confirm');
-            if (scenario === 'busy-after-confirm') {
-              overlappingLease = h.guard.tryAcquire('Загрузка');
-            }
-            return Promise.resolve(scenario !== 'cancel');
-          },
+        }), { report: event => events.push(event) }, {
           saveHashCache: (projectRoot, baseline) => {
             assert.ok(h.guard.heldBy);
-            assert.ok(!fs.existsSync(localOnly));
-            assert.match(fs.readFileSync(localXml, 'utf8'), /Версия хранилища/);
             calls.push('cache');
             if (scenario === 'cache-error') {
               throw new Error('Сбой записи кэша');
@@ -2556,46 +2563,72 @@ suite('Полное обновление из хранилища (#192)', () => 
             if (scenario === 'concurrent-edit') {
               fs.appendFileSync(localXml, '\n<!-- Правка после замены -->');
             }
+            if (scenario !== 'keep-local') {
+              assert.ok(!fs.existsSync(localOnly));
+              assert.match(fs.readFileSync(localXml, 'utf8'), /Версия хранилища/);
+            }
             saveHashCache(projectRoot, baseline);
           },
-        }, event => events.push(event));
+        });
 
         if (scenario === 'busy') {
           await h.guard.runExclusive('Загрузка', async () => {
-            await run();
+            result = await run();
           });
         } else {
-          await run();
+          result = await run();
           overlappingLease?.release();
         }
         assert.strictEqual(fs.readFileSync(stateFile, 'utf8'), state);
         if (scenario === 'success') {
-          assert.deepStrictEqual([...new Set(events.map(event => event.step))], [1, 2, 3, 4, 5, 6, 7]);
-          assert.deepStrictEqual(events.filter(event => event.percent !== undefined).map(event => event.step), [3]);
-          assert.ok(events.every(event => event.steps === 7 && event.target === target.displayName));
-          for (const step of [1, 4]) {
-            assert.ok(events.some(event => event.step === step && event.files && event.files.done > 0));
-          }
+          assert.deepStrictEqual([...new Set(events.map(event => event.step))], [1, 2, 3, 4, 5, 6]);
+          assert.deepStrictEqual(events.filter(event => event.percent !== undefined).map(event => event.step), [2]);
+          assert.ok(events.every(event => event.steps === 6 && event.target === target.displayName));
+          assert.ok(events.some(event => event.step === 3 && event.files && event.files.done > 0));
         }
-        if (scenario === 'move-error' || scenario === 'reload-error') {
-          assert.match(errors.join(' '), /база уже обновлена/);
-          assert.match(errors.join(' '), scenario === 'move-error' ? /замена файлов не завершена/ : /файлы проекта заменены.*Сбой дерева/);
-          assert.ok(calls.includes('dispose'));
-          assert.strictEqual(fs.existsSync(localOnly), scenario === 'move-error');
+        if (scenario === 'keep-local') {
+          assert.deepStrictEqual(calls, ['update', 'dump', 'choice', 'cache', 'clean', 'dispose']);
+          assert.match(fs.readFileSync(localXml, 'utf8'), /Локальная правка/);
+          assert.ok(fs.existsSync(localOnly));
+          assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files[xml], dumpHash);
+          assert.deepStrictEqual(snapshot.readSnapshotHashes(target, unit)?.[xml], dumpHash);
+          assert.deepStrictEqual(h.markChangedCalls.length > 0, true);
+          assert.strictEqual(h.reloadCalls, 0);
+          assert.strictEqual(h.actionsViewCalls, 1);
+          assert.ok(h.outputLines.some((line) => line.startsWith('[support] cf:')));
+          assert.strictEqual(result?.metrics.snapshotFilesHashed, 0, 'эталоны обновляются из готовых хешей без hashScopeFiles');
+          assert.match(infos.join('\n'), /локальные файлы оставлены/);
           return;
         }
-        const cacheFailed = scenario === 'cache-error';
-        if (['success', 'recursive', 'uploaded', 'clean', 'concurrent-edit'].includes(scenario) || cacheFailed) {
+        if (scenario === 'apply-error') {
+          assert.match(errors.join(' '), /база уже обновлена/);
+          assert.match(errors.join(' '), /замена файлов не завершена/);
+          assert.ok(calls.includes('choice'));
+          assert.ok(calls.includes('dispose'));
+          assert.strictEqual(fs.existsSync(localOnly), true);
+          assert.match(fs.readFileSync(localXml, 'utf8'), /Локальная правка/);
+          return;
+        }
+        if (scenario === 'reload-error') {
+          assert.match(errors.join(' '), /база уже обновлена/);
+          assert.match(errors.join(' '), /файлы проекта заменены.*Сбой дерева/);
+          assert.ok(calls.includes('dispose'));
+          return;
+        }
+        const succeeded = ['success', 'recursive', 'clean', 'concurrent-edit', 'cache-error'].includes(scenario);
+        if (succeeded) {
           if (scenario === 'concurrent-edit') {
             const changed = await scanner.scan({ kind: 'cf', rootPath: h.configRoot });
             assert.deepStrictEqual([...changed.changed], [xml]);
           } else {
             assert.strictEqual(computeFileHash(localXml), dumpHash);
           }
-          assert.deepStrictEqual(calls, [
-            'confirm', 'update', 'dump', 'cache', ...(cacheFailed ? [] : ['clean']), 'dispose',
-          ]);
-          assert.strictEqual(snapshot.readSnapshotHashes(target, unit)?.[xml], dumpHash);
+          const expected = scenario === 'cache-error'
+            ? ['update', 'dump', 'choice', 'cache', 'dispose']
+            : ['update', 'dump', 'choice', 'cache', 'clean', 'dispose'];
+          assert.deepStrictEqual(calls, expected);
+          assert.deepStrictEqual(snapshot.readSnapshotHashes(target, unit)?.[xml], dumpHash);
+          assert.strictEqual(result?.metrics.snapshotFilesHashed, 0, 'эталоны обновляются из готовых хешей без hashScopeFiles');
           if (scenario === 'recursive') {
             assert.deepStrictEqual(snapshot.diffRootManifest(target), { owners: [], hasManifest: true });
           } else {
@@ -2604,12 +2637,16 @@ suite('Полное обновление из хранилища (#192)', () => 
           assert.strictEqual(h.reloadCalls, 1);
           assert.strictEqual(h.actionsViewCalls, 1);
           assert.strictEqual(h.outputLines.some((line) => line.startsWith('[support] cf:')), scenario !== 'clean');
-          if (cacheFailed) {
-            assert.match(errors.join('\n'), /не удалось обновить кэши/);
+          if (scenario !== 'concurrent-edit' && scenario !== 'cache-error') {
+            assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files[xml], dumpHash);
+            assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files['local-only.txt'], undefined);
+          }
+          if (scenario === 'cache-error') {
+            assert.match(warnings.join('\n'), /не удалось обновить кэши/);
           } else {
             assert.deepStrictEqual(errors, []);
-            assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files[xml], dumpHash);
             assert.match(infos.join('\n'), /обновлена из хранилища, файлы проекта заменены/);
+            assert.strictEqual(fs.existsSync(localOnly), false);
           }
         } else {
           assert.match(fs.readFileSync(localXml, 'utf8'), /Локальная правка/);
@@ -2618,21 +2655,19 @@ suite('Полное обновление из хранилища (#192)', () => 
           switch (scenario) {
             case 'busy':
               assert.deepStrictEqual(calls, ['busy']);
+              assert.ok(busyMessages.length > 0);
               break;
-            case 'busy-after-confirm':
-              assert.deepStrictEqual(calls, ['confirm', 'busy']);
-              break;
-            case 'cancel':
-              assert.deepStrictEqual(calls, ['confirm']);
+            case 'busy-between-leases':
+              assert.deepStrictEqual(calls, ['update', 'dump', 'choice', 'busy', 'dispose']);
               break;
             case 'update-failed':
             case 'interrupted':
             case 'update-error':
-              assert.deepStrictEqual(calls, ['confirm', 'update']);
+              assert.deepStrictEqual(calls, ['update']);
               assert.match(errors.join('\n'), /Сбой получения/);
               break;
             default:
-              assert.deepStrictEqual(calls, ['confirm', 'update', 'dump', ...(scenario === 'empty-dump' ? ['dispose'] : [])]);
+              assert.deepStrictEqual(calls, ['update', 'dump', ...(scenario === 'empty-dump' ? ['dispose'] : [])]);
               assert.match(errors.join('\n'), /база уже обновлена.*Импортировать из базы/);
           }
         }

@@ -7,8 +7,11 @@ import {
   collectMergeFileStates,
   isTextMergeFile,
   diffScopeAgainstEtalon,
+  classifyMergeConflict,
+  inspectMergeEntryLocalChange,
   type MergeFileState,
   type MergeAction,
+  type MergePlanEntry,
 } from '../../infra/repository/RepositoryMergePlanner';
 import { resolveObjectScope, type ObjectScope } from '../../infra/repository/RepositoryObjectScope';
 import { computeFileHash } from '../../infra/cache/HashCache';
@@ -148,6 +151,134 @@ suite('RepositoryMergePlanner — planRepositoryMerge: агрегация MergeP
   test('пустой список состояний → пустой план без конфликтов', () => {
     const plan = planRepositoryMerge([]);
     assert.deepStrictEqual(plan, { entries: [], conflicts: [], silent: [], skipped: [], hasConflicts: false });
+  });
+});
+
+suite('RepositoryMergePlanner — classifyMergeConflict и localStat', () => {
+  function entry(overrides: Partial<MergePlanEntry> & { rel: string; action: MergeAction }): MergePlanEntry {
+    return {
+      repositoryHash: null,
+      localHash: null,
+      baseHash: null,
+      ...overrides,
+    };
+  }
+
+  test('локально изменённый файл → modified', () => {
+    const item = entry({ rel: 'a.xml', action: 'conflict-write', repositoryHash: 'r', localHash: 'l', baseHash: 'b' });
+    assert.strictEqual(classifyMergeConflict(item), 'modified');
+  });
+
+  test('локально удалённый файл (есть база, нет локального) → deleted', () => {
+    const item = entry({ rel: 'a.xml', action: 'conflict-write', repositoryHash: 'r', localHash: null, baseHash: 'b' });
+    assert.strictEqual(classifyMergeConflict(item), 'deleted');
+  });
+
+  test('локально добавленный файл (есть локальный, нет базы) → added для conflict-delete и conflict-write', () => {
+    const deletedInRepository = entry({ rel: 'a.xml', action: 'conflict-delete', repositoryHash: null, localHash: 'l', baseHash: null });
+    const existsInRepository = entry({ rel: 'b.xml', action: 'conflict-write', repositoryHash: 'r', localHash: 'l', baseHash: null });
+    assert.strictEqual(classifyMergeConflict(deletedInRepository), 'added');
+    assert.strictEqual(classifyMergeConflict(existsInRepository), 'added');
+  });
+
+  test('forceConflict при совпадающих L/R/B → modified', () => {
+    const item = entry({
+      rel: 'a.xml',
+      action: 'conflict-write',
+      repositoryHash: 'h',
+      localHash: 'h',
+      baseHash: 'h',
+      forceConflict: true,
+    });
+    assert.strictEqual(classifyMergeConflict(item), 'modified');
+  });
+
+  test('localStat сохраняется в записи плана', () => {
+    const localStat = { size: 12, mtimeMs: 345, ctimeMs: 678 };
+    const plan = planRepositoryMerge([
+      state({ rel: 'a.xml', repositoryHash: 'r', localHash: 'l', baseHash: 'b', localStat }),
+    ]);
+    assert.deepStrictEqual(plan.entries[0].localStat, localStat);
+  });
+
+  test('inspectMergeEntryLocalChange: быстрый stat-фильтр, различие каждого поля stat, отсутствие/появление файла', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-inspect-local-'));
+    try {
+      const filePath = path.join(dir, 'a.xml');
+      fs.writeFileSync(filePath, '<xml/>', 'utf-8');
+      const stat = fs.statSync(filePath);
+      const localHash = computeFileHash(filePath);
+      const base: MergePlanEntry = {
+        rel: 'a.xml',
+        action: 'write',
+        repositoryHash: 'r',
+        localHash,
+        baseHash: 'b',
+      };
+      const statView = { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+      const nowMs = Date.now() + 3_600_000;
+
+      const fast = inspectMergeEntryLocalChange(
+        { ...base, localStat: statView },
+        dir,
+        nowMs
+      );
+      assert.deepStrictEqual(fast, { changed: false, currentHash: localHash });
+
+      const racy = inspectMergeEntryLocalChange(
+        { ...base, localStat: statView },
+        dir,
+        Date.now()
+      );
+      assert.deepStrictEqual(racy, { changed: false, currentHash: localHash });
+
+      const mtimeMismatch = inspectMergeEntryLocalChange(
+        { ...base, localStat: { ...statView, mtimeMs: statView.mtimeMs - 1 } },
+        dir,
+        nowMs
+      );
+      assert.deepStrictEqual(mtimeMismatch, { changed: false, currentHash: localHash });
+
+      const ctimeMismatch = inspectMergeEntryLocalChange(
+        { ...base, localStat: { ...statView, ctimeMs: statView.ctimeMs - 1 } },
+        dir,
+        nowMs
+      );
+      assert.deepStrictEqual(ctimeMismatch, { changed: false, currentHash: localHash });
+
+      fs.appendFileSync(filePath, ' ', 'utf-8');
+      const changed = inspectMergeEntryLocalChange(
+        { ...base, localStat: statView },
+        dir,
+        nowMs
+      );
+      assert.strictEqual(changed.changed, true);
+      assert.strictEqual(changed.currentHash, computeFileHash(filePath));
+
+      const appeared = inspectMergeEntryLocalChange(
+        { ...base, localHash: null, localStat: undefined },
+        dir,
+        nowMs
+      );
+      assert.deepStrictEqual(appeared, { changed: true, currentHash: computeFileHash(filePath) });
+
+      fs.rmSync(filePath);
+      const deleted = inspectMergeEntryLocalChange(
+        { ...base, localStat: undefined },
+        dir,
+        nowMs
+      );
+      assert.deepStrictEqual(deleted, { changed: true, currentHash: null });
+
+      const stillMissing = inspectMergeEntryLocalChange(
+        { ...base, localHash: null, localStat: undefined },
+        dir,
+        nowMs
+      );
+      assert.deepStrictEqual(stillMissing, { changed: false, currentHash: null });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

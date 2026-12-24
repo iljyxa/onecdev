@@ -12,6 +12,7 @@ import {
   disposeOnErrorAsync,
   getRepositoryMergeRoot,
   getRepositoryObjectsDir,
+  getRepositoryPendingDir,
   pruneMergeBackups,
   OBJECTS_FILE_MAX_AGE_MS,
   pruneRepositoryObjectsFiles,
@@ -67,10 +68,11 @@ function writeFile(filePath: string, content = ''): void {
 }
 
 suite('RepositoryTempCleanup — раскладка каталогов (issue #64)', () => {
-  test('objects/ и merge/ лежат под .onecdev/repository рабочей области', () => {
+  test('objects/, merge/ и pending/ лежат под .onecdev/repository рабочей области', () => {
     const root = path.join(os.tmpdir(), 'ws');
     assert.strictEqual(getRepositoryObjectsDir(root), path.join(root, '.onecdev', 'repository', 'objects'));
     assert.strictEqual(getRepositoryMergeRoot(root), path.join(root, '.onecdev', 'repository', 'merge'));
+    assert.strictEqual(getRepositoryPendingDir(root), path.join(root, '.onecdev', 'repository', 'pending'));
   });
 
   test('createObjectsFileForNode пишет файл в getRepositoryObjectsDir, buildMergeBackupDir — под getRepositoryMergeRoot', () => {

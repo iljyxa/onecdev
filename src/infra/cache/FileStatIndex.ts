@@ -52,6 +52,51 @@ export function createEmptyFileStatIndex(scopeKey: string): FileStatIndex {
   return { schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION, scopeKey, files: {} };
 }
 
+export interface KnownFileStat {
+  hash: string;
+  stat: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>;
+}
+
+/** Строит индекс из уже известных хешей и stat без чтения файлов; racy-файлы не попадают в индекс. */
+export function createFileStatIndexFromKnown(
+  scopeKey: string,
+  entries: Readonly<Record<string, KnownFileStat>>,
+  nowMs: number
+): FileStatIndex {
+  const files: Record<string, FileStatEntry> = {};
+  for (const [relativePath, known] of Object.entries(entries)) {
+    if (!isRacyFileStat(known.stat, nowMs)) {
+      files[relativePath] = toFileStatEntry(known);
+    }
+  }
+  return { schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION, scopeKey, files };
+}
+
+/** Обновляет один файл в индексе (для точечного применения pending-решения). */
+export function upsertFileStatEntry(
+  index: FileStatIndex,
+  rel: string,
+  known: KnownFileStat | null,
+  nowMs: number
+): FileStatIndex {
+  const files: Record<string, FileStatEntry> = { ...index.files };
+  if (known === null || isRacyFileStat(known.stat, nowMs)) {
+    Reflect.deleteProperty(files, rel);
+  } else {
+    files[rel] = toFileStatEntry(known);
+  }
+  return { schemaVersion: index.schemaVersion, scopeKey: index.scopeKey, files };
+}
+
+function toFileStatEntry(known: KnownFileStat): FileStatEntry {
+  return {
+    size: known.stat.size,
+    mtimeMs: known.stat.mtimeMs,
+    ctimeMs: known.stat.ctimeMs,
+    hash: known.hash,
+  };
+}
+
 /**
  * Загружает индекс области. Любой дефект файла даёт пустой индекс, а не ошибку:
  * потеря индекса стоит лишь полного перехеширования, а не корректности.

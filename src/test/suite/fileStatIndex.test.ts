@@ -7,12 +7,15 @@ import {
   FILE_STAT_RACY_WINDOW_MS,
   buildHashSnapshotWithStatIndex,
   createEmptyFileStatIndex,
+  createFileStatIndexFromKnown,
   isFileStatEntryReusable,
   isRacyFileStat,
   loadFileStatIndex,
   saveFileStatIndex,
+  upsertFileStatEntry,
   type FileStatEntry,
   type FileStatIndex,
+  type KnownFileStat,
 } from '../../infra/cache/FileStatIndex';
 import {
   buildHashSnapshot,
@@ -416,6 +419,101 @@ suite('FileStatIndex', () => {
       assert.ok(second.snapshot.files['CommonModules/Новый.bsl']);
       assert.strictEqual(second.hashedCount, 1);
       assert.strictEqual(second.indexChanged, true);
+    });
+  });
+
+  suite('createFileStatIndexFromKnown / upsertFileStatEntry', () => {
+    const scopeKey = 'cf::/ws/src/cf';
+    const nowMs = 100_000;
+    const oldStat = { size: 10, mtimeMs: 50_000, ctimeMs: 60_000 };
+    const racyStat = {
+      size: 10,
+      mtimeMs: nowMs - FILE_STAT_RACY_WINDOW_MS + 1,
+      ctimeMs: nowMs - FILE_STAT_RACY_WINDOW_MS + 1,
+    };
+    const futureStat = { size: 10, mtimeMs: nowMs + 5_000, ctimeMs: nowMs };
+
+    test('пустой вход -> пустой индекс', () => {
+      assert.deepStrictEqual(createFileStatIndexFromKnown(scopeKey, {}, nowMs), createEmptyFileStatIndex(scopeKey));
+    });
+
+    test('валидные записи переносятся без чтения файлов, racy и будущие отбрасываются', () => {
+      const entries: Record<string, KnownFileStat> = {
+        'Catalogs/Валидный.xml': { hash: 'h-valid', stat: oldStat },
+        'Catalogs/Racy.xml': { hash: 'h-racy', stat: racyStat },
+        'Catalogs/Будущий.xml': { hash: 'h-future', stat: futureStat },
+      };
+
+      const index = createFileStatIndexFromKnown(scopeKey, entries, nowMs);
+
+      assert.deepStrictEqual(index, {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          'Catalogs/Валидный.xml': { ...oldStat, hash: 'h-valid' },
+        },
+      });
+    });
+
+    test('upsertFileStatEntry добавляет запись, не мутируя исходный индекс', () => {
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const known: KnownFileStat = { hash: 'h1', stat: oldStat };
+
+      const updated = upsertFileStatEntry(empty, 'Catalogs/Новый.xml', known, nowMs);
+
+      assert.deepStrictEqual(empty.files, {});
+      assert.deepStrictEqual(updated.files['Catalogs/Новый.xml'], { ...oldStat, hash: 'h1' });
+    });
+
+    test('upsertFileStatEntry обновляет существующую запись и сохраняет соседние', () => {
+      const base: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          'Catalogs/Сосед.xml': { ...oldStat, hash: 'neighbor' },
+          'Catalogs/Цель.xml': { ...oldStat, hash: 'old' },
+        },
+      };
+      const nextStat = { size: 20, mtimeMs: 55_000, ctimeMs: 65_000 };
+
+      const updated = upsertFileStatEntry(base, 'Catalogs/Цель.xml', { hash: 'new', stat: nextStat }, nowMs);
+
+      assert.deepStrictEqual(base.files['Catalogs/Цель.xml'], { ...oldStat, hash: 'old' });
+      assert.deepStrictEqual(updated.files['Catalogs/Цель.xml'], { ...nextStat, hash: 'new' });
+      assert.deepStrictEqual(updated.files['Catalogs/Сосед.xml'], { ...oldStat, hash: 'neighbor' });
+    });
+
+    test('upsertFileStatEntry с null удаляет запись (в том числе отсутствующую)', () => {
+      const base: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          'Catalogs/Цель.xml': { ...oldStat, hash: 'h' },
+          'Catalogs/Сосед.xml': { ...oldStat, hash: 'neighbor' },
+        },
+      };
+
+      const removed = upsertFileStatEntry(base, 'Catalogs/Цель.xml', null, nowMs);
+      assert.strictEqual('Catalogs/Цель.xml' in removed.files, false);
+      assert.ok(removed.files['Catalogs/Сосед.xml']);
+
+      const removedMissing = upsertFileStatEntry(removed, 'Catalogs/Нет.xml', null, nowMs);
+      assert.deepStrictEqual(removedMissing, removed);
+      assert.notStrictEqual(removedMissing.files, removed.files);
+    });
+
+    test('upsertFileStatEntry с racy-записью не добавляет её и убирает прежнюю', () => {
+      const base: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: { 'Catalogs/Цель.xml': { ...oldStat, hash: 'h' } },
+      };
+
+      const updated = upsertFileStatEntry(base, 'Catalogs/Цель.xml', { hash: 'racy', stat: racyStat }, nowMs);
+      assert.deepStrictEqual(updated.files, {});
+
+      const added = upsertFileStatEntry(createEmptyFileStatIndex(scopeKey), 'Catalogs/Racy.xml', { hash: 'racy', stat: futureStat }, nowMs);
+      assert.deepStrictEqual(added.files, {});
     });
   });
 });
