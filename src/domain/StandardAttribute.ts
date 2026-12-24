@@ -77,6 +77,57 @@ const STANDARD_ATTRIBUTES_BY_KIND: Readonly<Partial<Record<MetaKind, readonly st
   Enum: ['Order', 'Ref'],
 };
 
+// Имена стандартных реквизитов в языке запросов 1С отличаются от XML-имён (Ref → Ссылка).
+// Таблица нужна конструктору запросов: поля таблиц метаданных подставляются в текст запроса.
+const STANDARD_ATTRIBUTE_QUERY_NAMES: Readonly<Record<string, string>> = {
+  Ref: 'Ссылка',
+  DeletionMark: 'ПометкаУдаления',
+  Owner: 'Владелец',
+  IsFolder: 'ЭтоГруппа',
+  Parent: 'Родитель',
+  Code: 'Код',
+  Description: 'Наименование',
+  Predefined: 'Предопределенный',
+  PredefinedDataName: 'ИмяПредопределенныхДанных',
+  Posted: 'Проведен',
+  Date: 'Дата',
+  Number: 'Номер',
+  Period: 'Период',
+  Recorder: 'Регистратор',
+  LineNumber: 'НомерСтроки',
+  Active: 'Активность',
+  RecordType: 'ВидДвижения',
+  Account: 'Счет',
+  Started: 'Стартован',
+  Completed: 'Завершен',
+  HeadTask: 'ГоловнаяЗадача',
+  BusinessProcess: 'БизнесПроцесс',
+  Executed: 'Выполнена',
+  RoutePoint: 'ТочкаМаршрута',
+  Order: 'Порядок',
+  Type: 'Тип',
+  ExchangeDate: 'ДатаОбмена',
+  ThisNode: 'ЭтотУзел',
+  ReceivedNo: 'НомерПринятого',
+  SentNo: 'НомерОтправленного',
+  OffBalance: 'Забалансовый',
+  ActionPeriodIsBasic: 'ПериодДействияБазовый',
+  ValueType: 'ТипЗначения',
+  RegistrationPeriod: 'ПериодРегистрации',
+  ReversingEntry: 'Сторно',
+  EndOfBasePeriod: 'КонецБазовогоПериода',
+  BegOfBasePeriod: 'НачалоБазовогоПериода',
+  EndOfActionPeriod: 'КонецПериодаДействия',
+  BegOfActionPeriod: 'НачалоПериодаДействия',
+  ActionPeriod: 'ПериодДействия',
+  CalculationType: 'ВидРасчета',
+};
+
+/** Имя стандартного реквизита в тексте запроса 1С; неизвестное XML-имя остаётся как есть. */
+export function getStandardAttributeQueryName(name: string): string {
+  return STANDARD_ATTRIBUTE_QUERY_NAMES[name] ?? name;
+}
+
 const DEFAULT_INDEXING_BY_KIND: Readonly<Partial<Record<MetaKind, Readonly<Record<string, StandardAttributeDef['defaultIndexing']>>>>> = {
   Catalog: {
     Code: 'Index',

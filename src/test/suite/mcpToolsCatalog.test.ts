@@ -156,6 +156,7 @@ function createBaselineServices(overrides: Partial<CommandServices> = {}): Comma
     aiMcpViewProvider: undefined,
     standaloneServerService: notImplemented('standaloneServerService') as never,
     standaloneServerViewProvider: notImplemented('standaloneServerViewProvider') as never,
+    queryBuilderViewProvider: notImplemented('queryBuilderViewProvider') as never,
     aiSkillsInstaller: notImplemented('aiSkillsInstaller') as never,
     refreshChangedConfigurationState: () => undefined,
     markChangedConfigurationByFiles: () => undefined,

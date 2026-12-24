@@ -32,6 +32,7 @@ import { registerRevealActiveModuleCommand } from './search/RevealActiveModuleCo
 import { registerTreeSearchCommands } from './search/TreeSearchCommands';
 import { registerInstallAiSkillsCommand } from './skills/InstallAiSkillsCommand';
 import { registerStandaloneServerCommands } from './standalone/StandaloneServerCommands';
+import { registerQueryBuilderCommands } from './query/QueryBuilderCommands';
 import { registerSubsystemToolsCommands } from './subsystem/SubsystemToolsCommands';
 import { registerTemplateToolsCommands } from './template/TemplateToolsCommands';
 
@@ -82,6 +83,7 @@ export function registerCommands(
   registerAiMcpCommands(context, services);
   registerDbCommands(context, services, debugController);
   registerStandaloneServerCommands(context, services);
+  registerQueryBuilderCommands(context, services);
   registerInstallAiSkillsCommand(context, services);
   registerExtensionCommands(context, services);
   registerCfFileCommands(context, services);

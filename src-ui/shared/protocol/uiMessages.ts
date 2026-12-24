@@ -2,6 +2,7 @@ import type { AiMcpUiMessage } from '../types/ai';
 import type { ProjectEnvironmentUiMessage } from '../types/environment';
 import type { RepositoryHistoryUiMessage } from '../types/repositoryHistory';
 import type { StandaloneServerUiMessage } from '../types/standalone';
+import type { QueryBuilderUiMessage } from '../types/queryBuilder';
 import type { FormatStringUiMessage } from '../types/formatString';
 
 export type UiToHostMessage =
@@ -11,6 +12,7 @@ export type UiToHostMessage =
   | ProjectEnvironmentUiMessage
   | StandaloneServerUiMessage
   | RepositoryHistoryUiMessage
+  | QueryBuilderUiMessage
   | FormatStringUiMessage
   | { readonly type: 'command'; readonly command: string; readonly viewVersion?: number; readonly payload?: unknown }
   | { readonly type: 'request'; readonly requestId: string; readonly name: string; readonly payload?: unknown };

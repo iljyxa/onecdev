@@ -24,6 +24,8 @@ import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadata
 import { LspManager } from './lsp/LspManager';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
 import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
+import { QueryBuilderViewProvider } from './ui/views/queryBuilder/QueryBuilderViewProvider';
+import { QueryMetadataService } from './infra/query/QueryMetadataService';
 import { RepositoryConnectionViewProvider } from './ui/views/RepositoryConnectionViewProvider';
 import { RepositoryHistoryViewProvider } from './ui/views/repositoryHistory/RepositoryHistoryViewProvider';
 import { ProjectEnvironmentViewProvider } from './ui/views/environment/ProjectEnvironmentViewProvider';
@@ -71,6 +73,7 @@ export class Container {
   private repositoryConnectionViewProvider!: RepositoryConnectionViewProvider;
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
   private formatStringViewProvider!: FormatStringViewProvider;
+  private queryBuilderViewProvider!: QueryBuilderViewProvider;
   private repositoryHistoryViewProvider!: RepositoryHistoryViewProvider;
   private projectEnvironmentViewProvider!: ProjectEnvironmentViewProvider;
   private standaloneServerViewProvider!: StandaloneServerViewProvider;
@@ -255,6 +258,7 @@ export class Container {
       repositoryConnectionViewProvider: this.repositoryConnectionViewProvider,
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
       formatStringViewProvider: this.formatStringViewProvider,
+      queryBuilderViewProvider: this.queryBuilderViewProvider,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       lspManager: this.lspManagerValue,
       projectEnvironmentViewProvider: this.projectEnvironmentViewProvider,
@@ -322,6 +326,11 @@ export class Container {
     this.repositoryCommitViewProvider = new RepositoryCommitViewProvider(this.context.extensionUri);
     this.formatStringViewProvider = new FormatStringViewProvider(this.context.extensionUri);
     this.context.subscriptions.push(this.formatStringViewProvider);
+    this.queryBuilderViewProvider = new QueryBuilderViewProvider(
+      this.context.extensionUri,
+      new QueryMetadataService()
+    );
+    this.context.subscriptions.push(this.queryBuilderViewProvider);
     this.repositoryHistoryViewProvider = new RepositoryHistoryViewProvider(
       this.context.extensionUri,
       runtime.repositoryHistoryService

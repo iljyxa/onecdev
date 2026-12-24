@@ -1,0 +1,757 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { createEmptyQueryModel, type QueryModel } from '../../domain/query/QueryModel';
+import { QueryMetadataService } from '../../infra/query/QueryMetadataService';
+import {
+  QueryBuilderViewProvider,
+  collectQueryTables,
+  type QueryBuilderStateDto,
+} from '../../ui/views/queryBuilder/QueryBuilderViewProvider';
+import {
+  type FakeWebviewPanel,
+  type FakeWebviewPanelFactory,
+  installFakeWebviewPanels,
+  readInitialState,
+} from './support/fakeWebviewPanel';
+
+const ROOT = path.resolve(__dirname, '../../../');
+const EXTENSION_URI = vscode.Uri.file(ROOT);
+const CF_ROOT = path.resolve(ROOT, 'example/2.21/src/cf');
+const ENTRIES = [{ rootPath: CF_ROOT, kind: 'cf' as const }];
+
+const JOIN_MODEL: QueryModel = {
+  distinct: false,
+  select: [
+    { expression: 'Т.Наименование', alias: 'Наименование' },
+    { expression: 'Т.Код', alias: 'Код' },
+  ],
+  from: { table: 'Справочник.Валюты', alias: 'Т' },
+  joins: [
+    {
+      kind: 'left',
+      source: { table: 'Справочник.Контрагенты', alias: 'К' },
+      condition: 'Т.Ссылка = К.Ссылка',
+    },
+  ],
+  where: 'Т.Наименование = "Цена"',
+  groupBy: [],
+  having: '',
+  orderBy: [{ expression: 'Т.Наименование', direction: 'asc' }],
+  autoOrder: false,
+  trailingSemicolon: false,
+};
+
+function stateOf(panel: FakeWebviewPanel): QueryBuilderStateDto {
+  const initial = readInitialState(panel.htmlHistory[0]) as QueryBuilderStateDto;
+  return initial;
+}
+
+function lastState(panel: FakeWebviewPanel): QueryBuilderStateDto {
+  const message = panel.posted[panel.posted.length - 1] as { type: string; state: QueryBuilderStateDto };
+  assert.strictEqual(message.type, 'queryBuilderState');
+  return message.state;
+}
+
+function lastPreview(panel: FakeWebviewPanel): { previewQuery: string; validationErrors: readonly string[] } {
+  const message = panel.posted[panel.posted.length - 1] as {
+    type: string;
+    previewQuery: string;
+    validationErrors: readonly string[];
+  };
+  assert.strictEqual(message.type, 'queryBuilderPreview');
+  return message;
+}
+
+function lastStatus(panel: FakeWebviewPanel): { kind: string; message: string } {
+  const message = panel.posted[panel.posted.length - 1] as { type: string; kind: string; message: string };
+  assert.strictEqual(message.type, 'queryBuilderStatus');
+  return message;
+}
+
+async function waitFor(predicate: () => boolean, description: string): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!predicate()) {
+    if (Date.now() > deadline) {
+      throw new Error(`Не дождались: ${description}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function patchTextDocuments(documents: readonly vscode.TextDocument[]): () => void {
+  const workspaceRef = vscode.workspace as { textDocuments: readonly vscode.TextDocument[] };
+  const descriptor = Object.getOwnPropertyDescriptor(workspaceRef, 'textDocuments');
+  Object.defineProperty(workspaceRef, 'textDocuments', { configurable: true, get: () => documents });
+  return () => {
+    if (descriptor !== undefined) {
+      Object.defineProperty(workspaceRef, 'textDocuments', descriptor);
+    } else {
+      Reflect.deleteProperty(workspaceRef, 'textDocuments');
+    }
+  };
+}
+
+function createTestTextDocument(target: vscode.TextDocument): {
+  document: vscode.TextDocument;
+  setText: (value: string) => void;
+} {
+  let text = target.getText();
+  const document = {
+    uri: target.uri,
+    fileName: target.fileName,
+    isUntitled: target.isUntitled,
+    languageId: target.languageId,
+    version: target.version,
+    isDirty: target.isDirty,
+    isClosed: target.isClosed,
+    eol: target.eol,
+    lineCount: target.lineCount,
+    getText: () => text,
+    offsetAt: (position: vscode.Position) => target.offsetAt(position),
+    positionAt: (offset: number) => target.positionAt(offset),
+  } as unknown as vscode.TextDocument;
+  return {
+    document,
+    setText: (value) => {
+      text = value;
+    },
+  };
+}
+
+async function openEditor(content: string, language = 'bsl'): Promise<vscode.TextEditor> {
+  const document = await vscode.workspace.openTextDocument({ language, content });
+  return vscode.window.showTextDocument(document);
+}
+
+async function closeEditors(): Promise<void> {
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+}
+
+suite('Конструктор запросов 1С: панель и правки документа (#256)', () => {
+  let panels: FakeWebviewPanelFactory;
+  let provider: QueryBuilderViewProvider;
+  let warnings: string[];
+  let originalWarning: typeof vscode.window.showWarningMessage;
+
+  setup(() => {
+    panels = installFakeWebviewPanels();
+    provider = new QueryBuilderViewProvider(EXTENSION_URI, new QueryMetadataService());
+    warnings = [];
+    const windowRef = vscode.window as Pick<typeof vscode.window, 'showWarningMessage'>;
+    originalWarning = windowRef.showWarningMessage;
+    windowRef.showWarningMessage = (message: string) => {
+      warnings.push(message);
+      return Promise.resolve(undefined);
+    };
+  });
+
+  teardown(async () => {
+    provider.dispose();
+    panels.restore();
+    (vscode.window as Pick<typeof vscode.window, 'showWarningMessage'>).showWarningMessage = originalWarning;
+    await closeEditors();
+  });
+
+  test('создание: состояние, поля таблиц, обновление модели и вставка с экранированием', async () => {
+    const content = '\tЗапрос.Текст = ';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, content.length, 0, content.length);
+    provider.create(editor, ENTRIES);
+
+    assert.strictEqual(panels.panels.length, 1);
+    const panel = panels.panels[0];
+    const initial = stateOf(panel);
+    assert.strictEqual(initial.mode, 'create');
+    assert.strictEqual(initial.previewQuery, 'ВЫБРАТЬ');
+    assert.deepStrictEqual(initial.validationErrors, ['Не выбрана таблица источника (ИЗ).', 'Не выбрано ни одного поля.']);
+    assert.ok(initial.tables.some((table) => table.name === 'Справочник.Валюты'));
+    assert.deepStrictEqual(initial.fields, {});
+
+    panel.receive({ type: 'ready' });
+    assert.deepStrictEqual(lastState(panel), initial);
+
+    panel.receive({ type: 'requestTableFields', table: 'Справочник.Валюты' });
+    const withFields = lastState(panel);
+    const fields = withFields.fields['Справочник.Валюты'];
+    assert.ok(fields.some((field) => field.name === 'Ссылка'));
+    assert.ok(fields.some((field) => field.name === 'Наименование'));
+    assert.ok(fields.some((field) => field.name === 'НаименованиеОсновнойВалюты'));
+    const postedBeforeRepeat = panel.posted.length;
+    panel.receive({ type: 'requestTableFields', table: 'Справочник.Валюты' });
+    assert.strictEqual(panel.posted.length, postedBeforeRepeat + 1);
+    assert.deepStrictEqual(lastState(panel).fields, withFields.fields);
+
+    panel.receive(null);
+    assert.strictEqual(lastStatus(panel).kind, 'error');
+    assert.ok(lastStatus(panel).message.includes('Некорректное сообщение'));
+    panel.receive({ type: 'update', model: null });
+    assert.strictEqual(lastStatus(panel).kind, 'error');
+
+    panel.receive({ type: 'update', model: JOIN_MODEL });
+    const updated = lastPreview(panel);
+    assert.ok(updated.previewQuery.includes('ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Контрагенты КАК К'));
+    assert.ok(updated.previewQuery.includes('ГДЕ\n\tТ.Наименование = "Цена"'));
+    assert.deepStrictEqual(updated.validationErrors, []);
+
+    panel.receive({ type: 'confirm', model: { ...JOIN_MODEL, trailingSemicolon: true } });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после вставки');
+    const text = editor.document.getText();
+    const eol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    assert.ok(text.startsWith(content + `"ВЫБРАТЬ${eol}\t|\tТ.Наименование КАК Наименование,`), text);
+    assert.ok(text.includes(`${eol}\t|ГДЕ${eol}\t|\tТ.Наименование = ""Цена""`), text);
+    assert.ok(text.includes(`${eol}\t|УПОРЯДОЧИТЬ ПО${eol}\t|\tТ.Наименование ВОЗР;`), text);
+    assert.strictEqual(editor.document.isDirty, true);
+  });
+
+  test('отмена создания не меняет документ', async () => {
+    const content = 'Исходный текст;';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, content.length, 0, content.length);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+    panel.receive({ type: 'cancel' });
+    assert.strictEqual(panel.isDisposed(), true);
+    assert.strictEqual(editor.document.getText(), content);
+  });
+
+  test('предупреждения: нет редактора, не BSL, нет конфигурации', async () => {
+    provider.create(undefined, ENTRIES);
+    assert.ok(warnings[0].includes('Откройте редактор'));
+    assert.strictEqual(panels.panels.length, 0);
+
+    const plain = await openEditor('Текст', 'plaintext');
+    provider.create(plain, ENTRIES);
+    assert.ok(warnings[1].includes('только в модулях BSL'));
+    assert.strictEqual(panels.panels.length, 0);
+
+    const bsl = await openEditor('Текст;');
+    provider.create(bsl, []);
+    assert.ok(warnings[2].includes('найдена конфигурация'));
+    assert.strictEqual(panels.panels.length, 0);
+  });
+
+  test('редактирование существующего запроса с группировкой сохраняет отступы и CRLF', async () => {
+    const query = 'ВЫБРАТЬ\r\n\t|\tТ.Вид КАК Вид,\r\n\t|\tКОЛИЧЕСТВО(*) КАК Количество\r\n\t|ИЗ\r\n\t|\tСправочник.Валюты КАК Т\r\n\t|СГРУППИРОВАТЬ ПО\r\n\t|\tТ.Вид';
+    const content = `\tЗапрос.Текст = "${query}";`;
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('Т.Вид'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+
+    assert.strictEqual(panels.panels.length, 1);
+    const panel = panels.panels[0];
+    const initial = stateOf(panel);
+    assert.strictEqual(initial.mode, 'edit');
+    assert.strictEqual(initial.model.from?.table, 'Справочник.Валюты');
+    assert.deepStrictEqual(initial.model.groupBy, ['Т.Вид']);
+    assert.strictEqual(initial.model.select[1].aggregate, 'КОЛИЧЕСТВО');
+    assert.ok(initial.fields['Справочник.Валюты'].some((field) => field.name === 'Наименование'));
+    assert.ok(initial.previewQuery.includes('СГРУППИРОВАТЬ ПО\n\tТ.Вид'));
+
+    const nextModel: QueryModel = {
+      ...initial.model,
+      select: [
+        { expression: 'Т.Вид', alias: 'ВидВалюты' },
+        { expression: '*', alias: 'Количество', aggregate: 'КОЛИЧЕСТВО' },
+      ],
+    };
+    panel.receive({ type: 'update', model: { ...nextModel, trailingSemicolon: true } });
+    const preview = lastPreview(panel).previewQuery;
+    assert.ok(preview.includes('Т.Вид КАК ВидВалюты,'));
+    assert.ok(preview.endsWith('Т.Вид;'), preview);
+    panel.receive({ type: 'confirm', model: { ...nextModel, trailingSemicolon: true } });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после замены литерала');
+
+    const updated = editor.document.getText();
+    assert.ok(updated.startsWith('\tЗапрос.Текст = "ВЫБРАТЬ\r\n\t|\tТ.Вид КАК ВидВалюты,'));
+    assert.ok(updated.includes('\r\n\t|СГРУППИРОВАТЬ ПО\r\n\t|\tТ.Вид;"'));
+    assert.ok(updated.endsWith('";'));
+  });
+
+  test('отмена редактирования и конфликты документа не меняют текст', async () => {
+    const content = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    panels.panels[0].receive({ type: 'cancel' });
+    assert.strictEqual(panels.panels[0].isDisposed(), true);
+    assert.strictEqual(editor.document.getText(), content);
+
+    provider.open(editor, ENTRIES);
+    const panel = panels.panels[1];
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(editor.document.uri, new vscode.Position(0, 0), '// правка\n');
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    const changedText = editor.document.getText();
+    const model: QueryModel = {
+      ...createEmptyQueryModel(),
+      select: [{ expression: 'А' }],
+      from: { table: 'Т' },
+    };
+    panel.receive({ type: 'confirm', model });
+    await waitFor(
+      () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+      'сообщение о конфликте документа'
+    );
+    const status = lastStatus(panel);
+    assert.strictEqual(status.kind, 'error');
+    assert.ok(status.message.includes('изменён'));
+    assert.strictEqual(panels.panels[1].isDisposed(), false);
+    assert.strictEqual(editor.document.getText(), changedText);
+  });
+
+  test('ошибки подтверждения: неполная модель, закрытый документ и отказ applyEdit', async () => {
+    const content = 'Исходный;';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, 0, 0, 0);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+    panel.receive({ type: 'confirm', model: createEmptyQueryModel() });
+    const invalidStatus = lastStatus(panel);
+    assert.strictEqual(invalidStatus.kind, 'error');
+    assert.strictEqual(invalidStatus.message, 'Не выбрана таблица источника (ИЗ).');
+    assert.strictEqual(panel.isDisposed(), false);
+    assert.strictEqual(editor.document.getText(), content);
+    panel.receive({ type: 'cancel' });
+
+    const fileEditor = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";');
+    const fileCursor = fileEditor.document.positionAt(fileEditor.document.getText().indexOf('ВЫБРАТЬ'));
+    fileEditor.selection = new vscode.Selection(fileCursor, fileCursor);
+    provider.open(fileEditor, ENTRIES);
+    const editPanel = panels.panels[1];
+    const workspaceRef = vscode.workspace as { textDocuments: readonly vscode.TextDocument[] };
+    const descriptor = Object.getOwnPropertyDescriptor(workspaceRef, 'textDocuments');
+    try {
+      Object.defineProperty(workspaceRef, 'textDocuments', { configurable: true, get: () => [] });
+      const model: QueryModel = {
+        ...createEmptyQueryModel(),
+        select: [{ expression: 'А' }],
+        from: { table: 'Т' },
+      };
+      editPanel.receive({ type: 'confirm', model });
+      await waitFor(
+        () => editPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение о закрытом документе'
+      );
+      const closedStatus = lastStatus(editPanel);
+      assert.ok(closedStatus.message.includes('больше не открыт'));
+      assert.strictEqual(editPanel.isDisposed(), false);
+    } finally {
+      if (descriptor !== undefined) {
+        Object.defineProperty(workspaceRef, 'textDocuments', descriptor);
+      } else {
+        Reflect.deleteProperty(workspaceRef, 'textDocuments');
+      }
+    }
+    editPanel.receive({ type: 'cancel' });
+
+    const editor2 = await openEditor(content);
+    editor2.selection = new vscode.Selection(0, 0, 0, 0);
+    provider.create(editor2, ENTRIES);
+    const applyPanel = panels.panels[2];
+    const applyWorkspaceRef = vscode.workspace as Pick<typeof vscode.workspace, 'applyEdit'>;
+    const originalApply = applyWorkspaceRef.applyEdit;
+    applyWorkspaceRef.applyEdit = () => Promise.resolve(false);
+    try {
+      applyPanel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(
+        () => applyPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение об ошибке applyEdit'
+      );
+      const applyStatus = lastStatus(applyPanel);
+      assert.ok(applyStatus.message.includes('Не удалось изменить документ'));
+      assert.strictEqual(editor2.document.getText(), content);
+    } finally {
+      applyWorkspaceRef.applyEdit = originalApply;
+    }
+  });
+
+  test('открытие: предупреждения для отсутствующего литерала, конкатенации и неподдерживаемого запроса', async () => {
+    provider.open(undefined, ENTRIES);
+    assert.ok(warnings[0].includes('Откройте редактор'));
+
+    const plain = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";', 'plaintext');
+    const plainCursor = plain.document.positionAt(9);
+    plain.selection = new vscode.Selection(plainCursor, plainCursor);
+    provider.open(plain, ENTRIES);
+    assert.ok(warnings[1].includes('только в модулях BSL'));
+
+    const editor = await openEditor('Текст = "просто строка";');
+    let cursor = editor.document.positionAt(13);
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    assert.ok(warnings[2].includes('не содержит запроса'));
+
+    const unsupported = await openEditor('Текст = "ВЫБРАТЬ А ИЗ РегистрНакопления.Остатки(&Дата)";');
+    cursor = unsupported.document.positionAt(unsupported.document.getText().indexOf('Остатки'));
+    unsupported.selection = new vscode.Selection(cursor, cursor);
+    provider.open(unsupported, ENTRIES);
+    assert.ok(warnings[3].includes('Виртуальные таблицы'));
+    assert.strictEqual(panels.panels.length, 0);
+
+    const concat = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т" + Хвост;');
+    cursor = concat.document.positionAt(concat.document.getText().indexOf('ВЫБРАТЬ'));
+    concat.selection = new vscode.Selection(cursor, cursor);
+    provider.open(concat, ENTRIES);
+    assert.ok(warnings[4].includes('Конкатенация'));
+
+    const valid = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";');
+    cursor = valid.document.positionAt(valid.document.getText().indexOf('ВЫБРАТЬ'));
+    valid.selection = new vscode.Selection(cursor, cursor);
+    provider.open(valid, []);
+    assert.ok(warnings[5].includes('найдена конфигурация'));
+    assert.strictEqual(panels.panels.length, 0);
+  });
+
+  test('подтверждение невалидной и неподдерживаемой модели не меняет документ', async () => {
+    const content = 'Исходный текст;';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, 0, 0, 0);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+    const cases: readonly [QueryModel, string][] = [
+      [{ ...JOIN_MODEL, select: [{ expression: 'Т.Наименование', alias: 'Поле один' }] }, 'Псевдоним'],
+      [{ ...JOIN_MODEL, from: { table: 'Справочник.Валюты КАК Х' } }, 'некорректное имя'],
+      [{ ...JOIN_MODEL, select: [{ expression: '(ВЫБРАТЬ Б ИЗ Т)' }] }, 'Вложенные запросы'],
+      [{ ...JOIN_MODEL, where: 'Т.Наименование = ' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, where: 'Т.А Т.Б' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, where: 'Т.А = "а" "б"' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, where: 'Т.А = 1 И (Т.Б = 2 И)' }, 'Некорректное выражение'],
+      [{ ...JOIN_MODEL, joins: [{ kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.А = У.А И' }] }, 'Некорректное выражение'],
+    ];
+    for (const [model, expected] of cases) {
+      panel.receive({ type: 'confirm', model });
+      await waitFor(
+        () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        `ошибка проверки модели: ${expected}`
+      );
+      const status = lastStatus(panel);
+      assert.strictEqual(status.kind, 'error');
+      assert.ok(status.message.includes(expected), `${expected}: ${status.message}`);
+      assert.strictEqual(panel.isDisposed(), false);
+      assert.strictEqual(editor.document.getText(), content);
+      panel.posted.length = 0;
+    }
+    panel.receive({ type: 'cancel' });
+  });
+
+  test('подтверждение ВЫБРАТЬ * и КОЛИЧЕСТВО(*) вставляет запрос', async () => {
+    const content = 'Текст = ';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, content.length, 0, content.length);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+    panel.receive({
+      type: 'confirm',
+      model: { ...createEmptyQueryModel(), select: [{ expression: '*' }], from: { table: 'Т' } },
+    });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после ВЫБРАТЬ *');
+    const starEol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    assert.ok(editor.document.getText().startsWith(`Текст = "ВЫБРАТЬ${starEol}|\t*${starEol}|ИЗ${starEol}|\tТ"`));
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+
+    const countEditor = await openEditor('Текст = ');
+    countEditor.selection = new vscode.Selection(0, 'Текст = '.length, 0, 'Текст = '.length);
+    provider.create(countEditor, ENTRIES);
+    const countPanel = panels.panels[1];
+    countPanel.receive({
+      type: 'confirm',
+      model: {
+        ...createEmptyQueryModel(),
+        select: [{ expression: '*', alias: 'Количество', aggregate: 'КОЛИЧЕСТВО' }],
+        from: { table: 'Т' },
+      },
+    });
+    await waitFor(() => countPanel.isDisposed(), 'панель закрыта после КОЛИЧЕСТВО(*)');
+    const countEol = countEditor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    assert.ok(countEditor.document.getText().startsWith(
+      `Текст = "ВЫБРАТЬ${countEol}|\tКОЛИЧЕСТВО(*) КАК Количество${countEol}|ИЗ${countEol}|\tТ"`
+    ));
+  });
+
+  test('сохранение dirty-документа не мешает подтверждению, внешнее изменение файла отклоняется', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-dirty-'));
+    try {
+      const file = path.join(temp, 'Грязный.bsl');
+      const original = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+      fs.writeFileSync(file, original, 'utf-8');
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const editor = await vscode.window.showTextDocument(document);
+      const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+      const dirtyEdit = new vscode.WorkspaceEdit();
+      dirtyEdit.insert(document.uri, new vscode.Position(0, 0), `// dirty${eol}`);
+      assert.ok(await vscode.workspace.applyEdit(dirtyEdit));
+      assert.strictEqual(document.isDirty, true);
+      const dirtyText = document.getText();
+      assert.ok(dirtyText.startsWith(`// dirty${eol}`));
+      const cursor = document.positionAt(dirtyText.indexOf('ВЫБРАТЬ'));
+      editor.selection = new vscode.Selection(cursor, cursor);
+      provider.open(editor, ENTRIES);
+      const panel = panels.panels[0];
+      const versionBeforeSave = document.version;
+      assert.ok(await document.save());
+      assert.strictEqual(document.isDirty, false);
+      assert.strictEqual(document.version, versionBeforeSave);
+
+      panel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(() => panel.isDisposed(), 'панель закрыта после сохранения dirty-документа');
+      assert.ok(document.getText().startsWith(`// dirty${eol}Текст = "ВЫБРАТЬ`));
+      assert.strictEqual(document.isDirty, true);
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+
+      const externalFile = path.join(temp, 'Внешний.bsl');
+      const externalOriginal = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+      fs.writeFileSync(externalFile, externalOriginal, 'utf-8');
+      const externalDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(externalFile));
+      const externalEditor = await vscode.window.showTextDocument(externalDocument);
+      const externalCursor = externalDocument.positionAt(externalOriginal.indexOf('ВЫБРАТЬ'));
+      externalEditor.selection = new vscode.Selection(externalCursor, externalCursor);
+      provider.open(externalEditor, ENTRIES);
+      const externalPanel = panels.panels[1];
+      fs.writeFileSync(externalFile, 'Текст = "ВЫБРАТЬ Б ИЗ У";', 'utf-8');
+      externalPanel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(
+        () => externalPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение о внешнем изменении файла'
+      );
+      assert.ok(lastStatus(externalPanel).message.includes('на диске'));
+      assert.strictEqual(externalDocument.getText(), externalOriginal);
+      assert.strictEqual(externalPanel.isDisposed(), false);
+      externalPanel.receive({ type: 'cancel' });
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  test('снимок текста и цели правки защищают от устаревшей правки', async () => {
+    const content = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+    const editor = await openEditor(content);
+    const originalDocument = editor.document;
+    const cursor = originalDocument.positionAt(content.indexOf('ВЫБРАТЬ'));
+    const fakeDocument = createTestTextDocument(originalDocument);
+    const fakeEditor = {
+      document: fakeDocument.document,
+      selection: new vscode.Selection(cursor, cursor),
+    } as unknown as vscode.TextEditor;
+    provider.open(fakeEditor, ENTRIES);
+    const panel = panels.panels[0];
+    const model: QueryModel = {
+      ...createEmptyQueryModel(),
+      select: [{ expression: 'А' }],
+      from: { table: 'Т' },
+    };
+    const restoreDocuments = patchTextDocuments([fakeDocument.document]);
+    try {
+      fakeDocument.setText(`X${originalDocument.getText()}`);
+      panel.receive({ type: 'confirm', model });
+      await waitFor(
+        () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение об устаревшей цели'
+      );
+      assert.ok(lastStatus(panel).message.includes('Цель правки устарела'));
+      assert.strictEqual(originalDocument.getText(), content);
+      assert.strictEqual(panel.isDisposed(), false);
+      panel.posted.length = 0;
+
+      fakeDocument.setText(`${originalDocument.getText()} `);
+      panel.receive({ type: 'confirm', model });
+      await waitFor(
+        () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение об изменившемся тексте'
+      );
+      assert.ok(lastStatus(panel).message.includes('Текст документа изменился'));
+      assert.strictEqual(originalDocument.getText(), content);
+      assert.strictEqual(panel.isDisposed(), false);
+    } finally {
+      restoreDocuments();
+    }
+    panel.receive({ type: 'cancel' });
+
+    fakeDocument.setText(originalDocument.getText());
+    const reopenedDocument = createTestTextDocument(originalDocument);
+    const restoreReopened = patchTextDocuments([reopenedDocument.document]);
+    try {
+      provider.open(fakeEditor, ENTRIES);
+      const reopenedPanel = panels.panels[1];
+      reopenedPanel.receive({ type: 'confirm', model });
+      await waitFor(
+        () => reopenedPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение о повторном открытии документа'
+      );
+      assert.ok(lastStatus(reopenedPanel).message.includes('закрыт и открыт заново'));
+      assert.strictEqual(originalDocument.getText(), content);
+      assert.strictEqual(reopenedPanel.isDisposed(), false);
+      reopenedPanel.receive({ type: 'cancel' });
+    } finally {
+      restoreReopened();
+    }
+
+    const createContent = 'А';
+    const createBaseEditor = await openEditor(createContent);
+    const createOriginalDocument = createBaseEditor.document;
+    const createFakeDocument = createTestTextDocument(createOriginalDocument);
+    const createFakeEditor = {
+      document: createFakeDocument.document,
+      selection: new vscode.Selection(0, 1, 0, 1),
+    } as unknown as vscode.TextEditor;
+    provider.create(createFakeEditor, ENTRIES);
+    const createPanel = panels.panels[2];
+    const restoreCreateDocuments = patchTextDocuments([createFakeDocument.document]);
+    try {
+      createFakeDocument.setText('');
+      createPanel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(
+        () => createPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение об устаревшей позиции вставки'
+      );
+      assert.ok(lastStatus(createPanel).message.includes('Цель правки устарела'));
+      assert.strictEqual(createOriginalDocument.getText(), createContent);
+    } finally {
+      restoreCreateDocuments();
+      createPanel.receive({ type: 'cancel' });
+    }
+  });
+
+  test('закрытие и повторное открытие документа с совпавшим version не применяет правку', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-reopen-'));
+    try {
+      const file = path.join(temp, 'Модуль.bsl');
+      const content = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+      fs.writeFileSync(file, content, 'utf-8');
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const editor = await vscode.window.showTextDocument(document);
+      const version = document.version;
+      const cursor = document.positionAt(content.indexOf('ВЫБРАТЬ'));
+      editor.selection = new vscode.Selection(cursor, cursor);
+      provider.open(editor, ENTRIES);
+      const panel = panels.panels[0];
+
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+      const changedContent = 'Текст = "ВЫБРАТЬ Б ИЗ У";';
+      fs.writeFileSync(file, changedContent, 'utf-8');
+      const reopenedDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const reopenedEditor = await vscode.window.showTextDocument(reopenedDocument);
+      assert.strictEqual(reopenedDocument.version, version);
+      const reopenedCursor = reopenedDocument.positionAt(changedContent.indexOf('ВЫБРАТЬ'));
+      reopenedEditor.selection = new vscode.Selection(reopenedCursor, reopenedCursor);
+      const beforeConfirm = reopenedDocument.getText();
+
+      panel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(
+        () => panel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение о повторном открытии документа'
+      );
+      const message = lastStatus(panel).message;
+      assert.ok(
+        message.includes('на диске') || message.includes('закрыт и открыт заново'),
+        message
+      );
+      assert.strictEqual(reopenedDocument.getText(), beforeConfirm);
+      assert.strictEqual(fs.readFileSync(file, 'utf-8'), changedContent);
+      assert.strictEqual(panel.isDisposed(), false);
+      panel.receive({ type: 'cancel' });
+
+      const deletedFile = path.join(temp, 'Удалён.bsl');
+      const deletedContent = 'Текст = "ВЫБРАТЬ А ИЗ Т";';
+      fs.writeFileSync(deletedFile, deletedContent, 'utf-8');
+      const deletedDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(deletedFile));
+      const deletedEditor = await vscode.window.showTextDocument(deletedDocument);
+      const deletedCursor = deletedDocument.positionAt(deletedContent.indexOf('ВЫБРАТЬ'));
+      deletedEditor.selection = new vscode.Selection(deletedCursor, deletedCursor);
+      provider.open(deletedEditor, ENTRIES);
+      const deletedPanel = panels.panels[1];
+      const deletedBeforeConfirm = deletedDocument.getText();
+      fs.unlinkSync(deletedFile);
+      deletedPanel.receive({
+        type: 'confirm',
+        model: { ...createEmptyQueryModel(), select: [{ expression: 'А' }], from: { table: 'Т' } },
+      });
+      await waitFor(
+        () => deletedPanel.posted.some((message) => (message as { type?: string }).type === 'queryBuilderStatus'),
+        'сообщение об удалённом файле'
+      );
+      assert.ok(lastStatus(deletedPanel).message.includes('на диске'));
+      assert.strictEqual(deletedDocument.getText(), deletedBeforeConfirm);
+      assert.strictEqual(deletedPanel.isDisposed(), false);
+      deletedPanel.receive({ type: 'cancel' });
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  test('отсутствующий Configuration.xml: предупреждение и пустой список без исключения', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-no-config-'));
+    try {
+      const entries = [{ rootPath: temp, kind: 'cf' as const }];
+      const editor = await openEditor('Текст;');
+      editor.selection = new vscode.Selection(0, 0, 0, 0);
+      provider.create(editor, entries);
+      assert.ok(warnings.some((message) => message.includes('Configuration.xml')));
+      assert.strictEqual(panels.panels.length, 1);
+      assert.deepStrictEqual(stateOf(panels.panels[0]).tables, []);
+      panels.panels[0].receive({ type: 'cancel' });
+
+      const openEditorQuery = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";');
+      const cursor = openEditorQuery.document.positionAt(openEditorQuery.document.getText().indexOf('ВЫБРАТЬ'));
+      openEditorQuery.selection = new vscode.Selection(cursor, cursor);
+      provider.open(openEditorQuery, entries);
+      assert.ok(warnings.filter((message) => message.includes('Configuration.xml')).length >= 2);
+      assert.strictEqual(panels.panels.length, 2);
+      assert.deepStrictEqual(stateOf(panels.panels[1]).tables, []);
+      panels.panels[1].receive({ type: 'cancel' });
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('повторное открытие переиспользует панель, dispose закрывает, collectQueryTables убирает дубли', async () => {
+    const editor = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";');
+    const cursor = editor.document.positionAt(editor.document.getText().indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    const panel = panels.panels[0];
+    assert.strictEqual(panel.revealCount(), 0);
+    provider.open(editor, ENTRIES);
+    assert.strictEqual(panels.panels.length, 1);
+    assert.strictEqual(panel.revealCount(), 1);
+    provider.dispose();
+    assert.strictEqual(panel.isDisposed(), true);
+    provider.dispose();
+    provider.open(editor, ENTRIES);
+    assert.strictEqual(panels.panels.length, 2);
+
+    assert.deepStrictEqual(collectQueryTables(createEmptyQueryModel()), []);
+    assert.deepStrictEqual(collectQueryTables(JOIN_MODEL), ['Справочник.Валюты', 'Справочник.Контрагенты']);
+    assert.deepStrictEqual(
+      collectQueryTables({
+        ...JOIN_MODEL,
+        joins: [
+          ...JOIN_MODEL.joins,
+          { kind: 'inner', source: { table: 'Справочник.Валюты' }, condition: 'Т.Ссылка = Т.Ссылка' },
+        ],
+      }),
+      ['Справочник.Валюты', 'Справочник.Контрагенты']
+    );
+  });
+});
