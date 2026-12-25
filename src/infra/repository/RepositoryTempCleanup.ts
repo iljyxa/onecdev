@@ -4,9 +4,10 @@ import { removePathWithRetries } from '../fs/PathRemoval';
 
 /**
  * Временные артефакты операций хранилища в `.onecdev/repository`: файлы `Objects.xml`
- * для `-ObjectsFile`, каталоги резервных копий слияния и отложенные решения конфликтов
- * `pending/`. Единственное место, знающее их раскладку, — и запись, и очистка опираются
- * на функции этого модуля.
+ * для `-ObjectsFile`, каталоги резервных копий слияния, отложенные решения конфликтов
+ * (#315: `pending/<id>`) и pending-сессии MCP полного обновления (#314:
+ * `pending/<scopeKey>/<pendingId>`). Единственное место, знающее их раскладку, — и запись,
+ * и очистка опираются на функции этого модуля.
  */
 
 export interface MergeBackupRetention {
@@ -39,8 +40,14 @@ export function getRepositoryMergeRoot(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'merge');
 }
 
-export function getRepositoryPendingRoot(workspaceRoot: string): string {
+/** Корень pending-артефактов: отложенные решения #315 и сессии полного обновления #314. */
+export function getRepositoryPendingDir(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'pending');
+}
+
+/** Историческое имя #315; раскладка едина с `getRepositoryPendingDir`. */
+export function getRepositoryPendingRoot(workspaceRoot: string): string {
+  return getRepositoryPendingDir(workspaceRoot);
 }
 
 /** TTL отложенных решений конфликтов; манифест хранит собственный `expiresAt`. */
@@ -83,6 +90,10 @@ export function prunePendingDecisions(
     }
     const dir = path.join(root, entry.name);
     const expiresMs = readPendingExpiryMs(path.join(dir, 'manifest.json'));
+    if (expiresMs === undefined && isFullUpdateScopeDirectory(dir)) {
+      // #314 хранит сессии в pending/<scopeKey>/<id>/pending.json; их чистит pruneFullUpdatePending.
+      continue;
+    }
     const expired = expiresMs !== undefined ? expiresMs <= nowMs : isDirectoryOlderThan(dir, nowMs, maxAgeMs);
     if (expired) {
       removePathWithRetries(dir);
@@ -90,6 +101,10 @@ export function prunePendingDecisions(
     }
   }
   return removed;
+}
+
+function isFullUpdateScopeDirectory(dir: string): boolean {
+  return readDirOrEmpty(dir).some((entry) => entry.isDirectory());
 }
 
 /** Отсутствие каталога — нормальное состояние «чистить нечего»; прочие сбои — наружу. */

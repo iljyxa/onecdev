@@ -7,12 +7,15 @@ import {
   FILE_STAT_RACY_WINDOW_MS,
   buildHashSnapshotWithStatIndex,
   createEmptyFileStatIndex,
+  createFileStatIndexFromKnown,
   isFileStatEntryReusable,
   isRacyFileStat,
   loadFileStatIndex,
   saveFileStatIndex,
+  upsertFileStatEntry,
   type FileStatEntry,
   type FileStatIndex,
+  type KnownFileStat,
 } from '../../infra/cache/FileStatIndex';
 import {
   buildHashSnapshot,
@@ -48,6 +51,13 @@ suite('FileStatIndex', () => {
 
     test('все поля совпадают -> true', () => {
       assert.strictEqual(isFileStatEntryReusable(baseEntry, baseStat), true);
+    });
+
+    test('tombstone не переиспользуется как локальный хеш', () => {
+      const tombstone: FileStatEntry = {
+        size: 100, mtimeMs: 1000, ctimeMs: 1000, hash: 'h', baselineHash: 'base', deleted: true,
+      };
+      assert.strictEqual(isFileStatEntryReusable(tombstone, baseStat), false);
     });
 
     for (const field of ['size', 'mtimeMs', 'ctimeMs'] as const) {
@@ -87,6 +97,12 @@ suite('FileStatIndex', () => {
         scopeKey,
         files: {
           'Catalogs/Тест.xml': { size: 42, mtimeMs: 1700000000123.456, ctimeMs: 1700000000000.789, hash: 'abc' },
+          'Catalogs/Валюты/Ext/Help/ru.html': {
+            size: 7, mtimeMs: 1700000000123.456, ctimeMs: 1700000000000.789, hash: 'local-abc', baselineHash: 'base-abc',
+          },
+          'Catalogs/Валюты/Ext/Help/deleted.html': {
+            size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true,
+          },
         },
       };
       saveFileStatIndex(tempRoot, index);
@@ -183,6 +199,14 @@ suite('FileStatIndex', () => {
       ['ctimeMs — строка', '{"size":1,"mtimeMs":1,"ctimeMs":"1","hash":"h"}'],
       ['hash — число', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":5}'],
       ['hash — пустая строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":""}'],
+      ['baselineHash — число', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":5}'],
+      ['baselineHash — пустая строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":""}'],
+      ['baselineHash — null', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","baselineHash":null}'],
+      ['deleted — false', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","deleted":false}'],
+      ['deleted — строка', '{"size":1,"mtimeMs":1,"ctimeMs":1,"hash":"h","deleted":"yes"}'],
+      ['tombstone без baselineHash', '{"size":0,"mtimeMs":0,"ctimeMs":0,"hash":"","deleted":true}'],
+      ['tombstone с пустым baselineHash', '{"size":0,"mtimeMs":0,"ctimeMs":0,"hash":"","baselineHash":"","deleted":true}'],
+      ['tombstone с нестроковым hash', '{"size":0,"mtimeMs":0,"ctimeMs":0,"hash":5,"baselineHash":"b","deleted":true}'],
     ];
 
     for (const [title, badEntryJson] of badEntryCases) {
@@ -416,6 +440,211 @@ suite('FileStatIndex', () => {
       assert.ok(second.snapshot.files['CommonModules/Новый.bsl']);
       assert.strictEqual(second.hashedCount, 1);
       assert.strictEqual(second.indexChanged, true);
+    });
+
+    test('пересборка индекса сканером сохраняет записи неподдерживаемых файлов, tombstone и их baselineHash', () => {
+      const farFuture = Date.now() + 3_600_000;
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
+      const unsupportedEntry: FileStatEntry = {
+        size: 6, mtimeMs: 1000, ctimeMs: 1000, hash: 'local-readme', baselineHash: 'base-readme',
+      };
+      const tombstoneEntry: FileStatEntry = {
+        size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true,
+      };
+      const withUnsupported: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: { ...first.index.files, 'README.md': unsupportedEntry, 'Help/deleted.html': tombstoneEntry },
+      };
+      saveFileStatIndex(tempRoot, withUnsupported);
+      const loaded = loadFileStatIndex(tempRoot, scopeKey);
+
+      const second = buildHashSnapshotWithStatIndex(scopeKey, configDir, loaded, farFuture + 1000);
+
+      assert.strictEqual(second.hashedCount, 0);
+      assert.strictEqual(second.indexChanged, false);
+      assert.deepStrictEqual(second.index.files['README.md'], unsupportedEntry);
+      assert.deepStrictEqual(second.index.files['Help/deleted.html'], tombstoneEntry);
+      assert.strictEqual('README.md' in second.snapshot.files, false, 'неподдерживаемый файл не попадает в HashCache-снапшот');
+      assert.strictEqual('Help/deleted.html' in second.snapshot.files, false);
+    });
+
+    test('tombstone поддерживаемой записи не переиспользуется и сбрасывается сканером', () => {
+      const farFuture = Date.now() + 3_600_000;
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
+      const supportRel = 'Catalogs/Тест.xml';
+      const forged: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          ...first.index.files,
+          [supportRel]: { ...first.index.files[supportRel], baselineHash: 'b', deleted: true },
+        },
+      };
+
+      const second = buildHashSnapshotWithStatIndex(scopeKey, configDir, forged, farFuture + 1000);
+
+      assert.strictEqual(second.hashedCount, 1);
+      assert.strictEqual(second.indexChanged, true);
+      assert.strictEqual(second.index.files[supportRel].deleted, undefined);
+      assert.strictEqual(second.index.files[supportRel].hash, first.index.files[supportRel].hash);
+    });
+
+    test('появление/исчезновение baselineHash у поддерживаемой записи считается изменением индекса', () => {
+      const farFuture = Date.now() + 3_600_000;
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const first = buildHashSnapshotWithStatIndex(scopeKey, configDir, empty, farFuture);
+      const supportRel = 'Catalogs/Тест.xml';
+      const forged: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          ...first.index.files,
+          [supportRel]: { ...first.index.files[supportRel], baselineHash: 'лишний-baseline' },
+        },
+      };
+
+      const second = buildHashSnapshotWithStatIndex(scopeKey, configDir, forged, farFuture + 1000);
+
+      assert.strictEqual(second.hashedCount, 0);
+      assert.strictEqual(second.indexChanged, true);
+      assert.strictEqual(second.index.files[supportRel].baselineHash, undefined);
+    });
+  });
+
+  suite('createFileStatIndexFromKnown / upsertFileStatEntry', () => {
+    const scopeKey = 'cf::/ws/src/cf';
+    const nowMs = 100_000;
+    const oldStat = { size: 10, mtimeMs: 50_000, ctimeMs: 60_000 };
+    const racyStat = {
+      size: 10,
+      mtimeMs: nowMs - FILE_STAT_RACY_WINDOW_MS + 1,
+      ctimeMs: nowMs - FILE_STAT_RACY_WINDOW_MS + 1,
+    };
+    const futureStat = { size: 10, mtimeMs: nowMs + 5_000, ctimeMs: nowMs };
+
+    test('пустой вход -> пустой индекс', () => {
+      assert.deepStrictEqual(createFileStatIndexFromKnown(scopeKey, {}, nowMs), createEmptyFileStatIndex(scopeKey));
+    });
+
+    test('валидные записи переносятся без чтения файлов, racy и будущие отбрасываются', () => {
+      const entries: Record<string, KnownFileStat> = {
+        'Catalogs/Валидный.xml': { hash: 'h-valid', stat: oldStat },
+        'Help/ru.html': { hash: 'h-local', stat: oldStat, baselineHash: 'h-base' },
+        'Catalogs/БезBaseline.html': { hash: 'h-local-2', stat: oldStat, baselineHash: null },
+        'Catalogs/ПустойBaseline.html': { hash: 'h-local-3', stat: oldStat, baselineHash: '' },
+        'Catalogs/Tombstone.html': { hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'h-deleted', deleted: true },
+        'Catalogs/Racy.xml': { hash: 'h-racy', stat: racyStat },
+        'Catalogs/Будущий.xml': { hash: 'h-future', stat: futureStat },
+      };
+
+      const index = createFileStatIndexFromKnown(scopeKey, entries, nowMs);
+
+      assert.deepStrictEqual(index, {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          'Catalogs/Валидный.xml': { ...oldStat, hash: 'h-valid' },
+          'Help/ru.html': { ...oldStat, hash: 'h-local', baselineHash: 'h-base' },
+          'Catalogs/БезBaseline.html': { ...oldStat, hash: 'h-local-2' },
+          'Catalogs/ПустойBaseline.html': { ...oldStat, hash: 'h-local-3' },
+          'Catalogs/Tombstone.html': {
+            size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'h-deleted', deleted: true,
+          },
+        },
+      });
+    });
+
+    test('upsertFileStatEntry добавляет запись, не мутируя исходный индекс', () => {
+      const empty = createEmptyFileStatIndex(scopeKey);
+      const known: KnownFileStat = { hash: 'h1', stat: oldStat };
+
+      const updated = upsertFileStatEntry(empty, 'Catalogs/Новый.xml', known, nowMs);
+
+      assert.deepStrictEqual(empty.files, {});
+      assert.deepStrictEqual(updated.files['Catalogs/Новый.xml'], { ...oldStat, hash: 'h1' });
+    });
+
+    test('upsertFileStatEntry обновляет существующую запись и сохраняет соседние', () => {
+      const base: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          'Catalogs/Сосед.xml': { ...oldStat, hash: 'neighbor' },
+          'Catalogs/Цель.xml': { ...oldStat, hash: 'old' },
+        },
+      };
+      const nextStat = { size: 20, mtimeMs: 55_000, ctimeMs: 65_000 };
+
+      const updated = upsertFileStatEntry(base, 'Catalogs/Цель.xml', { hash: 'new', stat: nextStat }, nowMs);
+
+      assert.deepStrictEqual(base.files['Catalogs/Цель.xml'], { ...oldStat, hash: 'old' });
+      assert.deepStrictEqual(updated.files['Catalogs/Цель.xml'], { ...nextStat, hash: 'new' });
+      assert.deepStrictEqual(updated.files['Catalogs/Сосед.xml'], { ...oldStat, hash: 'neighbor' });
+
+      const withBaseline = upsertFileStatEntry(
+        base,
+        'Help/ru.html',
+        { hash: 'local', stat: nextStat, baselineHash: 'base' },
+        nowMs
+      );
+      assert.deepStrictEqual(withBaseline.files['Help/ru.html'], { ...nextStat, hash: 'local', baselineHash: 'base' });
+      const cleared = upsertFileStatEntry(
+        withBaseline,
+        'Help/ru.html',
+        { hash: 'local-2', stat: nextStat, baselineHash: null },
+        nowMs
+      );
+      assert.strictEqual(cleared.files['Help/ru.html'].baselineHash, undefined);
+      assert.strictEqual(cleared.files['Help/ru.html'].hash, 'local-2');
+
+      const tombstone = { hash: '', stat: { size: 0, mtimeMs: 0, ctimeMs: 0 }, baselineHash: 'base-deleted', deleted: true as const };
+      const withTombstone = upsertFileStatEntry(cleared, 'Help/deleted.html', tombstone, nowMs);
+      assert.deepStrictEqual(withTombstone.files['Help/deleted.html'], {
+        size: 0, mtimeMs: 0, ctimeMs: 0, hash: '', baselineHash: 'base-deleted', deleted: true,
+      });
+      const racyTombstone = upsertFileStatEntry(
+        createEmptyFileStatIndex(scopeKey),
+        'Help/racy.html',
+        { hash: '', stat: racyStat, baselineHash: 'base-racy', deleted: true },
+        nowMs
+      );
+      assert.strictEqual(racyTombstone.files['Help/racy.html'].deleted, true);
+    });
+
+    test('upsertFileStatEntry с null удаляет запись (в том числе отсутствующую)', () => {
+      const base: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: {
+          'Catalogs/Цель.xml': { ...oldStat, hash: 'h' },
+          'Catalogs/Сосед.xml': { ...oldStat, hash: 'neighbor' },
+        },
+      };
+
+      const removed = upsertFileStatEntry(base, 'Catalogs/Цель.xml', null, nowMs);
+      assert.strictEqual('Catalogs/Цель.xml' in removed.files, false);
+      assert.ok(removed.files['Catalogs/Сосед.xml']);
+
+      const removedMissing = upsertFileStatEntry(removed, 'Catalogs/Нет.xml', null, nowMs);
+      assert.deepStrictEqual(removedMissing, removed);
+      assert.notStrictEqual(removedMissing.files, removed.files);
+    });
+
+    test('upsertFileStatEntry с racy-записью не добавляет её и убирает прежнюю', () => {
+      const base: FileStatIndex = {
+        schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION,
+        scopeKey,
+        files: { 'Catalogs/Цель.xml': { ...oldStat, hash: 'h' } },
+      };
+
+      const updated = upsertFileStatEntry(base, 'Catalogs/Цель.xml', { hash: 'racy', stat: racyStat }, nowMs);
+      assert.deepStrictEqual(updated.files, {});
+
+      const added = upsertFileStatEntry(createEmptyFileStatIndex(scopeKey), 'Catalogs/Racy.xml', { hash: 'racy', stat: futureStat }, nowMs);
+      assert.deepStrictEqual(added.files, {});
     });
   });
 });

@@ -659,8 +659,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_repository_update',
     title: 'Получить из хранилища',
-    description: 'Получает актуальную или указанную версию единицы хранилища без подтверждения в редакторе. При конфликтах синхронизирует чистые файлы, сохраняет конфликтные и возвращает decision-required с conflictDetails и decision (compare, replace, keep-local).',
-    schemaKeys: { path: false, configuration: true, recursive: true, version: true, conflictDecisionId: true, conflictResolution: true },
+    description: 'Получает актуальную или указанную версию единицы хранилища без подтверждения в редакторе. '
+      + 'При конфликтах синхронизирует чистые файлы, сохраняет конфликтные и возвращает decision-required с conflictDetails '
+      + 'и decision (compare, replace, keep-local), продолжение — conflictDecisionId и conflictResolution. '
+      + 'full: true — полное обновление корня конфигурации или расширения без подтверждения и предпроверки: при конфликтах '
+      + 'возвращает outcome conflict, conflictDetails и pending, продолжите вызов с full: true, pendingId и resolution '
+      + '(compare/replace/keep-local).',
+    schemaKeys: { path: false, configuration: true, recursive: true, version: true, confirm: true, conflictDecisionId: true, conflictResolution: true, full: true, pendingId: true, resolution: true },
   },
 ];
 

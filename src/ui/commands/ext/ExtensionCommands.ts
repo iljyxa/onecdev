@@ -33,7 +33,7 @@ import { pickChangedConfigurations, pickImportTargets } from './configurationTar
 import { loadSelectedObjects } from './SelectiveLoadCommand';
 import { type ConnectExtensionDeps, connectExtension } from './connectExtension';
 
-import { resumeRepositoryLocks, type RepositoryResumeSummary } from '../repository/RepositoryExistingLocks';
+import { resumeRepositoryLocksWithSummary, type RepositoryResumeSummary } from '../repository/RepositoryExistingLocks';
 import {
   DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
   createNonInteractiveRepositoryDeps,
@@ -82,12 +82,12 @@ async function resumeLocksAfterImport(
     return { warnings: [] };
   }
   if (!nonInteractive) {
-    await resumeRepositoryLocks(target, services, deps);
+    await resumeRepositoryLocksWithSummary(target, services, deps);
     return { warnings: [] };
   }
   const capture = createRepositoryFeedbackCollector();
   const flow = createNonInteractiveRepositoryDeps(deps ?? DEFAULT_REPOSITORY_FILE_SYNC_DEPS, capture);
-  const summary = await resumeRepositoryLocks(target, services, flow);
+  const summary = await resumeRepositoryLocksWithSummary(target, services, flow);
   return { summary, warnings: summary.warnings };
 }
 

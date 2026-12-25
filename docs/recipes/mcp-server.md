@@ -9,6 +9,15 @@
   служебные `/identity`+`/shutdown` — не MCP-инструменты) и `Container` (чтение настроек `onecdev.mcp.*`,
   показ диалога конфликта порта). См. [mcp-server-lifecycle.md](../mcp-server-lifecycle.md).
 
+- **Изменение MCP-инструментов хранилища** (`ui/mcp/registration/McpRepositoryOperations.ts`): схема,
+  валидация и структурированный ответ инструмента; полное обновление `full: true` переиспользует общий
+  поток `ui/commands/repository/RepositoryFullUpdate.ts` (`mode: 'mcp'`) и не вызывает UI-адаптеры
+  (`confirmOperation`, `chooseConflictResolution`, `openDiffs`, уведомления с кнопками) — тексты только в
+  `messages`/`warnings`, конфликты через `pending`/`resolution`. Файлы и правила — в
+  [recipes/repository.md](./repository.md) («Изменение полного обновления из хранилища»), контракт —
+  [mcp-paths.md](../mcp-paths.md#65-инструменты-хранилища), описание поведения —
+  [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp).
+
 - **Изменение MCP-отладки BSL**: `ui/mcp/registration/McpDebugTools.ts` (строгие схемы, публичные вызовы)
   → `ui/mcp/McpDebugService.ts` (владение сеансом, проверка доступа по machine-настройке
   `onecdev.mcp.debugVariablesAccess`, оркестрация)
@@ -47,4 +56,4 @@
     Документация — [mcp-paths.md](../mcp-paths.md) (§6, §6.5–§6.7),
     [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp),
     [bsl-debugging.md](../bsl-debugging.md), [mcp-server-lifecycle.md](../mcp-server-lifecycle.md).
-    Полное обновление из хранилища (#314) не реализовано в #315, но использует тот же контракт решений.
+    Полное обновление из хранилища (#314) использует тот же контракт решений и отдельную раскладку pending-сессий (`pending/<scopeKey>/<id>/pending.json`), не смешивая её с отложенными решениями обычных MCP-операций (#315, `pending/<id>/manifest.json`).

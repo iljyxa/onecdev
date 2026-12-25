@@ -33,7 +33,12 @@ import {
   type ScopeDepth,
 } from '../../../infra/repository/RepositoryObjectScope';
 import type { RepositoryNodeRef, RepositoryTarget } from '../../../infra/repository/RepositoryService';
-import { pruneMergeBackups, prunePendingDecisions, pruneRepositoryObjectsFiles } from '../../../infra/repository/RepositoryTempCleanup';
+import { pruneFullUpdatePending } from '../../../infra/repository/RepositoryFullUpdatePending';
+import {
+  pruneMergeBackups,
+  prunePendingDecisions,
+  pruneRepositoryObjectsFiles,
+} from '../../../infra/repository/RepositoryTempCleanup';
 import type { CommandServices } from '../_shared';
 import { dumpConfigurationToTemp } from '../ext/ConfigurationDumpRunner';
 import { notifyConfigurationOperationBusy } from '../ext/configurationOperationBusy';
@@ -378,9 +383,9 @@ export async function runRepositoryExclusive<T>(
 
 /**
  * Подметание хвостов прошлых операций хранилища: файлов `objects/`, устаревших
- * резервных копий слияния и отложенных решений `pending/`. Шаги независимы, сбой
- * любого — предупреждение в журнал: очистка не должна срывать операцию, ради которой
- * взята аренда.
+ * резервных копий слияния, отложенных решений #315 и просроченных pending-сессий
+ * полного обновления #314. Шаги независимы, сбой любого — предупреждение в журнал:
+ * очистка не должна срывать операцию, ради которой взята аренда.
  */
 export function sweepRepositoryTempArtifacts(
   services: Pick<RepositoryFileSyncServices, 'workspaceFolder' | 'outputChannel'>,
@@ -391,6 +396,7 @@ export function sweepRepositoryTempArtifacts(
     () => pruneRepositoryObjectsFiles(workspaceRoot, now),
     () => pruneMergeBackups(workspaceRoot, now),
     () => prunePendingDecisions(workspaceRoot, now),
+    () => pruneFullUpdatePending(workspaceRoot, now),
   ];
   let removed = 0;
   for (const step of steps) {
@@ -545,7 +551,7 @@ export function loadBaseHashes(services: RepositoryFileSyncServices, target: Rep
   return loadHashCache(services.workspaceFolder.uri.fsPath, scopeKey).files;
 }
 
-function toConfigRelativePaths(target: RepositoryTarget, filePaths: readonly string[]): string[] {
+export function toConfigRelativePaths(target: RepositoryTarget, filePaths: readonly string[]): string[] {
   const root = path.resolve(target.configRoot);
   return filePaths
     .map((filePath) => path.relative(root, path.resolve(filePath)))
@@ -700,7 +706,7 @@ export async function applyMergeWithPostMutation(
 ): Promise<MergeApplicationResult> {
   const { target } = request;
   const projectRoot = services.workspaceFolder.uri.fsPath;
-  const merge: MergeApplyResult = { writtenFiles: [], deletedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [] };
+  const merge: MergeApplyResult = { writtenFiles: [], deletedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [], skippedConcurrentFiles: [] };
   let created = false;
   for (const source of request.sources) {
     // Новый файл объекта (форма, модуль, XML) меняет состав дерева — точечного обновления кэша мало.

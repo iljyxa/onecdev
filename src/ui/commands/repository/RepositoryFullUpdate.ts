@@ -2,222 +2,677 @@ import { fileProgress } from '../../../domain/ConfigurationProgress';
 import type { OperationProgress, ReportProgress } from '../../../domain/OperationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as vscode from 'vscode';
-import { collectSnapshotProjectFilesAsync, syncDirectorySnapshotAsync } from '../../../infra/agent/DirectorySnapshot';
-import { buildHashSnapshotAsync, buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
-import { saveMetadataCacheForEntryAsync } from '../../../infra/cache/MetadataCache';
-import { describeFsError } from '../../../infra/fs/PathRemoval';
-import { resolveXmlPathByFullName } from '../../../infra/repository/RepositoryDumpPlan';
-import { expandSubordinateUnits } from '../../../infra/repository/RepositoryDumpRounds';
-import { inspectRepositoryReplacement } from '../../../infra/repository/RepositoryReplacement';
-import { resolveObjectScope } from '../../../infra/repository/RepositoryObjectScope';
-import type { RepositoryTarget } from '../../../infra/repository/RepositoryService';
-import type { CommandServices } from '../_shared';
-import { resumeRepositoryLocks } from './RepositoryExistingLocks';
-import { buildRepositoryUpdateRequest } from './RepositoryCommandRunner';
+import { buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
 import {
+  loadFileStatIndex,
+  saveFileStatIndex,
+  type KnownFileStat,
+} from '../../../infra/cache/FileStatIndex';
+import { describeFsError } from '../../../infra/fs/PathRemoval';
+import type { MergeApplyResult, MergeChoice } from '../../../infra/repository/RepositoryMergeApplier';
+import {
+  classifyMergeConflict,
+  isTextMergeFile,
+  type MergePlan,
+  type MergePlanEntry,
+} from '../../../infra/repository/RepositoryMergePlanner';
+import {
+  createFullUpdateMetrics,
+  formatFullUpdateMetrics,
+  measureFullUpdatePhase,
+  type FullUpdateMetrics,
+} from '../../../infra/repository/RepositoryFullUpdateMetrics';
+import {
+  buildPendingRepositoryDir,
+  createFullUpdatePendingView,
+  FULL_UPDATE_CONFLICT_OPTIONS,
+  invalidateFullUpdatePendingForTarget,
+  saveFullUpdatePending,
+  type FullUpdatePendingRecord,
+  type FullUpdatePendingView,
+} from '../../../infra/repository/RepositoryFullUpdatePending';
+import {
+  findConcurrentlyChangedEntries,
+  planRepositoryFullUpdate,
+} from '../../../infra/repository/RepositoryFullUpdatePlan';
+import { getRootLockName } from '../../../infra/repository/RepositoryObjectNames';
+import type { RepositoryService, RepositoryTarget } from '../../../infra/repository/RepositoryService';
+import type { CommandServices } from '../_shared';
+import { buildRepositoryUpdateRequest, type RepositoryCliResult } from './RepositoryCommandRunner';
+import { resumeRepositoryLocks } from './RepositoryExistingLocks';
+import {
+  DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  buildOperationBackupDir,
   ensureRepositoryGuardFree,
   finishPostMutation,
+  loadBaseHashes,
+  reportBackupsAfterFailure,
   reportCliOutcome,
   reportFlowError,
+  reportMergeOutcome,
   repositoryProgress,
   runRepositoryExclusive,
+  toConfigRelativePaths,
+  type PlannedMergeSource,
+  type RepositoryDumpToTempResult,
   type RepositoryFileSyncDeps,
   type RepositoryFileSyncServices,
-  type RepositoryDumpToTempResult,
 } from './RepositoryFileSyncShared';
 import {
-  captureRootManifestStep,
-  captureUnitSnapshotStep,
-  reportSnapshotFailures,
-  type SnapshotStepFailure,
-} from './RepositorySnapshotSteps';
+  applyFullUpdateMerge,
+  applyFullUpdatePendingInLease,
+  checkFullUpdatePendingFreshness,
+  computeFullUpdateStructuralChange,
+  excludeConflictsFromPlan,
+  finalizeFullUpdateInLease,
+  planSkippedConcurrentAsConflicts,
+  planSkippedConcurrentEntries,
+  refreshPlanAfterConcurrentChanges,
+  updateLocalEntriesAfterApply,
+  type FinalizeFullUpdateResult,
+} from './RepositoryFullUpdateApply';
+import { reportSnapshotFailures } from './RepositorySnapshotSteps';
 
 const REPOSITORY_FULL_UPDATE_TITLE = 'Обновить конфигурацию из хранилища';
-export type RepositoryFullUpdateServices = RepositoryFileSyncServices & Pick<CommandServices, 'markConfigurationsClean' | 'scanUnloadedChanges'>;
+const FULL_UPDATE_OPERATION_LABEL = 'Полное обновление';
+const ALL_SCOPE = { kind: 'all' } as const;
+const EMPTY_PLAN: MergePlan = { entries: [], conflicts: [], silent: [], skipped: [], hasConflicts: false };
 
-export interface RepositoryFullUpdateDeps {
-  confirm(message: string): Promise<boolean>;
-  saveHashCache: typeof saveHashCache;
+export interface RepositoryFullUpdateServices extends RepositoryFileSyncServices,
+  Pick<CommandServices, 'markConfigurationsClean'> {}
+
+export interface RepositoryFullUpdateOptions {
+  /** 'ui' — диалог конфликтов; 'mcp' — без диалогов/уведомлений с кнопками, конфликт возвращается как pending. */
+  mode?: 'ui' | 'mcp';
+  /** Продолжение конфликтной MCP-операции. */
+  pending?: { id: string; choice: MergeChoice };
+  report?: ReportProgress;
 }
 
-/* c8 ignore start -- адаптер модального окна */
-const DEFAULT_FULL_UPDATE_DEPS: RepositoryFullUpdateDeps = {
-  confirm: async (message) => {
-    const replace = 'Заменить файлы';
-    return await vscode.window.showWarningMessage(REPOSITORY_FULL_UPDATE_TITLE, { modal: true, detail: message }, replace) === replace;
-  },
-  saveHashCache,
-};
-/* c8 ignore stop */
+export interface RepositoryFullUpdateDeps {
+  saveHashCache?: typeof saveHashCache;
+  saveFileStatIndex?: typeof saveFileStatIndex;
+}
+
+export interface RepositoryFullUpdateConflict {
+  path: string;
+  kind: 'modified' | 'added' | 'deleted';
+  binary: boolean;
+  dirty: boolean;
+  hasBaseline: boolean;
+  localHash: string | null;
+  repositoryHash: string | null;
+  baseHash: string | null;
+  comparison: {
+    local: { path: string; exists: boolean; hash: string | null };
+    repository: { path: string; exists: boolean; hash: string | null };
+  };
+  options: readonly MergeChoice[];
+}
+
+export type { FullUpdatePendingView } from '../../../infra/repository/RepositoryFullUpdatePending';
+
+export interface RepositoryFullUpdateResult {
+  outcome: 'done' | 'conflict' | 'stale' | 'failed' | 'interrupted' | 'busy';
+  target: RepositoryTarget;
+  changedFiles: string[];
+  deletedFiles: string[];
+  keptLocalFiles: string[];
+  conflicts: RepositoryFullUpdateConflict[];
+  pending?: FullUpdatePendingView;
+  staleReasons?: string[];
+  backupDir?: string;
+  warnings: string[];
+  messages: string[];
+  databaseUpdated: boolean;
+  fileSyncCompleted: boolean;
+  locksResumed: boolean;
+  metrics: FullUpdateMetrics;
+}
+
+type Lease1Result =
+  | { kind: 'cli-failed'; cli: Exclude<RepositoryCliResult, { status: 'done' }> }
+  | { kind: 'dump-failed'; reason: string; dispose?: () => void }
+  | { kind: 'ok'; dump: Extract<RepositoryDumpToTempResult, { ok: true }> };
+
+type Lease2Result =
+  | { kind: 'skipped'; merge: MergeApplyResult; localEntries: Record<string, KnownFileStat> }
+  | {
+      kind: 'done';
+      merge: MergeApplyResult;
+      localEntries: Record<string, KnownFileStat>;
+      finalize: FinalizeFullUpdateResult;
+      pendingRecord?: FullUpdatePendingRecord;
+      conflictEntries?: MergePlanEntry[];
+    };
 
 export async function runRepositoryFullUpdate(
   target: RepositoryTarget,
   services: RepositoryFullUpdateServices,
-  deps: RepositoryFileSyncDeps,
-  fullUpdateDeps: RepositoryFullUpdateDeps = DEFAULT_FULL_UPDATE_DEPS,
-  report?: ReportProgress
-): Promise<void> {
+  deps: RepositoryFileSyncDeps = DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  options: RepositoryFullUpdateOptions = {},
+  fullUpdateDeps: RepositoryFullUpdateDeps = {}
+): Promise<RepositoryFullUpdateResult> {
+  const metrics = createFullUpdateMetrics();
+  const result: RepositoryFullUpdateResult = {
+    outcome: 'failed',
+    target,
+    changedFiles: [],
+    deletedFiles: [],
+    keptLocalFiles: [],
+    conflicts: [],
+    warnings: [],
+    messages: [],
+    databaseUpdated: false,
+    fileSyncCompleted: false,
+    locksResumed: false,
+    metrics,
+  };
+  const recordMergeResult = (merge: MergeApplyResult): void => {
+    result.changedFiles.push(...merge.writtenFiles, ...merge.deletedFiles);
+    result.deletedFiles.push(...merge.deletedFiles);
+    result.keptLocalFiles.push(...merge.keptLocalFiles);
+  };
+  const recordFinalizeResult = (finalize: FinalizeFullUpdateResult): void => {
+    result.changedFiles.push(...finalize.writtenFiles, ...finalize.deletedFiles);
+    result.deletedFiles.push(...finalize.deletedFiles);
+  };
   const label = `Обновление «${target.displayName}» из хранилища`;
-  if (!ensureRepositoryGuardFree(services, deps, label)) {
-    return;
+  const flowDeps = recordFlowDeps(deps, result);
+  if (!ensureRepositoryGuardFree(services, flowDeps, label)) {
+    result.outcome = 'busy';
+    return result;
   }
-  const progress = repositoryProgress(services, report);
-  const steps = services.repositoryService.isConnected(target) ? 8 : 7;
+
+  const progress = repositoryProgress(services, options.report);
+  const connected = services.repositoryService.isConnected(target);
+  const steps = connected ? 7 : 6;
+  const nowClock = (): number => deps.now().getTime();
   const phase = (step: number, name: string): OperationProgress => ({
     operation: REPOSITORY_FULL_UPDATE_TITLE, target: target.displayName, step, steps, phase: name,
   });
-  let applied = '';
+  const saveHashCacheImpl = fullUpdateDeps.saveHashCache ?? saveHashCache;
+  const saveFileStatIndexImpl = fullUpdateDeps.saveFileStatIndex ?? saveFileStatIndex;
+  const isMcp = options.mode === 'mcp';
+  const projectRoot = services.workspaceFolder.uri.fsPath;
   let disposeDump: (() => void) | undefined;
+  let backupDir: string | undefined;
+  let applied = '';
+  const conflictDetails = new Map<string, RepositoryFullUpdateConflict>();
+
   try {
-    const inspected = fileProgress(progress.report, phase(1, 'Проверка локальных изменений'));
-    const changes = await inspectRepositoryReplacement(
-      target, services.workspaceFolder.uri.fsPath, services.repositoryService,
-      entry => services.scanUnloadedChanges(entry, inspected), deps.getDirtyFilePaths()
-    );
-    if (!await fullUpdateDeps.confirm(describeReplacement(changes))) {
-      return;
+    if (options.pending) {
+      const pendingRequest = options.pending;
+      const pendingCheck = {
+        projectRoot,
+        target,
+        id: pendingRequest.id,
+        choice: pendingRequest.choice,
+        now: nowClock,
+        getDirtyAbsolutePaths: () => deps.getDirtyFilePaths(),
+      };
+      const precheck = checkFullUpdatePendingFreshness(pendingCheck);
+      if (precheck.kind === 'stale') {
+        result.outcome = 'stale';
+        result.staleReasons = precheck.reasons;
+        result.databaseUpdated = precheck.databaseUpdated;
+        return result;
+      }
+      const operationBackupDir = buildOperationBackupDir(services, deps, target, 'update');
+      const lease = await measureFullUpdatePhase(metrics, 'apply', nowClock, () =>
+        runRepositoryExclusive(services, flowDeps, label, () => {
+          progress.report(phase(1, 'Применение версии хранилища'));
+          return Promise.resolve(applyFullUpdatePendingInLease({
+            ...pendingCheck,
+            backupDir: operationBackupDir,
+            services,
+            saveFileStatIndex: saveFileStatIndexImpl,
+          }));
+        })
+      );
+      if (!lease.acquired) {
+        result.outcome = 'busy';
+        return result;
+      }
+      if (lease.value.kind === 'stale') {
+        result.outcome = 'stale';
+        result.staleReasons = lease.value.reasons;
+        result.databaseUpdated = lease.value.databaseUpdated;
+        return result;
+      }
+      backupDir = operationBackupDir;
+      const pendingApplied = lease.value;
+      for (const warning of pendingApplied.warnings) {
+        services.outputChannel.appendLine(`[repository][file-sync][warn] ${warning}`);
+        flowDeps.notifyWarning(warning);
+      }
+      result.changedFiles = [...pendingApplied.merge.writtenFiles, ...pendingApplied.merge.deletedFiles];
+      result.deletedFiles = pendingApplied.merge.deletedFiles;
+      result.keptLocalFiles = pendingApplied.merge.keptLocalFiles;
+      result.conflicts = [];
+      result.fileSyncCompleted = true;
+      result.databaseUpdated = pendingApplied.databaseUpdated;
+      applied = 'база уже обновлена, файлы проекта заменены';
+      progress.report(phase(2, 'Обновление навигатора'));
+      await measureFullUpdatePhase(metrics, 'navigator', nowClock, () => finishPostMutation(services, {
+        changedFiles: result.changedFiles,
+        keptDivergentFiles: result.keptLocalFiles,
+        structural: pendingApplied.structural,
+      }));
+      services.supportService?.loadConfig(target.configRoot, { invalidateCache: true });
+      result.outcome = 'done';
+      flowDeps.notifyInfo(`Конфигурация «${target.displayName}» обновлена из хранилища, файлы проекта заменены.`);
+      if (connected) {
+        const locksOutcome = await measureFullUpdatePhase(metrics, 'locks', nowClock, () => resumeRepositoryLocks(
+          target,
+          services,
+          flowDeps,
+          [],
+          event => {
+            progress.report({ ...event, ...phase(3, event.phase), target: event.target });
+          }
+        ));
+        result.locksResumed = locksOutcome === 'done';
+      }
+      return result;
     }
-    const leased = await runRepositoryExclusive(services, deps, label, async () => {
-      progress.report(phase(2, 'Обновление базы из хранилища'));
-      const cli = await deps.runRepositoryCli({
-        ...buildRepositoryUpdateRequest(target, undefined, target.displayName, { force: true }), externalProgress: true,
-      }, services);
+
+    const lease1 = await runRepositoryExclusive<Lease1Result>(services, flowDeps, label, async () => {
+      invalidateFullUpdatePendingForTarget(projectRoot, target);
+      progress.report(phase(1, 'Обновление базы из хранилища'));
+      const cli = await measureFullUpdatePhase(metrics, 'update-database', nowClock, () => flowDeps.runRepositoryCli({
+        ...buildRepositoryUpdateRequest(target, undefined, target.displayName, { force: true }),
+        externalProgress: true,
+      }, services));
       if (cli.status !== 'done') {
-        reportCliOutcome(cli, label, deps);
-        return false;
+        return { kind: 'cli-failed', cli };
       }
+      result.databaseUpdated = true;
       applied = 'база уже обновлена, файлы проекта остались прежними';
-      const dumpPhase = phase(3, 'Выгрузка из базы');
+      const dumpPhase = phase(2, 'Выгрузка из базы');
       progress.report(dumpPhase);
-      const dump = await acquireFullDump(target, services, deps, event => {
-        progress.report({ ...dumpPhase, percent: event.percent });
-      });
+      let dump: RepositoryDumpToTempResult;
+      try {
+        dump = await measureFullUpdatePhase(metrics, 'dump', nowClock, () => flowDeps.dumpToTemp(
+          target,
+          { mode: 'full' },
+          services,
+          event => {
+            progress.report({ ...dumpPhase, percent: event.percent });
+          }
+        ));
+      } catch (error) {
+        return { kind: 'dump-failed', reason: describeFsError(error) };
+      }
       if (!dump.ok) {
-        deps.notifyError(`«${target.displayName}»: ${applied}. Выгрузка не выполнена (${dump.reason}). Выполните «Импортировать из базы».`);
-        return false;
+        return { kind: 'dump-failed', reason: dump.reason };
       }
-      disposeDump = () => dump.dispose();
       if (!fs.existsSync(path.join(dump.dir, 'Configuration.xml'))) {
-        deps.notifyError(`«${target.displayName}»: ${applied}. В выгрузке нет Configuration.xml. Выполните «Импортировать из базы».`);
-        return false;
+        return { kind: 'dump-failed', reason: 'в выгрузке нет Configuration.xml', dispose: () => dump.dispose() };
       }
-      // Пока worker переносит файлы и строит кэши, другая команда не должна увидеть промежуточную выгрузку.
-      applied = 'база уже обновлена, замена файлов не завершена. Повторите импорт из базы';
-      await applyFullDump(target, dump.dir, services, deps, fullUpdateDeps,
-        (step, name) => fileProgress(progress.report, phase(step, name)),
-        () => { applied = 'база уже обновлена, файлы проекта заменены'; });
-      return true;
+      return { kind: 'ok', dump };
     });
-    // Продолжение захватов получает собственную аренду после освобождения основной.
-    if (leased.acquired && leased.value && steps === 8) {
-      await resumeRepositoryLocks(target, services, deps, [], event => {
-        progress.report({ ...event, ...phase(8, event.phase), target: event.target });
+    if (!lease1.acquired) {
+      result.outcome = 'busy';
+      return result;
+    }
+    if (lease1.value.kind === 'cli-failed') {
+      result.outcome = reportCliOutcome(lease1.value.cli, label, flowDeps) === 'interrupted' ? 'interrupted' : 'failed';
+      return result;
+    }
+    if (lease1.value.kind === 'dump-failed') {
+      lease1.value.dispose?.();
+      result.outcome = 'failed';
+      flowDeps.notifyError(
+        `«${target.displayName}»: база уже обновлена, файлы проекта остались прежними. `
+        + `Выгрузка не выполнена (${lease1.value.reason}). Выполните «Импортировать из базы».`
+      );
+      return result;
+    }
+    const dump = lease1.value.dump;
+    disposeDump = () => dump.dispose();
+    applied = 'база уже обновлена, файлы проекта не изменены';
+
+    const scopeKey = buildScopeKey(target.configKind, target.configRoot, target.extensionName ?? '');
+    const baseHashes = loadBaseHashes(services, target);
+    const snapshotHashes = collectSnapshotBaselineHashes(target, services.repositoryService);
+    const statIndex = loadFileStatIndex(projectRoot, scopeKey);
+    const dirtyRelativePaths = toConfigRelativePaths(target, deps.getDirtyFilePaths());
+    const dirtySet = new Set(dirtyRelativePaths);
+    const planProgress = fileProgress(progress.report, phase(3, 'Сверка файлов'));
+    const planResult = await measureFullUpdatePhase(metrics, 'plan', nowClock, () => planRepositoryFullUpdate({
+      target,
+      configRoot: target.configRoot,
+      dumpDir: dump.dir,
+      baseHashes,
+      snapshotHashes,
+      statIndex,
+      dirtyRelativePaths,
+      now: nowClock,
+      onFiles: planProgress,
+      metrics,
+    }));
+    const operationBackupDir = buildOperationBackupDir(services, deps, target, 'update');
+    backupDir = operationBackupDir;
+
+    let currentPlan = planResult.plan;
+    let localEntries: Record<string, KnownFileStat> = { ...planResult.localEntries };
+    const iterationOutcomes: { choice: MergeChoice; merge: MergeApplyResult }[] = [];
+    let structural = false;
+    let completedFinalize!: FinalizeFullUpdateResult;
+    let pendingRecord: FullUpdatePendingRecord | undefined;
+    let pendingConflictEntries: MergePlanEntry[] = [];
+
+    for (;;) {
+      const conflicts = currentPlan.conflicts;
+      let choice: MergeChoice = 'replace';
+      if (!isMcp && conflicts.length > 0) {
+        for (const entry of conflicts) {
+          conflictDetails.set(
+            entry.rel,
+            createConflictDetails(
+              entry,
+              target,
+              path.join(dump.dir, planResult.dumpRelByProjectRel[entry.rel] ?? entry.rel),
+              dirtySet
+            )
+          );
+        }
+        const picked = await flowDeps.chooseConflictResolution({
+          operationLabel: FULL_UPDATE_OPERATION_LABEL,
+          objectLabel: target.displayName,
+          conflictCount: conflicts.length,
+          files: conflicts.map((entry) => entry.rel),
+        });
+        choice = picked === 'skip' ? 'keep-local' : picked;
+      }
+      const concurrent = await findConcurrentlyChangedEntries(currentPlan, target.configRoot, nowClock);
+      if (concurrent.length > 0) {
+        currentPlan = refreshPlanAfterConcurrentChanges(
+          currentPlan,
+          concurrent,
+          target.configRoot,
+          nowClock(),
+          localEntries
+        );
+        continue;
+      }
+      applied = 'база уже обновлена, замена файлов не завершена. Повторите импорт из базы';
+      const lease2 = await runRepositoryExclusive<Lease2Result>(services, flowDeps, label, async () => {
+        progress.report(phase(4, 'Перенос файлов'));
+        const applyPlan = isMcp && conflicts.length > 0 ? excludeConflictsFromPlan(currentPlan) : currentPlan;
+        const merge = await measureFullUpdatePhase(metrics, 'apply', nowClock, () => applyFullUpdateMerge({
+          projectRoot,
+          target,
+          dumpDir: dump.dir,
+          plan: applyPlan,
+          choice,
+          backupDir: operationBackupDir,
+          services,
+        }));
+        recordMergeResult(merge);
+        const updatedEntries = updateLocalEntriesAfterApply(
+          localEntries,
+          currentPlan,
+          merge,
+          choice,
+          target.configRoot
+        );
+        if (isMcp) {
+          if (merge.skippedConcurrentFiles.length > 0) {
+            const skippedPlan = planSkippedConcurrentAsConflicts(
+              merge.skippedConcurrentFiles,
+              target.configRoot,
+              nowClock(),
+              updatedEntries
+            );
+            pendingConflictEntries = [...conflicts, ...skippedPlan.conflicts];
+          } else if (conflicts.length > 0) {
+            pendingConflictEntries = conflicts;
+          }
+        } else if (merge.skippedConcurrentFiles.length > 0) {
+          return { kind: 'skipped', merge, localEntries: updatedEntries };
+        }
+        progress.report(phase(5, 'Обновление кэшей и эталонов'));
+        const finalize = await finalizeFullUpdateInLease({
+          projectRoot,
+          target,
+          dumpDir: dump.dir,
+          plan: planResult,
+          backupDir: operationBackupDir,
+          localEntries: updatedEntries,
+          services,
+          metrics,
+          now: nowClock,
+          saveHashCache: saveHashCacheImpl,
+          saveFileStatIndex: saveFileStatIndexImpl,
+        });
+        recordFinalizeResult(finalize);
+        if (finalize.syncError !== undefined) {
+          throw new Error(finalize.syncError);
+        }
+        const savedPending = isMcp && pendingConflictEntries.length > 0
+          ? saveFullUpdatePending(
+            projectRoot,
+            target,
+            planResult,
+            pendingConflictEntries,
+            dump.dir,
+            dirtyRelativePaths,
+            deps.now
+          )
+          : undefined;
+        return {
+          kind: 'done',
+          merge,
+          localEntries: updatedEntries,
+          finalize,
+          ...(savedPending ? { pendingRecord: savedPending, conflictEntries: pendingConflictEntries } : {}),
+        };
       });
+      if (!lease2.acquired) {
+        result.outcome = 'busy';
+        result.databaseUpdated = true;
+        result.fileSyncCompleted = false;
+        const message = `«${target.displayName}»: база уже обновлена, файлы проекта не перенесены: `
+          + 'операция хранилища занята.';
+        services.outputChannel.appendLine(`[repository][file-sync][busy] ${message}`);
+        flowDeps.notifyWarning(message);
+        return result;
+      }
+      structural ||= computeFullUpdateStructuralChange(lease2.value.merge, currentPlan, target);
+      iterationOutcomes.push({ choice, merge: lease2.value.merge });
+      localEntries = lease2.value.localEntries;
+      if (lease2.value.kind === 'skipped') {
+        currentPlan = planSkippedConcurrentEntries(
+          lease2.value.merge.skippedConcurrentFiles,
+          target.configRoot,
+          nowClock(),
+          localEntries
+        );
+        continue;
+      }
+      completedFinalize = lease2.value.finalize;
+      pendingRecord = lease2.value.pendingRecord;
+      pendingConflictEntries = lease2.value.conflictEntries ?? [];
+      break;
+    }
+
+    const keptLocalFiles = result.keptLocalFiles;
+    applied = 'база уже обновлена, файлы проекта заменены';
+    if (pendingRecord) {
+      applied = 'база уже обновлена, файлы проекта заменены частично: есть конфликты';
+    }
+
+    for (const backup of completedFinalize.backups) {
+      services.outputChannel.appendLine(`[repository][file-sync] резервная копия ${backup.rel}: ${backup.backupPath}`);
+    }
+    if (completedFinalize.cacheError !== undefined) {
+      services.outputChannel.appendLine(`[repository][file-sync][warn] ${completedFinalize.cacheError}`);
+      flowDeps.notifyWarning(
+        `«${target.displayName}»: база уже обновлена, файлы проекта заменены, не удалось обновить кэши. Подробности в журнале.`
+      );
+    }
+    reportSnapshotFailures(flowDeps, target.displayName, completedFinalize.snapshotFailures);
+
+    if (isMcp && pendingRecord) {
+      result.outcome = 'conflict';
+      result.databaseUpdated = true;
+      result.fileSyncCompleted = false;
+      const pendingRepositoryDir = buildPendingRepositoryDir(projectRoot, target, pendingRecord.id);
+      result.conflicts = pendingConflictEntries.map((entry) =>
+        createConflictDetails(entry, target, path.join(pendingRepositoryDir, entry.rel), dirtySet)
+      );
+      result.pending = createFullUpdatePendingView(pendingRecord);
+      progress.report(phase(6, 'Обновление навигатора'));
+      await measureFullUpdatePhase(metrics, 'navigator', nowClock, () => finishPostMutation(services, {
+        changedFiles: result.changedFiles,
+        keptDivergentFiles: [
+          ...keptLocalFiles,
+          ...pendingConflictEntries.map((entry) => path.join(target.configRoot, entry.rel)),
+        ],
+        structural,
+      }));
+      services.supportService?.loadConfig(target.configRoot, { invalidateCache: true });
+      return result;
+    }
+
+    result.conflicts = [...conflictDetails.values()];
+    result.fileSyncCompleted = true;
+    progress.report(phase(6, 'Обновление навигатора'));
+    await measureFullUpdatePhase(metrics, 'navigator', nowClock, () => finishPostMutation(services, {
+      changedFiles: result.changedFiles,
+      keptDivergentFiles: keptLocalFiles,
+      structural,
+    }));
+    services.supportService?.loadConfig(target.configRoot, { invalidateCache: true });
+
+    if (!isMcp) {
+      const planned: PlannedMergeSource[] = [{
+        dir: dump.dir,
+        entries: [{ fullName: getRootLockName(target), scope: ALL_SCOPE }],
+        plan: EMPTY_PLAN,
+      }];
+      for (const outcome of iterationOutcomes) {
+        await reportMergeOutcome(
+          services,
+          flowDeps,
+          planned,
+          { merge: outcome.merge, changedFiles: [] },
+          outcome.choice,
+          target.displayName
+        );
+      }
+    }
+
+    result.outcome = 'done';
+    flowDeps.notifyInfo(`Конфигурация «${target.displayName}» обновлена из хранилища, файлы проекта заменены.`);
+    if (connected) {
+      const locksOutcome = await measureFullUpdatePhase(metrics, 'locks', nowClock, () => resumeRepositoryLocks(
+        target,
+        services,
+        flowDeps,
+        [],
+        event => {
+          progress.report({ ...event, ...phase(7, event.phase), target: event.target });
+        }
+      ));
+      result.locksResumed = locksOutcome === 'done';
     }
   } catch (error) {
-    reportFlowError(services, deps, applied ? `${label}: ${applied}` : label, error);
+    result.outcome = 'failed';
+    reportFlowError(services, flowDeps, applied ? `${label}: ${applied}` : label, error);
+    if (backupDir) {
+      reportBackupsAfterFailure(services, flowDeps, target.displayName, backupDir);
+    }
   } finally {
     try {
-      disposeDump?.();
+      try {
+        disposeDump?.();
+      } finally {
+        if (backupDir && fs.existsSync(backupDir)) {
+          result.backupDir = backupDir;
+        }
+        progress.dispose();
+      }
     } finally {
-      progress.dispose();
+      // Строка метрик — в finally: при ошибке после планирования счётчики
+      // должны отражать фактически выполненные фазы и не терять лог операции.
+      services.outputChannel.appendLine(formatFullUpdateMetrics(metrics));
     }
   }
+  return result;
 }
 
-async function acquireFullDump(
-  target: RepositoryTarget,
-  services: RepositoryFullUpdateServices,
-  deps: RepositoryFileSyncDeps,
-  report: ReportProgress
-): Promise<RepositoryDumpToTempResult> {
-  try {
-    return await deps.dumpToTemp(target, { mode: 'full' }, services, report);
-  } catch (error) {
-    return { ok: false, reason: describeFsError(error) };
-  }
-}
-
-function describeReplacement(
-  { relativeRoot, unloadedCount, modifiedUnits, dirtyFiles }: Awaited<ReturnType<typeof inspectRepositoryReplacement>>
-): string {
-  const details = [
-    `Файлы «${relativeRoot}» будут полностью заменены выгрузкой из базы после получения из хранилища.`,
-    'Изменения в файлах, не помещённые в хранилище, будут потеряны.',
-  ];
-  if (unloadedCount > 0) {
-    details.push(`Не загружено в базу файлов: ${String(unloadedCount)}.`);
-  }
-  if (modifiedUnits > 0) {
-    details.push(`Захваченные объекты с локальными правками: ${String(modifiedUnits)}.`);
-  }
-  if (dirtyFiles > 0) {
-    details.push(`Файлы с несохранёнными правками в редакторах: ${String(dirtyFiles)}.`);
-  }
-  return details.join('\n');
-}
-
-async function applyFullDump(
-  target: RepositoryTarget,
-  dumpDir: string,
-  services: RepositoryFullUpdateServices,
-  deps: RepositoryFileSyncDeps,
-  fullUpdateDeps: RepositoryFullUpdateDeps,
-  start: (step: number, name: string) => ReturnType<typeof fileProgress>,
-  onReplaced: () => void
-): Promise<void> {
-  const projectRoot = services.workspaceFolder.uri.fsPath;
-  const scopeKey = buildScopeKey(target.configKind, target.configRoot, target.extensionName);
-  // Снимок должен описывать выгрузку из базы, даже если пользователь сохранит файл сразу после замены каталога.
-  const baseline = await buildHashSnapshotAsync(scopeKey, dumpDir, start(4, 'Расчёт хешей выгрузки'));
-  const onFiles = start(5, 'Перенос файлов');
-  const changedFiles = await collectSnapshotProjectFilesAsync(dumpDir, target.configRoot);
-  services.suppressConfigurationReloadForFiles(changedFiles);
-  const assertWrite = services.assertProjectWriteTarget;
-  const checkWrite = assertWrite
-    ? (directory: string) => {
-        assertWrite(directory, { replaceDirectory: true });
+function recordFlowDeps(deps: RepositoryFileSyncDeps, result: RepositoryFullUpdateResult): RepositoryFileSyncDeps {
+  // Не spread: тесты передают прокси-объект внедрения, у которого spread теряет все методы.
+  const overrides: Pick<RepositoryFileSyncDeps, 'notifyBusy' | 'notifyInfo' | 'notifyWarning' | 'notifyError'> = {
+    notifyBusy: (message) => {
+      result.messages.push(message);
+      deps.notifyBusy(message);
+    },
+    notifyInfo: (message, actions) => {
+      result.messages.push(message);
+      deps.notifyInfo(message, actions);
+    },
+    notifyWarning: (message) => {
+      result.warnings.push(message);
+      deps.notifyWarning(message);
+    },
+    notifyError: (message) => {
+      result.warnings.push(message);
+      deps.notifyError(message);
+    },
+  };
+  return new Proxy(deps, {
+    get(target, prop, receiver): unknown {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(overrides, prop)) {
+        return Reflect.get(overrides, prop);
       }
-    : undefined;
-  checkWrite?.(target.configRoot);
-  await syncDirectorySnapshotAsync(dumpDir, target.configRoot, onFiles,
-    checkWrite ? { beforeWrite: checkWrite } : {});
-  onReplaced();
-  start(6, 'Обновление кэша метаданных');
-  const snapshotFailures = refreshLockSnapshots(target, services);
-  try {
-    fullUpdateDeps.saveHashCache(projectRoot, baseline);
-    services.markConfigurationsClean([target.configRoot]);
-    await saveMetadataCacheForEntryAsync(projectRoot, scopeKey, { kind: target.configKind, rootPath: target.configRoot });
-  } catch (error) {
-    services.outputChannel.appendLine(`[repository][file-sync][warn] ${describeFsError(error)}`);
-    deps.notifyWarning(`«${target.displayName}»: база уже обновлена, файлы проекта заменены, не удалось обновить кэши. Подробности в журнале.`);
-  }
-  start(7, 'Обновление навигатора');
-  services.supportService?.loadConfig(target.configRoot, { invalidateCache: true });
-  await finishPostMutation(services, { changedFiles, keptDivergentFiles: [], structural: true });
-  reportSnapshotFailures(deps, target.displayName, snapshotFailures);
-  deps.notifyInfo(`Конфигурация «${target.displayName}» обновлена из хранилища, файлы проекта заменены.`);
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 }
 
-function refreshLockSnapshots(target: RepositoryTarget, services: RepositoryFullUpdateServices): SnapshotStepFailure[] {
-  const repository = services.repositoryService;
-  const { snapshots } = repository;
-  const failures = repository.lockState.isRootRecursiveLocked(target)
-    ? captureRootManifestStep(services, target, () => snapshots.captureRootManifest(target))
-    : [];
+function createConflictDetails(
+  entry: MergePlanEntry,
+  target: RepositoryTarget,
+  repositoryPath: string,
+  dirtySet: ReadonlySet<string>
+): RepositoryFullUpdateConflict {
+  return {
+    path: entry.rel,
+    kind: classifyMergeConflict(entry),
+    binary: !isTextMergeFile(entry.rel),
+    dirty: dirtySet.has(entry.rel),
+    hasBaseline: entry.baseHash !== null,
+    localHash: entry.localHash,
+    repositoryHash: entry.repositoryHash,
+    baseHash: entry.baseHash,
+    comparison: {
+      local: {
+        path: path.join(target.configRoot, entry.rel),
+        exists: entry.localHash !== null,
+        hash: entry.localHash,
+      },
+      repository: {
+        path: repositoryPath,
+        exists: entry.repositoryHash !== null,
+        hash: entry.repositoryHash,
+      },
+    },
+    options: FULL_UPDATE_CONFLICT_OPTIONS,
+  };
+}
+
+function collectSnapshotBaselineHashes(target: RepositoryTarget, repository: RepositoryService): Record<string, string> {
+  const snapshots = repository.snapshots;
+  const hashes: Record<string, string> = {};
+  if (repository.lockState.isRootRecursiveLocked(target)) {
+    Object.assign(hashes, snapshots.readRootManifestHashes(target) ?? {});
+  }
   for (const unit of repository.listOwnLockedFullNames(target)) {
-    failures.push(...captureUnitSnapshotStep(services, target, unit, () => {
-      const scope = resolveObjectScope(target.configRoot, unit, target, 'unit');
-      if (!scope) {
-        snapshots.captureEmpty(target, unit);
-        return;
-      }
-      const xml = resolveXmlPathByFullName(target.configRoot, unit);
-      const subordinates = xml ? expandSubordinateUnits(unit, xml) : undefined;
-      snapshots.captureFromProject(target, unit, scope, 'unit', subordinates);
-    }));
+    Object.assign(hashes, snapshots.readSnapshotHashes(target, unit) ?? {});
   }
-  return failures;
+  return hashes;
 }

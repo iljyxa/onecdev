@@ -28,13 +28,32 @@ function reserveFreePort(): Promise<number> {
   });
 }
 
+function writeFolderSettings(projectRoot: string, settings: Record<string, unknown>): void {
+  const dir = path.join(projectRoot, '.vscode');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(settings, null, 2), 'utf-8');
+}
+
 function prepareFixture(): { readonly root: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-multi-root-e2e-'));
   const exampleRoot = path.resolve(__dirname, '../../../example/2.21/src');
+  const folderSettings: Readonly<Record<string, Record<string, unknown>>> = {
+    'project-a': {
+      'onecdev.agent.autoStart': false,
+      'onecdev.agent.host': '127.0.0.1',
+      'onecdev.agent.port': 16001,
+    },
+    'project-b': {
+      'onecdev.agent.autoStart': false,
+      'onecdev.agent.host': 'localhost',
+      'onecdev.agent.port': 16002,
+    },
+  };
   for (const name of ['project-a', 'project-b']) {
     const projectRoot = path.join(root, name);
     fs.cpSync(path.join(exampleRoot, 'cf'), path.join(projectRoot, 'src', 'cf'), { recursive: true });
     fs.cpSync(path.join(exampleRoot, 'cfe', 'EVOLC'), path.join(projectRoot, 'src', 'cfe', 'EVOLC'), { recursive: true });
+    writeFolderSettings(projectRoot, folderSettings[name]);
   }
   fs.mkdirSync(path.join(root, 'foreign'), { recursive: true });
   return { root };
@@ -50,24 +69,8 @@ async function main(): Promise<void> {
   const workspaceFile = path.join(fixture.root, 'multi-root.code-workspace');
   fs.writeFileSync(workspaceFile, JSON.stringify({
     folders: [
-      {
-        path: projectA,
-        name: 'project-a',
-        settings: {
-          'onecdev.agent.autoStart': false,
-          'onecdev.agent.host': '127.0.0.1',
-          'onecdev.agent.port': 16001,
-        },
-      },
-      {
-        path: projectB,
-        name: 'project-b',
-        settings: {
-          'onecdev.agent.autoStart': false,
-          'onecdev.agent.host': 'localhost',
-          'onecdev.agent.port': 16002,
-        },
-      },
+      { path: projectA, name: 'project-a' },
+      { path: projectB, name: 'project-b' },
       { path: foreign, name: 'foreign' },
     ],
     settings: {

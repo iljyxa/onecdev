@@ -606,7 +606,7 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
     }
   });
 
-  test('repository.fullUpdate UI: показывает модальное подтверждение и не запускает CLI при отмене', async () => {
+  test('repository.fullUpdate UI: запускает получение без модального подтверждения и сообщает о сбое выгрузки', async () => {
     const ctx = await createRepositoryAuditHarness();
     try {
       servicesBox.current = createUiRepositoryServices(ctx);
@@ -617,10 +617,10 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
           cliCalls += 1;
           return Promise.resolve({ status: 'done' });
         },
+        dumpToTemp: () => Promise.resolve({ ok: false, reason: 'тестовый сбой выгрузки' }),
         isFileSyncEnabled: () => false,
         getDirtyFilePaths: () => [],
       };
-      warningAnswers = [undefined];
       const node = {
         xmlPath: path.join(ctx.cfRoot, 'Configuration.xml'),
         nodeKind: 'configuration',
@@ -629,13 +629,16 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
 
       await vscode.commands.executeCommand('onecdev.repository.fullUpdate', node);
 
-      const confirmCall = warningCalls.find((call) => call.message === 'Обновить конфигурацию из хранилища');
-      assert.ok(confirmCall, 'ожидалось модальное подтверждение полного обновления');
-      assert.ok(confirmCall.args.some((arg) => (
-        typeof arg === 'object' && arg !== null && (arg as { readonly modal?: boolean }).modal === true
-      )));
-      assert.ok(confirmCall.args.includes('Заменить файлы'));
-      assert.strictEqual(cliCalls, 0, 'после отмены подтверждения CLI не должен запускаться');
+      assert.strictEqual(
+        warningCalls.some((call) => call.message === 'Обновить конфигурацию из хранилища'),
+        false,
+        'полное обновление #314 не показывает общий модальный диалог подтверждения'
+      );
+      assert.strictEqual(cliCalls, 1, 'получение из хранилища запускается без подтверждения');
+      assert.ok(
+        [...warningCalls, ...errorCalls].some((call) => call.message.includes('тестовый сбой выгрузки')),
+        'сбой выгрузки должен показываться пользователю'
+      );
     } finally {
       disposeRepositoryAuditHarness(ctx);
     }

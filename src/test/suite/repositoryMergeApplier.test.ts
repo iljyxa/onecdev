@@ -3,7 +3,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { applyRepositoryMerge, buildMergeBackupDir } from '../../infra/repository/RepositoryMergeApplier';
-import { planRepositoryMerge, collectMergeFileStates } from '../../infra/repository/RepositoryMergePlanner';
+import {
+  planRepositoryMerge,
+  collectMergeFileStates,
+  type MergePlan,
+  type MergePlanEntry,
+} from '../../infra/repository/RepositoryMergePlanner';
 import { resolveObjectScope, type ObjectScope } from '../../infra/repository/RepositoryObjectScope';
 import { buildScopeKey, computeFileHash, loadHashCache } from '../../infra/cache/HashCache';
 import type { RepositoryTarget } from '../../infra/repository/RepositoryService';
@@ -436,6 +441,418 @@ suite('RepositoryMergeApplier — applyRepositoryMerge: choice="keep-local"', ()
 
       assert.strictEqual(fs.existsSync(filePath), false);
       assert.deepStrictEqual(result.deletedFiles.map((f: string) => path.resolve(f)), [path.resolve(filePath)]);
+    } finally {
+      cleanup(fixture);
+    }
+  });
+});
+
+suite('RepositoryMergeApplier — concurrentChange/onConcurrentChange/usePlannedRepositoryHash', () => {
+  test('concurrentChange:"skip" — новая локальная правка не перезаписывается, без бэкапа, callback и skippedConcurrentFiles', () => {
+    const fixture = createFixture('skip-write');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'Правка.xml'), 'версия хранилища', 'utf-8');
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const projectPath = path.join(fixture.projectDir, 'Catalogs', 'Правка.xml');
+      fs.writeFileSync(projectPath, 'база', 'utf-8');
+      const rel = 'Catalogs/Правка.xml';
+
+      const scope = resolveObjectScope(fixture.projectDir, 'Справочник.Правка', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const states = collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [scope],
+        baseHashes: { [rel]: computeFileHash(projectPath) },
+        dirtyRelativePaths: [],
+      });
+      const plan = planRepositoryMerge(states);
+      assert.strictEqual(plan.entries[0]?.action, 'write');
+
+      fs.writeFileSync(projectPath, 'новая локальная правка', 'utf-8');
+      const expectedHash = computeFileHash(projectPath);
+      const callbacks: { entry: MergePlanEntry; currentHash: string | null }[] = [];
+      const beforeWriteCalls: string[][] = [];
+      const patchCalls: { entries: Readonly<Record<string, string>>; deleted: readonly string[] }[] = [];
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'skip-write', new Date()),
+        patchHashes: (entries, deleted) => patchCalls.push({ entries, deleted }),
+        beforeWrite: (filePaths: string[]) => beforeWriteCalls.push(filePaths),
+        concurrentChange: 'skip',
+        onConcurrentChange: (entry, currentHash) => callbacks.push({ entry, currentHash }),
+      });
+
+      assert.strictEqual(fs.readFileSync(projectPath, 'utf-8'), 'новая локальная правка');
+      assert.strictEqual(result.writtenFiles.length, 0);
+      assert.strictEqual(result.backups.length, 0, 'Пропущенный файл не должен бэкапиться.');
+      assert.deepStrictEqual(result.skippedConcurrentFiles.map((entry) => posix(entry.rel)), [rel]);
+      assert.strictEqual(callbacks.length, 1);
+      assert.strictEqual(posix(callbacks[0].entry.rel), rel);
+      assert.strictEqual(callbacks[0].currentHash, expectedHash);
+      assert.deepStrictEqual(beforeWriteCalls, [], 'beforeWrite не должен вызываться для пропущенного файла.');
+      assert.deepStrictEqual(patchCalls, [{ entries: {}, deleted: [] }]);
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('concurrentChange:"skip" — изменённый после плана файл не удаляется, без бэкапа', () => {
+    const fixture = createFixture('skip-delete');
+    try {
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const projectPath = path.join(fixture.projectDir, 'Catalogs', 'Удалить.xml');
+      fs.writeFileSync(projectPath, 'база', 'utf-8');
+      const rel = 'Catalogs/Удалить.xml';
+
+      const scope = resolveObjectScope(fixture.projectDir, 'Справочник.Удалить', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const plan = planRepositoryMerge(collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [],
+        removedScopes: [scope],
+        baseHashes: { [rel]: computeFileHash(projectPath) },
+        dirtyRelativePaths: [],
+      }));
+      assert.strictEqual(plan.entries[0]?.action, 'delete');
+
+      fs.writeFileSync(projectPath, 'правка после плана', 'utf-8');
+      const expectedHash = computeFileHash(projectPath);
+      const patchCalls: { entries: Readonly<Record<string, string>>; deleted: readonly string[] }[] = [];
+      const callbacks: (string | null)[] = [];
+      const beforeWriteCalls: string[][] = [];
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'skip-delete', new Date()),
+        patchHashes: (entries, deleted) => patchCalls.push({ entries, deleted }),
+        beforeWrite: (filePaths: string[]) => beforeWriteCalls.push(filePaths),
+        concurrentChange: 'skip',
+        onConcurrentChange: (_entry, currentHash) => callbacks.push(currentHash),
+      });
+
+      assert.strictEqual(fs.existsSync(projectPath), true);
+      assert.strictEqual(fs.readFileSync(projectPath, 'utf-8'), 'правка после плана');
+      assert.strictEqual(result.deletedFiles.length, 0);
+      assert.strictEqual(result.backups.length, 0);
+      assert.deepStrictEqual(result.skippedConcurrentFiles.map((entry) => posix(entry.rel)), [rel]);
+      assert.deepStrictEqual(callbacks, [expectedHash]);
+      assert.deepStrictEqual(beforeWriteCalls, []);
+      assert.deepStrictEqual(patchCalls, [{ entries: {}, deleted: [] }]);
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('concurrentChange:"skip" — уже удалённый после плана файл пропускается с currentHash=null', () => {
+    const fixture = createFixture('skip-delete-gone');
+    try {
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const projectPath = path.join(fixture.projectDir, 'Catalogs', 'Пропал.xml');
+      fs.writeFileSync(projectPath, 'база', 'utf-8');
+      const rel = 'Catalogs/Пропал.xml';
+
+      const scope = resolveObjectScope(fixture.projectDir, 'Справочник.Пропал', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const plan = planRepositoryMerge(collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [],
+        removedScopes: [scope],
+        baseHashes: { [rel]: computeFileHash(projectPath) },
+        dirtyRelativePaths: [],
+      }));
+      assert.strictEqual(plan.entries[0]?.action, 'delete');
+      fs.rmSync(projectPath, { force: true });
+
+      const callbacks: (string | null)[] = [];
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'skip-delete-gone', new Date()),
+        patchHashes: () => undefined,
+        beforeWrite: () => undefined,
+        concurrentChange: 'skip',
+        onConcurrentChange: (_entry, currentHash) => callbacks.push(currentHash),
+      });
+
+      assert.strictEqual(result.deletedFiles.length, 0);
+      assert.strictEqual(result.backups.length, 0);
+      assert.deepStrictEqual(result.skippedConcurrentFiles.map((entry) => posix(entry.rel)), [rel]);
+      assert.deepStrictEqual(callbacks, [null]);
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('concurrentChange:"skip" — conflict-write и conflict-delete не перезаписываются и не бэкапятся при replace', () => {
+    const fixture = createFixture('skip-conflicts');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'Конфликт.xml'), 'версия хранилища', 'utf-8');
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const conflictPath = path.join(fixture.projectDir, 'Catalogs', 'Конфликт.xml');
+      const orphanPath = path.join(fixture.projectDir, 'Catalogs', 'Сирота.xml');
+      fs.writeFileSync(conflictPath, 'локальная версия', 'utf-8');
+      fs.writeFileSync(orphanPath, 'локальная сирота', 'utf-8');
+      const conflictRel = 'Catalogs/Конфликт.xml';
+      const orphanRel = 'Catalogs/Сирота.xml';
+
+      const conflictScope = resolveObjectScope(fixture.projectDir, 'Справочник.Конфликт', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const orphanScope = resolveObjectScope(fixture.projectDir, 'Справочник.Сирота', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const plan = planRepositoryMerge(collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [conflictScope],
+        removedScopes: [orphanScope],
+        baseHashes: { [conflictRel]: 'другая-база-конфликта', [orphanRel]: 'другая-база-сироты' },
+        dirtyRelativePaths: [],
+      }));
+      assert.deepStrictEqual(
+        plan.entries.map((entry) => `${posix(entry.rel)}:${entry.action}`).sort(),
+        [`${conflictRel}:conflict-write`, `${orphanRel}:conflict-delete`].sort()
+      );
+
+      fs.writeFileSync(conflictPath, 'правка конфликта после плана', 'utf-8');
+      fs.writeFileSync(orphanPath, 'правка сироты после плана', 'utf-8');
+      const callbacks: { rel: string; currentHash: string | null }[] = [];
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'skip-conflicts', new Date()),
+        patchHashes: () => undefined,
+        beforeWrite: () => undefined,
+        concurrentChange: 'skip',
+        onConcurrentChange: (entry, currentHash) => callbacks.push({ rel: posix(entry.rel), currentHash }),
+      });
+
+      assert.strictEqual(fs.readFileSync(conflictPath, 'utf-8'), 'правка конфликта после плана');
+      assert.strictEqual(fs.readFileSync(orphanPath, 'utf-8'), 'правка сироты после плана');
+      assert.strictEqual(result.writtenFiles.length, 0);
+      assert.strictEqual(result.deletedFiles.length, 0);
+      assert.strictEqual(result.backups.length, 0);
+      assert.deepStrictEqual(result.skippedConcurrentFiles.map((entry) => posix(entry.rel)).sort(), [conflictRel, orphanRel].sort());
+      assert.deepStrictEqual(
+        callbacks.sort((left, right) => left.rel.localeCompare(right.rel)),
+        [
+          { rel: conflictRel, currentHash: computeFileHash(conflictPath) },
+          { rel: orphanRel, currentHash: computeFileHash(orphanPath) },
+        ].sort((left, right) => left.rel.localeCompare(right.rel))
+      );
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('concurrentChange:"skip" — неизменённые файлы пишутся и удаляются как обычно, callback не вызывается', () => {
+    const fixture = createFixture('skip-unchanged');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'Записать.xml'), 'версия хранилища', 'utf-8');
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const deletePath = path.join(fixture.projectDir, 'Catalogs', 'Удалить.xml');
+      fs.writeFileSync(deletePath, 'база удаления', 'utf-8');
+      const writeRel = 'Catalogs/Записать.xml';
+      const deleteRel = 'Catalogs/Удалить.xml';
+
+      const writeScope = resolveObjectScope(fixture.dumpDir, 'Справочник.Записать', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const deleteScope = resolveObjectScope(fixture.projectDir, 'Справочник.Удалить', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const plan = planRepositoryMerge(collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [writeScope],
+        removedScopes: [deleteScope],
+        baseHashes: { [deleteRel]: computeFileHash(deletePath) },
+        dirtyRelativePaths: [],
+      }));
+      let callbackCalls = 0;
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'skip-unchanged', new Date()),
+        patchHashes: () => undefined,
+        beforeWrite: () => undefined,
+        concurrentChange: 'skip',
+        onConcurrentChange: () => { callbackCalls += 1; },
+      });
+
+      assert.strictEqual(result.skippedConcurrentFiles.length, 0);
+      assert.strictEqual(callbackCalls, 0);
+      assert.strictEqual(fs.readFileSync(path.join(fixture.projectDir, writeRel), 'utf-8'), 'версия хранилища');
+      assert.strictEqual(fs.existsSync(deletePath), false);
+      assert.deepStrictEqual(result.writtenFiles.map((file) => posix(path.relative(fixture.projectDir, file))), ['Catalogs/Записать.xml']);
+      assert.deepStrictEqual(result.deletedFiles.map((file) => posix(path.relative(fixture.projectDir, file))), [deleteRel]);
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('по умолчанию (backup-and-write): гонка по-прежнему перезаписывается с бэкапом, skippedConcurrentFiles пуст', () => {
+    const fixture = createFixture('default-policy');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'Гонка.xml'), 'версия хранилища', 'utf-8');
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const projectPath = path.join(fixture.projectDir, 'Catalogs', 'Гонка.xml');
+      fs.writeFileSync(projectPath, 'база', 'utf-8');
+      const rel = 'Catalogs/Гонка.xml';
+
+      const scope = resolveObjectScope(fixture.projectDir, 'Справочник.Гонка', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const plan = planRepositoryMerge(collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [scope],
+        baseHashes: { [rel]: computeFileHash(projectPath) },
+        dirtyRelativePaths: [],
+      }));
+      fs.writeFileSync(projectPath, 'правка во время гонки', 'utf-8');
+      let callbackCalls = 0;
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'default-policy', new Date()),
+        patchHashes: () => undefined,
+        beforeWrite: () => undefined,
+        onConcurrentChange: () => { callbackCalls += 1; },
+      });
+
+      assert.strictEqual(result.skippedConcurrentFiles.length, 0);
+      assert.strictEqual(callbackCalls, 0);
+      assert.strictEqual(fs.readFileSync(projectPath, 'utf-8'), 'версия хранилища');
+      assert.strictEqual(result.backups.length, 1);
+      assert.strictEqual(fs.readFileSync(result.backups[0].backupPath, 'utf-8'), 'правка во время гонки');
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('usePlannedRepositoryHash — в кэш пишется хеш из плана без перечитывания записанного файла', () => {
+    const fixture = createFixture('planned-hash');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'Новый.xml'), 'содержимое выгрузки', 'utf-8');
+      const rel = 'Catalogs/Новый.xml';
+      const scope = resolveObjectScope(fixture.dumpDir, 'Справочник.Новый', fixture.target) as Extract<ObjectScope, { kind: 'object' }>;
+      const plan = planRepositoryMerge(collectMergeFileStates({
+        configRoot: fixture.projectDir,
+        dumpDir: fixture.dumpDir,
+        scopes: [scope],
+        baseHashes: {},
+        dirtyRelativePaths: [],
+      }));
+      const entry = plan.entries.find((item) => posix(item.rel) === rel);
+      assert.ok(entry);
+      entry.repositoryHash = 'хеш-из-плана';
+
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'planned-hash', new Date()),
+        beforeWrite: () => undefined,
+        usePlannedRepositoryHash: true,
+        onConcurrentChange: () => { assert.fail('onConcurrentChange не должен вызываться'); },
+      });
+
+      const projectPath = path.join(fixture.projectDir, rel);
+      assert.ok(result.writtenFiles.some((file) => path.resolve(file) === path.resolve(projectPath)));
+      assert.strictEqual(fs.readFileSync(projectPath, 'utf-8'), 'содержимое выгрузки');
+      const cache = loadHashCache(fixture.projectDir, buildScopeKey('cf', fixture.projectDir, ''));
+      assert.strictEqual(cache.files[rel], 'хеш-из-плана');
+      assert.notStrictEqual(cache.files[rel], computeFileHash(projectPath));
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('concurrentChange:"skip" без onConcurrentChange не падает и пропускает файл', () => {
+    const fixture = createFixture('skip-no-callback');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'БезCallback.xml'), 'версия хранилища', 'utf-8');
+      fs.mkdirSync(path.join(fixture.projectDir, 'Catalogs'), { recursive: true });
+      const projectPath = path.join(fixture.projectDir, 'Catalogs', 'БезCallback.xml');
+      fs.writeFileSync(projectPath, 'новая правка', 'utf-8');
+      const rel = 'Catalogs/БезCallback.xml';
+      const entry: MergePlanEntry = {
+        rel,
+        repositoryHash: 'r',
+        localHash: 'старый-хеш',
+        baseHash: 'старый-хеш',
+        action: 'write',
+      };
+      const plan: MergePlan = { entries: [entry], conflicts: [], silent: [entry], skipped: [], hasConflicts: false };
+
+      const result = applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'skip-no-callback', new Date()),
+        patchHashes: () => undefined,
+        beforeWrite: () => undefined,
+        concurrentChange: 'skip',
+      });
+
+      assert.strictEqual(fs.readFileSync(projectPath, 'utf-8'), 'новая правка');
+      assert.deepStrictEqual(result.skippedConcurrentFiles.map((item) => posix(item.rel)), [rel]);
+      assert.strictEqual(result.writtenFiles.length, 0);
+      assert.strictEqual(result.backups.length, 0);
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test('usePlannedRepositoryHash при repositoryHash=null (некорректный план) — хеш считается с диска', () => {
+    const fixture = createFixture('planned-hash-null');
+    try {
+      fs.mkdirSync(path.join(fixture.dumpDir, 'Catalogs'), { recursive: true });
+      fs.writeFileSync(path.join(fixture.dumpDir, 'Catalogs', 'Ручной.xml'), 'ручная выгрузка', 'utf-8');
+      const rel = 'Catalogs/Ручной.xml';
+      const entry: MergePlanEntry = {
+        rel,
+        repositoryHash: null,
+        localHash: null,
+        baseHash: null,
+        action: 'write',
+      };
+      const plan: MergePlan = { entries: [entry], conflicts: [], silent: [entry], skipped: [], hasConflicts: false };
+
+      applyRepositoryMerge({
+        projectRoot: fixture.projectDir,
+        target: fixture.target,
+        dumpDir: fixture.dumpDir,
+        plan,
+        choice: 'replace',
+        backupDir: buildMergeBackupDir(fixture.projectDir, 'scope', 'planned-hash-null', new Date()),
+        beforeWrite: () => undefined,
+        usePlannedRepositoryHash: true,
+      });
+
+      const projectPath = path.join(fixture.projectDir, rel);
+      const cache = loadHashCache(fixture.projectDir, buildScopeKey('cf', fixture.projectDir, ''));
+      assert.strictEqual(cache.files[rel], computeFileHash(projectPath));
     } finally {
       cleanup(fixture);
     }

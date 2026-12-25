@@ -35,8 +35,8 @@
   `fs.rmSync`/`fs.rmdirSync` — на Windows временные
   `EPERM`/`EBUSY`/`ENOTEMPTY` при удалении требуют повтора (тем же примитивом закрыт
   `ExtensionCommandRunner.removeTempDir` для импорта cf/cfe). Шаги
-  снимков после того, как операция на сервере уже состоялась (захват/получение/отмена/помещение), —
-  только через best-effort-обёртки `ui/commands/repository/RepositorySnapshotSteps.ts`
+  снимков после того, как операция на сервере уже состоялась (захват/получение/отмена/помещение/полное
+  обновление), — только через best-effort-обёртки `ui/commands/repository/RepositorySnapshotSteps.ts`
   (`trySnapshotStep`/`captureUnitSnapshotStep`/`captureRootManifestStep` + сводное
   `reportSnapshotFailures`), а не прямым вызовом `RepositoryLockSnapshotStore` — сбой снимка не должен
   рвать уже выполненную операцию хранилища, только логироваться и попадать в одно немодальное
@@ -48,7 +48,7 @@
   `ui/readonly/sessionReadonly.ts` (`runWithResourceActive`) и `ui/readonly/readonlyTabSelection.ts`
   (`selectReadonlyApplyRoute`), а не напрямую командой `resetActiveEditorReadonlyInSession` — см.
   [repository-file-sync.md](../repository-file-sync.md#readonly).
-- **Неинтерактивное решение конфликтов хранилища и отложенное продолжение (MCP, контракт #314)**:
+- **Неинтерактивное решение конфликтов хранилища и отложенное продолжение (MCP, контракт #315)**:
   общие типы — `domain/McpDecisions.ts` (`McpDecision`, `continueWith`), `infra/repository/RepositoryConflictContract.ts`
   (`RepositoryConflictInfo`), `infra/repository/RepositoryPendingDecisions.ts` (манифест/результат/применение,
   TTL и очистка — `RepositoryTempCleanup.ts`); неинтерактивный профиль потоков —
@@ -57,10 +57,50 @@
   `ui/commands/repository/RepositoryResolution.ts` (`resolveRepositoryPendingDecision`, проверка хешей,
   replay, общий post-mutation); MCP-вход — `ui/mcp/registration/McpRepositoryOperations.ts` (без UI и без
   `openDiffs`, `conflictDecisionId`/`conflictResolution`/`confirm`/`rollbackFiles`). Полное обновление из
-  хранилища (#314) не входит в #315, но использует тот же контракт. Тесты `mcpRepositoryOperations.test.ts`,
-  `repositoryPendingDecisions.test.ts`, `repositoryResolution.test.ts`, `repositoryFileSyncDialogs.test.ts`,
-  `mcpNoUiAudit.test.ts`; документация — [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp)
+  хранилища (#314) использует тот же контракт решений, но хранит свои pending-сессии отдельно
+  (`pending/<scopeKey>/<pendingId>/pending.json`), не смешивая их с решениями `pending/<id>/manifest.json`.
+  Очистка `.onecdev/repository/pending/` (`prunePendingDecisions` и `pruneFullUpdatePending` в
+  `sweepRepositoryTempArtifacts`) различает эти форматы и не удаляет чужие pending-артефакты. Тесты
+  `mcpRepositoryOperations.test.ts`, `repositoryPendingDecisions.test.ts`, `repositoryResolution.test.ts`,
+  `repositoryFileSyncDialogs.test.ts`, `mcpNoUiAudit.test.ts`, `repositoryFullUpdatePending.test.ts`;
+  документация — [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp)
   и [mcp-paths.md](../mcp-paths.md#65-инструменты-хранилища).
+- **Изменение полного обновления из хранилища / конфликтов полного обновления** (issue #314, см.
+  [repository-file-sync.md](../repository-file-sync.md#полное-обновление-из-хранилища) и
+  [mcp-paths.md](../mcp-paths.md#65-инструменты-хранилища)):
+  - ядро без UI — `infra/repository/RepositoryFullUpdatePlan.ts` (один проход L/R/B, доверие
+    `ConfigDumpInfo.xml` только при валидных обоих файлах и известной B, консервативный fallback),
+    `RepositoryFullUpdateMetrics.ts` (`measureFullUpdatePhase` считает вложенность: `totalDurationMs`
+    только верхний уровень; `formatFullUpdateMetrics`), `RepositoryFullUpdatePending.ts` (pending-сессии
+    MCP, свежесть, TTL, prune; хранилище — `getRepositoryPendingDir` в `RepositoryTempCleanup.ts`,
+    запись — `writeFileAtomic`/`mkdirInsideServiceDir`, удаление — `removePathWithRetries`). Раскладка
+    pending: `.onecdev/repository/pending/<scopeKey>/<id>/{pending.json,repository/<rel>}`; новый запуск
+    той же цели инвалидирует старую сессию, продолжение удаляет её после применения, просроченные чистит
+    `pruneFullUpdatePending` в `sweepRepositoryTempArtifacts` (`RepositoryFileSyncShared.ts`).
+  - оркестрация — `ui/commands/repository/RepositoryFullUpdate.ts` + `RepositoryFullUpdateApply.ts`
+    (две аренды: получение+полная выгрузка, затем применение+кэши+эталоны; диалог только в `mode: 'ui'`
+    вне аренды; MCP-режим возвращает `conflict`/`pending` и `stale` без UI). Предпроверки
+    `RepositoryReplacement`/`scanUnloadedChanges` и общего `confirm` больше нет — не возвращать.
+    `Configuration.xml` идёт общим планом, `ConfigDumpInfo.xml` — отдельно после успешной записи
+    `HashCache`/`FileStatIndex`. Эталоны захватов обновляются готовыми хешами выгрузки
+    (`captureRootManifestFromHashes`, `captureFromDirectory(..., knownHashes)` в
+    `RepositoryLockSnapshotStore.ts`), без `hashScopeFiles`/повторного хеширования. `resumeRepositoryLocks`
+    (`RepositoryExistingLocks.ts`) возвращает `'done'|'busy'|'failed'`; `locksResumed` истинен только при
+    `'done'`. Неинтерактивная подробная сводка для MCP (#315) — `resumeRepositoryLocksWithSummary`.
+  - слияние/кэши — общий `RepositoryMergePlanner`/`RepositoryMergeApplier`: `localStat` +
+    `inspectMergeEntryLocalChange` (stat — быстрый фильтр, racy/без stat — хеш), `classifyMergeConflict`
+    (`modified`/`added`/`deleted`), `concurrentChange: 'skip'` + `skippedConcurrentFiles`,
+    `usePlannedRepositoryHash`; полный `HashCache` пишется из `dumpHashes` (только
+    `isSupportedConfigFile`), `FileStatIndex` — из `known` без чтения (`createFileStatIndexFromKnown`,
+    `upsertFileStatEntry` для pending). В `FileStatIndex` (schemaVersion 1) аддитивные `baselineHash` и
+    tombstone `deleted: true` для неподдерживаемых путей; сканер (`buildHashSnapshotWithStatIndex*`)
+    переносит неподдерживаемые записи из прежнего индекса, а не теряет их.
+  - MCP — `ui/mcp/registration/McpRepositoryOperations.ts`: схема `full/pendingId/resolution`, валидация
+    (только корень, `full` несовместим с `version`, `pendingId`+`resolution` только вместе и только с
+    `full: true`), структурированный ответ (`conflictDetails`, `pending`, `staleReasons`, `backupDir`,
+    `databaseUpdated`, `fileSyncCompleted`, `locksResumed`, `metrics`). В MCP-режиме не вызываются
+    `confirmOperation`, `chooseConflictResolution`, `openDiffs`, уведомления с кнопками и окна сравнения.
+    Контракт — [mcp-paths.md](../mcp-paths.md#полное-обновление-через-update-full-true).
 - **Новый источник статусов захвата хранилища** (аналог файлового `1cv8ddb.1CD`/сетевого crserver, см.
   [repository-file-sync.md](../repository-file-sync.md#статусы-захватов-с-сервера)): реализация в
   `infra/repository/<Имя>RepositoryLockStatusSource.ts` — класс без `vscode`, реализующий

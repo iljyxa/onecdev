@@ -6,6 +6,7 @@ import {
   computeFileHashAsync,
   createHashSnapshot,
   isMissingSnapshotPath,
+  isSupportedConfigFile,
   resolveHashCacheFileStem,
   walkSupportedFiles,
   walkSupportedFilesAsync,
@@ -27,11 +28,16 @@ export interface FileStatEntry {
   mtimeMs: number;
   ctimeMs: number;
   hash: string;
+  /** Базовая линия версии хранилища для файлов вне HashCache (неподдерживаемые пути). */
+  baselineHash?: string;
+  /** Tombstone: локального файла нет, запись хранит только baselineHash неподдерживаемого пути. */
+  deleted?: true;
 }
 
 /**
- * Stat-индекс рабочего дерева: только ускоритель построения снапшота хешей,
- * а не источник правды. Любая неуверенность в записи — повод перехешировать файл.
+ * Stat-индекс рабочего дерева: ускоритель построения снапшота хешей и хранилище
+ * `baselineHash`/tombstone неподдерживаемых путей для полного обновления.
+ * Любая неуверенность в stat-записи — повод перехешировать файл.
  */
 export interface FileStatIndex {
   schemaVersion: 1;
@@ -50,6 +56,60 @@ export interface HashSnapshotWithStatIndex {
 
 export function createEmptyFileStatIndex(scopeKey: string): FileStatIndex {
   return { schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION, scopeKey, files: {} };
+}
+
+export interface KnownFileStat {
+  hash: string;
+  stat: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>;
+  baselineHash?: string | null;
+  deleted?: true;
+}
+
+/** Строит индекс из уже известных хешей и stat без чтения файлов; racy-файлы не попадают в индекс. */
+export function createFileStatIndexFromKnown(
+  scopeKey: string,
+  entries: Readonly<Record<string, KnownFileStat>>,
+  nowMs: number
+): FileStatIndex {
+  const files: Record<string, FileStatEntry> = {};
+  for (const [relativePath, known] of Object.entries(entries)) {
+    if (known.deleted === true || !isRacyFileStat(known.stat, nowMs)) {
+      files[relativePath] = toFileStatEntry(known);
+    }
+  }
+  return { schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION, scopeKey, files };
+}
+
+/** Обновляет один файл в индексе (для точечного применения pending-решения). */
+export function upsertFileStatEntry(
+  index: FileStatIndex,
+  rel: string,
+  known: KnownFileStat | null,
+  nowMs: number
+): FileStatIndex {
+  const files: Record<string, FileStatEntry> = { ...index.files };
+  if (known === null || (known.deleted !== true && isRacyFileStat(known.stat, nowMs))) {
+    Reflect.deleteProperty(files, rel);
+  } else {
+    files[rel] = toFileStatEntry(known);
+  }
+  return { schemaVersion: index.schemaVersion, scopeKey: index.scopeKey, files };
+}
+
+function toFileStatEntry(known: KnownFileStat): FileStatEntry {
+  const entry: FileStatEntry = {
+    size: known.stat.size,
+    mtimeMs: known.stat.mtimeMs,
+    ctimeMs: known.stat.ctimeMs,
+    hash: known.hash,
+  };
+  if (typeof known.baselineHash === 'string' && known.baselineHash.length > 0) {
+    entry.baselineHash = known.baselineHash;
+  }
+  if (known.deleted === true) {
+    entry.deleted = true;
+  }
+  return entry;
 }
 
 /**
@@ -78,7 +138,14 @@ export function loadFileStatIndex(projectRoot: string, scopeKey: string): FileSt
   const files: Record<string, FileStatEntry> = {};
   for (const [relativePath, value] of Object.entries(parsed.files)) {
     if (isFileStatEntry(value)) {
-      files[relativePath] = { size: value.size, mtimeMs: value.mtimeMs, ctimeMs: value.ctimeMs, hash: value.hash };
+      const entry: FileStatEntry = { size: value.size, mtimeMs: value.mtimeMs, ctimeMs: value.ctimeMs, hash: value.hash };
+      if (value.baselineHash !== undefined) {
+        entry.baselineHash = value.baselineHash;
+      }
+      if (value.deleted === true) {
+        entry.deleted = true;
+      }
+      files[relativePath] = entry;
     }
   }
   return { schemaVersion: FILE_STAT_INDEX_SCHEMA_VERSION, scopeKey, files };
@@ -98,7 +165,7 @@ export function isFileStatEntryReusable(
   entry: FileStatEntry | undefined,
   stat: Pick<fs.Stats, 'size' | 'mtimeMs' | 'ctimeMs'>
 ): entry is FileStatEntry {
-  if (!entry) {
+  if (!entry || entry.deleted === true) {
     return false;
   }
   // ctime входит в критерий, т.к. его нельзя выставить utimes: подмена mtime
@@ -174,6 +241,13 @@ class StatIndexSnapshotAccumulator {
 
   constructor(previous: FileStatIndex, private readonly nowMs: number, private readonly onFiles?: ReportFiles) {
     this.previousFiles = previous.files;
+    // Обход читает только поддерживаемые пути: записи неподдерживаемых файлов
+    // переносим из прежнего индекса, чтобы не потерять их baseline для полного обновления.
+    for (const [relativePath, entry] of Object.entries(previous.files)) {
+      if (!isSupportedConfigFile(relativePath)) {
+        this.indexFiles[relativePath] = entry;
+      }
+    }
   }
 
   /** Хеш из индекса, если stat файла не изменился; иначе файл нужно перехешировать. */
@@ -223,7 +297,9 @@ function hasSameEntries(
     return left?.size === right.size
       && left.mtimeMs === right.mtimeMs
       && left.ctimeMs === right.ctimeMs
-      && left.hash === right.hash;
+      && left.hash === right.hash
+      && left.baselineHash === right.baselineHash
+      && left.deleted === right.deleted;
   });
 }
 
@@ -232,12 +308,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isFileStatEntry(value: unknown): value is FileStatEntry {
-  return isPlainObject(value)
-    && isFiniteNumber(value.size)
-    && isFiniteNumber(value.mtimeMs)
-    && isFiniteNumber(value.ctimeMs)
-    && typeof value.hash === 'string'
-    && value.hash.length > 0;
+  if (
+    !isPlainObject(value)
+    || !isFiniteNumber(value.size)
+    || !isFiniteNumber(value.mtimeMs)
+    || !isFiniteNumber(value.ctimeMs)
+    || typeof value.hash !== 'string'
+    || (value.deleted !== undefined && value.deleted !== true)
+    || (value.baselineHash !== undefined
+      && (typeof value.baselineHash !== 'string' || value.baselineHash.length === 0))
+  ) {
+    return false;
+  }
+  if (value.deleted === true) {
+    return value.baselineHash !== undefined;
+  }
+  return value.hash.length > 0;
 }
 
 function isFiniteNumber(value: unknown): value is number {
