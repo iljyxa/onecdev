@@ -1470,6 +1470,16 @@ suite('MCP-операции хранилища (#191, #315)', function () {
     await rejects('update', { path: ROOT, full: true, resolution: 'replace' }, /pendingId.*resolution|resolution/i);
     await rejects('update', { path: ROOT, pendingId: 'abc', resolution: 'replace' }, /full/i);
     await rejects('update', { path: ROOT, full: false, pendingId: 'abc', resolution: 'replace' }, /full/i);
+    await rejects(
+      'update',
+      { path: ROOT, full: true, conflictDecisionId: 'pending-id' },
+      /несовместимо.*conflictDecisionId.*conflictResolution/i
+    );
+    await rejects(
+      'update',
+      { path: ROOT, full: true, conflictResolution: 'replace' },
+      /несовместимо.*conflictDecisionId.*conflictResolution/i
+    );
     assertNoUi();
     assert.deepStrictEqual(calls, []);
   });
