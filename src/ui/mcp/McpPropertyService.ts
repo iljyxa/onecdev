@@ -161,7 +161,7 @@ export class McpPropertyService {
       propertyName: propertyKey === 'Source' ? 'Source' : propertyKey === 'CommandParameterType' ? 'CommandParameterType' : 'Type',
       typeInnerXml,
     });
-    return this.toMutationResult(saved.success, saved.changed, propertyKey, saved.changedFiles, saved.errors);
+    return this.toMutationResult(saved.success, saved.changed, propertyKey, saved.changedFiles, saved.errors, saved.warnings);
   }
 
   private buildPropertyContract(node: MetadataNode, property: ObjectPropertyItem): McpPropertyContract {
@@ -479,7 +479,8 @@ export class McpPropertyService {
     changed: boolean,
     propertyKey: string,
     changedFiles: readonly string[],
-    errors: readonly string[]
+    errors: readonly string[],
+    warnings: readonly string[] = []
   ): McpPropertyMutationResult {
     if (!success) {
       return {
@@ -492,7 +493,9 @@ export class McpPropertyService {
     return {
       success: true,
       changed,
-      message: changed ? `Свойство "${propertyKey}" изменено.` : `Свойство "${propertyKey}" не изменилось.`,
+      message: changed
+        ? `Свойство "${propertyKey}" изменено.`
+        : warnings[0] ?? `Свойство "${propertyKey}" не изменилось.`,
       changedFiles,
     };
   }

@@ -599,6 +599,52 @@ suite('McpPropertyService', () => {
     }
   });
 
+  test('повторная смена типа идемпотентна, неподдерживаемый тип — явная ошибка (#360)', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-type-idempotent-'));
+    try {
+      const xmlPath = path.join(root, 'Параметр.xml');
+      fs.writeFileSync(xmlPath, [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<MetaDataObject>',
+        '  <SessionParameter>',
+        '    <Properties>',
+        '      <Name>Параметр</Name>',
+        '      <Type>',
+        '        <v8:Type>xs:string</v8:Type>',
+        '      </Type>',
+        '    </Properties>',
+        '  </SessionParameter>',
+        '</MetaDataObject>',
+      ].join('\n'), 'utf-8');
+      const node = new MetadataNode({
+        label: 'Параметр',
+        nodeKind: 'SessionParameter',
+        xmlPath,
+      }, vscode.TreeItemCollapsibleState.None);
+      const service = new McpPropertyService(new ConfigurationXmlEditor());
+
+      const first = service.setType(node, 'Тип', { value: 'Число', length: 10, precision: 2 });
+      assert.strictEqual(first.success, true, first.message);
+      assert.strictEqual(first.changed, true);
+      assert.deepStrictEqual(first.changedFiles, [xmlPath]);
+      const afterFirst = fs.readFileSync(xmlPath);
+
+      const second = service.setType(node, 'Тип', { value: 'Число', length: 10, precision: 2 });
+      assert.strictEqual(second.success, true, `повтор — идемпотентный успех: ${second.message}`);
+      assert.strictEqual(second.changed, false);
+      assert.strictEqual(second.message, 'Тип уже установлен.');
+      assert.deepStrictEqual(second.changedFiles, []);
+      assert.ok(fs.readFileSync(xmlPath).equals(afterFirst), 'идемпотентный повтор не должен переписывать файл');
+
+      assert.throws(
+        () => service.setType(node, 'Тип', 'ТакогоТипаНет'),
+        /Недопустимые типы/
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('принимает длину и точность прямо в изменении типа', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-type-flat-'));
     try {

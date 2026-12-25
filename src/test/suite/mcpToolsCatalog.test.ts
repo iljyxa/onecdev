@@ -916,7 +916,7 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
     fs.rmSync(configRoot, { recursive: true, force: true });
   });
 
-  test('домен «метаданные»: onecdev_set_type — success:true запускает гейт, success:false — нет', async () => {
+  test('домен «метаданные»: onecdev_set_type — реальная смена запускает гейт, повтор без изменений и неподдерживаемый тип — нет', async () => {
     const root = mkTmpDir('onecdev-catalog-settype-');
     const xmlPath = path.join(root, 'Параметр.xml');
     fs.writeFileSync(xmlPath, [
@@ -954,27 +954,42 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
     assert.strictEqual(okParsed.success, true, `смена типа должна быть успешной: ${extractText(okResult)}`);
     assertGateFired(spyOk, okParsed.changedFiles, 'set_type success:true');
 
-    // success:false: повторный вызов с ТЕМИ ЖЕ параметрами на уже нормализованном
-    // XML — блок при замене собирается побайтово идентичным (regex-замена уже
-    // отформатированного <Type>...</Type> на такой же), hasRealChange возвращает
-    // false, а modifyObjectType транслирует это в success:false без исключения
-    // (ConfigurationXmlEditor.modifyObjectType: `changed ? this.ok(...) : this.fail(...)`).
-    const spyFail = createSpy();
-    const { tools: toolsFail } = registerAllTools(withSpiedGate(spyFail, {
+    // Идемпотентный повтор (#360): тип уже совпадает — success:true, changed:false,
+    // понятное сообщение, пост-мутационный гейт не запускается.
+    const spyRepeat = createSpy();
+    const { tools: toolsRepeat } = registerAllTools(withSpiedGate(spyRepeat, {
       treeProvider: createNodeResolvingTreeProvider({ objectNodes: [node] }),
     }));
-    const setTypeFail = toolsFail.get('onecdev_set_type');
-    assert.ok(setTypeFail);
-    const failResult = await Promise.resolve(setTypeFail.handler({
+    const setTypeRepeat = toolsRepeat.get('onecdev_set_type');
+    assert.ok(setTypeRepeat);
+    const repeatResult = await Promise.resolve(setTypeRepeat.handler({
       path: 'ПараметрыСеанса.Параметр',
       value: 'Число',
       length: 10,
       precision: 2,
     }));
-    assert.ok(!isErrorResult(failResult), `повторная установка уже действующего типа не должна приводить к исключению верхнего уровня: ${extractText(failResult)}`);
-    const failParsed = JSON.parse(extractText(failResult)) as { success: boolean };
-    assert.strictEqual(failParsed.success, false, 'повторная установка уже действующего типа не меняет XML и должна вернуть success:false');
-    assertGateNotFired(spyFail, 'set_type success:false');
+    assert.ok(!isErrorResult(repeatResult), `повторная установка уже действующего типа не должна падать: ${extractText(repeatResult)}`);
+    const repeatParsed = JSON.parse(extractText(repeatResult)) as { success: boolean; changed: boolean; message: string; changedFiles: string[] };
+    assert.strictEqual(repeatParsed.success, true, `повторная установка уже действующего типа — идемпотентный успех: ${extractText(repeatResult)}`);
+    assert.strictEqual(repeatParsed.changed, false, 'повтор не должен менять XML');
+    assert.deepStrictEqual(repeatParsed.changedFiles, [], 'повтор не должен возвращать changedFiles');
+    assert.strictEqual(repeatParsed.message, 'Тип уже установлен.');
+    assertGateNotFired(spyRepeat, 'set_type unchanged');
+
+    // Неподдерживаемый тип — явная ошибка инструмента (isError), гейт не запускается.
+    const spyInvalid = createSpy();
+    const { tools: toolsInvalid } = registerAllTools(withSpiedGate(spyInvalid, {
+      treeProvider: createNodeResolvingTreeProvider({ objectNodes: [node] }),
+    }));
+    const setTypeInvalid = toolsInvalid.get('onecdev_set_type');
+    assert.ok(setTypeInvalid);
+    const invalidResult = await Promise.resolve(setTypeInvalid.handler({
+      path: 'ПараметрыСеанса.Параметр',
+      type: 'ТакогоТипаНет',
+    }));
+    assert.strictEqual(isErrorResult(invalidResult), true, `неподдерживаемый тип должен вернуть isError: ${extractText(invalidResult)}`);
+    assert.ok(extractText(invalidResult).includes('Недопустимые типы'), `неожиданный текст ошибки: ${extractText(invalidResult)}`);
+    assertGateNotFired(spyInvalid, 'set_type invalid');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
