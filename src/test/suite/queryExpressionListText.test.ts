@@ -21,22 +21,16 @@ function parseExpressions(text: string): readonly QueryExpression[] {
   return result.expressions;
 }
 
-function parseNestedFields(
-  text: string,
-  previous?: readonly QuerySelectNestedField[]
-): readonly QuerySelectNestedField[] {
-  const result = parseQueryNestedFieldsText(text, previous);
+function parseNestedFields(text: string): readonly QuerySelectNestedField[] {
+  const result = parseQueryNestedFieldsText(text);
   if (!result.ok) {
     assert.fail(`Ожидался разбор вложенных полей: ${text} (${result.reason})`);
   }
   return result.fields;
 }
 
-function parseForUpdateTables(
-  text: string,
-  previous?: readonly QueryForUpdateTable[]
-): readonly QueryForUpdateTable[] {
-  const result = parseQueryForUpdateTablesText(text, previous);
+function parseForUpdateTables(text: string): readonly QueryForUpdateTable[] {
+  const result = parseQueryForUpdateTablesText(text);
   if (!result.ok) {
     assert.fail(`Ожидался разбор таблиц ДЛЯ ИЗМЕНЕНИЯ: ${text} (${result.reason})`);
   }
@@ -135,37 +129,35 @@ suite('Конструктор запросов 1С: текстовые спис�
     assert.strictEqual(formatQueryNestedFieldsText(english), 'Name КАК N, Qty');
   });
 
-  test('вложенные поля: редактирование списка сохраняет комментарии, но не возвращает удалённый псевдоним', () => {
-    const comments = [{ kind: 'line' as const, raw: '// комментарий' }];
-    const previous: readonly QuerySelectNestedField[] = [
-      { name: 'Номенклатура', alias: 'Ном', comments },
-      { name: 'Количество' },
-    ];
-    const edited = parseNestedFields('Номенклатура, Количество, Цена', previous);
+  test('вложенные поля: комментарии берутся только из нового текста, удалённый псевдоним не возвращается', () => {
+    const edited = parseNestedFields('Номенклатура, Количество, Цена');
     assert.deepStrictEqual(edited, [
-      { name: 'Номенклатура', comments },
+      { name: 'Номенклатура' },
       { name: 'Количество' },
       { name: 'Цена' },
     ]);
 
-    const removedAlias = parseNestedFields('Номенклатура', previous);
-    assert.deepStrictEqual(removedAlias, [{ name: 'Номенклатура', comments }]);
+    const withComment = parseNestedFields('// свежий\nНоменклатура, Количество');
+    assert.deepStrictEqual(withComment, [
+      { name: 'Номенклатура', comments: [{ kind: 'line', raw: '// свежий' }] },
+      { name: 'Количество' },
+    ]);
 
-    const changedAlias = parseNestedFields('Номенклатура КАК Другое', previous);
+    const removedAlias = parseNestedFields('Номенклатура');
+    assert.deepStrictEqual(removedAlias, [{ name: 'Номенклатура' }]);
+
+    const changedAlias = parseNestedFields('Номенклатура КАК Другое');
     assert.deepStrictEqual(changedAlias, [
-      { name: 'Номенклатура', alias: 'Другое', comments },
+      { name: 'Номенклатура', alias: 'Другое' },
     ]);
 
-    const withExplicitAlias = parseNestedFields(
-      'Количество КАК К',
-      [{ name: 'Количество', alias: 'Старый', comments }]
-    );
+    const withExplicitAlias = parseNestedFields('Количество КАК К');
     assert.deepStrictEqual(withExplicitAlias, [
-      { name: 'Количество', alias: 'К', comments },
+      { name: 'Количество', alias: 'К' },
     ]);
 
-    const withoutPrevious = parseNestedFields('Цена');
-    assert.deepStrictEqual(withoutPrevious, [{ name: 'Цена' }]);
+    const single = parseNestedFields('Цена');
+    assert.deepStrictEqual(single, [{ name: 'Цена' }]);
   });
 
   test('вложенные поля: невалидные имена, псевдонимы и лишние токены отклоняются', () => {
@@ -256,7 +248,7 @@ suite('Конструктор запросов 1С: текстовые спис�
     assert.deepStrictEqual(parseForUpdateTables(formatQueryForUpdateTablesText(list)), list);
   });
 
-  test('ДЛЯ ИЗМЕНЕНИЯ: комментарии в тексте и в предыдущем списке сохраняются', () => {
+  test('ДЛЯ ИЗМЕНЕНИЯ: комментарии берутся только из нового текста', () => {
     const commented = parseForUpdateTables(
       '// перед\nТ1 // хвост\n, // перед У\nСправочник.У'
     );
@@ -290,23 +282,22 @@ suite('Конструктор запросов 1С: текстовые спис�
 
     const first = [{ kind: 'line' as const, raw: '// первый' }];
     const second = [{ kind: 'line' as const, raw: '// второй' }];
-    const previous: readonly QueryForUpdateTable[] = [
-      { name: 'Т1', comments: first },
-      { name: 'Т1', comments: second },
-      { name: 'Т2' },
-    ];
-    assert.deepStrictEqual(parseForUpdateTables('Т1, Т1, Т2, Т3', previous), [
-      { name: 'Т1', comments: first },
-      { name: 'Т1', comments: second },
-      { name: 'Т2' },
-      { name: 'Т3' },
-    ]);
-    assert.deepStrictEqual(parseForUpdateTables('Т1 // свежий', previous), [
-      { name: 'Т1', comments: [{ kind: 'line', raw: '// свежий' }] },
-    ]);
-    assert.deepStrictEqual(parseForUpdateTables('Т1, Т1', [{ name: 'Т1', comments: first }]), [
-      { name: 'Т1', comments: first },
+    assert.deepStrictEqual(
+      parseForUpdateTables('Т1 // первый\n, Т1 // второй\n, Т2, Т3'),
+      [
+        { name: 'Т1', comments: first },
+        { name: 'Т1', comments: second },
+        { name: 'Т2' },
+        { name: 'Т3' },
+      ]
+    );
+    assert.deepStrictEqual(parseForUpdateTables('Т1, Т1, Т2'), [
       { name: 'Т1' },
+      { name: 'Т1' },
+      { name: 'Т2' },
+    ]);
+    assert.deepStrictEqual(parseForUpdateTables('Т1 // свежий'), [
+      { name: 'Т1', comments: [{ kind: 'line', raw: '// свежий' }] },
     ]);
     assert.deepStrictEqual(parseForUpdateTables('Т1 //a,b\n, Т2'), [
       { name: 'Т1', comments: [{ kind: 'line', raw: '//a,b' }] },
@@ -331,45 +322,27 @@ suite('Конструктор запросов 1С: текстовые спис�
     }
   });
 
-  test('повторяющиеся вложенные поля сопоставляются по порядку и не переиспользуют previous', () => {
-    const first = [{ kind: 'line' as const, raw: '// первый' }];
-    const second = [{ kind: 'line' as const, raw: '// второй' }];
-    const previous: readonly QuerySelectNestedField[] = [
-      { name: 'Количество', alias: 'Старый1', comments: first },
-      { name: 'Количество', alias: 'Старый2', comments: second },
-    ];
+  test('повторяющиеся вложенные поля разбираются по новому тексту без наследования комментариев', () => {
     const parsed = parseNestedFields(
-      'Количество КАК К1 // новый1\n, Количество КАК К2 // новый2\n, Количество',
-      previous
+      'Количество КАК К1 // новый1\n, Количество КАК К2 // новый2\n, Количество, Количество // новый3'
     );
     assert.deepStrictEqual(parsed, [
       { name: 'Количество', alias: 'К1', comments: [{ kind: 'line', raw: '// новый1' }] },
       { name: 'Количество', alias: 'К2', comments: [{ kind: 'line', raw: '// новый2' }] },
       { name: 'Количество' },
+      { name: 'Количество', comments: [{ kind: 'line', raw: '// новый3' }] },
     ]);
 
-    const inherited = parseNestedFields(
-      'Количество КАК К1, Количество КАК К2, Количество',
-      previous
+    const withoutComments = parseNestedFields(
+      'Количество КАК К1, Количество КАК К2, Количество'
     );
-    assert.deepStrictEqual(inherited, [
-      { name: 'Количество', alias: 'К1', comments: first },
-      { name: 'Количество', alias: 'К2', comments: second },
+    assert.deepStrictEqual(withoutComments, [
+      { name: 'Количество', alias: 'К1' },
+      { name: 'Количество', alias: 'К2' },
       { name: 'Количество' },
     ]);
 
-    const singlePrevious: readonly QuerySelectNestedField[] = [
-      { name: 'Количество', comments: first },
-    ];
-    const noReuse = parseNestedFields('Количество, Количество', singlePrevious);
-    assert.deepStrictEqual(noReuse, [
-      { name: 'Количество', comments: first },
-      { name: 'Количество' },
-    ]);
-
-    const newCommentWins = parseNestedFields('Количество // свежий', previous);
-    assert.deepStrictEqual(newCommentWins, [
-      { name: 'Количество', comments: [{ kind: 'line', raw: '// свежий' }] },
-    ]);
+    const removedComment = parseNestedFields('Количество');
+    assert.deepStrictEqual(removedComment, [{ name: 'Количество' }]);
   });
 });

@@ -2,7 +2,6 @@
  * Сканирование строковых литералов BSL и кодирование многострочных строк
  * с продолжением через `|`. Чистый модуль: без vscode, fs и path.
  */
-import { canonicalQueryKeyword } from '../../domain/query/QueryKeywords';
 import { tokenizeQueryStream, type QueryToken } from '../../domain/query/QueryTokenizer';
 
 export interface BslStringLiteral {
@@ -184,19 +183,6 @@ export function isBslStringTemplateCall(scan: BslSourceScan, literal: BslStringL
   return index >= 0 && scan.tokens[index].kind === 'word' && scan.tokens[index].upper === 'СТРШАБЛОН';
 }
 
-function isOperandToken(token: QueryToken | undefined): boolean {
-  if (token === undefined) {
-    return false;
-  }
-  if (token.kind === 'number' || token.kind === 'string' || token.kind === 'parameter') {
-    return true;
-  }
-  if (token.kind === 'symbol') {
-    return token.raw === ')';
-  }
-  return canonicalQueryKeyword(token.raw) === undefined;
-}
-
 function decodeQueryStringToken(token: QueryToken): string {
   const raw = token.raw;
   const quote = raw[0];
@@ -205,12 +191,12 @@ function decodeQueryStringToken(token: QueryToken): string {
 }
 
 /**
- * В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... Оператор
- * взятия остатка `%` отличается по контексту: после операнда (числа, имени,
- * строки, параметра или `)`) это бинарный оператор, а не плейсхолдер.
+ * В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... Плейсхолдером
+ * считается `%`, слитный со следующей цифрой (без пробела), в том числе после
+ * операнда: `5 %2` неоднозначен, потому что подстановка `СтрШаблон` может
+ * дать `5 + 2`. Однозначный бинарный остаток `5 % 2` разделён пробелом.
  * Комментарии лексер отбрасывает, поэтому `// %1` не срабатывает.
- * Строковые токены запроса раскрываются и проверяются тем же правилом:
- * `"%1"` — плейсхолдер внутри кавычек, а `"5 %2"` — текст с бинарным `%`.
+ * Строковые токены запроса раскрываются и проверяются тем же правилом.
  */
 export function hasBslQueryPlaceholders(queryText: string): boolean {
   const pending = [queryText];
@@ -229,13 +215,9 @@ export function hasBslQueryPlaceholders(queryText: string): boolean {
       }
       const next: QueryToken | undefined =
         index + 1 < tokens.length ? tokens[index + 1] : undefined;
-      if (next?.kind !== 'number' || next.start !== token.end) {
-        continue;
+      if (next?.kind === 'number' && next.start === token.end) {
+        return true;
       }
-      if (isOperandToken(tokens[index - 1])) {
-        continue;
-      }
-      return true;
     }
   }
   return false;

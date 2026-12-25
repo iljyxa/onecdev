@@ -118,7 +118,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
       ],
       [
         'CalculationRegister',
-        ['ДействияПериода', 'ДанныеГрафика', 'БазовыеДанные', 'ФактическиеДействия'],
+        ['ДействияПериода', 'ДанныеГрафика', 'БазовыеДанные', 'ФактическийПериодДействия'],
       ],
     ];
     for (const [kind, names] of expected) {
@@ -159,7 +159,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
       ['CalculationRegister', 'ДействияПериода'],
       ['CalculationRegister', 'ДанныеГрафика'],
       ['CalculationRegister', 'БазовыеДанные'],
-      ['CalculationRegister', 'ФактическиеДействия'],
+      ['CalculationRegister', 'ФактическийПериодДействия'],
     ];
     for (const [kind, name] of nonSliceKinds) {
       assert.strictEqual(findQueryVirtualTableDef(kind, name)?.requiresPeriodicity, false, `${kind}.${name}`);
@@ -285,10 +285,15 @@ suite('Конструктор запросов 1С: каталог таблиц 
     assert.strictEqual(calcType.optional, true);
     assert.strictEqual(calcType.repeatable, true);
 
-    const actualActions = findQueryVirtualTableDef('CalculationRegister', 'ФактическиеДействия');
+    const actualActions = findQueryVirtualTableDef(
+      'CalculationRegister',
+      'ФактическийПериодДействия'
+    );
     assert.ok(actualActions);
+    assert.strictEqual(actualActions.name, 'ФактическийПериодДействия');
+    assert.deepStrictEqual(actualActions.aliases, ['ФактическиеДействия', 'ActualActionPeriod']);
     assert.notStrictEqual(actualActions.requiresActionPeriod, true);
-    for (const alias of ['ActualActionPeriod', 'ФактическийПериодДействия']) {
+    for (const alias of ['ФактическиеДействия', 'ActualActionPeriod']) {
       assert.strictEqual(findQueryVirtualTableDef('CalculationRegister', alias), actualActions, alias);
       assert.strictEqual(
         findQueryVirtualTableDef('CalculationRegister', alias.toLowerCase()),
@@ -297,13 +302,13 @@ suite('Конструктор запросов 1С: каталог таблиц 
       );
       assert.strictEqual(
         normalizeQueryTableName(`РегистрРасчета.Начисления.${alias}`),
-        'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЕДЕЙСТВИЯ',
+        'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЙПЕРИОДДЕЙСТВИЯ',
         alias
       );
     }
     assert.strictEqual(
       normalizeQueryTableName('CalculationRegister.Начисления.ФактическийПериодДействия'),
-      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЕДЕЙСТВИЯ'
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.ФАКТИЧЕСКИЙПЕРИОДДЕЙСТВИЯ'
     );
   });
 
@@ -322,7 +327,8 @@ suite('Конструктор запросов 1С: каталог таблиц 
       ['CalculationRegister', 'ДействияПериода', 'ActionPeriod'],
       ['CalculationRegister', 'ДанныеГрафика', 'ScheduleData'],
       ['CalculationRegister', 'БазовыеДанные', 'BaseData'],
-      ['CalculationRegister', 'ФактическиеДействия', 'ActualActionPeriod'],
+      ['CalculationRegister', 'ФактическийПериодДействия', 'ActualActionPeriod'],
+      ['CalculationRegister', 'ФактическийПериодДействия', 'ФактическиеДействия'],
     ];
     for (const [kind, canonical, alias] of cases) {
       const def = findQueryVirtualTableDef(kind, canonical);
@@ -346,7 +352,12 @@ suite('Конструктор запросов 1С: каталог таблиц 
   });
 
   test('базовые регистры расчёта: динамические ВТ Базовые<Имя>/Base<Имя> и алиасы', () => {
-    const staticNames = ['ДействияПериода', 'ДанныеГрафика', 'БазовыеДанные', 'ФактическиеДействия'];
+    const staticNames = [
+      'ДействияПериода',
+      'ДанныеГрафика',
+      'БазовыеДанные',
+      'ФактическийПериодДействия',
+    ];
     assert.deepStrictEqual(
       getQueryVirtualTableDefs('CalculationRegister').map((table) => table.name),
       staticNames

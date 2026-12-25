@@ -464,10 +464,11 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
         ],
       },
       {
-        name: 'ФактическиеДействия',
-        // Имя таблицы платформы спорное: в справках встречаются и русский
-        // вариант «ФактическийПериодДействия», и английский ActualActionPeriod.
-        aliases: ['ФактическийПериодДействия', 'ActualActionPeriod'],
+        // По справке платформы каноническое имя — «ФактическийПериодДействия»
+        // (англ. ActualActionPeriod); «ФактическиеДействия» оставлено алиасом.
+        // Сверка на реальной платформе целевой версии не выполнялась.
+        name: 'ФактическийПериодДействия',
+        aliases: ['ФактическиеДействия', 'ActualActionPeriod'],
         requiresPeriodicity: false,
         parameters: CALCULATION_PARAMETERS,
         fields: [

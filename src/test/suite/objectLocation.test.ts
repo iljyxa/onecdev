@@ -14,6 +14,7 @@ import {
   findObjectXmlInFolder,
   findRelativeObjectXmlInFolder,
   getObjectXmlCandidates,
+  isRealPathInsideRoot,
 } from '../../infra/fs/ObjectLocation';
 import { findObjectXmlInFolder as findObjectXmlInFolderViaIndex } from '../../infra/fs';
 
@@ -107,6 +108,62 @@ suite('findObjectXmlInFolder', () => {
     }
     assert.deepStrictEqual(getObjectXmlCandidates(root, 'Catalogs/sub', 'Нормальный'), []);
     assert.deepStrictEqual(getObjectXmlCandidates(root, '../Catalogs', 'Нормальный'), []);
+  });
+
+  test('isRealPathInsideRoot проверяет физическую цель и не считает несуществующий путь безопасным', () => {
+    const root = path.join(tempRoot, 'config-real');
+    const insidePath = path.join(root, 'Catalogs', 'Объект.xml');
+    const outsidePath = path.join(tempRoot, 'outside-real.xml');
+    fs.mkdirSync(path.dirname(insidePath), { recursive: true });
+    fs.writeFileSync(insidePath, '<MetaDataObject/>', 'utf-8');
+    fs.writeFileSync(outsidePath, '<MetaDataObject/>', 'utf-8');
+
+    assert.strictEqual(isRealPathInsideRoot(root, insidePath), true);
+    assert.strictEqual(isRealPathInsideRoot(root, outsidePath), false);
+    assert.strictEqual(isRealPathInsideRoot(root, path.join(root, 'Нет.xml')), false);
+  });
+
+  test('findObjectXmlInFolder и findRelativeObjectXmlInFolder отклоняют симлинк наружу', function () {
+    const root = path.join(tempRoot, 'config-link');
+    const outsideDir = path.join(tempRoot, 'outside-link');
+    const outsideXml = path.join(outsideDir, 'Объект', 'Объект.xml');
+    const relativeOutsideDir = path.join(tempRoot, 'outside-relative');
+    const relativeOutsideXml = path.join(relativeOutsideDir, 'Далеко', 'Далеко.xml');
+    fs.mkdirSync(path.dirname(outsideXml), { recursive: true });
+    fs.writeFileSync(outsideXml, '<MetaDataObject/>', 'utf-8');
+    fs.mkdirSync(path.dirname(relativeOutsideXml), { recursive: true });
+    fs.writeFileSync(relativeOutsideXml, '<MetaDataObject/>', 'utf-8');
+    fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+    try {
+      fs.symlinkSync(
+        outsideDir,
+        path.join(root, 'Catalogs', 'Объект'),
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+      fs.symlinkSync(
+        relativeOutsideDir,
+        path.join(root, 'Subsystems'),
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EACCES' || code === 'EINVAL') {
+        this.skip();
+        return;
+      }
+      throw error;
+    }
+
+    assert.strictEqual(findObjectXmlInFolder(root, 'Catalogs', 'Объект'), null);
+    assert.strictEqual(
+      findRelativeObjectXmlInFolder(root, root, 'Subsystems', 'Далеко'),
+      null
+    );
+
+    const normalPath = path.join(root, 'Catalogs', 'Нормальный', 'Нормальный.xml');
+    fs.mkdirSync(path.dirname(normalPath), { recursive: true });
+    fs.writeFileSync(normalPath, '<MetaDataObject/>', 'utf-8');
+    assert.strictEqual(findObjectXmlInFolder(root, 'Catalogs', 'Нормальный'), normalPath);
   });
 
   test('findRelativeObjectXmlInFolder разрешает ссылку с .. внутри корня и отклоняет выход за корень', () => {

@@ -68,12 +68,14 @@
       <button type="button" class="secondary" @click="removeSelectItem(index)">Удалить</button>
       <div v-if="item.nestedFields !== undefined" class="row nested-fields-row">
         <label class="grow">Вложенные поля
-          <input
+          <textarea
+            class="list-text"
+            rows="2"
             :value="nestedFieldsTextAt(index)"
             placeholder="Поле1, Поле2 КАК П, *"
             @focus="focusNestedFields(index)"
             @blur="blurNestedFields(index)"
-            @input="setItemNestedFieldsText(index, ($event.target as HTMLInputElement).value)"
+            @input="setItemNestedFieldsText(index, ($event.target as HTMLTextAreaElement).value)"
           />
         </label>
         <button type="button" class="secondary" @click="removeItemNestedFields(index)">
@@ -341,8 +343,7 @@ function commitNestedFields(key: string, text: string): void {
   if (index < 0) {
     return;
   }
-  const item = branch.value.select[index];
-  const parsed = parseQueryNestedFieldsText(text, item?.nestedFields);
+  const parsed = parseQueryNestedFieldsText(text);
   if (!parsed.ok) {
     setNestedFieldsError(key, parsed.reason);
     return;

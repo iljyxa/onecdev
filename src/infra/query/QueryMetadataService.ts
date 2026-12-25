@@ -27,6 +27,7 @@ import {
 } from '../../domain/query/QueryTableCatalog';
 import { getStandardAttributePresentation, getStandardAttributeQueryName } from '../../domain/StandardAttribute';
 import { MetaPathResolver } from '../fs/MetaPathResolver';
+import { isRealPathInsideRoot } from '../fs/ObjectLocation';
 import { parseConfigXml, parseObjectXml } from '../xml';
 import { ONE_C_TYPE_NAMES } from '../repository/RepositoryObjectNames';
 
@@ -147,7 +148,7 @@ export class QueryMetadataService {
     const cached = this.tablesCache.get(configRoot);
     if (
       cached?.fingerprint === config.fingerprint &&
-      this.objectFingerprintsMatch(cached.objectFingerprints)
+      this.objectFingerprintsMatch(configRoot, cached.objectFingerprints)
     ) {
       return { tables: cached.tables, ...(cached.incomplete ? { incomplete: true } : {}) };
     }
@@ -175,7 +176,9 @@ export class QueryMetadataService {
         for (const candidate of candidates) {
           objectFingerprints.set(
             candidate,
-            candidate === files.xmlPath ? files.objectFingerprint : fileFingerprint(candidate)
+            candidate === files.xmlPath
+              ? files.objectFingerprint
+              : safeFileFingerprint(configRoot, candidate)
           );
         }
         const objectInfo = files.objectInfo;
@@ -461,9 +464,12 @@ export class QueryMetadataService {
     };
   }
 
-  private objectFingerprintsMatch(expected: ReadonlyMap<string, string | undefined>): boolean {
+  private objectFingerprintsMatch(
+    configRoot: string,
+    expected: ReadonlyMap<string, string | undefined>
+  ): boolean {
     for (const [xmlPath, fingerprint] of expected) {
-      if (fileFingerprint(xmlPath) !== fingerprint) {
+      if (safeFileFingerprint(configRoot, xmlPath) !== fingerprint) {
         return false;
       }
     }
@@ -570,6 +576,12 @@ function fileFingerprint(filePath: string): string | undefined {
     return undefined;
   }
   /* c8 ignore stop */
+}
+
+function safeFileFingerprint(configRoot: string, filePath: string): string | undefined {
+  // Кандидат из Configuration.xml может оказаться симлинком наружу: такой
+  // файл не читаем и не отдаём его stat-отпечаток, считаем отсутствующим.
+  return isRealPathInsideRoot(configRoot, filePath) ? fileFingerprint(filePath) : undefined;
 }
 
 function isPeriodicRegister(properties: MetaObjectProperties | undefined): boolean {

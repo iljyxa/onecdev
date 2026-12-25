@@ -165,8 +165,7 @@ function collectFieldComments(
 }
 
 export function parseQueryNestedFieldsText(
-  text: string,
-  previous?: readonly QuerySelectNestedField[]
+  text: string
 ): QueryNestedFieldsTextParseResult {
   if (text.trim() === '') {
     return { ok: true, fields: [] };
@@ -175,14 +174,15 @@ export function parseQueryNestedFieldsText(
   if (!split.ok) {
     return split;
   }
+  // Комментарии полей выводятся в видимый текст редактора, поэтому их
+  // отсутствие в новом тексте — явное удаление, наследовать прежние нельзя.
   const fields: QuerySelectNestedField[] = [];
-  const usedPrevious = new Set<number>();
   for (const item of split.items) {
     const parsed = parseNestedFieldItem(item);
     if (!parsed.ok) {
       return parsed;
     }
-    fields.push(mergeCommentsFromPrevious(parsed.field, previous, usedPrevious));
+    fields.push(parsed.field);
   }
   return { ok: true, fields };
 }
@@ -196,8 +196,7 @@ export function formatQueryForUpdateTablesText(
 }
 
 export function parseQueryForUpdateTablesText(
-  text: string,
-  previous?: readonly QueryForUpdateTable[]
+  text: string
 ): QueryForUpdateTablesTextParseResult {
   if (text.trim() === '') {
     return { ok: true, tables: [] };
@@ -207,13 +206,14 @@ export function parseQueryForUpdateTablesText(
     return split;
   }
   const tables: QueryForUpdateTable[] = [];
-  const usedPrevious = new Set<number>();
   for (const item of split.items) {
     const parsed = parseForUpdateTableItem(item);
     if (!parsed.ok) {
       return parsed;
     }
-    tables.push(mergeCommentsFromPrevious(parsed.table, previous, usedPrevious));
+    // Комментарии таблиц ДЛЯ ИЗМЕНЕНИЯ тоже видны и редактируются в тексте,
+    // поэтому берём только комментарии из нового текста.
+    tables.push(parsed.table);
   }
   return { ok: true, tables };
 }
@@ -314,40 +314,4 @@ function parseForUpdateTableItem(item: string): ForUpdateTableItemParseResult {
       ...(comments.length === 0 ? {} : { comments }),
     },
   };
-}
-
-/**
- * Комментарии, введённые в новом тексте, сохраняются как есть; от прежнего
- * элемента комментарии наследуются только при их отсутствии, причём
- * повторения имени сопоставляются по порядку вхождений и одна запись не
- * переиспользуется. Псевдоним вложенного поля берём только из разобранного
- * текста: его отсутствие означает явное удаление, и старый возвращать нельзя.
- */
-function mergeCommentsFromPrevious<T extends {
-  readonly name: string;
-  readonly comments?: readonly QueryComment[];
-}>(
-  item: T,
-  previous: readonly T[] | undefined,
-  usedPrevious: Set<number>
-): T {
-  if (previous === undefined) {
-    return item;
-  }
-  let matchIndex = -1;
-  for (let index = 0; index < previous.length; index++) {
-    if (!usedPrevious.has(index) && previous[index].name === item.name) {
-      matchIndex = index;
-      break;
-    }
-  }
-  if (matchIndex === -1) {
-    return item;
-  }
-  usedPrevious.add(matchIndex);
-  if (item.comments !== undefined) {
-    return item;
-  }
-  const match = previous[matchIndex];
-  return match.comments === undefined ? item : { ...item, comments: match.comments };
 }

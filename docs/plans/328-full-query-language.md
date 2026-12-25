@@ -31,7 +31,8 @@
   пакета, автодополнение полей ВТ, созданной предыдущей инструкцией; протокол webview строго разбирает новый
   `QueryDocument` и отклоняет мусор без изменения состояния.
 - BSL-литерал: ведущие комментарии запроса, пакеты, CRLF/LF и BOM исходного файла сохраняются; конкатенация,
-  `СтрШаблон`, `%1` и несколько литералов по-прежнему отклоняются.
+  `СтрШаблон`, `%1`, неоднозначный `%N` без пробела после операнда и несколько литералов по-прежнему
+  отклоняются (`5 % 2` с пробелом открывается).
 - `npm run compile`, `npm run lint`, `bash .claude/scripts/qa-gate.sh` зелёные; 100% patch coverage на каждом
   этапе; обновлён `docs/bsl-language-support.md` (разделы «Конструктор запросов 1С»).
 
@@ -88,10 +89,9 @@
     текста, включая `trailingComments`, сохраняются в AST выражений),
     `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText` для `nestedFields` и
     `parseQueryForUpdateTablesText`/`formatQueryForUpdateTablesText` для таблиц `ДЛЯ ИЗМЕНЕНИЯ` (комментарии
-    из нового текста сохраняются; от прежних элементов комментарии наследуются только при их отсутствии,
-    повторяющиеся имена сопоставляются с `previous` по порядку вхождений без повторного использования
-    записи; псевдоним вложенного поля берётся только из разобранного текста, явно удалённый псевдоним не
-    восстанавливается);
+    берутся только из нового текста: они видны и редактируются в поле, поэтому их отсутствие означает
+    удаление, наследования от прежних элементов нет, повторяющиеся поля разбираются независимо; псевдоним
+    вложенного поля берётся только из разобранного текста, явно удалённый псевдоним не восстанавливается);
   - `QueryDocumentBudget.ts` — общий бюджет DTO (`MAX_DOCUMENT_DEPTH = 512`, `MAX_DOCUMENT_NODES = 50_000`,
     `withinDocumentSize`, `withinDocumentDepth`, `queryDocumentBudgetViolation`) для строгого разбора
     сообщений webview, проверки в самом webview перед `update`/`confirm` и проверки запроса до открытия
@@ -108,9 +108,13 @@
 - `src/infra/fs/ObjectLocation.ts` (безопасность путей) — `getObjectXmlCandidates`/`findObjectXmlInFolder`
   валидируют имена объектов из `Configuration.xml`: безопасные сегменты пути (без разделителей,
   абсолютных/дисковых имён, `.`/`..` и недопустимых в Windows символов) и containment кандидата внутри
-  `configRoot`; небезопасное имя даёт `[]`/`null`. Через эту проверку идут `MetaPathResolver.resolveXml`/
-  `resolveXmlCandidates` и `QueryMetadataService.resolveObject`, поэтому `../../outside` и абсолютные пути
-  не читают файлы вне корня конфигурации.
+  `configRoot`; небезопасное имя даёт `[]`/`null`. Для существующего кандидата дополнительно проверяется
+  физическая цель (`isRealPathInsideRoot`: `realpathSync` кандидата и корня), поэтому симлинк/джункшн
+  наружу не читается и считается отсутствующим; `findRelativeObjectXmlInFolder` с containment относительно
+  корня используется `MetadataCache` и `SubsystemXmlService` для относительных ссылок дочерних подсистем
+  (`../../Продажи`). Через эту проверку идут `MetaPathResolver.resolveXml`/`resolveXmlCandidates` и
+  `QueryMetadataService.resolveObject`, поэтому `../../outside` и абсолютные пути не читают файлы вне
+  корня конфигурации.
 - `src/infra/query/`:
   - `QueryMetadataService.ts` — полный каталог таблиц, табличные части, виртуальные таблицы, параметры, поля,
     типы, кэш полей; использует `MetaPathResolver.resolveXml`, `parseConfigXml`, `parseObjectXml` и
@@ -155,7 +159,8 @@
     есть `indexBy`, его ошибочный черновик или заполненное `ПОМЕСТИТЬ`, и раздел `ДЛЯ ИЗМЕНЕНИЯ` с
     чекбоксом «Блокировать таблицы», комментариями и `textarea` «Таблицы через запятую»),
     `QuerySelectBranchEditor.vue` (включая «Вложенные
-    поля» у элемента выбора; удаление строки выбора очищает ошибку и черновик вложенных полей),
+    поля» у элемента выбора — многострочное `textarea` (`list-text`, `rows=2`), чтобы не терять перевод
+    строки между комментарием и именем; удаление строки выбора очищает ошибку и черновик вложенных полей),
     `QuerySourceEditor.vue` (смена имени таблицы не сбрасывает `parameterKeys`, чтобы не терять
     черновики/ошибки параметров; ключи сбрасываются только при смене вида источника или внешней замене
     параметров), `QueryTotalsEditor.vue` (включая `ПЕРИОДАМИ`: периодичность, комментарии, необязательные
@@ -363,7 +368,16 @@ export type QueryTotalsGroup =
 аргументов — ошибка. `ПЕРИОДАМИ` и `ИЕРАРХИЯ`/`ТОЛЬКО ИЕРАРХИЯ` допустимы в любом порядке, повтор
 модификатора — ошибка; генератор печатает канонический порядок `ИЕРАРХИЯ` → `ПЕРИОДАМИ`. Комментарии перед
 `ПЕРИОДАМИ`/`(` относятся к `periods.comments`, а комментарии у аргументов, запятых, закрывающей `)` и
-перед `;` — к ближайшему присутствующему аргументу слева, поэтому roundtrip сохраняет комментарии.
+перед `;` — к ближайшему присутствующему аргументу слева; если `ПЕРИОДАМИ` уже разобран, комментарии
+последующих `ИЕРАРХИЯ`/`ТОЛЬКО ИЕРАРХИЯ` привязываются к последнему присутствующему аргументу (`end`,
+затем `start`, затем `periodicity`), поэтому roundtrip сохраняет порядок комментариев.
+
+`РАЗРЕШЕННЫЕ`/`ALLOWED` (и `РАЗЛИЧНЫЕ`/`ПЕРВЫЕ` в заголовке выбора) распознаются модификаторами
+заголовка только если следующий токен начинает элемент списка выбора либо цепочку допустимых следующих
+модификаторов перед ним; после точки, запятой, `КАК` или границы списка слово остаётся именем или
+квалификатором поля (`SELECT ALLOWED.A, 1 FROM T AS ALLOWED`, `SELECT ALLOWED, 1 FROM T`,
+`SELECT РАЗЛИЧНЫЕ ALLOWED.A FROM T`, `SELECT ПЕРВЫЕ 1 ALLOWED.A FROM T`), а порядок
+`РАЗРЕШЕННЫЕ` → `РАЗЛИЧНЫЕ` → `ПЕРВЫЕ` по-прежнему проверяется с синтаксической ошибкой.
 
 Выборка вложенной таблицы в списке выбора: `Т.Товары.(Номенклатура, Количество КАК Кол) [КАК Строки]`,
 `Т.Товары.(*)` и `Т.Товары.*`. Для формы со скобками путь остаётся в `expression` (`QueryNameExpression`),
@@ -595,7 +609,8 @@ export interface QueryParenExpression {
   заданном `<Schedule>` производные поля ресурсов связанного регистра сведений-графика с суффиксами
   `БазовыйПериод`, `ПериодДействия`, `ПериодРегистрации`, `ФактическийПериодДействия`
   (`QUERY_GRAPH_PERIOD_SUFFIXES`, без графика производных полей нет), `БазовыеДанные`,
-  `ФактическиеДействия`, а также динамические `Базовые<Имя>`/`Base<Имя>` по каждому базовому регистру из
+  `ФактическийПериодДействия` (алиасы `ФактическиеДействия`, `ActualActionPeriod`),
+  а также динамические `Базовые<Имя>`/`Base<Имя>` по каждому базовому регистру из
   `<BaseCalculationRegisters>` — измерения, ресурсы, реквизиты и стандартные поля базового регистра,
   плюс `Период`, `Разрез`, `База`; при отсутствии базового регистра в выгрузке — фолбэк на группы полей
   основного регистра с теми же правилами), а также виртуальные таблицы планов/иных видов, где их
@@ -611,8 +626,10 @@ export interface QueryParenExpression {
   русские; английские имена платформы хранятся как `aliases` (`SliceLast`, `SliceFirst`, `Balance`,
   `Turnovers`, `BalanceAndTurnovers`, `RecordsWithSubconto`, `TurnoversDrCr`, `ActionPeriod`,
   `ScheduleData`, `BaseData`, `ActualActionPeriod`) и сводятся к русскому канону при
-  поиске/нормализации; спорные `RecordsWithSubconto`, `TurnoversDrCr`,
-  `ФактическийПериодДействия`/`ActualActionPeriod` требуют сверки со справкой целевой платформы. Число
+  поиске/нормализации; у `ФактическийПериодДействия` есть устаревший русский алиас
+  `ФактическиеДействия` (канон взят по справке 1С, проверка на реальной платформе целевой версии
+  не выполнялась); спорные `RecordsWithSubconto`, `TurnoversDrCr` требуют сверки со справкой целевой
+  платформы. Число
   позиционных параметров: накопительные `Остатки` — 2 (`Период`, `Условие`), `Обороты` — 4
   (`НачалоПериода`, `КонецПериода`, `Периодичность`, `Условие`), `ОстаткиИОбороты` — 5
   (`НачалоПериода`, `КонецПериода`, `Периодичность`, `МетодДополнения`, `Условие`); бухгалтерские
@@ -674,10 +691,14 @@ export interface QueryParenExpression {
   - имена объектов из `Configuration.xml` передаются только через `MetaPathResolver.resolveXml`/
     `resolveXmlCandidates` и `ObjectLocation`, которые валидируют безопасные сегменты пути и containment
     внутри `configRoot`: небезопасные имена (`../../outside`, абсолютные пути, разделители в имени) дают
-    `null`/`[]` и пропускаются как отсутствующие, не читая файлы вне корня;
+    `null`/`[]` и пропускаются как отсутствующие, не читая файлы вне корня; для существующего кандидата
+    проверяется физическая цель (`realpathSync` кандидата и корня): симлинк/джункшн наружу считается
+    отсутствующим и не отдаёт отпечаток;
   - кэш таблиц по отпечатку `Configuration.xml` дополняется кэшем полей объекта по отпечатку XML (без
-    повторного `parseObjectXml` на каждый запрос поля); в отпечаток кэша полей регистра расчёта входит
-    отпечаток XML связанного графика или базового регистра (или маркер `schedule:missing`/`base:missing`),
+    повторного `parseObjectXml` на каждый запрос поля); нижний кэш `parseObjectXml` (`ParseObjectXmlCache`)
+    использует тот же отпечаток `mtimeMs:size` (отсутствие файла — маркер `missing`), поэтому изменение
+    размера XML при неизменном `mtimeMs` инвалидирует оба уровня; в отпечаток кэша полей регистра расчёта
+    входит отпечаток XML связанного графика или базового регистра (или маркер `schedule:missing`/`base:missing`),
     поэтому появление/изменение их XML инвалидирует кэш; битый/отсутствующий XML не бросает исключение.
 
 ### Валидация и вычисление полей
@@ -724,7 +745,8 @@ export interface QueryParenExpression {
 
 - `collectQueryMetadataTables(document)` — все квалифицированные таблицы (обычные/виртуальные) из всех
   инструкций, ветвей объединений, вложенных подзапросов и выражений (включая левые выражения, цель
-  группового `in.values` и выражения `indexBy`), без ВТ и дублей (для запроса полей хостом);
+  группового `in.values`, выражения `indexBy` и аргументы `periodicity`/`start`/`end` в `ПЕРИОДАМИ`),
+  без ВТ и дублей (для запроса полей хостом);
 - `resolveQueryDocumentFields(document, context)` проходит инструкции по порядку, накапливает поля ВТ:
   псевдоним `КАК` → имя поля; имя `Т.Поле` → `Поле`; `*` раскрывается по полям источников (если они
   известны, иначе помечается как неизвестный набор без отказа); элемент с `nestedFields` даёт **одну**
@@ -736,8 +758,11 @@ export interface QueryParenExpression {
   источников; обходы выражения и документа итеративны. `statementTempTables` хранит ленивые снимки ВТ:
   версии операций создания/уничтожения материализуются только при чтении конкретного индекса (без полной
   копии словаря перед каждой инструкцией и квадратичного роста на длинном пакете);
-- `availableQueryBuilderFields(ui)` возвращает `{ value: 'Псевдоним.Поле', label }` для источников
-  активной инструкции с учётом ВТ предыдущих инструкций и подзапросов; поля виртуальной таблицы берутся из
+- `availableQueryBuilderFields(ui)` возвращает `QueryBuilderAvailableFields` —
+  `{ head, unions, statement }`, где каждый элемент — `{ value: 'Псевдоним.Поле', label }` — для
+  источников активной инструкции с учётом ВТ предыдущих инструкций и подзапросов (`head` — основная ветвь,
+  `unions[i]` — ветвь `ОБЪЕДИНИТЬ` по индексу, `statement` — объединённый список для `УПОРЯДОЧИТЬ ПО` и
+  `ИТОГИ`); поля виртуальной таблицы берутся из
   `state.fields[tableName]` (ключ — полное имя `РегистрНакопления.X.Остатки`). Подсказки
   (`QueryExpressionSuggestions`) не предлагают и не подставляют полное имя источника после точки,
   следующей за `)` (скобка выражения, вызов функции, `ВЫРАЗИТЬ`): `(Т.Ссылка).Код` не превращается в
@@ -752,7 +777,8 @@ export interface QueryParenExpression {
 список инструкций пакета (вкладки с подписями «ВЫБРАТЬ … ПОМЕСТИТЬ Вт», «УНИЧТОЖИТЬ Вт»), кнопки
 добавления/удаления/перемещения, выбор активной, редактор активной инструкции (поля/источники/соединения/
 ветви объединения/итоги/сортировка/параметры ВТ/подзапросы, `ИНДЕКСИРОВАТЬ ПО` пока есть `indexBy`, его
-ошибочный черновик или заполненное `ПОМЕСТИТЬ`, «Вложенные поля» у элемента выбора, раздел
+ошибочный черновик или заполненное `ПОМЕСТИТЬ`, «Вложенные поля» у элемента выбора — многострочное
+`textarea`, раздел
 `ДЛЯ ИЗМЕНЕНИЯ` с чекбоксом «Блокировать таблицы»/комментариями/списком таблиц, `ПЕРИОДАМИ` в редакторе
 `ИТОГИ` с периодичностью/комментариями/необязательными началом и концом), предпросмотр всего
 пакета и ошибки. Удаление строки выбора очищает ошибку и черновик вложенных полей этой строки, чтобы
@@ -760,13 +786,14 @@ export interface QueryParenExpression {
 Выражения редактируются как текст через `QueryExpressionInput.vue`: на blur/ввод текст разбирается
 `parseQueryExpression`, при ошибке показывается локальная ошибка без отправки некорректного AST, при
 успехе — обновляется AST с сохранением существующих `comments`. Текстовые списки `ИНДЕКСИРОВАТЬ ПО`
-(многострочное `textarea`), «Вложенные поля» и «Таблицы через запятую» (`ДЛЯ ИЗМЕНЕНИЯ`)
+(многострочное `textarea`), «Вложенные поля» (`textarea`, чтобы не терять перевод строки между
+комментарием и именем) и «Таблицы через запятую» (`ДЛЯ ИЗМЕНЕНИЯ`)
 разбираются/форматируются `QueryExpressionListText.ts` (`parseQueryExpressionListText`/
 `formatQueryExpressionListText`, `parseQueryNestedFieldsText`/`formatQueryNestedFieldsText`,
 `parseQueryForUpdateTablesText`/`formatQueryForUpdateTablesText`); комментарии из нового текста
-сохраняются (включая `trailingComments`), при отсутствии новых комментариев они наследуются от прежнего
-элемента с тем же именем, повторяющиеся имена сопоставляются с `previous` по порядку вхождений без
-повторного использования записи, невалидный ввод (в том числе только комментарий) отклоняется с причиной,
+сохраняются (включая `trailingComments`), а при их отсутствии не наследуются от прежних элементов:
+комментарии видны и редактируются в поле, поэтому удалённый комментарий должен исчезнуть и из AST,
+повторяющиеся поля разбираются независимо; невалидный ввод (в том числе только комментарий) отклоняется с причиной,
 показывает локальную ошибку и регистрируется в `ui.expressionErrors`, блокируя подтверждение; у вложенных
 полей псевдоним берётся только из разобранного текста (явно удалённый псевдоним не восстанавливается).
 Комментарии модели показываются в редакторе и не теряются при структурных
@@ -1102,6 +1129,11 @@ export function parseQueryBuilderUiMessage(raw: unknown): QueryBuilderUiMessage 
 ```ts
 // src/domain/query/QueryBuilderUiState.ts
 export interface QueryBuilderFieldOption { readonly value: string; readonly label: string; }
+export interface QueryBuilderAvailableFields {
+  readonly head: readonly QueryBuilderFieldOption[];
+  readonly unions: readonly (readonly QueryBuilderFieldOption[])[];
+  readonly statement: readonly QueryBuilderFieldOption[];
+}
 export interface QueryBuilderUiState {
   state: QueryBuilderStateDto;
   document: QueryDocument;
@@ -1137,7 +1169,7 @@ export function addQueryBuilderSelectStatement(ui: QueryBuilderUiState, sink: Qu
 export function addQueryBuilderDropStatement(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, table?: string): void;
 export function removeQueryBuilderStatement(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, index: number): void;
 export function moveQueryBuilderStatement(ui: QueryBuilderUiState, sink: QueryBuilderUiSink, index: number, offset: -1 | 1): void;
-export function availableQueryBuilderFields(ui: QueryBuilderUiState): readonly QueryBuilderFieldOption[];
+export function availableQueryBuilderFields(ui: QueryBuilderUiState): QueryBuilderAvailableFields;
 export function requestQueryBuilderTableFields(sink: QueryBuilderUiSink, table: string): void;
 export function requestInitialQueryBuilderFields(ui: QueryBuilderUiState, sink: QueryBuilderUiSink): void;
 export function applyQueryBuilderHostState(ui: QueryBuilderUiState, message: QueryBuilderStateHostMessage): void;
@@ -1170,15 +1202,9 @@ export type QueryForUpdateTablesTextParseResult =
 export function formatQueryExpressionListText(expressions: readonly QueryExpression[]): string;
 export function parseQueryExpressionListText(text: string): QueryExpressionListTextParseResult;
 export function formatQueryNestedFieldsText(fields: readonly QuerySelectNestedField[]): string;
-export function parseQueryNestedFieldsText(
-  text: string,
-  previous?: readonly QuerySelectNestedField[]
-): QueryNestedFieldsTextParseResult;
+export function parseQueryNestedFieldsText(text: string): QueryNestedFieldsTextParseResult;
 export function formatQueryForUpdateTablesText(tables: readonly QueryForUpdateTable[]): string;
-export function parseQueryForUpdateTablesText(
-  text: string,
-  previous?: readonly QueryForUpdateTable[]
-): QueryForUpdateTablesTextParseResult;
+export function parseQueryForUpdateTablesText(text: string): QueryForUpdateTablesTextParseResult;
 ```
 
 ```ts
@@ -1377,7 +1403,9 @@ export interface MetaChild {
     полей и дочерних таблиц; `<Schedule>` регистра расчёта и поля `ДанныеГрафика`/`ScheduleData`: при
     графике — производные поля ресурсов графика с суффиксами `БазовыйПериод`, `ПериодДействия`,
     `ПериодРегистрации`, `ФактическийПериодДействия` (синонимы и типы), без графика — только поля
-    регистра расчёта, изменение XML графика инвалидирует кэш полей; базовые регистры расчёта
+    регистра расчёта, изменение XML графика инвалидирует кэш полей; канон статической ВТ
+    `ФактическийПериодДействия` с алиасами `ФактическиеДействия`/`ActualActionPeriod`; базовые регистры
+    расчёта
     (`<BaseCalculationRegisters>`): динамические `Базовые<Имя>`/`Base<Имя>` с каноном по алфавиту,
     алиасом, параметрами `БазовыеДанные` и полями из групп базового регистра
     (измерения/ресурсы/реквизиты/стандартные поля) плюс `Период`, `Разрез`, `База`; при отсутствии
@@ -1386,7 +1414,10 @@ export interface MetaChild {
     таблица/неизвестный объект/битый XML/отсутствующий `Configuration.xml` — пустой результат/ошибка без
     исключения; имена объектов из `Configuration.xml` с выходом за корень (`../../outside`, абсолютные
     пути, `a/b`) не читают XML вне корня (`ObjectLocation`/`MetaPathResolver`/`QueryMetadataService`,
-    `resolveXml`/`resolveXmlCandidates` → `null`/`[]`, объект пропускается с `incomplete`); кэш таблиц и
+    `resolveXml`/`resolveXmlCandidates` → `null`/`[]`, объект пропускается с `incomplete`), а симлинк/
+    джункшн наружу отклоняется проверкой `realpath`; относительные дочерние подсистемы (`../../Продажи`)
+    находятся внутри корня в `SubsystemXmlService`/`MetadataCache`; изменение размера XML при неизменном
+    `mtimeMs` обновляет и верхний, и нижний (`ParseObjectXmlCache`) кэш; кэш таблиц и
     полей (повторный вызов не читает XML заново — проверить по mtime/смене файла и инвалидации, включая
     отпечаток зависимости графика/базового регистра);
   - тест привязки: каждый ключ `QUERY_TABLE_KIND_DEFS` есть в `META_TYPES` и в `ONE_C_TYPE_NAMES`;
@@ -1496,7 +1527,9 @@ export interface MetaChild {
     подзапроса и пакета; повторный запрос не дублирует; `collectQueryMetadataTables` не просит поля ВТ;
     подтверждение пакета с ВТ проходит `validateQueryDocument` и сохраняет порядок/комментарии;
     состояние/предпросмотр используют снимок каталога без повторного `readTables`, а `confirm`
-    перечитывает каталог и подхватывает объект, добавленный в XML после открытия панели; потеря
+    перечитывает каталог и подхватывает объект, добавленный в XML после открытия панели (снимок влияет
+    на состояние и предпросмотр; при успешном полном повторном чтении `confirm` проверяет по его
+    результату, а при ошибке/неполном чтении — только структурно, как и для CFE); потеря
     черновика (`lostDraft`/`pendingDocument`) блокирует `confirm` до валидного `update`, а успешный
     `update` снимает статус блокировки черновика, не стирая чужие статусы;
   - Vue-компоненты проверяются compile/typecheck и E2E (fake webview получает/отправляет новый протокол,
@@ -1545,13 +1578,17 @@ export interface MetaChild {
   сверяет последовательность `raw` комментариев исходника и сгенерированного текста на корпусе; отдельные
   тесты для комментариев между токенами, внутри списков, в конце файла, внутри выражений и после `;`,
   включая комментарии `ДЛЯ ИЗМЕНЕНИЯ` и `ПЕРИОДАМИ` (у аргументов, запятых и закрывающей `)`). В
-  `QueryExpressionListText` комментарии нового текста сохраняются, а `previous` используется только для
-  наследования при их отсутствии (повторяющиеся имена — по порядку вхождений без переиспользования).
+  `QueryExpressionListText` комментарии берутся только из нового текста (они видны и редактируются в
+  поле, поэтому удалённый комментарий не наследуется); поле «Вложенные поля» — многострочное `textarea`,
+  чтобы не терять перевод строки между комментарием и именем.
 - **BOM/EOL и безопасная замена BSL-литерала**: `WorkspaceEdit` должен работать с исходным `TextDocument`
   (EOL из `document.eol`, BOM файла не дублировать/не терять), `readFileText` для snapshot сравнивает без
   BOM; тесты на BOM+CRLF и LF; `encodeBslStringLiteral` не меняет контракт, экранирует `"` и ставит `|`
   на каждой строке, включая строки комментариев и пакеты. Не заменять литерал, если он часть конкатенации/
-  `СтрШаблон`/плейсхолдеров — существующие проверки сохраняются.
+  `СтрШаблон`/плейсхолдеров: `%`, слитный со следующей цифрой (`%1`, `%2`), считается неоднозначным
+  плейсхолдером даже после операнда (`5 %2` отклоняется), а однозначный остаток `5 % 2` с пробелом
+  открывается; комментарии лексер отбрасывает (`// %1` допустим), строковые токены запроса проверяются
+  тем же правилом после раскрытия кавычек и удвоения.
 - **Совместимость существующих тестов и API**: удаление `QueryModel`/`QueryParser`/`QueryGenerator`/
   `QueryExpression` в этапе 5 ломает все их потребители; миграция выполняется одним этапом вместе с
   протоколом, Vue и тестами, до этого новые модули сосуществуют со старыми. `tokenizeQuery` сохраняет
@@ -1591,11 +1628,15 @@ export interface MetaChild {
   `META_TYPES`; новые поля `MetaChild.types`/`MetaObjectProperties.periodicity`/`registerType`/
   `actionPeriod`/`baseCalculationRegisters`/`schedule` заполняются только в `infra/xml/ObjectXmlReader`,
   без regex вне `infra/xml` и без изменения `PropertySchema`/ruleset. Имена объектов из `Configuration.xml`
-  недоверенные: `ObjectLocation` проверяет безопасные сегменты и containment внутри корня выгрузки
-  (проверка действует для `MetaPathResolver` и `QueryMetadataService`); кэш полей регистра расчёта
+  недоверенные: `ObjectLocation` проверяет безопасные сегменты, containment и физическую цель
+  (`realpathSync`) внутри корня выгрузки (проверка действует для `MetaPathResolver` и
+  `QueryMetadataService`), поэтому симлинк/джункшн наружу не читается; относительные дочерние подсистемы
+  ищутся `findRelativeObjectXmlInFolder` с containment относительно корня; кэши `QueryMetadataService` и
+  `ParseObjectXmlCache` согласованы по отпечатку `mtimeMs:size`; кэш полей регистра расчёта
   учитывает отпечаток XML графика из `<Schedule>` и базового регистра из `<BaseCalculationRegisters>`.
   Суффиксы производных полей `ДанныеГрафика` и состав/типы полей `Базовые<Имя>` (`Разрез`/`База`)
-  требуют сверки со справкой платформы.
+  требуют сверки со справкой платформы; канон `ФактическийПериодДействия` взят по справке 1С (проверка
+  на реальной платформе целевой версии не выполнялась).
 - **Поведение при отказе**: все существующие guard'ы `QueryBuilderViewProvider.confirm` (версия документа,
   закрытие/переоткрытие, disk snapshot, актуальность цели, `applyEdit`) сохраняются для `QueryDocument`;
   при ошибке валидации/разбора сообщения панель показывает статус, документ не меняется.

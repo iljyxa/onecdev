@@ -2,13 +2,15 @@ import * as fs from 'fs';
 import type { MetaObject } from '../../domain/MetaObject';
 
 /**
- * LRU-кэш результата `parseObjectXml` по ключу `(xmlPath, mtimeMs)`.
+ * LRU-кэш результата `parseObjectXml` по ключу `(xmlPath, mtimeMs:size)`.
  *
  * Зачем: в одной MCP-транзакции один и тот же XML может парситься 2–3 раза
  * (path-resolver → metadataInfoService → updateProperty), а парсер
  * `fast-xml-parser` на больших объектах метаданных стоит десятки миллисекунд.
- * Кэш по mtime безопасен — при правке файла mtimeMs гарантированно меняется,
- * и старая запись отбрасывается автоматически (fallthrough на повторный parse).
+ * Отпечаток включает размер, чтобы совпадать с верхним кэшем
+ * `QueryMetadataService`: при изменении содержимого с тем же mtime
+ * (перезапись с сохранением времени) размер обычно меняется, и старая запись
+ * отбрасывается автоматически (fallthrough на повторный parse).
  *
  * Размер: 500 объектов — компромисс между типичной средней конфигурацией
  * (~1000 объектов в дереве, из них горячих под MCP-сессию — десятки) и
@@ -18,11 +20,12 @@ import type { MetaObject } from '../../domain/MetaObject';
  */
 
 interface CachedEntry {
-  readonly mtimeMs: number;
+  readonly fingerprint: string;
   readonly value: MetaObject | null;
 }
 
 const CACHE_LIMIT = 500;
+const MISSING_FINGERPRINT = 'missing';
 
 export class ParseObjectXmlCache {
   private readonly entries = new Map<string, CachedEntry>();
@@ -30,13 +33,13 @@ export class ParseObjectXmlCache {
   /**
    * Возвращает кэшированный результат, если файл не изменился.
    * Иначе вызывает `parser` и кладёт результат в кэш.
-   * Если файл не существует — кэширует `null` через mtime=−1, чтобы
+   * Если файл не существует — кэширует `null` через маркер `missing`, чтобы
    * не делать повторных `statSync` в горячем пути.
    */
   getOrParse(xmlPath: string, parser: (xmlPath: string) => MetaObject | null): MetaObject | null {
-    const mtimeMs = this.safeMtimeMs(xmlPath);
+    const fingerprint = this.safeFingerprint(xmlPath);
     const existing = this.entries.get(xmlPath);
-    if (existing?.mtimeMs === mtimeMs) {
+    if (existing?.fingerprint === fingerprint) {
       // LRU touch: переустанавливаем ключ, чтобы в Map он стал самым свежим.
       this.entries.delete(xmlPath);
       this.entries.set(xmlPath, existing);
@@ -44,7 +47,7 @@ export class ParseObjectXmlCache {
     }
 
     const value = parser(xmlPath);
-    const entry: CachedEntry = { mtimeMs, value };
+    const entry: CachedEntry = { fingerprint, value };
     if (this.entries.has(xmlPath)) {
       this.entries.delete(xmlPath);
     }
@@ -68,11 +71,12 @@ export class ParseObjectXmlCache {
     return this.entries.size;
   }
 
-  private safeMtimeMs(xmlPath: string): number {
+  private safeFingerprint(xmlPath: string): string {
     try {
-      return fs.statSync(xmlPath).mtimeMs;
+      const stat = fs.statSync(xmlPath);
+      return `${stat.mtimeMs.toString()}:${stat.size.toString()}`;
     } catch {
-      return -1;
+      return MISSING_FINGERPRINT;
     }
   }
 }

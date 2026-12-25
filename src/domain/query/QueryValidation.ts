@@ -866,8 +866,10 @@ function validateTypeReference(
 }
 
 function validateCaseExpression(ctx: ValidationContext, stmt: StatementContext, expression: Record<string, unknown>, depth: number, where: string): void {
+  // Ветви ВЫБОР — синтаксическое вложение, как и скобки; лимит глубины
+  // должен учитывать их так же, как DTO-бюджет webview.
   if (expression.operand !== undefined) {
-    validateExpression(ctx, stmt, expression.operand, depth, where, false);
+    validateExpression(ctx, stmt, expression.operand, depth + 1, where, false);
   }
   const branches = asArray(expression.branches);
   if (branches === undefined || branches.length === 0) {
@@ -879,12 +881,12 @@ function validateCaseExpression(ctx: ValidationContext, stmt: StatementContext, 
         continue;
       }
       validateComments(ctx, branch.comments, `${where}: ветвь ВЫБОР`);
-      validateExpression(ctx, stmt, branch.when, depth, where, false);
-      validateExpression(ctx, stmt, branch.then, depth, where, false);
+      validateExpression(ctx, stmt, branch.when, depth + 1, where, false);
+      validateExpression(ctx, stmt, branch.then, depth + 1, where, false);
     }
   }
   if (expression.otherwise !== undefined) {
-    validateExpression(ctx, stmt, expression.otherwise, depth, where, false);
+    validateExpression(ctx, stmt, expression.otherwise, depth + 1, where, false);
   }
 }
 

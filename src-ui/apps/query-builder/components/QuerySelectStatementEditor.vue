@@ -488,10 +488,7 @@ function setForUpdateComments(value: string): void {
 
 function setForUpdateText(value: string): void {
   forUpdateText.value = value;
-  const parsed = parseQueryForUpdateTablesText(
-    value,
-    statement.value.query.forUpdate?.tables
-  );
+  const parsed = parseQueryForUpdateTablesText(value);
   if (!parsed.ok) {
     setForUpdateError(parsed.reason);
     return;

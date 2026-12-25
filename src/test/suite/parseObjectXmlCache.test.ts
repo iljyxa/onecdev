@@ -24,7 +24,7 @@ const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </MetaDataObject>
 `;
 
-suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime', () => {
+suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime и размеру', () => {
   let tmpDir: string;
   let xmlPath: string;
 
@@ -83,6 +83,39 @@ suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime', 
 
     cache.getOrParse(xmlPath, fakeParser);
     assert.strictEqual(parses, 2, 'после изменения mtime парсер должен быть вызван заново');
+  });
+
+  test('При изменении размера файла с тем же mtime кэш перечитывает результат', () => {
+    const cache = new ParseObjectXmlCache();
+    let parses = 0;
+    const parser = (input: string): MetaObject | null => {
+      parses++;
+      return { tag: 'Catalog', name: `${input}:${String(parses)}`, synonym: '', children: [] };
+    };
+    const fixedTime = new Date('2030-01-01T00:00:00.000Z');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    cache.getOrParse(xmlPath, parser);
+
+    fs.writeFileSync(xmlPath, `${SAMPLE_XML}   `, 'utf-8');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const second = cache.getOrParse(xmlPath, parser);
+
+    assert.strictEqual(parses, 2, 'изменение размера при том же mtime должно сбросить кэш');
+    assert.strictEqual(second?.name, `${xmlPath}:2`);
+  });
+
+  test('Несуществующий файл кэшируется как null без повторного вызова парсера', () => {
+    const cache = new ParseObjectXmlCache();
+    let parses = 0;
+    const parser = (): MetaObject | null => {
+      parses++;
+      return null;
+    };
+    const missing = path.join(tmpDir, 'НетТакого.xml');
+
+    assert.strictEqual(cache.getOrParse(missing, parser), null);
+    assert.strictEqual(cache.getOrParse(missing, parser), null);
+    assert.strictEqual(parses, 1);
   });
 
   test('LRU eviction — при превышении лимита выталкивается самая старая запись', () => {

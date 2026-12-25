@@ -566,7 +566,11 @@ export abstract class SelectQueryStructureParser {
             }
             hierarchyComments.push(...commentsOf(this.current()));
             this.index++;
-            expression = appendExpressionComments(expression, hierarchyComments);
+            if (periods === undefined) {
+              expression = appendExpressionComments(expression, hierarchyComments);
+            } else {
+              periods = this.appendPeriodsComments(periods, hierarchyComments);
+            }
             hierarchy = 'onlyHierarchy';
             hierarchySeen = true;
           } else if (this.isKeywordHere('ИЕРАРХИЯ')) {
@@ -575,7 +579,14 @@ export abstract class SelectQueryStructureParser {
             }
             const hierarchyComments = commentsOf(this.current());
             this.index++;
-            expression = appendExpressionComments(expression, hierarchyComments);
+            if (periods === undefined) {
+              expression = appendExpressionComments(expression, hierarchyComments);
+            } else {
+              // Генератор печатает ИЕРАРХИЯ раньше ПЕРИОДАМИ, поэтому
+              // комментарий после ПЕРИОДАМИ должен остаться внутри последнего
+              // присутствующего аргумента, иначе порядок комментариев поменяется.
+              periods = this.appendPeriodsComments(periods, hierarchyComments);
+            }
             hierarchy = 'hierarchy';
             hierarchySeen = true;
           } else if (this.isKeywordHere('ПЕРИОДАМИ')) {
@@ -601,6 +612,22 @@ export abstract class SelectQueryStructureParser {
       this.index++;
     }
     return groups;
+  }
+
+  private appendPeriodsComments(
+    periods: QueryTotalsPeriods,
+    extra: readonly QueryComment[]
+  ): QueryTotalsPeriods {
+    if (extra.length === 0) {
+      return periods;
+    }
+    if (periods.end !== undefined) {
+      return { ...periods, end: appendExpressionComments(periods.end, extra) };
+    }
+    if (periods.start !== undefined) {
+      return { ...periods, start: appendExpressionComments(periods.start, extra) };
+    }
+    return { ...periods, periodicity: appendExpressionComments(periods.periodicity, extra) };
   }
 
   /**

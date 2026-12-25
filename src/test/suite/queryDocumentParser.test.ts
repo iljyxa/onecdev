@@ -400,7 +400,7 @@ suite('Конструктор запросов 1С: парсер докумен�
     const topParameter = asSelect(parseOk('ВЫБРАТЬ ПЕРВЫЕ &Кол 1'));
     assert.strictEqual(topParameter.query.head.top?.count, '&Кол');
     parseFail('ВЫБРАТЬ ПЕРВЫЕ А 1', 'invalid', 'число');
-    parseFail('ВЫБРАТЬ ПЕРВЫЕ', 'invalid', 'число');
+    parseFail('ВЫБРАТЬ ПЕРВЫЕ', 'invalid', 'выбор');
 
     const starOnly = asSelect(parseOk('ВЫБРАТЬ *'));
     assert.deepStrictEqual(starOnly.query.head.select[0].expression, {
@@ -434,8 +434,9 @@ suite('Конструктор запросов 1С: парсер докумен�
 
     parseFail('ВЫБРАТЬ РАЗЛИЧНЫЕ РАЗРЕШЕННЫЕ 1', 'invalid', 'РАЗРЕШЕННЫЕ');
     parseFail('ВЫБРАТЬ ПЕРВЫЕ 5 РАЗРЕШЕННЫЕ 1', 'invalid', 'РАЗРЕШЕННЫЕ');
-    parseFail('ВЫБРАТЬ РАЗРЕШЕННЫЕ', 'invalid', 'выбор');
     parseFail('ВЫБРАТЬ РАЗРЕШЕННЫЕ РАЗРЕШЕННЫЕ 1', 'invalid', 'РАЗРЕШЕННЫЕ');
+    parseFail('ВЫБРАТЬ ПЕРВЫЕ ПЕРВЫЕ 1', 'invalid', 'выбор');
+    parseFail('SELECT DISTINCT FROM T', 'invalid', 'выбор');
     const contextName = asSelect(parseOk('ВЫБРАТЬ Ссылка, Разрешенные ИЗ Справочник.Т КАК Т'));
     assert.deepStrictEqual(contextName.query.head.select[0].expression, {
       kind: 'name',
@@ -446,6 +447,69 @@ suite('Конструктор запросов 1С: парсер докумен�
       parts: ['Разрешенные'],
     });
     assert.strictEqual(contextName.query.head.allowed, undefined);
+
+    const allowedStar = asSelect(parseOk('SELECT ALLOWED * FROM T'));
+    assert.strictEqual(allowedStar.query.head.allowed, true);
+    const allowedTop = asSelect(parseOk('SELECT ALLOWED TOP 5 T.A FROM T'));
+    assert.strictEqual(allowedTop.query.head.allowed, true);
+    assert.strictEqual(allowedTop.query.head.top?.count, '5');
+
+    // ALLOWED — контекстное слово и остаётся именем/квалификатором поля,
+    // когда после него не начинается список выбора.
+    const allowedQualifier = asSelect(
+      parseOk('SELECT ALLOWED.A, 1 FROM Справочник.T AS ALLOWED')
+    );
+    assert.strictEqual(allowedQualifier.query.head.allowed, undefined);
+    assert.deepStrictEqual(allowedQualifier.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED', 'A'],
+    });
+    const qualifierSource = allowedQualifier.query.head.from?.source;
+    assert.ok(qualifierSource?.kind === 'table');
+    assert.strictEqual(qualifierSource.alias, 'ALLOWED');
+
+    const allowedField = asSelect(parseOk('SELECT ALLOWED, 1 FROM T'));
+    assert.strictEqual(allowedField.query.head.allowed, undefined);
+    assert.deepStrictEqual(allowedField.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED'],
+    });
+
+    const bareAllowed = asSelect(parseOk('SELECT ALLOWED;'));
+    assert.strictEqual(bareAllowed.query.head.allowed, undefined);
+    assert.deepStrictEqual(bareAllowed.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED'],
+    });
+    const allowedFrom = asSelect(parseOk('SELECT ALLOWED FROM T'));
+    assert.strictEqual(allowedFrom.query.head.allowed, undefined);
+    assert.deepStrictEqual(allowedFrom.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED'],
+    });
+    const allowedAlias = asSelect(parseOk('SELECT ALLOWED AS Псевдоним FROM T'));
+    assert.strictEqual(allowedAlias.query.head.allowed, undefined);
+    assert.deepStrictEqual(allowedAlias.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED'],
+    });
+    assert.strictEqual(allowedAlias.query.head.select[0].alias, 'Псевдоним');
+
+    const distinctAllowed = asSelect(parseOk('SELECT РАЗЛИЧНЫЕ ALLOWED.A FROM T'));
+    assert.strictEqual(distinctAllowed.query.head.distinct, true);
+    assert.strictEqual(distinctAllowed.query.head.allowed, undefined);
+    assert.deepStrictEqual(distinctAllowed.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED', 'A'],
+    });
+
+    const topAllowed = asSelect(parseOk('SELECT ПЕРВЫЕ 1 ALLOWED.A FROM T'));
+    assert.strictEqual(topAllowed.query.head.top?.count, '1');
+    assert.strictEqual(topAllowed.query.head.allowed, undefined);
+    assert.deepStrictEqual(topAllowed.query.head.select[0].expression, {
+      kind: 'name',
+      parts: ['ALLOWED', 'A'],
+    });
   });
 
   test('объединения и правила размещения УПОРЯДОЧИТЬ ПО / ИТОГИ', () => {
@@ -1647,6 +1711,33 @@ suite('Конструктор запросов 1С: парсер докумен�
       'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя) ИЕРАРХИЯ'
     );
     assert.strictEqual(asFieldGroup(totalsOf(asSelect(reverseOrder).query).groupBy[0]).hierarchy, 'hierarchy');
+
+    // Комментарий перед ИЕРАРХИЯ после ПЕРИОДАМИ остаётся в последнем
+    // присутствующем аргументе, поэтому печатается после комментариев периода.
+    const hierarchyAfterPeriodsCases: readonly [string, 'periodicity' | 'start' | 'end', string][] = [
+      ['ПЕРИОДАМИ(//a\nНеделя) //b\nИЕРАРХИЯ', 'periodicity', 'ИЕРАРХИЯ'],
+      ['ПЕРИОДАМИ(Неделя, //a\n&Нач) //b\nИЕРАРХИЯ', 'start', 'ИЕРАРХИЯ'],
+      ['ПЕРИОДАМИ(Неделя, &Нач, //a\n&Кон) //b\nТОЛЬКО ИЕРАРХИЯ', 'end', 'ТОЛЬКО ИЕРАРХИЯ'],
+    ];
+    for (const [clause, lastArgument, hierarchyText] of hierarchyAfterPeriodsCases) {
+      const source = `ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ${clause}`;
+      const parsed = parseOk(source);
+      const group = asFieldGroup(totalsOf(asSelect(parsed).query).groupBy[0]);
+      const periods = group.periods;
+      assert.ok(periods, source);
+      const target = periods[lastArgument];
+      assert.ok(target, source);
+      assert.deepStrictEqual(target.comments, [
+        { kind: 'line', raw: '//a' },
+        { kind: 'line', raw: '//b' },
+      ], source);
+      const generated = generateQueryDocument(parsed);
+      assert.ok(generated.indexOf('//a') < generated.indexOf('//b'), generated);
+      assert.ok(generated.includes(hierarchyText), generated);
+      const reparsed = parseOk(generated);
+      assert.deepStrictEqual(reparsed, parsed, generated);
+      assert.strictEqual(generateQueryDocument(reparsed), generated);
+    }
 
     const commentsSource = [
       'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А //c1',

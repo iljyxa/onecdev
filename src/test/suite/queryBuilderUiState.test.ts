@@ -548,6 +548,19 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assert.deepStrictEqual(emptySink.messages, []);
   });
 
+  test('requestInitialQueryBuilderFields видит таблицы из подзапроса в ПЕРИОДАМИ', () => {
+    const document = parseOk(
+      'ВЫБРАТЬ 1 ИЗ Справочник.Т КАК Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Месяц, (ВЫБРАТЬ МИН(Д.Дата) ИЗ Документ.Другой КАК Д))'
+    );
+    const ui = createQueryBuilderUiState(initialState(document));
+    const sink = createSink();
+    requestInitialQueryBuilderFields(ui, sink);
+    assert.deepStrictEqual(sink.messages, [
+      { type: 'requestTableFields', table: 'Справочник.Т' },
+      { type: 'requestTableFields', table: 'Документ.Другой' },
+    ]);
+  });
+
   test('обработчики host-сообщений не откатывают локальный документ без replaceDocument', () => {
     const ui = createQueryBuilderUiState(initialState(baseDocument()));
     const local = parseOk('ВЫБРАТЬ Т.Код ИЗ Справочник.Т КАК Т ГДЕ Т.Код = 1');

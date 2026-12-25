@@ -61,6 +61,8 @@ interface NestedSelectParse {
   readonly next: number;
 }
 
+const SELECT_ITEM_END_SYMBOLS: ReadonlySet<string> = new Set(['.', ',', ';', ')']);
+
 export class QuerySubqueryHost implements QueryExpressionParserHost {
   parseSubquery(
     tokens: readonly QueryToken[],
@@ -313,23 +315,23 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     let deferredSelectComments: QueryComment[] = [];
     // Порядок модификаторов платформы: РАЗРЕШЕННЫЕ, РАЗЛИЧНЫЕ, ПЕРВЫЕ.
     let allowed = false;
-    if (this.isKeywordHere('РАЗРЕШЕННЫЕ')) {
+    if (this.isModifierHere('РАЗРЕШЕННЫЕ')) {
       deferredSelectComments.push(...commentsOf(this.current()));
       this.index++;
       allowed = true;
     }
     let distinct = false;
-    if (this.isKeywordHere('РАЗЛИЧНЫЕ')) {
+    if (this.isModifierHere('РАЗЛИЧНЫЕ')) {
       deferredSelectComments.push(...commentsOf(this.current()));
       this.index++;
       distinct = true;
     }
-    if (this.isKeywordHere('РАЗРЕШЕННЫЕ')) {
+    if (this.isModifierHere('РАЗРЕШЕННЫЕ')) {
       throw fail('РАЗРЕШЕННЫЕ должно идти до РАЗЛИЧНЫЕ и ПЕРВЫЕ.');
     }
 
     let top: QueryTopClause | undefined;
-    if (this.isKeywordHere('ПЕРВЫЕ')) {
+    if (this.isModifierHere('ПЕРВЫЕ')) {
       deferredSelectComments.push(...commentsOf(this.current()));
       this.index++;
       const countToken = this.current();
@@ -349,7 +351,7 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       };
       deferredSelectComments = [];
     }
-    if (this.isKeywordHere('РАЗРЕШЕННЫЕ')) {
+    if (this.isModifierHere('РАЗРЕШЕННЫЕ')) {
       throw fail('РАЗРЕШЕННЫЕ должно идти до РАЗЛИЧНЫЕ и ПЕРВЫЕ.');
     }
 
@@ -481,6 +483,54 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       branch,
       ...(into === undefined ? {} : { into }),
     };
+  }
+
+  /**
+   * Контекстное `РАЗРЕШЕННЫЕ`/`ALLOWED` (и остальные модификаторы заголовка)
+   * распознаются только перед началом списка выбора: иначе `ALLOWED.A`,
+   * `ALLOWED, 1` или `ALLOWED КАК П` — обычные имена/квалификаторы полей.
+   * Цепочка допустимых следующих модификаторов продолжает заголовок, только
+   * если после неё действительно начинается элемент списка.
+   */
+  private isModifierHere(keyword: string): boolean {
+    if (!this.isKeywordHere(keyword)) {
+      return false;
+    }
+    let currentKeyword = keyword;
+    let cursor = this.index + 1;
+    for (;;) {
+      const token = this.tokenAt(cursor);
+      if (this.canStartSelectItem(token)) {
+        return true;
+      }
+      const nextKeyword = keywordOf(token);
+      if (
+        nextKeyword === undefined ||
+        !(
+          (currentKeyword === 'РАЗРЕШЕННЫЕ' &&
+            (nextKeyword === 'РАЗЛИЧНЫЕ' || nextKeyword === 'ПЕРВЫЕ')) ||
+          (currentKeyword === 'РАЗЛИЧНЫЕ' && nextKeyword === 'ПЕРВЫЕ')
+        )
+      ) {
+        return false;
+      }
+      currentKeyword = nextKeyword;
+      cursor++;
+    }
+  }
+
+  private canStartSelectItem(token: QueryToken | undefined): boolean {
+    if (token === undefined) {
+      return false;
+    }
+    if (token.kind === 'symbol' && SELECT_ITEM_END_SYMBOLS.has(token.raw)) {
+      return false;
+    }
+    const keyword = keywordOf(token);
+    return (
+      keyword !== 'КАК' &&
+      (keyword === undefined || !SELECT_LIST_BOUNDARY_KEYWORDS.has(keyword))
+    );
   }
 
   private isSelectListEnd(): boolean {

@@ -250,17 +250,22 @@ suite('Конструктор запросов 1С: валидация доку�
     );
   });
 
-  test('виртуальная таблица регистра расчёта распознаётся по псевдониму', () => {
+  test('виртуальная таблица регистра расчёта распознаётся по канону и псевдонимам', () => {
     const actualActions = findQueryVirtualTableDef('CalculationRegister', 'ФактическийПериодДействия');
     assert.ok(actualActions);
+    const canonical = 'РегистрРасчета.Начисления.ФактическийПериодДействия';
     const options: QueryValidationOptions = {
-      metadataTables: new Set(['РегистрРасчета.Начисления.ФактическиеДействия']),
+      metadataTables: new Set([canonical]),
       virtualTables: {
-        'РегистрРасчета.Начисления.ФактическиеДействия': actualActions.parameters,
+        [canonical]: actualActions.parameters,
       },
     };
     assertValid(
       'ВЫБРАТЬ 1 ИЗ РегистрРасчета.Начисления.ФактическийПериодДействия КАК Ф',
+      options
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ РегистрРасчета.Начисления.ФактическиеДействия КАК Ф',
       options
     );
     assertValid(
@@ -1189,6 +1194,16 @@ suite('Конструктор запросов 1С: валидация доку�
       []
     );
     assertInvalid(parseOk('ВЫБРАТЬ (1)'), 'лимит вложенности', { maxDepth: 0 });
+
+    for (const source of [
+      'ВЫБРАТЬ ВЫБОР КОГДА ИСТИНА ТОГДА 1 КОНЕЦ',
+      'ВЫБРАТЬ ВЫБОР 1 КОГДА 1 ТОГДА 2 ИНАЧЕ 3 КОНЕЦ',
+    ]) {
+      const caseDocument = parseOk(source);
+      assert.deepStrictEqual(validateQueryDocument(caseDocument), [], source);
+      assertInvalid(caseDocument, 'лимит вложенности', { maxDepth: 0 });
+      assert.deepStrictEqual(validateQueryDocument(caseDocument, { maxDepth: 1 }), [], source);
+    }
 
     const nested = parseOk(
       'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П2) КАК П1'

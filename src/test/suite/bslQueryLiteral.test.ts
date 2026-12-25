@@ -175,13 +175,25 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
       )
     );
     assert.ok(variableResult.reason.includes('статическим'), variableResult.reason);
+
+    // `%2` без пробела после числа — неоднозначный плейсхолдер: СтрШаблон
+    // может подставить `+ 2`, поэтому такой литерал открывать нельзя.
+    const ambiguousTemplate =
+      'Шаблон = "ВЫБРАТЬ 5 %2 КАК X"; Текст = СтрШаблон(Шаблон, "", "+ 2");';
+    const ambiguousResult = expectRejected(
+      locateQueryLiteralTarget(
+        ambiguousTemplate,
+        ambiguousTemplate.indexOf('ВЫБРАТЬ'),
+        ambiguousTemplate.indexOf('ВЫБРАТЬ')
+      )
+    );
+    assert.ok(ambiguousResult.reason.includes('%2'), ambiguousResult.reason);
   });
 
-  test('оператор взятия остатка % не путается с плейсхолдером', () => {
+  test('оператор взятия остатка % отделён пробелом и не путается с плейсхолдером', () => {
     for (const query of [
-      'ВЫБРАТЬ 5 %2 КАК Остаток',
       'ВЫБРАТЬ 5 % 2 КАК Остаток',
-      'ВЫБРАТЬ Т.А %2 КАК Остаток ИЗ Т КАК Т',
+      'ВЫБРАТЬ 5 % 2 КАК Остаток ИЗ Т КАК Т',
     ]) {
       const literal = encodeBslStringLiteral(query, '', '\n');
       const source = `Текст = ${literal};`;
@@ -189,6 +201,8 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     }
 
     for (const query of [
+      'ВЫБРАТЬ 5 %2 КАК Остаток',
+      'ВЫБРАТЬ Т.А %2 КАК Остаток ИЗ Т КАК Т',
       'ВЫБРАТЬ %1 ИЗ Т',
       'ВЫБРАТЬ А ИЗ Т ГДЕ А = %1',
       'ВЫБРАТЬ 1, %2 ИЗ Т',
@@ -202,12 +216,13 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
       assert.ok(result.reason.includes('%1') || result.reason.includes('%2'), result.reason);
     }
 
-    assert.strictEqual(hasBslQueryPlaceholders('5 %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('5 %2'), true);
     assert.strictEqual(hasBslQueryPlaceholders('5 % 2'), false);
-    assert.strictEqual(hasBslQueryPlaceholders('А %2'), false);
-    assert.strictEqual(hasBslQueryPlaceholders('"строка" %2'), false);
-    assert.strictEqual(hasBslQueryPlaceholders('&Параметр %2'), false);
-    assert.strictEqual(hasBslQueryPlaceholders('(5) %2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('А %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('А % 2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('"строка" %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('&Параметр %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('(5) %2'), true);
     assert.strictEqual(hasBslQueryPlaceholders('5 %'), false);
     assert.strictEqual(hasBslQueryPlaceholders('5 %Поле'), false);
     assert.strictEqual(hasBslQueryPlaceholders('% 1'), false);
@@ -216,7 +231,8 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ %1 ИЗ Т'), true);
     assert.strictEqual(hasBslQueryPlaceholders('// комментарий %1\nВЫБРАТЬ 1'), false);
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "%1" КАК Поле'), true);
-    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 %2" КАК Поле'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 %2" КАК Поле'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 % 2" КАК Поле'), false);
     assert.strictEqual(hasBslQueryPlaceholders('"он сказал ""%1"""'), true);
   });
 

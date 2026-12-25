@@ -172,6 +172,16 @@ export function collectQueryMetadataTables(document: QueryDocument): readonly st
           for (let index = query.totals.groupBy.length - 1; index >= 0; index--) {
             const group = query.totals.groupBy[index];
             if (group.kind === 'field') {
+              const periods = group.periods;
+              if (periods !== undefined) {
+                if (periods.end !== undefined) {
+                  stack.push({ kind: 'expression', expression: periods.end });
+                }
+                if (periods.start !== undefined) {
+                  stack.push({ kind: 'expression', expression: periods.start });
+                }
+                stack.push({ kind: 'expression', expression: periods.periodicity });
+              }
               stack.push({ kind: 'expression', expression: group.expression });
             }
           }
