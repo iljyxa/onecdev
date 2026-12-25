@@ -77,8 +77,9 @@ export class QuerySubqueryHost implements QueryExpressionParserHost {
       const kind = parsed.kind === 'unsupported' ? 'unsupported' : undefined;
       return { ok: false, reason: parsed.reason, kind };
     }
-    const closeToken = tokens[parsed.next];
-    if (closeToken.raw !== ')') {
+    const closeIndex = parsed.next;
+    const closeToken = closeIndex < tokens.length ? tokens[closeIndex] : undefined;
+    if (closeToken?.raw !== ')') {
       return { ok: false, reason: 'Не закрыта скобка подзапроса.' };
     }
     const closeComments = commentsOf(closeToken);

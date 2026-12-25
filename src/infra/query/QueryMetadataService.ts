@@ -48,6 +48,11 @@ export interface QueryTablesResult {
   readonly error?: string;
   /** Часть объектов из Configuration.xml не прочитана: «нет в списке» не означает «нет в конфигурации». */
   readonly incomplete?: boolean;
+  /**
+   * Отпечаток снимка каталога (Configuration.xml и XML всех объектов): сравнение
+   * до и после чтения полей гарантирует, что подтверждение использует одну версию схемы.
+   */
+  readonly snapshot?: string;
 }
 
 export type QueryTableFieldGroups = QueryObjectFieldGroups;
@@ -87,6 +92,7 @@ interface CachedTables {
   readonly fingerprint: string;
   /** `undefined` — файл отсутствовал на момент построения кэша; появление даёт инвалидацию. */
   readonly objectFingerprints: ReadonlyMap<string, string | undefined>;
+  readonly snapshot: string;
   readonly tables: readonly QueryMetadataTable[];
   readonly incomplete: boolean;
 }
@@ -151,7 +157,11 @@ export class QueryMetadataService {
       cached?.fingerprint === config.fingerprint &&
       this.objectFingerprintsMatch(configRoot, cached.objectFingerprints)
     ) {
-      return { tables: cached.tables, ...(cached.incomplete ? { incomplete: true } : {}) };
+      return {
+        tables: cached.tables,
+        snapshot: cached.snapshot,
+        ...(cached.incomplete ? { incomplete: true } : {}),
+      };
     }
     const objectFingerprints = new Map<string, string | undefined>();
     const tables: QueryMetadataTable[] = [];
@@ -220,13 +230,18 @@ export class QueryMetadataService {
         }
       }
     }
+    const snapshot = `${config.fingerprint}\0${[...objectFingerprints.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([file, fingerprint]) => `${file}\0${fingerprint ?? ''}`)
+      .join('\0')}`;
     this.tablesCache.set(configRoot, {
       fingerprint: config.fingerprint,
       objectFingerprints,
+      snapshot,
       tables,
       incomplete,
     });
-    return { tables, ...(incomplete ? { incomplete: true } : {}) };
+    return { tables, snapshot, ...(incomplete ? { incomplete: true } : {}) };
   }
 
   /** Список таблиц запросов (объекты, табличные части и виртуальные таблицы) выбранной конфигурации. */

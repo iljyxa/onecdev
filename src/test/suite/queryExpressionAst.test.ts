@@ -1208,6 +1208,11 @@ suite('Конструктор запросов 1С: AST и разбор выра
       ok: true,
       expression: nameExpr('А'),
     });
+    const unclosedSubquery = tokenizeQueryStream('(ВЫБРАТЬ 1').tokens;
+    assert.deepStrictEqual(
+      parseExpressionRange(unclosedSubquery, 0, unclosedSubquery.length, new QuerySubqueryHost()),
+      { ok: false, reason: 'Не закрыта скобка подзапроса.' }
+    );
   });
 
   test('комментарии внутри выражений сохраняются в AST и при форматировании', () => {
@@ -1873,6 +1878,63 @@ suite('Конструктор запросов 1С: AST и разбор выра
     assert.strictEqual(
       formatQueryExpression(parseOk('((А + Б))')),
       '((А + Б))'
+    );
+  });
+
+  test('форматирование операндов предикатов сохраняет приоритет унарного НЕ', () => {
+    const notA = unaryExpr('NOT', nameExpr('А'));
+    const notB = unaryExpr('NOT', nameExpr('Б'));
+    const notZh = unaryExpr('NOT', nameExpr('Ж'));
+    const check = (expression: QueryExpression, expected: string): void => {
+      const text = formatQueryExpression(expression);
+      assert.strictEqual(text, expected);
+      const reparsed = parseOk(text);
+      assert.strictEqual(formatQueryExpression(reparsed), text);
+    };
+
+    check({ kind: 'isNull', value: notA, negated: false }, '(НЕ А) ЕСТЬ NULL');
+    check(
+      { kind: 'isNull', value: notA, negated: true },
+      '(НЕ А) ЕСТЬ НЕ NULL'
+    );
+    check(
+      {
+        kind: 'between',
+        value: notA,
+        low: notB,
+        high: binaryExpr('OR', nameExpr('Д'), nameExpr('Е')),
+        negated: true,
+      },
+      '(НЕ А) НЕ МЕЖДУ (НЕ Б) И (Д ИЛИ Е)'
+    );
+    check(
+      {
+        kind: 'in',
+        value: notA,
+        target: { items: [literalExpr('number', '1')] },
+        hierarchy: false,
+        negated: false,
+      },
+      '(НЕ А) В (1)'
+    );
+    check(
+      {
+        kind: 'like',
+        value: notA,
+        pattern: notB,
+        escape: notZh,
+        negated: true,
+      },
+      '(НЕ А) НЕ ПОДОБНО (НЕ Б) СПЕЦСИМВОЛ (НЕ Ж)'
+    );
+    check(
+      {
+        kind: 'refs',
+        value: notA,
+        type: { parts: ['Справочник', 'Товары'] },
+        negated: false,
+      },
+      '(НЕ А) ССЫЛКА Справочник.Товары'
     );
   });
 

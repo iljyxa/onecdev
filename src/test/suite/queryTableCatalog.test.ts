@@ -345,7 +345,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
     }
   });
 
-  test('базовые регистры расчёта: динамические ВТ Базовые<Имя>/Base<Имя> и алиасы', () => {
+  test('базовые регистры расчёта: динамические ВТ База<Имя>/Base<Имя> и алиасы', () => {
     const staticNames = [
       'ДействияПериода',
       'ДанныеГрафика',
@@ -361,17 +361,17 @@ suite('Конструктор запросов 1С: каталог таблиц 
     const withBases = getQueryVirtualTableDefs('CalculationRegister', ['Базовый', 'Accruals']);
     assert.deepStrictEqual(withBases.map((table) => table.name), [
       ...staticNames,
-      'БазовыеБазовый',
+      'БазаБазовый',
       'BaseAccruals',
     ]);
     assert.deepStrictEqual(withBases.slice(staticNames.length).map((table) => table.aliases), [
       ['BaseБазовый'],
-      ['БазовыеAccruals'],
+      ['БазаAccruals'],
     ]);
 
-    const russianBase = findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый', ['Базовый']);
+    const russianBase = findQueryVirtualTableDef('CalculationRegister', 'БазаБазовый', ['Базовый']);
     assert.ok(russianBase);
-    assert.strictEqual(russianBase.name, 'БазовыеБазовый');
+    assert.strictEqual(russianBase.name, 'БазаБазовый');
     assert.strictEqual(
       findQueryVirtualTableDef('CalculationRegister', 'BaseБазовый', ['Базовый']),
       russianBase
@@ -383,10 +383,9 @@ suite('Конструктор запросов 1С: каталог таблиц 
     assert.deepStrictEqual(
       russianBase.parameters.map((parameter) => [parameter.name, parameter.optional, parameter.repeatable]),
       [
-        ['НачалоПериода', true, false],
-        ['КонецПериода', true, false],
-        ['ВидРасчета', true, true],
-        ['Условие', true, false],
+        ['ИзмеренияОсновного', true, false],
+        ['ИзмеренияБазового', true, false],
+        ['Разрезы', true, false],
       ]
     );
     assert.deepStrictEqual(
@@ -410,41 +409,49 @@ suite('Конструктор запросов 1С: каталог таблиц 
     assert.ok(latinBase);
     assert.strictEqual(latinBase.name, 'BaseAccruals');
     assert.strictEqual(
-      findQueryVirtualTableDef('CalculationRegister', 'базовыеaccruals', ['Accruals']),
+      findQueryVirtualTableDef('CalculationRegister', 'базаaccruals', ['Accruals']),
       latinBase
     );
     assert.strictEqual(
-      findQueryVirtualTableDef('CalculationRegister', 'БазовыеЧужой', ['Базовый']),
+      findQueryVirtualTableDef('CalculationRegister', 'БазаЧужой', ['Базовый']),
       undefined
     );
     assert.strictEqual(
-      findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый'),
+      findQueryVirtualTableDef('CalculationRegister', 'БазаБазовый'),
       undefined
     );
     assert.strictEqual(
-      findQueryVirtualTableDef('Catalog', 'БазовыеБазовый', ['Базовый']),
+      findQueryVirtualTableDef('Catalog', 'БазаБазовый', ['Базовый']),
       undefined
+    );
+    assert.strictEqual(
+      findQueryVirtualTableDef('CalculationRegister', 'БазовыеДанные')?.name,
+      'БазовыеДанные'
     );
 
     assert.strictEqual(
-      normalizeQueryTableName('РегистрРасчета.Начисления.БазовыеБазовый'),
-      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕБАЗОВЫЙ'
+      normalizeQueryTableName('РегистрРасчета.Начисления.БазаБазовый'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗАБАЗОВЫЙ'
+    );
+    assert.strictEqual(
+      normalizeQueryTableName('РегистрРасчета.Начисления.БазовыеДанные'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕДАННЫЕ'
     );
     assert.strictEqual(
       normalizeQueryTableName('CalculationRegister.Начисления.BaseБазовый'),
-      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕБАЗОВЫЙ'
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗАБАЗОВЫЙ'
     );
     assert.strictEqual(
       normalizeQueryTableName('РегистрРасчета.Начисления.BaseAccruals'),
       'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.BASEACCRUALS'
     );
     assert.strictEqual(
-      normalizeQueryTableName('РегистрРасчета.Начисления.БазовыеAccruals'),
+      normalizeQueryTableName('РегистрРасчета.Начисления.БазаAccruals'),
       'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.BASEACCRUALS'
     );
     assert.strictEqual(
-      normalizeQueryTableName('РегистрРасчета.Начисления.Базовые'),
-      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗОВЫЕ'
+      normalizeQueryTableName('РегистрРасчета.Начисления.База'),
+      'CALCULATIONREGISTER.НАЧИСЛЕНИЯ.БАЗА'
     );
     assert.strictEqual(
       normalizeQueryTableName('РегистрРасчета.Начисления.Base'),
@@ -458,12 +465,13 @@ suite('Конструктор запросов 1С: каталог таблиц 
       normalizeQueryTableName('Справочник.Товары.БазовыеПоле'),
       'CATALOG.ТОВАРЫ.БАЗОВЫЕПОЛЕ'
     );
-    assert.strictEqual(isQueryBaseRegisterTableName('БазовыеБазовый'), true);
+    assert.strictEqual(isQueryBaseRegisterTableName('БазаБазовый'), true);
+    assert.strictEqual(isQueryBaseRegisterTableName('БазовыеДанные'), false);
     assert.strictEqual(isQueryBaseRegisterTableName('BaseAccruals'), true);
-    assert.strictEqual(isQueryBaseRegisterTableName('Базовые'), false);
+    assert.strictEqual(isQueryBaseRegisterTableName('База'), false);
     assert.strictEqual(isQueryBaseRegisterTableName('Base'), false);
     assert.strictEqual(isQueryBaseRegisterTableName('Остатки'), false);
-    assert.strictEqual(getQueryBaseRegisterName('БазовыеБазовый'), 'Базовый');
+    assert.strictEqual(getQueryBaseRegisterName('БазаБазовый'), 'Базовый');
     assert.strictEqual(getQueryBaseRegisterName('BaseAccruals'), 'Accruals');
     assert.strictEqual(getQueryBaseRegisterName('Остатки'), undefined);
   });
@@ -586,7 +594,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
       4
     );
 
-    const baseDef = findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый', ['Базовый']);
+    const baseDef = findQueryVirtualTableDef('CalculationRegister', 'БазаБазовый', ['Базовый']);
     assert.ok(baseDef);
     const hostGroups = {
       dimensions: [{ name: 'Организация' }],

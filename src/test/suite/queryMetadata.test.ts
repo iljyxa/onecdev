@@ -1825,7 +1825,7 @@ suite('Конструктор запросов 1С: метаданные и вы
     }
   });
 
-  test('базовые регистры расчёта: таблицы Базовые<Имя>/Base<Имя>, параметры, валидация и roundtrip', () => {
+  test('базовые регистры расчёта: таблицы База<Имя>/Base<Имя>, параметры, валидация и roundtrip', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-base-regs-'));
     try {
       fs.mkdirSync(path.join(root, 'CalculationRegisters'), { recursive: true });
@@ -1925,9 +1925,9 @@ suite('Конструктор запросов 1С: метаданные и вы
       assert.strictEqual(result.incomplete, undefined);
       const names = new Set(result.tables.map((table) => table.name));
       const cases: readonly [string, string, string][] = [
-        ['БазовыеБазовый', 'BaseБазовый', 'Базовый'],
-        ['BaseAccruals', 'БазовыеAccruals', 'Accruals'],
-        ['БазовыеПрямой', 'BaseПрямой', 'Прямой'],
+        ['БазаБазовый', 'BaseБазовый', 'Базовый'],
+        ['BaseAccruals', 'БазаAccruals', 'Accruals'],
+        ['БазаПрямой', 'BaseПрямой', 'Прямой'],
       ];
       for (const [canonical, alias, baseName] of cases) {
         const canonicalTable = `РегистрРасчета.Начисления.${canonical}`;
@@ -1937,7 +1937,7 @@ suite('Конструктор запросов 1С: метаданные и вы
         assert.strictEqual(table.virtualTable, canonical);
         assert.deepStrictEqual(
           table.parameters?.map((parameter) => parameter.name),
-          ['НачалоПериода', 'КонецПериода', 'ВидРасчета', 'Условие']
+          ['ИзмеренияОсновного', 'ИзмеренияБазового', 'Разрезы']
         );
         const schema = service.getTableSchema(root, canonicalTable);
         assert.ok(schema, canonicalTable);
@@ -2004,23 +2004,23 @@ suite('Конструктор запросов 1С: метаданные и вы
         .map((table) => table.name);
       for (const tableName of noBaseTables) {
         assert.ok(
-          !tableName.includes('.БазовыеБазовый') &&
+          !tableName.includes('.БазаБазовый') &&
             !tableName.includes('.BaseAccruals') &&
-            !tableName.includes('.БазовыеПрямой'),
+            !tableName.includes('.БазаПрямой'),
           tableName
         );
       }
       assert.ok(noBaseTables.includes('РегистрРасчета.БезБазовых.БазовыеДанные'));
       assert.strictEqual(
-        service.getTableSchema(root, 'РегистрРасчета.БезБазовых.БазовыеБазовый'),
+        service.getTableSchema(root, 'РегистрРасчета.БезБазовых.БазаБазовый'),
         undefined
       );
       assert.deepStrictEqual(
-        service.getVirtualTableParameters(root, 'РегистрРасчета.БезБазовых', 'БазовыеБазовый'),
+        service.getVirtualTableParameters(root, 'РегистрРасчета.БезБазовых', 'БазаБазовый'),
         []
       );
       assert.strictEqual(
-        service.getTableSchema(root, 'РегистрРасчета.Начисления.БазовыеЧужой'),
+        service.getTableSchema(root, 'РегистрРасчета.Начисления.БазаЧужой'),
         undefined
       );
 
@@ -2033,9 +2033,9 @@ suite('Конструктор запросов 1С: метаданные и вы
         }
       }
       for (const source of [
-        'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазовыеБазовый(&MainDimensions, &BaseDimensions, , Recorder = &Recorder)',
+        'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазаБазовый(&MainDimensions, &BaseDimensions, &Разрезы)',
         'ВЫБРАТЬ * ИЗ CalculationRegister.Начисления.BaseБазовый',
-        'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазовыеAccruals',
+        'ВЫБРАТЬ * ИЗ РегистрРасчета.Начисления.БазаAccruals',
         'ВЫБРАТЬ * ИЗ CalculationRegister.Начисления.BaseAccruals',
       ]) {
         const parsed = parseQueryDocument(source);
@@ -2056,7 +2056,7 @@ suite('Конструктор запросов 1С: метаданные и вы
         assert.strictEqual(generateQueryDocument(reparsed.document), generated, source);
       }
       const unavailable = parseQueryDocument(
-        'ВЫБРАТЬ * ИЗ РегистрРасчета.БезБазовых.БазовыеБазовый'
+        'ВЫБРАТЬ * ИЗ РегистрРасчета.БезБазовых.БазаБазовый'
       );
       if (!unavailable.ok) {
         assert.fail(unavailable.reason);

@@ -89,6 +89,8 @@ const PENDING_DOCUMENT_CONFIRM_MESSAGE =
   'Подтверждение недоступно: изменения запроса ещё не синхронизированы. Внесите изменение перед подтверждением.';
 const EXPRESSION_ERRORS_CONFIRM_MESSAGE =
   'Подтверждение недоступно: исправьте ошибки в выражениях.';
+const CATALOG_CHANGED_MESSAGE =
+  'Метаданные конфигурации изменились во время подтверждения — проверьте запрос и повторите подтверждение.';
 
 function confirmBlockReason(session: QueryBuilderSession): string | undefined {
   if (session.lostDraft) {
@@ -304,11 +306,14 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       return;
     }
     const session = sessionRef.current;
-    if (message.sessionId !== session.sessionId) {
+    if (message.sessionId !== session.sessionId && message.type !== 'ready') {
       // Запоздавшее сообщение от предыдущего открытия панели не должно
       // блокировать подтверждение или менять документ нового сеанса.
       return;
     }
+    // `ready` со старым sessionId приходит от пересозданного webview, в HTML
+    // которого остался прежний идентификатор: отвечаем текущим состоянием,
+    // не применяя из этого сообщения никаких изменений документа.
     switch (message.type) {
       case 'ready': {
         // Перезагрузка контекста webview сбрасывает локальный текст выражений:
@@ -393,10 +398,12 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     const session = sessionRef.current;
     // Каталог перечитывается только при подтверждении: XML мог измениться
     // после открытия панели (сервис кэширует и сам инвалидирует по отпечаткам).
-    const errors = validateQueryDocument(
-      documentModel,
-      this.freshValidationOptions(session, documentModel)
-    );
+    const options = this.freshValidationOptions(session, documentModel);
+    if (options === undefined) {
+      this.postStatus(panel, 'error', CATALOG_CHANGED_MESSAGE);
+      return;
+    }
+    const errors = validateQueryDocument(documentModel, options);
     if (errors.length > 0) {
       this.postPreview(panel, session);
       this.postStatus(panel, 'error', errors[0]);
@@ -485,19 +492,21 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
   /**
    * Актуальный каталог для подтверждения: XML мог измениться после открытия
    * панели, поэтому confirm перечитывает таблицы и поля используемых таблиц
-   * через сервис; для предпросмотра остаётся снимок session.fields.
+   * через сервис; для предпросмотра остаётся снимок session.fields. Отпечаток
+   * каталога до и после чтения полей должен совпасть: иначе подтверждение
+   * использовало бы таблицы одной версии выгрузки, а поля — другой.
    */
   private freshValidationOptions(
     session: QueryBuilderSession,
     documentModel: QueryDocument
-  ): QueryValidationOptions {
+  ): QueryValidationOptions | undefined {
     if (session.configKind !== 'cf') {
       return {};
     }
-    const tableResult = this.metadata.readTables(session.configRoot);
+    const before = this.metadata.readTables(session.configRoot);
     if (
-      tableResult.error !== undefined ||
-      tableResult.incomplete === true
+      before.error !== undefined ||
+      before.incomplete === true
     ) {
       return {};
     }
@@ -505,7 +514,11 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     for (const table of collectQueryMetadataTables(documentModel)) {
       fields.set(table, this.metadata.getTableFields(session.configRoot, table));
     }
-    return buildValidationOptions(tableResult.tables, fields);
+    const after = this.metadata.readTables(session.configRoot);
+    if (after.snapshot !== before.snapshot) {
+      return undefined;
+    }
+    return buildValidationOptions(before.tables, fields);
   }
 
   private buildState(session: QueryBuilderSession): QueryBuilderStateDto {

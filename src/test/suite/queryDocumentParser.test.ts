@@ -1202,6 +1202,12 @@ suite('Конструктор запросов 1С: парсер докумен�
     assert.deepStrictEqual(commentsOf(undefined), []);
     assert.strictEqual(keywordOf(undefined), undefined);
     assert.strictEqual(keywordOf(tokenizeQueryStream('1').tokens[0]), undefined);
+
+    const unclosedSubquery = tokenizeQueryStream('(ВЫБРАТЬ 1').tokens;
+    assert.deepStrictEqual(
+      new QuerySubqueryHost().parseSubquery(unclosedSubquery, 0),
+      { ok: false, reason: 'Не закрыта скобка подзапроса.' }
+    );
   });
 
   test('вспомогательные привязки комментариев: пустые цели и краевые структуры', () => {

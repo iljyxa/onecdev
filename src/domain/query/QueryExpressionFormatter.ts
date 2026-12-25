@@ -121,6 +121,21 @@ function wrapInParentheses(expression: QueryExpression, options: QueryExpression
   return `(${formatExpression(expression, options)})`;
 }
 
+/**
+ * Операнд предиката (`ЕСТЬ NULL`, `МЕЖДУ`, `В`, `ПОДОБНО`, `ССЫЛКА`)
+ * разбирается парсером на уровне аддитивных выражений: унарный `НЕ` и
+ * сравнения ниже этого приоритета требуют скобок, иначе структура AST
+ * изменится при повторном разборе.
+ */
+function formatPredicateOperand(
+  expression: QueryExpression,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  return expressionPrecedence(expression) < PRECEDENCE_ADDITIVE
+    ? wrapInParentheses(expression, options)
+    : formatExpression(expression, options);
+}
+
 function formatBinaryRightOperand(
   expression: QueryExpression,
   parentPrecedence: number,
@@ -259,26 +274,26 @@ function formatSimpleExpression(
     case 'name':
       return expression.parts.join('.');
     case 'between':
-      return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}МЕЖДУ ${formatExpression(expression.low, options)} И ${formatExpression(expression.high, options)}`;
+      return `${formatPredicateOperand(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}МЕЖДУ ${formatPredicateOperand(expression.low, options)} И ${formatPredicateOperand(expression.high, options)}`;
     case 'in': {
       const negated = expression.negated ? 'НЕ ' : '';
       const keyword = expression.hierarchy ? 'В ИЕРАРХИИ' : 'В';
       const left = 'values' in expression
         ? `(${expression.values.map((item) => formatExpression(item, options)).join(', ')})`
-        : formatExpression(expression.value, options);
+        : formatPredicateOperand(expression.value, options);
       return `${left} ${negated}${keyword} ${formatInTarget(expression.target, options)}`;
     }
     case 'like': {
       const escape =
         expression.escape === undefined
           ? ''
-          : ` СПЕЦСИМВОЛ ${formatExpression(expression.escape, options)}`;
-      return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ПОДОБНО ${formatExpression(expression.pattern, options)}${escape}`;
+          : ` СПЕЦСИМВОЛ ${formatPredicateOperand(expression.escape, options)}`;
+      return `${formatPredicateOperand(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ПОДОБНО ${formatPredicateOperand(expression.pattern, options)}${escape}`;
     }
     case 'isNull':
-      return `${formatExpression(expression.value, options)} ${expression.negated ? 'ЕСТЬ НЕ NULL' : 'ЕСТЬ NULL'}`;
+      return `${formatPredicateOperand(expression.value, options)} ${expression.negated ? 'ЕСТЬ НЕ NULL' : 'ЕСТЬ NULL'}`;
     case 'refs':
-      return `${formatExpression(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ССЫЛКА ${formatTypeReference(expression.type, options)}`;
+      return `${formatPredicateOperand(expression.value, options)} ${expression.negated ? 'НЕ ' : ''}ССЫЛКА ${formatTypeReference(expression.type, options)}`;
     case 'cast':
       return `ВЫРАЗИТЬ(${formatExpression(expression.value, options)} КАК ${formatTypeReference(expression.type, options)})`;
     case 'case':

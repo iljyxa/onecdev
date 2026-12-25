@@ -59,11 +59,26 @@ interface PackageState {
   readonly tempTableColumns: Map<string, number | undefined>;
 }
 
+interface CachedBranchWidth {
+  readonly width: number | undefined;
+}
+
 interface StatementContext {
   readonly number: number;
   readonly state: PackageState;
   /** Глубина вложенности запросов (подзапросов); выражения считаются отдельно с нуля. */
   readonly queryDepth: number;
+  /** Ширина ветвей в рамках инструкции: каждый подзапрос считается один раз. */
+  readonly branchWidths: Map<object, CachedBranchWidth>;
+}
+
+function createStatementContext(number: number, state: PackageState): StatementContext {
+  return {
+    number,
+    state,
+    queryDepth: 0,
+    branchWidths: new Map<object, CachedBranchWidth>(),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -238,7 +253,8 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
   }
   validateIndexBy(ctx, state, statement.indexBy, into !== undefined, number, where);
 
-  validateSelectQuery(ctx, { number, state, queryDepth: 0 }, query, 0, where);
+  const stmt = createStatementContext(number, state);
+  validateSelectQuery(ctx, stmt, query, 0, where);
   // ВТ из ПОМЕСТИТЬ становится доступной только последующим инструкциям.
   if (intoName !== undefined) {
     const normalized = normalizeQueryTempTableName(intoName);
@@ -247,7 +263,9 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
         `${where}: временная таблица «${intoName}» уже создана (сначала выполните УНИЧТОЖИТЬ).`
       );
     } else {
-      const width = isRecord(query) ? countBranchColumns(ctx, state, query.head) : undefined;
+      const width = isRecord(query)
+        ? countBranchColumns(ctx, state, query.head, stmt.branchWidths)
+        : undefined;
       state.activeTempTables.add(normalized);
       state.destroyedTempTables.delete(normalized);
       state.tempTableColumns.set(normalized, width);
@@ -276,7 +294,7 @@ function validateIndexBy(
     ctx.errors.push(`${where}: список полей ИНДЕКСИРОВАТЬ ПО пуст или имеет неверный вид.`);
     return;
   }
-  const stmt: StatementContext = { number, state, queryDepth: 0 };
+  const stmt = createStatementContext(number, state);
   for (const item of items) {
     validateExpression(ctx, stmt, item, 0, `${where}: ИНДЕКСИРОВАТЬ ПО`, false);
   }
@@ -320,7 +338,7 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
   }
   const scopedStmt: StatementContext = { ...stmt, queryDepth };
   validateSelectBranch(ctx, scopedStmt, query.head, `${where}: основная ветвь`);
-  const headWidth = countBranchColumns(ctx, stmt.state, query.head);
+  const headWidth = countBranchColumns(ctx, stmt.state, query.head, stmt.branchWidths);
   const unions = asArray(query.unions);
   if (unions === undefined) {
     ctx.errors.push(`${where}: список объединений имеет некорректный вид.`);
@@ -334,7 +352,7 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
       }
       validateComments(ctx, union.comments, unionWhere);
       validateSelectBranch(ctx, scopedStmt, union.branch, `${unionWhere}: ветвь`);
-      const branchWidth = countBranchColumns(ctx, stmt.state, union.branch);
+      const branchWidth = countBranchColumns(ctx, stmt.state, union.branch, stmt.branchWidths);
       if (
         headWidth !== undefined &&
         branchWidth !== undefined &&
@@ -564,7 +582,8 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
 function sourceColumnCount(
   ctx: ValidationContext,
   state: PackageState,
-  source: unknown
+  source: unknown,
+  branchWidths: Map<object, CachedBranchWidth>
 ): number | undefined {
   if (!isRecord(source)) {
     return undefined;
@@ -573,7 +592,7 @@ function sourceColumnCount(
     if (!isRecord(source.query)) {
       return undefined;
     }
-    return countBranchColumns(ctx, state, source.query.head);
+    return countBranchColumns(ctx, state, source.query.head, branchWidths);
   }
   if (source.kind !== 'table' || typeof source.table !== 'string') {
     return undefined;
@@ -614,7 +633,8 @@ function starWidth(
   ctx: ValidationContext,
   state: PackageState,
   parts: readonly string[],
-  from: unknown
+  from: unknown,
+  branchWidths: Map<object, CachedBranchWidth>
 ): number | undefined {
   const sources = fromSources(from);
   if (sources === undefined) {
@@ -626,7 +646,7 @@ function starWidth(
     }
     let total = 0;
     for (const source of sources) {
-      const width = sourceColumnCount(ctx, state, source);
+      const width = sourceColumnCount(ctx, state, source, branchWidths);
       if (width === undefined) {
         return undefined;
       }
@@ -645,7 +665,7 @@ function starWidth(
         ? source.table.trim().toLowerCase()
         : '';
     if ((alias !== '' && alias === qualifier) || (table !== '' && table === qualifier)) {
-      return sourceColumnCount(ctx, state, source);
+      return sourceColumnCount(ctx, state, source, branchWidths);
     }
   }
   return undefined;
@@ -654,9 +674,28 @@ function starWidth(
 function countBranchColumns(
   ctx: ValidationContext,
   state: PackageState,
-  branch: unknown
+  branch: unknown,
+  branchWidths: Map<object, CachedBranchWidth>
 ): number | undefined {
-  if (!isRecord(branch) || !Array.isArray(branch.select) || branch.select.length === 0) {
+  if (!isRecord(branch)) {
+    return undefined;
+  }
+  const cached = branchWidths.get(branch);
+  if (cached !== undefined) {
+    return cached.width;
+  }
+  const width = computeBranchColumns(ctx, state, branch, branchWidths);
+  branchWidths.set(branch, { width });
+  return width;
+}
+
+function computeBranchColumns(
+  ctx: ValidationContext,
+  state: PackageState,
+  branch: Record<string, unknown>,
+  branchWidths: Map<object, CachedBranchWidth>
+): number | undefined {
+  if (!Array.isArray(branch.select) || branch.select.length === 0) {
     return undefined;
   }
   let total = 0;
@@ -681,7 +720,7 @@ function countBranchColumns(
       const stringParts = parts as readonly string[];
       const last = stringParts.length === 0 ? '' : stringParts[stringParts.length - 1].trim();
       if (last === '*') {
-        const width = starWidth(ctx, state, stringParts, branch.from);
+        const width = starWidth(ctx, state, stringParts, branch.from, branchWidths);
         if (width === undefined) {
           return undefined;
         }

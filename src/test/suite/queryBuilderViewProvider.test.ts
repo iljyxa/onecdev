@@ -11,7 +11,11 @@ import {
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { encodeBslStringLiteral } from '../../infra/sdbl/BslLiterals';
-import { QueryMetadataService, type QueryTablesResult } from '../../infra/query/QueryMetadataService';
+import {
+  QueryMetadataService,
+  type QueryMetadataField,
+  type QueryTablesResult,
+} from '../../infra/query/QueryMetadataService';
 import {
   QueryBuilderViewProvider,
   collectQueryTables,
@@ -90,6 +94,19 @@ class CountingMetadataService extends QueryMetadataService {
   override readTables(configRoot: string): QueryTablesResult {
     this.readTablesCalls++;
     return super.readTables(configRoot);
+  }
+}
+
+class MutatingFieldsMetadataService extends QueryMetadataService {
+  onGetTableFields: (() => void) | undefined;
+
+  override getTableFields(configRoot: string, tableName: string): QueryMetadataField[] {
+    const hook = this.onGetTableFields;
+    if (hook !== undefined) {
+      this.onGetTableFields = undefined;
+      hook();
+    }
+    return super.getTableFields(configRoot, tableName);
   }
 }
 
@@ -1363,7 +1380,7 @@ suite('Конструктор запросов 1С: панель и правки
 
       panel.receive({ type: 'confirm', document: query });
       await waitFor(() => panel.isDisposed(), 'панель закрыта после перечитывания каталога при confirm');
-      assert.strictEqual(counting.readTablesCalls, 2);
+      assert.strictEqual(counting.readTablesCalls, 3);
       assert.ok(editor.document.getText().includes('Код'));
     } finally {
       localProvider.dispose();
@@ -1461,6 +1478,68 @@ suite('Конструктор запросов 1С: панель и правки
     }
   });
 
+  test('confirm не смешивает таблицы и поля из разных версий XML', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-schema-snapshot-'));
+    try {
+      fs.mkdirSync(path.join(temp, 'Catalogs'), { recursive: true });
+      const configPath = path.join(temp, 'Configuration.xml');
+      const catalogPath = path.join(temp, 'Catalogs', 'Т.xml');
+      let stamp = Date.now() + 5000;
+      const writeWithTime = (file: string, content: string): void => {
+        fs.writeFileSync(file, content, 'utf-8');
+        const time = new Date((stamp += 1000));
+        fs.utimesSync(file, time, time);
+      };
+      const configXml = `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Т</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`;
+      const catalogXml = (children: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>Т</Name></Properties>
+    <ChildObjects>${children}</ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      const field = (name: string): string =>
+        `<Attribute><Properties><Name>${name}</Name><Type><v8:Type>xs:string</v8:Type></Type></Properties></Attribute>`;
+      writeWithTime(configPath, configXml);
+      writeWithTime(catalogPath, catalogXml(field('Код')));
+
+      const metadata = new MutatingFieldsMetadataService();
+      const localProvider = new QueryBuilderViewProvider(EXTENSION_URI, metadata);
+      try {
+        const queryText = 'ВЫБРАТЬ Код ИЗ Справочник.Т';
+        const content = `Текст = "${queryText}";`;
+        const editor = await openEditor(content);
+        const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+        editor.selection = new vscode.Selection(cursor, cursor);
+        localProvider.open(editor, [{ rootPath: temp, kind: 'cf' as const }]);
+        const panel = panels.panels[0];
+        assert.deepStrictEqual(stateOf(panel).validationErrors, []);
+
+        // XML меняется между readTables и getTableFields: подтверждение
+        // обязано отказаться от смешанного снимка и не применять правку.
+        metadata.onGetTableFields = () => {
+          writeWithTime(catalogPath, catalogXml(field('Код') + field('Новое')));
+        };
+        const query = parseOk(queryText);
+        panel.receive({ type: 'confirm', document: query });
+        assert.strictEqual(panel.isDisposed(), false);
+        assert.strictEqual(lastStatus(panel).kind, 'error');
+        assert.ok(lastStatus(panel).message.includes('изменились'), lastStatus(panel).message);
+        assert.strictEqual(editor.document.getText(), content);
+      } finally {
+        localProvider.dispose();
+      }
+    } finally {
+      await closeEditorsAndRemove(temp);
+    }
+  });
+
   test('запоздавшие сообщения старого сеанса после переоткрытия панели игнорируются', async () => {
     const content = 'Текст = "ВЫБРАТЬ А ИЗ Справочник.Валюты";';
     const editor = await openEditor(content);
@@ -1483,6 +1562,19 @@ suite('Конструктор запросов 1С: панель и правки
     panel.receive({ type: 'expressionErrors', sessionId: firstSessionId, errors: ['Старая ошибка.'] });
     panel.receive({ type: 'cancel', sessionId: firstSessionId });
     assert.strictEqual(panel.isDisposed(), false);
+
+    // Пересозданный webview мог взять из HTML загрузочный sessionId первого
+    // сеанса: ready со старым id восстанавливает текущее состояние.
+    panel.receiveRaw({ type: 'ready', sessionId: firstSessionId });
+    const recovered = panel.posted[panel.posted.length - 1] as {
+      type: string;
+      replaceDocument: boolean;
+      state: QueryBuilderStateDto;
+    };
+    assert.strictEqual(recovered.type, 'queryBuilderState');
+    assert.strictEqual(recovered.replaceDocument, true);
+    assert.strictEqual(recovered.state.sessionId, lastPosted.state.sessionId);
+    assert.notStrictEqual(recovered.state.sessionId, firstSessionId);
 
     panel.receive({ type: 'confirm', document: parseOk('ВЫБРАТЬ Код ИЗ Справочник.Валюты') });
     await waitFor(() => panel.isDisposed(), 'панель закрыта после подтверждения нового сеанса');

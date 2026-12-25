@@ -190,6 +190,31 @@ const CALCULATION_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('Условие', true, false, 'Условие отбора записей регистра.'),
 ];
 
+// У таблицы базы регистра расчёта три позиционных параметра (справка
+// «Получение базовых данных в регистрах расчета»): измерения основного
+// регистра, измерения базового регистра и разрезы (поля), в разрезе которых
+// нужно получить базовые данные. Каждый параметр — список имён.
+const BASE_REGISTER_PARAMETERS: readonly QueryVirtualTableParameter[] = [
+  parameter(
+    'ИзмеренияОсновного',
+    true,
+    false,
+    'Измерения основного регистра списком имён.'
+  ),
+  parameter(
+    'ИзмеренияБазового',
+    true,
+    false,
+    'Измерения базового регистра списком имён.'
+  ),
+  parameter(
+    'Разрезы',
+    true,
+    false,
+    'Поля (разрезы), в разрезе которых нужно получить базовые данные.'
+  ),
+];
+
 // У «ДанныеГрафика» контракт отличается от прочих таблиц регистра расчета:
 // платформа принимает условие отбора (например, `ДанныеГрафика(Организация = &Организация)`),
 // поэтому параметры опциональны и допускают произвольный набор позиций.
@@ -214,7 +239,7 @@ const SUBCONTO_FIELDS: readonly QueryVirtualFieldRule[] = [1, 2, 3].map((index) 
 
 const PERIOD_FIELD = staticField('Период', 'Дата');
 
-// Поля таблицы `Базовые<Имя>`/`Base<Имя>`: регистр-хозяин (измерения, ресурсы,
+// Поля таблицы `База<Имя>`/`Base<Имя>`: регистр-хозяин (измерения, ресурсы,
 // реквизиты и стандартные поля), затем производные поля базового регистра —
 // каждое его измерение с суффиксом «Разрез» и каждый ресурс с суффиксом «База»,
 // а также период. Статического поля «База» в таблице нет.
@@ -499,7 +524,7 @@ const QUERY_TABLE_KIND_BY_PREFIX: ReadonlyMap<string, MetaKind> = new Map(
     })
 );
 
-const BASE_REGISTER_TABLE_PREFIX_RU = 'Базовые';
+const BASE_REGISTER_TABLE_PREFIX_RU = 'База';
 const BASE_REGISTER_TABLE_PREFIX_EN = 'Base';
 
 function hasLatinBaseRegisterName(name: string): boolean {
@@ -512,7 +537,7 @@ function canonicalBaseRegisterTableName(baseRegisterName: string): string {
     : `${BASE_REGISTER_TABLE_PREFIX_RU}${baseRegisterName}`;
 }
 
-/** Суффикс имени таблицы `Базовые<Имя>`/`Base<Имя>`; пустой суффикс не таблица. */
+/** Суффикс имени таблицы `База<Имя>`/`Base<Имя>`; пустой суффикс не таблица. */
 function parseBaseRegisterTableSuffix(virtualTableName: string): string | undefined {
   const trimmed = virtualTableName.trim();
   const lower = trimmed.toLowerCase();
@@ -531,7 +556,7 @@ function parseBaseRegisterTableSuffix(virtualTableName: string): string | undefi
  * Каноническое имя таблицы запроса: русский и английский префиксы вида
  * (`Справочник`/`Catalog`, `РегистрНакопления`/`AccumulationRegister`)
  * сводятся к виду из META_TYPES, псевдонимы виртуальных таблиц — к канону,
- * динамические таблицы базы регистра расчёта (`Базовые<Имя>`/`Base<Имя>`)
+ * динамические таблицы базы регистра расчёта (`База<Имя>`/`Base<Имя>`)
  * канонизируются по алфавиту суффикса, остальные части — к верхнему регистру.
  */
 export function normalizeQueryTableName(name: string): string {
@@ -588,7 +613,7 @@ const BASE_REGISTER_TABLE_DEFS = new Map<string, QueryVirtualTableDef>();
 
 /**
  * Виртуальная таблица базы конкретного базового регистра расчёта:
- * русский канон `Базовые<Имя>` и английский алиас `Base<Имя>`; для имени
+ * русский канон `База<Имя>` и английский алиас `Base<Имя>`; для имени
  * регистра на латинице каноном становится `Base<Имя>`, чтобы печатать
  * естественное имя платформы, а второй вариант остаётся алиасом.
  */
@@ -605,7 +630,7 @@ function baseRegisterVirtualTableDef(baseRegisterName: string): QueryVirtualTabl
     name: latin ? english : russian,
     aliases: [latin ? russian : english],
     requiresPeriodicity: false,
-    parameters: CALCULATION_PARAMETERS,
+    parameters: BASE_REGISTER_PARAMETERS,
     fields: BASE_REGISTER_TABLE_FIELDS,
   };
   BASE_REGISTER_TABLE_DEFS.set(name, def);
@@ -640,7 +665,7 @@ export function isQueryBaseRegisterTableName(virtualTableName: string): boolean 
   return parseBaseRegisterTableSuffix(virtualTableName) !== undefined;
 }
 
-/** Имя базового регистра из имени виртуальной таблицы `Базовые<Имя>`/`Base<Имя>`. */
+/** Имя базового регистра из имени виртуальной таблицы `База<Имя>`/`Base<Имя>`. */
 export function getQueryBaseRegisterName(virtualTableName: string): string | undefined {
   return parseBaseRegisterTableSuffix(virtualTableName);
 }
