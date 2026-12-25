@@ -1,12 +1,10 @@
 /**
- * Модель статического запроса 1С для визуального конструктора.
- * Чистый домен: без vscode, fs и path.
+ * AST языка запросов 1С: пакет, запросы, источники и выражения.
+ * Содержит только типы и константы модели; чистый домен без vscode/fs/path.
  */
-import { tokenizeQuery } from './QueryTokenizer';
-import { generateQuery } from './QueryGenerator';
-import { parseQuery } from './QueryParser';
-import { findQueryExpressionProblem } from './QueryExpression';
 
+export type QueryJoinKind = 'inner' | 'left' | 'right' | 'full' | 'cross';
+export type QuerySortDirection = 'asc' | 'desc';
 export type QueryAggregateFunction = 'СУММА' | 'КОЛИЧЕСТВО' | 'МИН' | 'МАКС' | 'СРЕДНЕЕ';
 
 export const QUERY_AGGREGATE_FUNCTIONS: readonly QueryAggregateFunction[] = [
@@ -17,205 +15,384 @@ export const QUERY_AGGREGATE_FUNCTIONS: readonly QueryAggregateFunction[] = [
   'СРЕДНЕЕ',
 ];
 
-export type QueryJoinKind = 'inner' | 'left' | 'right' | 'full';
-export type QuerySortDirection = 'asc' | 'desc';
+export interface QueryComment {
+  /** В языке запросов 1С комментарии только однострочные `//`. */
+  readonly kind: 'line';
+  readonly raw: string;
+}
+
+/** Лексическая форма комментария: `//` и никаких переводов строк внутри. */
+export function isValidQueryCommentRaw(raw: string): boolean {
+  return raw.startsWith('//') && !raw.includes('\n') && !raw.includes('\r');
+}
+
+export interface QueryTopClause {
+  readonly count: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Поле выборки вложенной таблицы: `Т.Товары.(Номенклатура КАК Н)`. */
+export interface QuerySelectNestedField {
+  readonly name: string;
+  readonly alias?: string;
+  readonly comments?: readonly QueryComment[];
+}
 
 export interface QuerySelectItem {
-  /** Поле или выражение; для агрегата — его аргумент. */
-  readonly expression: string;
+  readonly expression: QueryExpression;
+  /** Необязательный список полей вложенной таблицы после пути `Т.Товары.(...)`. */
+  readonly nestedFields?: readonly QuerySelectNestedField[];
   readonly alias?: string;
-  readonly aggregate?: QueryAggregateFunction;
-}
-
-export interface QuerySource {
-  readonly table: string;
-  readonly alias?: string;
-}
-
-export interface QueryJoin {
-  readonly kind: QueryJoinKind;
-  readonly source: QuerySource;
-  readonly condition: string;
+  readonly comments?: readonly QueryComment[];
 }
 
 export interface QueryOrderItem {
-  readonly expression: string;
+  readonly expression: QueryExpression;
   readonly direction?: QuerySortDirection;
+  readonly comments?: readonly QueryComment[];
 }
 
-export interface QueryModel {
-  readonly distinct: boolean;
-  readonly select: readonly QuerySelectItem[];
-  readonly from: QuerySource | null;
+export interface QueryTotalItem {
+  readonly expression: QueryExpression;
+  readonly alias?: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryTotals {
+  readonly aggregates: readonly QueryTotalItem[];
+  readonly groupBy: readonly QueryTotalsGroup[];
+  readonly comments?: readonly QueryComment[];
+}
+
+/**
+ * Дополнение группировки итогов `ПЕРИОДАМИ(периодичность, начало, конец)`:
+ * границы периода необязательны, поэтому пропущенный слот хранится как
+ * отсутствующее свойство, а не как пустое выражение.
+ */
+export interface QueryTotalsPeriods {
+  readonly periodicity: QueryExpression;
+  readonly start?: QueryExpression;
+  readonly end?: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+export type QueryTotalsGroup =
+  | { readonly kind: 'overall'; readonly comments?: readonly QueryComment[] }
+  | {
+      readonly kind: 'field';
+      readonly expression: QueryExpression;
+      readonly hierarchy: 'none' | 'hierarchy' | 'onlyHierarchy';
+      readonly periods?: QueryTotalsPeriods;
+      readonly comments?: readonly QueryComment[];
+    };
+
+export interface QueryTableSource {
+  readonly kind: 'table';
+  /** Имя таблицы; `&Имя` — параметр-таблица (таблица значений или результат запроса из BSL). */
+  readonly table: string;
+  /** Позиционные параметры; `null` — пропущенный слот (например, `Таблица(, Условие = &У)`). */
+  readonly parameters?: readonly (QueryExpression | null)[];
+  readonly alias?: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QuerySubquerySource {
+  readonly kind: 'subquery';
+  readonly query: QuerySelectQuery;
+  readonly alias: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+export type QuerySource = QueryTableSource | QuerySubquerySource;
+
+export interface QueryExplicitJoin {
+  readonly kind: Exclude<QueryJoinKind, 'cross'>;
+  readonly source: QuerySource;
+  readonly condition: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Источник через запятую в ИЗ — декартово произведение без условия ПО. */
+export interface QueryCommaJoin {
+  readonly kind: 'cross';
+  readonly source: QuerySource;
+  readonly condition?: undefined;
+  readonly comments?: readonly QueryComment[];
+}
+
+export type QueryJoin = QueryExplicitJoin | QueryCommaJoin;
+
+export interface QueryFromClause {
+  readonly source: QuerySource;
   readonly joins: readonly QueryJoin[];
-  readonly where: string;
-  readonly groupBy: readonly string[];
-  readonly having: string;
+}
+
+export interface QuerySelectBranch {
+  readonly allowed?: boolean;
+  readonly distinct: boolean;
+  readonly top?: QueryTopClause;
+  readonly select: readonly QuerySelectItem[];
+  readonly from: QueryFromClause | null;
+  readonly where?: QueryExpression;
+  readonly groupBy: readonly QueryExpression[];
+  readonly having?: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryUnionBranch {
+  readonly all: boolean;
+  readonly branch: QuerySelectBranch;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Таблица в секции `ДЛЯ ИЗМЕНЕНИЯ`/`FOR UPDATE`: имя или псевдоним источника. */
+export interface QueryForUpdateTable {
+  readonly name: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Секция `ДЛЯ ИЗМЕНЕНИЯ [Т1, Т2]`: пустой список означает блокировку всех таблиц запроса. */
+export interface QueryForUpdate {
+  readonly tables: readonly QueryForUpdateTable[];
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QuerySelectQuery {
+  readonly head: QuerySelectBranch;
+  readonly unions: readonly QueryUnionBranch[];
   readonly orderBy: readonly QueryOrderItem[];
   readonly autoOrder: boolean;
-  readonly trailingSemicolon: boolean;
+  readonly totals?: QueryTotals;
+  readonly forUpdate?: QueryForUpdate;
 }
 
-export function createEmptyQueryModel(): QueryModel {
+export interface QueryDocument {
+  readonly statements: readonly QueryStatement[];
+  readonly trailingComments?: readonly QueryComment[];
+}
+
+export type QueryStatement = QuerySelectStatement | QueryDropStatement;
+
+export interface QuerySelectStatement {
+  readonly kind: 'select';
+  readonly into?: string;
+  readonly query: QuerySelectQuery;
+  /** Поля индекса временной таблицы: `ИНДЕКСИРОВАТЬ ПО ...` (только с ПОМЕСТИТЬ). */
+  readonly indexBy?: readonly QueryExpression[];
+  readonly terminated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryDropStatement {
+  readonly kind: 'drop';
+  readonly table: string;
+  readonly terminated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+export type QueryExpression =
+  | QueryLiteralExpression
+  | QueryParameterExpression
+  | QueryNameExpression
+  | QueryUnaryExpression
+  | QueryBinaryExpression
+  | QueryBetweenExpression
+  | QueryInExpression
+  | QueryLikeExpression
+  | QueryIsNullExpression
+  | QueryRefsExpression
+  | QueryCastExpression
+  | QueryCaseExpression
+  | QueryCallExpression
+  | QueryFieldAccessExpression
+  | QuerySubqueryExpression
+  | QueryParenExpression;
+
+export interface QueryLiteralExpression {
+  readonly kind: 'literal';
+  readonly literalKind: 'string' | 'number' | 'boolean' | 'null';
+  readonly raw: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryParameterExpression {
+  readonly kind: 'parameter';
+  readonly name: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryNameExpression {
+  readonly kind: 'name';
+  readonly parts: readonly string[];
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryUnaryExpression {
+  readonly kind: 'unary';
+  readonly operator: '+' | '-' | 'NOT';
+  readonly operand: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+export type QueryBinaryOperator =
+  | '+'
+  | '-'
+  | '*'
+  | '/'
+  | '%'
+  | '='
+  | '<>'
+  | '<'
+  | '<='
+  | '>'
+  | '>='
+  | 'AND'
+  | 'OR';
+
+export interface QueryBinaryExpression {
+  readonly kind: 'binary';
+  readonly operator: QueryBinaryOperator;
+  readonly left: QueryExpression;
+  readonly right: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryBetweenExpression {
+  readonly kind: 'between';
+  readonly value: QueryExpression;
+  readonly low: QueryExpression;
+  readonly high: QueryExpression;
+  readonly negated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryExpressionList {
+  readonly items: readonly QueryExpression[];
+}
+
+interface QueryInExpressionBase {
+  readonly kind: 'in';
+  readonly target: QueryExpressionList | QuerySelectQuery;
+  readonly hierarchy: boolean;
+  readonly negated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryInSingleExpression extends QueryInExpressionBase {
+  readonly value: QueryExpression;
+}
+
+/** Групповое вхождение `(Выражение 1, ..., Выражение N) В (...)`/`IN`. */
+export interface QueryInValuesExpression extends QueryInExpressionBase {
+  readonly values: readonly QueryExpression[];
+}
+
+export type QueryInExpression = QueryInSingleExpression | QueryInValuesExpression;
+
+export interface QueryLikeExpression {
+  readonly kind: 'like';
+  readonly value: QueryExpression;
+  readonly pattern: QueryExpression;
+  /** Символ экранирования после СПЕЦСИМВОЛ / ESCAPE. */
+  readonly escape?: QueryExpression;
+  readonly negated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryIsNullExpression {
+  readonly kind: 'isNull';
+  readonly value: QueryExpression;
+  readonly negated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Проверка принадлежности выражения типу: `Выражение ССЫЛКА Тип`. */
+export interface QueryRefsExpression {
+  readonly kind: 'refs';
+  readonly value: QueryExpression;
+  readonly type: QueryTypeReference;
+  readonly negated: boolean;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryTypeReference {
+  readonly parts: readonly string[];
+  readonly parameters?: readonly string[];
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryCastExpression {
+  readonly kind: 'cast';
+  readonly value: QueryExpression;
+  readonly type: QueryTypeReference;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryCaseBranch {
+  readonly when: QueryExpression;
+  readonly then: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryCaseExpression {
+  readonly kind: 'case';
+  readonly operand?: QueryExpression;
+  readonly branches: readonly QueryCaseBranch[];
+  readonly otherwise?: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryCallExpression {
+  readonly kind: 'call';
+  readonly name: string;
+  readonly distinct: boolean;
+  readonly star: boolean;
+  readonly arguments: readonly QueryExpression[];
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Доступ к полю результата выражения: `ВЫРАЗИТЬ(...).Номер`. */
+export interface QueryFieldAccessExpression {
+  readonly kind: 'fieldAccess';
+  readonly value: QueryExpression;
+  readonly field: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QuerySubqueryExpression {
+  readonly kind: 'subquery';
+  readonly query: QuerySelectQuery;
+  readonly comments?: readonly QueryComment[];
+}
+
+export interface QueryParenExpression {
+  readonly kind: 'paren';
+  readonly expression: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
+/**
+ * Заготовка инструкции для конструктора: пустой список выбора и нет источника.
+ * Валидация покажет понятные ошибки, а генератор — канонический «ВЫБРАТЬ».
+ */
+export function createEmptySelectStatement(): QuerySelectStatement {
   return {
-    distinct: false,
-    select: [],
-    from: null,
-    joins: [],
-    where: '',
-    groupBy: [],
-    having: '',
-    orderBy: [],
-    autoOrder: false,
-    trailingSemicolon: false,
+    kind: 'select',
+    query: {
+      head: {
+        distinct: false,
+        select: [],
+        from: null,
+        groupBy: [],
+      },
+      unions: [],
+      orderBy: [],
+      autoOrder: false,
+    },
+    terminated: false,
   };
 }
 
-const IDENTIFIER = /^[\p{L}_][\p{L}\p{N}_]*$/u;
-const FORBIDDEN_TOP_LEVEL_WORDS = new Set([
-  'ВЫБРАТЬ', 'SELECT', 'ИЗ', 'FROM', 'ГДЕ', 'WHERE', 'СГРУППИРОВАТЬ', 'GROUP', 'ИМЕЮЩИЕ', 'HAVING',
-  'УПОРЯДОЧИТЬ', 'ORDER', 'АВТОУПОРЯДОЧИВАНИЕ', 'AUTOORDER', 'ОБЪЕДИНИТЬ', 'UNION',
-  'ПОМЕСТИТЬ', 'INTO', 'УНИЧТОЖИТЬ', 'DROP', 'ИТОГИ', 'TOTALS', 'ПЕРВЫЕ', 'TOP', 'КАК', 'AS',
-]);
-const RESERVED_ALIAS_WORDS = new Set([
-  ...FORBIDDEN_TOP_LEVEL_WORDS,
-  'ЛЕВОЕ', 'LEFT', 'ПРАВОЕ', 'RIGHT', 'ПОЛНОЕ', 'FULL', 'ВНУТРЕННЕЕ', 'INNER', 'ВНЕШНЕЕ', 'OUTER',
-  'СОЕДИНЕНИЕ', 'JOIN', 'ПО', 'ON', 'РАЗЛИЧНЫЕ', 'DISTINCT', 'ВОЗР', 'УБЫВ', 'ASC', 'DESC',
-]);
-
-/** Структурная и синтаксическая проверка модели перед сборкой текста запроса. */
-export function validateQueryModel(model: QueryModel): string[] {
-  const errors: string[] = [];
-  if (model.from === null || model.from.table.trim() === '') {
-    errors.push('Не выбрана таблица источника (ИЗ).');
-  } else {
-    validateTableName(model.from.table, 'Таблица источника', errors);
-    validateAlias(model.from.alias, 'Псевдоним таблицы источника', errors);
-  }
-  if (model.select.length === 0) {
-    errors.push('Не выбрано ни одного поля.');
-  }
-  for (const item of model.select) {
-    validateSelectItem(item, errors);
-    validateAlias(item.alias, 'Псевдоним поля', errors);
-  }
-  for (const join of model.joins) {
-    if (join.source.table.trim() === '') {
-      errors.push('Не задана таблица соединения.');
-    } else {
-      validateTableName(join.source.table, 'Таблица соединения', errors);
-      validateAlias(join.source.alias, 'Псевдоним таблицы соединения', errors);
-    }
-    if (join.condition.trim() === '') {
-      errors.push('Не задано условие соединения (ПО).');
-    } else {
-      validateExpression(join.condition, 'условия соединения (ПО)', errors);
-    }
-  }
-  if (model.where.trim() !== '') {
-    validateExpression(model.where, 'условия отбора (ГДЕ)', errors);
-  }
-  for (const expression of model.groupBy) {
-    if (expression.trim() === '') {
-      errors.push('Поле группировки не может быть пустым.');
-    } else {
-      validateExpression(expression, 'группировки', errors);
-    }
-  }
-  if (model.having.trim() !== '') {
-    validateExpression(model.having, 'условия ИМЕЮЩИЕ', errors);
-  }
-  for (const item of model.orderBy) {
-    if (item.expression.trim() === '') {
-      errors.push('Поле сортировки не может быть пустым.');
-    } else {
-      validateExpression(item.expression, 'сортировки', errors);
-    }
-  }
-
-  if (errors.length > 0) {
-    return errors;
-  }
-  const generated = generateQuery(model);
-  const parsed = parseQuery(generated);
-  if (!parsed.ok) {
-    errors.push(`Запрос не прошёл проверку: ${parsed.reason}`);
-  }
-  return errors;
-}
-
-function validateTableName(table: string, label: string, errors: string[]): void {
-  const parts = table.trim().split('.');
-  if (
-    parts.length < 1 ||
-    parts.length > 3 ||
-    parts.some((part) => !IDENTIFIER.test(part))
-  ) {
-    errors.push(`${label} содержит некорректное имя: «${table.trim()}».`);
-  }
-}
-
-function validateAlias(alias: string | undefined, label: string, errors: string[]): void {
-  if (alias === undefined) {
-    return;
-  }
-  if (!IDENTIFIER.test(alias) || RESERVED_ALIAS_WORDS.has(alias.toUpperCase())) {
-    errors.push(`${label} содержит некорректное имя: «${alias}».`);
-  }
-}
-
-function validateSelectItem(item: QuerySelectItem, errors: string[]): void {
-  const expression = item.expression.trim();
-  if (expression === '') {
-    errors.push('Поле в списке выбора не может быть пустым.');
-    return;
-  }
-  if (item.aggregate !== undefined && !QUERY_AGGREGATE_FUNCTIONS.includes(item.aggregate)) {
-    errors.push(`Неизвестная агрегатная функция: ${item.aggregate}.`);
-    return;
-  }
-  if (expression === '*') {
-    if (item.aggregate === undefined || item.aggregate === 'КОЛИЧЕСТВО') {
-      return;
-    }
-    errors.push('Символ * допустим только в списке выбора или в агрегате КОЛИЧЕСТВО(*).');
-    return;
-  }
-  if (item.aggregate !== undefined) {
-    const distinctMatch = /^(?:РАЗЛИЧНЫЕ|DISTINCT)\s+(.+)$/isu.exec(expression);
-    if (distinctMatch !== null) {
-      const argument = distinctMatch[1].trim();
-      if (argument === '*') {
-        errors.push('Аргумент * не допускается с РАЗЛИЧНЫЕ.');
-        return;
-      }
-      validateExpression(argument, 'поля выбора', errors);
-      return;
-    }
-  }
-  validateExpression(expression, 'поля выбора', errors);
-}
-
-function validateExpression(expression: string, label: string, errors: string[]): void {
-  const tokens = tokenizeQuery(expression);
-  if (tokens.some((item) => item.kind === 'comment')) {
-    errors.push(`Комментарии в выражении ${label} не поддерживаются.`);
-    return;
-  }
-  if (tokens.some((item) => item.kind === 'string' && item.closed === false)) {
-    errors.push(`Незакрытый строковый литерал в выражении ${label}.`);
-    return;
-  }
-  if (tokens.some((item, index) =>
-    item.kind === 'word' &&
-    (item.upper === 'ВЫБРАТЬ' || item.upper === 'SELECT') &&
-    (index === 0 || tokens[index - 1].raw !== '.')
-  )) {
-    errors.push('Вложенные запросы не поддерживаются.');
-    return;
-  }
-  const problem = findQueryExpressionProblem(tokens);
-  if (problem !== undefined) {
-    errors.push(`Некорректное выражение ${label}: ${problem}.`);
-  }
+export function createEmptyQueryDocument(): QueryDocument {
+  return { statements: [createEmptySelectStatement()] };
 }

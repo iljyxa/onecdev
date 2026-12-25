@@ -10,9 +10,12 @@ import {
   decodeBslString,
   detectSourceEol,
   encodeBslStringLiteral,
+  hasBslQueryPlaceholders,
   lineIndentAt,
   scanBslSource,
 } from '../../infra/sdbl/BslLiterals';
+import { generateQueryDocument } from '../../domain/query/QueryGenerator';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
 
 const QUERY_LITERAL = '"ВЫБРАТЬ\n\t|\tТ.Поле\n\t|ИЗ\n\t|\tСправочник.Валюты КАК Т"';
 
@@ -64,7 +67,7 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(lineIndentAt('А', 0), '');
   });
 
-  test('поиск литерала по курсору и выделению', () => {
+  test('поиск литерала по курсору и выделению возвращает QueryDocument', () => {
     const source = `\tЗапрос.Текст = ${QUERY_LITERAL};`;
     const cursor = source.indexOf('Т.Поле');
     const byCursor = expectOk(locateQueryLiteralTarget(source, cursor, cursor));
@@ -74,7 +77,12 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(byCursor.target.eol, '\n');
     assert.strictEqual(byCursor.target.start, source.indexOf('"'));
     assert.strictEqual(byCursor.target.end, source.indexOf('"') + QUERY_LITERAL.length);
-    assert.strictEqual(byCursor.model.from?.table, 'Справочник.Валюты');
+    const statement = byCursor.document.statements[0];
+    if (statement.kind !== 'select') {
+      assert.fail('ожидалась инструкция ВЫБРАТЬ');
+    }
+    const from = statement.query.head.from;
+    assert.strictEqual(from?.source.kind === 'table' ? from.source.table : '', 'Справочник.Валюты');
 
     const literalStart = source.indexOf('"');
     const literalEnd = literalStart + QUERY_LITERAL.length;
@@ -97,6 +105,12 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     const notQuery = 'Текст = "просто строка";';
     const notQueryResult = locateQueryLiteralTarget(notQuery, 12, 12);
     assert.strictEqual(notQueryResult.kind, 'not-found');
+    const empty = 'Текст = "";';
+    assert.strictEqual(locateQueryLiteralTarget(empty, 9, 9).kind, 'not-found');
+    const commentOnly = 'Текст = "// комментарий";';
+    assert.strictEqual(locateQueryLiteralTarget(commentOnly, 10, 10).kind, 'not-found');
+    const nonWordStart = 'Текст = "1 + 2";';
+    assert.strictEqual(locateQueryLiteralTarget(nonWordStart, 10, 10).kind, 'not-found');
 
     const rightConcat = 'Т = "ВЫБРАТЬ А ИЗ Т" + " хвост";';
     const right = expectRejected(locateQueryLiteralTarget(rightConcat, 8, 8));
@@ -117,7 +131,7 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.ok(multipleResult.reason.includes('несколько'));
   });
 
-  test('отклонение шаблонов, плейсхолдеров и ведущих комментариев', () => {
+  test('отклонение шаблонов и плейсхолдеров', () => {
     const template = 'Запрос = СтрШаблон("ВЫБРАТЬ %1 ИЗ Т", Поле);';
     const templateResult = expectRejected(
       locateQueryLiteralTarget(template, template.indexOf('ВЫБРАТЬ'), template.indexOf('ВЫБРАТЬ'))
@@ -140,23 +154,148 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
       'rejected'
     );
 
-    const lineComment = 'Текст = "// комментарий\r\n\t|ВЫБРАТЬ А ИЗ Т";';
-    const lineResult = expectRejected(
-      locateQueryLiteralTarget(lineComment, lineComment.indexOf('ВЫБРАТЬ'), lineComment.indexOf('ВЫБРАТЬ'))
+    const commentPlaceholder = 'Текст = "// пример %1\r\n\t|ВЫБРАТЬ А ИЗ Т // %2";';
+    const commentResult = expectOk(
+      locateQueryLiteralTarget(
+        commentPlaceholder,
+        commentPlaceholder.indexOf('ВЫБРАТЬ'),
+        commentPlaceholder.indexOf('ВЫБРАТЬ')
+      )
     );
-    assert.ok(lineResult.reason.includes('Комментарии'), lineResult.reason);
+    assert.ok(commentResult.document.statements[0].comments?.some((comment) => comment.raw === '// пример %1'));
+    assert.ok(commentResult.document.trailingComments?.some((comment) => comment.raw === '// %2'));
 
-    const blockComment = 'Текст = "/* комментарий */ ВЫБРАТЬ А ИЗ Т";';
-    const blockResult = expectRejected(
-      locateQueryLiteralTarget(blockComment, blockComment.indexOf('ВЫБРАТЬ'), blockComment.indexOf('ВЫБРАТЬ'))
+    const templateVariable =
+      'Шаблон = "ВЫБРАТЬ ""%1"" КАК Поле"; Текст = СтрШаблон(Шаблон, Значение);';
+    const variableResult = expectRejected(
+      locateQueryLiteralTarget(
+        templateVariable,
+        templateVariable.indexOf('ВЫБРАТЬ'),
+        templateVariable.indexOf('ВЫБРАТЬ')
+      )
     );
-    assert.ok(blockResult.reason.includes('Комментарии'), blockResult.reason);
+    assert.ok(variableResult.reason.includes('статическим'), variableResult.reason);
+
+    // `%2` без пробела после числа — неоднозначный плейсхолдер: СтрШаблон
+    // может подставить `+ 2`, поэтому такой литерал открывать нельзя.
+    const ambiguousTemplate =
+      'Шаблон = "ВЫБРАТЬ 5 %2 КАК X"; Текст = СтрШаблон(Шаблон, "", "+ 2");';
+    const ambiguousResult = expectRejected(
+      locateQueryLiteralTarget(
+        ambiguousTemplate,
+        ambiguousTemplate.indexOf('ВЫБРАТЬ'),
+        ambiguousTemplate.indexOf('ВЫБРАТЬ')
+      )
+    );
+    assert.ok(ambiguousResult.reason.includes('%2'), ambiguousResult.reason);
   });
 
-  test('неподдерживаемый запрос отклоняется с причиной без правки', () => {
-    const source = 'Текст = "ВЫБРАТЬ А ИЗ РегистрНакопления.Остатки(&Дата)";';
-    const result = expectRejected(locateQueryLiteralTarget(source, source.indexOf('Остатки'), source.indexOf('Остатки')));
-    assert.ok(result.reason.includes('Виртуальные таблицы'));
+  test('оператор взятия остатка % отделён пробелом и не путается с плейсхолдером', () => {
+    for (const query of [
+      'ВЫБРАТЬ 5 % 2 КАК Остаток',
+      'ВЫБРАТЬ 5 % 2 КАК Остаток ИЗ Т КАК Т',
+    ]) {
+      const literal = encodeBslStringLiteral(query, '', '\n');
+      const source = `Текст = ${literal};`;
+      expectOk(locateQueryLiteralTarget(source, source.indexOf('ВЫБРАТЬ'), source.indexOf('ВЫБРАТЬ')));
+    }
+
+    for (const query of [
+      'ВЫБРАТЬ 5 %2 КАК Остаток',
+      'ВЫБРАТЬ Т.А %2 КАК Остаток ИЗ Т КАК Т',
+      'ВЫБРАТЬ %1 ИЗ Т',
+      'ВЫБРАТЬ А ИЗ Т ГДЕ А = %1',
+      'ВЫБРАТЬ 1, %2 ИЗ Т',
+      'ВЫБРАТЬ (1 + %1) КАК П ИЗ Т',
+    ]) {
+      const literal = encodeBslStringLiteral(query, '', '\n');
+      const source = `Текст = ${literal};`;
+      const result = expectRejected(
+        locateQueryLiteralTarget(source, source.indexOf('ВЫБРАТЬ'), source.indexOf('ВЫБРАТЬ'))
+      );
+      assert.ok(result.reason.includes('%1') || result.reason.includes('%2'), result.reason);
+    }
+
+    assert.strictEqual(hasBslQueryPlaceholders('5 %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('5 % 2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('А %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('А % 2'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('"строка" %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('&Параметр %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('(5) %2'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('5 %'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('5 %Поле'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('% 1'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('%1'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('= %1'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ %1 ИЗ Т'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('// комментарий %1\nВЫБРАТЬ 1'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "%1" КАК Поле'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "https://x/%1" КАК Поле'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 %2" КАК Поле'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 % 2" КАК Поле'), false);
+    assert.strictEqual(hasBslQueryPlaceholders('"он сказал ""%1"""'), true);
+
+    const urlPlaceholder = encodeBslStringLiteral('ВЫБРАТЬ "https://x/%1" КАК Поле', '', '\n');
+    const urlSource = `Текст = ${urlPlaceholder};`;
+    const urlResult = expectRejected(
+      locateQueryLiteralTarget(urlSource, urlSource.indexOf('ВЫБРАТЬ'), urlSource.indexOf('ВЫБРАТЬ'))
+    );
+    assert.ok(urlResult.reason.includes('%1'), urlResult.reason);
+  });
+
+  test('ведущие комментарии, пакеты и виртуальные таблицы открываются как документ', () => {
+    const lineComment = 'Текст = "// комментарий\r\n\t|ВЫБРАТЬ А ИЗ Т";';
+    const lineResult = expectOk(
+      locateQueryLiteralTarget(lineComment, lineComment.indexOf('ВЫБРАТЬ'), lineComment.indexOf('ВЫБРАТЬ'))
+    );
+    assert.strictEqual(lineResult.document.statements.length, 1);
+    assert.ok(lineResult.document.statements[0].comments?.some((comment) => comment.raw === '// комментарий'));
+    assert.ok(generateQueryDocument(lineResult.document).startsWith('// комментарий\nВЫБРАТЬ'));
+
+    // Блочных комментариев в языке запросов 1С нет: такой литерал не распознаётся как запрос.
+    const blockComment = 'Текст = "/* комментарий */ ВЫБРАТЬ А ИЗ Т";';
+    assert.strictEqual(
+      locateQueryLiteralTarget(blockComment, blockComment.indexOf('ВЫБРАТЬ'), blockComment.indexOf('ВЫБРАТЬ')).kind,
+      'not-found'
+    );
+
+    const packet = 'Текст = "ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Т; ВЫБРАТЬ * ИЗ Вт; УНИЧТОЖИТЬ Вт;";';
+    const packetResult = expectOk(locateQueryLiteralTarget(packet, 10, 10));
+    assert.strictEqual(packetResult.document.statements.length, 3);
+    assert.strictEqual(packetResult.document.statements[2].kind, 'drop');
+    assert.strictEqual(generateQueryDocument(packetResult.document).includes('УНИЧТОЖИТЬ Вт;'), true);
+
+    const dropFirst = 'Текст = "УНИЧТОЖИТЬ Вт; ВЫБРАТЬ * ИЗ Вт";';
+    const dropResult = expectOk(locateQueryLiteralTarget(dropFirst, 10, 10));
+    assert.strictEqual(dropResult.document.statements[0].kind, 'drop');
+    const dropEnglish = 'Текст = "DROP Temp";';
+    const englishResult = expectOk(locateQueryLiteralTarget(dropEnglish, 10, 10));
+    assert.strictEqual(englishResult.document.statements[0].kind, 'drop');
+
+    const virtual = 'Текст = "ВЫБРАТЬ А ИЗ РегистрНакопления.Остатки(&Дата)";';
+    const virtualResult = expectOk(
+      locateQueryLiteralTarget(virtual, virtual.indexOf('Остатки'), virtual.indexOf('Остатки'))
+    );
+    const virtualStatement = virtualResult.document.statements[0];
+    if (virtualStatement.kind !== 'select') {
+      assert.fail('ожидалась инструкция ВЫБРАТЬ');
+    }
+    assert.strictEqual(
+      virtualStatement.query.head.from?.source.kind === 'table'
+        ? virtualStatement.query.head.from.source.table
+        : '',
+      'РегистрНакопления.Остатки'
+    );
+  });
+
+  test('некорректный запрос отклоняется с причиной без правки', () => {
+    const source = 'Текст = "ВЫБРАТЬ А ИЗ";';
+    const result = expectRejected(locateQueryLiteralTarget(source, 10, 10));
+    assert.ok(result.reason.length > 0);
+    const unclosed = 'Текст = "ВЫБРАТЬ ""незакрыто";';
+    const unclosedResult = expectRejected(locateQueryLiteralTarget(unclosed, 10, 10));
+    assert.ok(unclosedResult.reason.includes('Незакрытый'), unclosedResult.reason);
   });
 
   test('замена литерала: кавычки, многострочный | , отступы и CRLF', () => {
@@ -168,7 +307,11 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     const updated = source.slice(0, edit.start) + edit.newText + source.slice(edit.end);
     assert.strictEqual(updated, '\tЗапрос.Текст = "ВЫБРАТЬ\r\n\t|\t""А""\r\n\t|ИЗ\r\n\t|\tТ";\r\n\tВозврат;');
     const reopen = expectOk(locateQueryLiteralTarget(updated, updated.indexOf('ВЫБРАТЬ'), updated.indexOf('ВЫБРАТЬ')));
-    assert.strictEqual(reopen.model.select[0].expression, '"А"');
+    const reopenStatement = reopen.document.statements[0];
+    if (reopenStatement.kind !== 'select') {
+      assert.fail('ожидалась инструкция ВЫБРАТЬ');
+    }
+    assert.strictEqual(reopenStatement.query.head.select[0].expression.kind, 'literal');
 
     const single = expectOk(locateQueryLiteralTarget('Текст = "ВЫБРАТЬ А ИЗ Т";', 10, 10));
     assert.strictEqual(renderQueryLiteralEdit(single.target, 'ВЫБРАТЬ Б ИЗ У').newText, '"ВЫБРАТЬ Б ИЗ У"');
@@ -186,5 +329,82 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(edit.newText, '"ВЫБРАТЬ\r\n\t\t|\t""Поле""\r\n\t\t|ИЗ\r\n\t\t|\tСправочник.Валюты"');
     assert.strictEqual(createQueryInsertionTarget('', 0).indent, '');
     assert.strictEqual(createQueryInsertionTarget('', 0).eol, '\n');
+  });
+
+  test('документ из литерала совпадает с parseQueryDocument и генератором', () => {
+    const query = '// ведёт\nВЫБРАТЬ\n\tТ.Поле\nИЗ\n\tСправочник.Валюты КАК Т';
+    const literal = encodeBslStringLiteral(query, '', '\n');
+    const result = expectOk(locateQueryLiteralTarget(`Текст = ${literal};`, 10, 10));
+    const direct = parseQueryDocument(query);
+    if (!direct.ok) {
+      assert.fail(direct.reason);
+    }
+    assert.deepStrictEqual(result.document, direct.document);
+    assert.strictEqual(generateQueryDocument(result.document), generateQueryDocument(direct.document));
+  });
+
+  test('BOM, CRLF и LF: литерал с ведущими комментариями и пакетом со всеми ; сохраняется', () => {
+    const packetQuery = [
+      '// пакет',
+      'ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Валюты КАК В2;',
+      '// разделитель',
+      'ВЫБРАТЬ * ИЗ Вт;',
+      'УНИЧТОЖИТЬ Вт;',
+    ].join('\n');
+    const crlfSource = `\uFEFFТекст = ${encodeBslStringLiteral(packetQuery, '', '\r\n')};\r\n`;
+    const crlfCursor = crlfSource.indexOf('ВЫБРАТЬ');
+    const crlf = expectOk(locateQueryLiteralTarget(crlfSource, crlfCursor, crlfCursor));
+    assert.strictEqual(crlf.target.eol, '\r\n');
+    assert.strictEqual(crlf.document.statements.length, 3);
+    assert.ok(crlf.document.statements.every((statement) => statement.terminated));
+    assert.ok(crlf.document.statements[0].comments?.some((comment) => comment.raw === '// пакет'));
+    const generated = generateQueryDocument(crlf.document);
+    assert.ok(generated.includes('// разделитель'));
+    assert.strictEqual(generated.match(/;/g)?.length, 3);
+
+    const edit = renderQueryLiteralEdit(crlf.target, generated);
+    const updated = crlfSource.slice(0, edit.start) + edit.newText + crlfSource.slice(edit.end);
+    assert.ok(updated.startsWith('\uFEFFТекст = "'));
+    assert.ok(!updated.replace(/\r\n/g, '').includes('\n'), updated);
+    const reopenCursor = updated.indexOf('ВЫБРАТЬ');
+    const reopened = expectOk(locateQueryLiteralTarget(updated, reopenCursor, reopenCursor));
+    assert.deepStrictEqual(reopened.document, crlf.document);
+    assert.strictEqual(reopened.target.eol, '\r\n');
+
+    const lfSource = `Текст = ${encodeBslStringLiteral(packetQuery, '', '\n')};\n`;
+    const lfCursor = lfSource.indexOf('ВЫБРАТЬ');
+    const lf = expectOk(locateQueryLiteralTarget(lfSource, lfCursor, lfCursor));
+    assert.strictEqual(lf.target.eol, '\n');
+    assert.ok(!lfSource.includes('\r'));
+    assert.strictEqual(renderQueryLiteralEdit(lf.target, 'ВЫБРАТЬ 1').newText, '"ВЫБРАТЬ 1"');
+  });
+
+  test('кавычки, апострофы и символы комментария внутри строки не режут литерал', () => {
+    const query = 'ВЫБРАТЬ "Он сказал ""да"" и \'апостроф\' /* не блок */ // не строка" КАК Текст, \'дата\' КАК Дата ИЗ Справочник.Валюты';
+    const literal = encodeBslStringLiteral(query, '', '\n');
+    const source = `Текст = ${literal};`;
+    const cursor = source.indexOf('ВЫБРАТЬ');
+    const result = expectOk(locateQueryLiteralTarget(source, cursor, cursor));
+    assert.strictEqual(result.document.statements[0].comments, undefined);
+    const statement = result.document.statements[0];
+    if (statement.kind !== 'select') {
+      assert.fail('ожидалась инструкция ВЫБРАТЬ');
+    }
+    assert.strictEqual(statement.query.head.select.length, 2);
+    const first = statement.query.head.select[0].expression;
+    const second = statement.query.head.select[1].expression;
+    assert.strictEqual(
+      first.kind === 'literal' ? first.raw : '',
+      '"Он сказал ""да"" и \'апостроф\' /* не блок */ // не строка"'
+    );
+    assert.strictEqual(second.kind === 'literal' ? second.raw : '', '\'дата\'');
+    const generated = generateQueryDocument(result.document);
+    assert.ok(generated.includes(first.kind === 'literal' ? first.raw : ''));
+    assert.ok(generated.includes('\'дата\''));
+    const reparsed = parseQueryDocument(generated);
+    if (!reparsed.ok) {
+      assert.fail(reparsed.reason);
+    }
+    assert.deepStrictEqual(reparsed.document, result.document);
   });
 });

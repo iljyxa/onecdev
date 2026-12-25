@@ -10,7 +10,7 @@ import { buildScopeKey } from './HashCache';
 import type { MetadataGitDecorationTarget } from '../git/GitMetadataStatusService';
 import { writeFileAtomic } from '../fs/AtomicFileWriter';
 import { getObjectLocationFromXml, resolveObjectXmlPath } from '../fs/MetaPathResolver';
-import { findObjectXmlInFolder } from '../fs/ObjectLocation';
+import { findObjectXmlInFolder, findRelativeObjectXmlInFolder } from '../fs/ObjectLocation';
 import { parseConfigXml, parseObjectXml, readTemplateTypeFromXml } from '../xml';
 import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
@@ -559,7 +559,12 @@ function buildSubsystemNode(
   const children = (objectInfo?.children ?? [])
     .filter((item) => item.tag === 'Subsystem' && item.name !== name)
     .map((item) => {
-      const childXmlPath = findObjectXmlInFolder(homeDir, 'Subsystems', item.name);
+      const childXmlPath = findRelativeObjectXmlInFolder(
+        entry.rootPath,
+        homeDir,
+        'Subsystems',
+        item.name
+      );
       return childXmlPath
         ? buildSubsystemNode(entry, info, item.name, childXmlPath, getSubsystemHomeDir(childXmlPath, item.name), nextVisited)
         : undefined;

@@ -18,12 +18,24 @@ export interface MetaChild {
    * URLШаблон→Метод).
    */
   columns?: MetaChild[];
+  /** Значения `<v8:Type>` из `<Properties><Type>` — для типов полей запросов. */
+  readonly types?: readonly string[];
 }
 
 /** Признаки объекта из `<Properties>`, нужные для построения запросов и UI. */
 export interface MetaObjectProperties {
   readonly hierarchical?: boolean;
   readonly hasOwners?: boolean;
+  /** Периодичность регистра (`InformationRegisterPeriodicity` или `Periodicity`). */
+  readonly periodicity?: string;
+  /** Вид регистра накопления (`RegisterType`: `Balance` или `Turnovers`). */
+  readonly registerType?: string;
+  /** Признак периода действия регистра расчёта (`<ActionPeriod>`). */
+  readonly actionPeriod?: boolean;
+  /** Имена базовых регистров расчёта из `<BaseCalculationRegisters>`. */
+  readonly baseCalculationRegisters?: readonly string[];
+  /** Ссылка на регистр сведений-график из `<Schedule>` регистра расчёта. */
+  readonly schedule?: string;
 }
 
 /**

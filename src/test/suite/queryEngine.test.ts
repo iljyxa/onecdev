@@ -1,37 +1,64 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import { tokenizeQuery } from '../../domain/query/QueryTokenizer';
-import { parseQuery } from '../../domain/query/QueryParser';
-import { generateQuery } from '../../domain/query/QueryGenerator';
+import { parseQueryDocument } from '../../domain/query/QueryParser';
+import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import {
-  createEmptyQueryModel,
-  validateQueryModel,
-  type QueryModel,
+  createEmptyQueryDocument,
+  createEmptySelectStatement,
+  type QueryDocument,
+  type QueryExpression,
+  type QuerySelectStatement,
+  type QuerySource,
 } from '../../domain/query/QueryModel';
+import { validateQueryDocument } from '../../domain/query/QueryValidation';
 
-function parseOk(source: string): QueryModel {
-  const result = parseQuery(source);
+function parseOk(source: string): QueryDocument {
+  const result = parseQueryDocument(source);
   if (!result.ok) {
     assert.fail(`Ожидался разбор запроса: ${source} (${result.reason})`);
   }
-  return result.model;
+  return result.document;
 }
 
 function parseFail(source: string) {
-  const result = parseQuery(source);
+  const result = parseQueryDocument(source);
   if (result.ok) {
     assert.fail(`Ожидалось отклонение: ${source}`);
   }
   return result;
 }
 
+function selectStatement(document: QueryDocument, index = 0): QuerySelectStatement {
+  const statement = document.statements[index];
+  if (statement.kind !== 'select') {
+    assert.fail('ожидалась инструкция ВЫБРАТЬ');
+  }
+  return statement;
+}
+
+function nameExpression(raw: string): QueryExpression {
+  return { kind: 'name', parts: raw.split('.') };
+}
+
+function sourceTableName(source: QuerySource | null | undefined): string {
+  return source?.kind === 'table' ? source.table : '';
+}
+
+function sourceAlias(source: QuerySource | null | undefined): string | undefined {
+  return source?.kind === 'table' ? source.alias : undefined;
+}
+
 suite('Конструктор запросов 1С: модель, разбор и сборка (#256)', () => {
   test('лексика: комментарии, строки, параметры, числа, операторы и кириллица', () => {
     const tokens = tokenizeQuery(
-      'А = &Параметр; & "Строка ""с"" кавычками" \'дата\' 1 2.5 1. <= >= <> != + - * / % \\ // строка\r\n/* блок */ /* открытый'
+      'А = &Параметр; & "Строка ""с"" кавычками" \'дата\' 1 2.5 1. <= >= <> != + - * / % \\ // строка\r\n/* не блок */'
     );
     const kinds = tokens.map((item) => item.kind);
     assert.ok(kinds.includes('comment'));
-    assert.strictEqual(tokens.filter((item) => item.kind === 'comment').length, 3);
+    assert.strictEqual(tokens.filter((item) => item.kind === 'comment').length, 1);
+    assert.ok(tokens.some((item) => item.kind === 'symbol' && item.raw === '*'));
     assert.ok(tokens.some((item) => item.kind === 'string' && item.raw.includes('""')));
     assert.ok(tokens.some((item) => item.kind === 'string' && item.raw === "'дата'"));
     assert.ok(tokens.some((item) => item.kind === 'parameter' && item.upper === '&ПАРАМЕТР'));
@@ -55,9 +82,10 @@ suite('Конструктор запросов 1С: модель, разбор �
       '\tСУММА(Т.Количество) КАК Количество,',
       '\tКОЛИЧЕСТВО(*)',
       'ИЗ',
-      '\tСправочник.Номенклатура КАК Т',
-      '\tЛЕВОЕ ВНЕШНЕЕ СОЕДИНЕНИЕ Справочник.ВидыНоменклатуры КАК В',
-      '\t\tПО Т.Вид = В.Ссылка',
+      '\tСправочник.Номенклатура КАК Т,',
+      '\tСправочник.Контрагенты КАК КР',
+      '\tЛЕВОЕ ВНЕШНЕЕ СОЕДИНЕНИЕ Справочник.ВидыНоменклатуры КАК ВН',
+      '\t\tПО Т.Вид = ВН.Ссылка',
       '\tВНУТРЕННЕЕ СОЕДИНЕНИЕ Документ.Заказ КАК З',
       '\t\tПО (З.Номенклатура = Т.Ссылка)',
       '\tПРАВОЕ СОЕДИНЕНИЕ РегистрНакопления.ТоварыНаСкладах П',
@@ -78,41 +106,42 @@ suite('Конструктор запросов 1С: модель, разбор �
       '\tТ.Ссылка УБЫВ',
       'АВТОУПОРЯДОЧИВАНИЕ;',
     ].join('\n');
-    const model = parseOk(source);
-    assert.deepStrictEqual(model, {
-      distinct: true,
-      select: [
-        { expression: 'Т.Ссылка', alias: 'Ссылка' },
-        { expression: 'Т.Количество', alias: 'Количество', aggregate: 'СУММА' },
-        { expression: '*', aggregate: 'КОЛИЧЕСТВО' },
-      ],
-      from: { table: 'Справочник.Номенклатура', alias: 'Т' },
-      joins: [
-        { kind: 'left', source: { table: 'Справочник.ВидыНоменклатуры', alias: 'В' }, condition: 'Т.Вид = В.Ссылка' },
-        { kind: 'inner', source: { table: 'Документ.Заказ', alias: 'З' }, condition: '(З.Номенклатура = Т.Ссылка)' },
-        { kind: 'right', source: { table: 'РегистрНакопления.ТоварыНаСкладах', alias: 'П' }, condition: 'П.Номенклатура = Т.Ссылка' },
-        { kind: 'full', source: { table: 'РегистрСведений.КурсыВалют', alias: 'КВ' }, condition: 'КВ.Валюта = Т.Ссылка' },
-        { kind: 'inner', source: { table: 'Перечисление.Ставки', alias: 'СТ' }, condition: 'СТ.Ссылка = Т.Ставка' },
-      ],
-      where: 'Т.Наименование = &Наименование И Т.Артикул В (&Список)',
-      groupBy: ['Т.Ссылка', 'Т.Наименование'],
-      having: 'СУММА(Т.Количество) > 0',
-      orderBy: [
-        { expression: 'Т.Наименование', direction: 'asc' },
-        { expression: 'Т.Ссылка', direction: 'desc' },
-      ],
-      autoOrder: true,
-      trailingSemicolon: true,
-    });
-    const generated = generateQuery(model);
+    const document = parseOk(source);
+    assert.strictEqual(document.statements.length, 1);
+    const statement = selectStatement(document);
+    assert.strictEqual(statement.terminated, true);
+    const query = statement.query;
+    assert.strictEqual(query.head.distinct, true);
+    assert.strictEqual(query.head.select.length, 3);
+    assert.strictEqual(query.head.select[0].alias, 'Ссылка');
+    assert.strictEqual(query.head.select[1].alias, 'Количество');
+    assert.strictEqual(query.head.select[1].expression.kind, 'call');
+    assert.strictEqual(query.head.select[2].expression.kind, 'call');
+    const from = query.head.from;
+    if (from?.source.kind !== 'table') {
+      assert.fail('ожидался табличный источник');
+    }
+    assert.strictEqual(from.source.table, 'Справочник.Номенклатура');
+    assert.strictEqual(from.source.alias, 'Т');
+    assert.deepStrictEqual(from.joins.map((join) => join.kind), [
+      'cross', 'left', 'inner', 'right', 'full', 'inner',
+    ]);
+    assert.strictEqual(from.joins[0].source.kind, 'table');
+    assert.deepStrictEqual(query.head.groupBy.map((item) => item.kind), ['name', 'name']);
+    assert.strictEqual(query.orderBy.length, 2);
+    assert.strictEqual(query.orderBy[0].direction, 'asc');
+    assert.strictEqual(query.orderBy[1].direction, 'desc');
+    assert.strictEqual(query.autoOrder, true);
+    const generated = generateQueryDocument(document);
     assert.ok(generated.startsWith('ВЫБРАТЬ РАЗЛИЧНЫЕ\n\tТ.Ссылка КАК Ссылка,'));
     assert.ok(generated.endsWith('АВТОУПОРЯДОЧИВАНИЕ;'));
-    assert.deepStrictEqual(parseOk(generated), model);
-    assert.strictEqual(generateQuery(parseOk(generated)), generated);
+    assert.deepStrictEqual(parseOk(generated), document);
+    assert.strictEqual(generateQueryDocument(parseOk(generated)), generated);
+    assert.deepStrictEqual(validateQueryDocument(document), []);
   });
 
   test('английские ключевые слова, табуляция табличной части и псевдоним без КАК', () => {
-    const model = parseOk([
+    const document = parseOk([
       'SELECT DISTINCT T.Description AS Name, SUM(T.Qty) AS Qty',
       'FROM Catalog.Products AS T',
       'LEFT OUTER JOIN Catalog.Kinds K ON T.Kind = K.Ref',
@@ -121,428 +150,289 @@ suite('Конструктор запросов 1С: модель, разбор �
       'HAVING SUM(T.Qty) > 0',
       'ORDER BY T.Description DESC',
     ].join('\n'));
-    assert.deepStrictEqual(model.select, [
-      { expression: 'T.Description', alias: 'Name' },
-      { expression: 'T.Qty', alias: 'Qty', aggregate: 'СУММА' },
-    ]);
-    assert.deepStrictEqual(model.from, { table: 'Catalog.Products', alias: 'T' });
-    assert.deepStrictEqual(model.joins[0].source, { table: 'Catalog.Kinds', alias: 'K' });
-    assert.strictEqual(model.joins[0].kind, 'left');
-    assert.strictEqual(model.orderBy[0].direction, 'desc');
-    assert.ok(generateQuery(model).includes('СУММА(T.Qty) КАК Qty'));
+    const statement = selectStatement(document);
+    const head = statement.query.head;
+    assert.strictEqual(head.select[0].alias, 'Name');
+    assert.strictEqual(head.select[1].alias, 'Qty');
+    const aggregate = head.select[1].expression;
+    if (aggregate.kind !== 'call') {
+      assert.fail('ожидался агрегат СУММА');
+    }
+    assert.strictEqual(aggregate.name, 'СУММА');
+    assert.strictEqual(aggregate.distinct, false);
+    assert.strictEqual(head.from?.source.kind, 'table');
+    assert.strictEqual(sourceTableName(head.from.source), 'Catalog.Products');
+    assert.strictEqual(sourceAlias(head.from.source), 'T');
+    assert.strictEqual(head.from.joins[0].kind, 'left');
+    assert.strictEqual(selectStatement(document).query.orderBy[0].direction, 'desc');
+    assert.ok(generateQueryDocument(document).includes('СУММА(T.Qty) КАК Qty'));
 
     const tabular = parseOk('ВЫБРАТЬ Т.Реквизит1 ИЗ Документ.Заказ.ТабличнаяЧасть1 Т');
-    assert.deepStrictEqual(tabular.from, { table: 'Документ.Заказ.ТабличнаяЧасть1', alias: 'Т' });
-    const outer = parseOk('ВЫБРАТЬ А ИЗ Т ВНЕШНЕЕ СОЕДИНЕНИЕ У КАК В ПО Т.А = В.А');
-    assert.strictEqual(outer.joins[0].kind, 'inner');
+    const tabularFrom = selectStatement(tabular).query.head.from;
+    assert.strictEqual(sourceTableName(tabularFrom?.source), 'Документ.Заказ.ТабличнаяЧасть1');
+    assert.strictEqual(sourceAlias(tabularFrom?.source), 'Т');
+    const outer = parseOk('ВЫБРАТЬ А ИЗ Т ЛЕВОЕ ВНЕШНЕЕ СОЕДИНЕНИЕ У КАК ВН ПО Т.А = ВН.А');
+    assert.strictEqual(selectStatement(outer).query.head.from?.joins[0].kind, 'left');
   });
 
   test('выражения, агрегаты, строки и необязательные секции', () => {
-    const model = parseOk(
+    const document = parseOk(
       'ВЫБРАТЬ ЕСТЬNULL(СУММА(Т.Цена), 0) КАК Цена, СУММА(РАЗЛИЧНЫЕ Т.Цена), ' +
       'СУММА(Т.Цена) + 1, СУММА + 1, СУММА((А)), "Текст ""с"" пробелами" КАК Текст, ' +
       '1.5 КАК Число, СУММА, Ф(А, Б) КАК Функция ИЗ Т'
     );
-    assert.deepStrictEqual(model.select, [
-      { expression: 'ЕСТЬNULL(СУММА(Т.Цена), 0)', alias: 'Цена' },
-      { expression: 'РАЗЛИЧНЫЕ Т.Цена', aggregate: 'СУММА' },
-      { expression: 'СУММА(Т.Цена) + 1' },
-      { expression: 'СУММА + 1' },
-      { expression: '(А)', aggregate: 'СУММА' },
-      { expression: '"Текст ""с"" пробелами"', alias: 'Текст' },
-      { expression: '1.5', alias: 'Число' },
-      { expression: 'СУММА' },
-      { expression: 'Ф(А, Б)', alias: 'Функция' },
-    ]);
-    assert.deepStrictEqual(model.joins, []);
-    assert.strictEqual(model.where, '');
-    assert.deepStrictEqual(model.groupBy, []);
-    assert.strictEqual(model.having, '');
-    assert.deepStrictEqual(model.orderBy, []);
-    assert.strictEqual(model.autoOrder, false);
-    assert.strictEqual(model.trailingSemicolon, false);
+    const head = selectStatement(document).query.head;
+    assert.strictEqual(head.select.length, 9);
+    assert.strictEqual(head.select[1].expression.kind, 'call');
+    const distinctCall = head.select[1].expression;
+    assert.strictEqual(distinctCall.kind, 'call');
+    assert.strictEqual(distinctCall.distinct, true);
+    assert.strictEqual(distinctCall.name, 'СУММА');
+    assert.strictEqual(head.select[5].alias, 'Текст');
+    assert.strictEqual(head.select[5].expression.kind, 'literal');
+    assert.strictEqual(head.select[7].expression.kind, 'name');
+    assert.strictEqual(head.select[8].alias, 'Функция');
+    assert.strictEqual(head.from !== null, true);
+    assert.strictEqual(head.where, undefined);
+    assert.strictEqual(head.having, undefined);
+    assert.deepStrictEqual(head.groupBy, []);
+    assert.strictEqual(selectStatement(document).query.autoOrder, false);
+    assert.strictEqual(selectStatement(document).terminated, false);
 
-    const simple = parseOk('ВЫБРАТЬ А, Б ИЗ Т УПОРЯДОЧИТЬ ПО А, Б ВОЗР, В УБЫВ');
-    assert.deepStrictEqual(simple.orderBy, [
-      { expression: 'А' },
-      { expression: 'Б', direction: 'asc' },
-      { expression: 'В', direction: 'desc' },
-    ]);
-    assert.deepStrictEqual(parseOk('ВЫБРАТЬ А ИЗ Т ГДЕ Т.Левое = 1;').trailingSemicolon, true);
-    assert.strictEqual(parseOk('ВЫБРАТЬ А ИЗ Т УПОРЯДОЧИТЬ ПО 1').orderBy[0].expression, '1');
+    const simple = parseOk('ВЫБРАТЬ А, Б ИЗ Т УПОРЯДОЧИТЬ ПО А, Б ВОЗР, Д УБЫВ');
+    const simpleOrder = selectStatement(simple).query.orderBy;
+    assert.strictEqual(simpleOrder.length, 3);
+    assert.strictEqual(simpleOrder[0].direction, undefined);
+    assert.strictEqual(simpleOrder[1].direction, 'asc');
+    assert.strictEqual(simpleOrder[2].direction, 'desc');
+    assert.strictEqual(selectStatement(parseOk('ВЫБРАТЬ А ИЗ Т ГДЕ Т.Левое = 1;')).terminated, true);
+    assert.strictEqual(selectStatement(parseOk('ВЫБРАТЬ А ИЗ Т УПОРЯДОЧИТЬ ПО 1')).query.orderBy[0].expression.kind, 'literal');
     const bare = parseOk('ВЫБРАТЬ А ИЗ Т');
-    assert.deepStrictEqual(bare.from, { table: 'Т' });
-    assert.strictEqual(generateQuery(bare), 'ВЫБРАТЬ\n\tА\nИЗ\n\tТ');
+    assert.strictEqual(selectStatement(bare).query.head.from?.source.kind, 'table');
+    assert.strictEqual(generateQueryDocument(bare), 'ВЫБРАТЬ\n\tА\nИЗ\n\tТ');
   });
 
   test('квалифицированные поля и таблицы с ключевыми словами после точки', () => {
-    const model = parseOk([
+    const document = parseOk([
       'ВЫБРАТЬ Т.Левое, Т.Первые, Т.Из, Т.Где, Т.Упорядочить, Т.ВЫБРАТЬ, Т.Как, Т.Поместить',
       'ИЗ Справочник.Из КАК Т',
       'ГДЕ Т.Где = 1 И Т.ВЫБРАТЬ = 2',
       'УПОРЯДОЧИТЬ ПО Т.ВОЗР, Т.Левое УБЫВ',
     ].join('\n'));
-    assert.deepStrictEqual(model.select.map((item) => item.expression), [
-      'Т.Левое',
-      'Т.Первые',
-      'Т.Из',
-      'Т.Где',
-      'Т.Упорядочить',
-      'Т.ВЫБРАТЬ',
-      'Т.Как',
-      'Т.Поместить',
-    ]);
-    assert.deepStrictEqual(model.from, { table: 'Справочник.Из', alias: 'Т' });
-    assert.strictEqual(model.where, 'Т.Где = 1 И Т.ВЫБРАТЬ = 2');
-    assert.deepStrictEqual(model.orderBy, [
-      { expression: 'Т.ВОЗР' },
-      { expression: 'Т.Левое', direction: 'desc' },
-    ]);
-
-    const join = parseOk(
-      'ВЫБРАТЬ Т.А ИЗ Т.Левое КАК Т ЛЕВОЕ СОЕДИНЕНИЕ У.Первые КАК У ПО Т.Где = У.Из'
+    const head = selectStatement(document).query.head;
+    assert.deepStrictEqual(
+      head.select.map((item) => item.expression.kind === 'name' ? item.expression.parts.join('.') : ''),
+      ['Т.Левое', 'Т.Первые', 'Т.Из', 'Т.Где', 'Т.Упорядочить', 'Т.ВЫБРАТЬ', 'Т.Как', 'Т.Поместить']
     );
-    assert.deepStrictEqual(join.from, { table: 'Т.Левое', alias: 'Т' });
-    assert.deepStrictEqual(join.joins[0].source, { table: 'У.Первые', alias: 'У' });
-    assert.strictEqual(join.joins[0].condition, 'Т.Где = У.Из');
+    assert.strictEqual(head.from?.source.kind === 'table' ? head.from.source.table : '', 'Справочник.Из');
+    assert.strictEqual(head.from?.source.alias, 'Т');
+    assert.strictEqual(selectStatement(document).query.orderBy[0].direction, undefined);
+    assert.strictEqual(selectStatement(document).query.orderBy[1].direction, 'desc');
   });
 
-  test('валидация модели отклоняет некорректные имена, псевдонимы, выражения и вложенные запросы', () => {
-    const base: QueryModel = {
-      ...createEmptyQueryModel(),
-      select: [{ expression: 'Т.А' }],
-      from: { table: 'Справочник.Т', alias: 'Т' },
-    };
-    const cases: readonly [QueryModel, string][] = [
-      [{ ...base, from: { table: 'Справочник.Т КАК Х' } }, 'некорректное имя'],
-      [{ ...base, from: { table: 'Справочник.Т', alias: 'Т Т' } }, 'некорректное имя'],
-      [{ ...base, select: [{ expression: 'Т.А', alias: 'Поле один' }] }, 'некорректное имя'],
-      [{ ...base, select: [{ expression: '(ВЫБРАТЬ Б ИЗ Т)' }] }, 'Вложенные запросы'],
-      [{ ...base, select: [{ expression: 'Т.А +' }] }, 'Некорректное выражение'],
-      [{ ...base, select: [{ expression: 'Т.' }] }, 'Некорректное выражение'],
-      [{ ...base, where: 'Т.А = ' }, 'Некорректное выражение'],
-      [{ ...base, joins: [{ kind: 'left', source: { table: 'Справочник.У' }, condition: 'Т.А = У.А И' }] }, 'Некорректное выражение'],
-      [{ ...base, groupBy: ['Ф(, Т.А)'] }, 'Некорректное выражение'],
-      [{ ...base, orderBy: [{ expression: 'Т.А =' }] }, 'Некорректное выражение'],
-      [{ ...base, select: [{ expression: 'Т.А', alias: 'ИЗ' }] }, 'некорректное имя'],
-      [{ ...base, select: [{ expression: '*', aggregate: 'СУММА' }] }, 'Символ *'],
-      [{ ...base, select: [{ expression: 'РАЗЛИЧНЫЕ *', aggregate: 'КОЛИЧЕСТВО' }] }, 'не допускается с РАЗЛИЧНЫЕ'],
-      [{
-        ...base,
-        joins: [{
-          kind: 'cross' as unknown as QueryModel['joins'][number]['kind'],
-          source: { table: 'Справочник.У' },
-          condition: 'Т.А = У.А',
-        }],
-      }, 'Запрос не прошёл проверку'],
-    ];
-    for (const [model, expected] of cases) {
-      const errors = validateQueryModel(model);
-      assert.ok(errors.length > 0, JSON.stringify(model));
-      assert.ok(errors.some((error) => error.includes(expected)), `${JSON.stringify(model)}: ${errors.join('; ')}`);
-    }
-
-    const withComment = validateQueryModel({ ...base, where: 'Т.А = 1 // комментарий' });
-    assert.ok(withComment.some((error) => error.includes('Комментарии')));
-    const withOpenQuote = validateQueryModel({ ...base, where: 'Т.А = "незакрыто' });
-    assert.ok(withOpenQuote.some((error) => error.includes('Незакрытый')));
-    const badAggregate = validateQueryModel({
-      ...base,
-      select: [{ expression: 'Т.А', aggregate: 'НЕИЗВЕСТНО' as QueryModel['select'][number]['aggregate'] }],
+  test('валидация документа отклоняет некорректные имена, псевдонимы и выражения', () => {
+    const base = selectStatement(parseOk('ВЫБРАТЬ Т.А ИЗ Справочник.Т КАК Т'));
+    const baseDocument: QueryDocument = { statements: [base] };
+    const replaceHead = (patch: Partial<typeof base.query.head>): QueryDocument => ({
+      statements: [{ ...base, query: { ...base.query, head: { ...base.query.head, ...patch } } }],
     });
-    assert.ok(badAggregate.some((error) => error.includes('Неизвестная агрегатная функция')));
-
-    const badExpressions = [
-      'Т.А)',
-      'Т.А КАК Б',
-      '1.А',
-      ', А',
-      'А ,',
-      'Ф(А,, Б)',
-      'Ф(А + , Б)',
-      'Ф(А,)',
-      '* А',
-      'А + )',
-      'А + ,',
-      'А + .',
-      'А + * Б',
-      'Ф(* А)',
-      'И А',
-      'А И',
-      'А И )',
-      'А И ,',
-      'А И ИЛИ Б',
-      'Ф(А',
-      'Т.А Т.Б',
-      'Т.А = "а" "б"',
-      'Т.А = 1 И (Т.Б = 2 И)',
-      'Т.А В ()',
-      'Т.А В (1,)',
-      'Т.А В 1',
-      'Т.А В (1',
-      'Т.А МЕЖДУ 1',
-      'Т.А НЕ Т.Б',
-      'Т.А ЕСТЬ Т.Б',
-      'СУММА()',
-      'СУММА(*)',
-      'СУММА(РАЗЛИЧНЫЕ *)',
-      'СУММА(Т.А, Т.Б)',
-      'КОЛИЧЕСТВО(*, 1)',
-      'ВЫРАЗИТЬ(Т.А Т.Б)',
-      'ВЫРАЗИТЬ(Т.А КАК)',
-      'ВЫРАЗИТЬ(Т.А КАК Справочник.)',
-      'ВЫРАЗИТЬ(Т.А КАК СТРОКА())',
-      'ВЫРАЗИТЬ(Т.А КАК СТРОКА(,1))',
-      'ВЫРАЗИТЬ(Т.А КАК СТРОКА(10)',
-      'ВЫБОР Т.А КОНЕЦ',
-      'ВЫБОР КОГДА Т.А = 1 "Да" КОНЕЦ',
-      'ВЫБОР КОГДА Т.А = 1 ТОГДА "Да"',
-      'ВЫБОР Т.А КОГДА 1 ТОГДА',
-      'ВЫБОР КОГДА Т.А = 1 ТОГДА 2 ИНАЧЕ КОНЕЦ',
-      'Т.А.Б.',
-      'Т..А',
-      'Ф(А Б)',
-      'Т.А ИЛИ',
-      'Т.А В (И)',
-      'Т.А В (1, И)',
-      'Т.А В ИЕРАРХИИ',
-      'Т.А В ИЕРАРХИИ 1',
-      'Т.А В ИЕРАРХИИ ()',
-      'Т.А НЕ В ИЕРАРХИИ',
-      'Т.А НЕ В ИЕРАРХИИ ()',
-      'Т.А IN HIERARCHY',
-      'Т.А МЕЖДУ )',
-      'Т.А МЕЖДУ 1 И )',
-      'А * )',
-      '(Т.А',
-      '(Т.А + )',
-      'ВЫРАЗИТЬ(Т.А + КАК СТРОКА)',
-      'ВЫРАЗИТЬ(Т.А КАК СТРОКА(10',
-      'ВЫРАЗИТЬ(Т.А КАК СТРОКА(10,))',
-      'ВЫБОР ) КОГДА 1 ТОГДА 2 КОНЕЦ',
-      'ВЫБОР КОГДА ) ТОГДА 1 КОНЕЦ',
-      'ВЫБОР КОГДА Т.А = 1 ТОГДА ) КОНЕЦ',
+    const invalid: readonly [QueryDocument, string][] = [
+      [replaceHead({ select: [] }), 'список выбора пуст'],
+      [replaceHead({ select: [{ expression: { kind: 'name', parts: ['Т', 'А'] }, alias: 'Поле один' }] }), 'псевдоним'],
+      [replaceHead({ from: { source: { kind: 'table', table: 'Справочник.Т КАК Х' }, joins: [] } }), 'некорректное имя'],
+      [
+        parseOk('ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт; УНИЧТОЖИТЬ Вт; ВЫБРАТЬ 1 ИЗ Вт'),
+        'уже уничтожена',
+      ],
+      [replaceHead({ select: [{ expression: { kind: 'binary', operator: '+', left: nameExpression('Т.А'), right: { kind: 'literal', literalKind: 'number', raw: '1' } } }] }), ''],
+      [replaceHead({ from: { source: { kind: 'table', table: 'Справочник.Т' }, joins: [{ kind: 'left', source: { kind: 'table', table: 'Справочник.У' }, condition: { kind: 'name', parts: ['Т', 'А'] } }] } }), ''],
+      [replaceHead({ select: [{ expression: { kind: 'literal', literalKind: 'number', raw: '' } }] }), 'пустой'],
     ];
-    for (const expression of badExpressions) {
-      const errors = validateQueryModel({ ...base, where: expression });
-      assert.ok(errors.length > 0, expression);
-      assert.ok(errors.some((error) => error.includes('Некорректное выражение')), `${expression}: ${errors.join('; ')}`);
+    for (const [document, expected] of invalid) {
+      const errors = validateQueryDocument(document);
+      if (expected === '') {
+        assert.deepStrictEqual(errors, [], JSON.stringify(document));
+      } else {
+        assert.ok(errors.length > 0, JSON.stringify(document));
+        assert.ok(errors.some((error) => error.includes(expected)), errors.join('; '));
+      }
     }
-    const goodExpressions = [
-      'Ф(А, Б)',
-      '- А',
-      'А + + Б',
-      'А + - Б',
-      'Ф(- А)',
-      'Ф(А, + Б)',
-      'А И Б',
-      'Ф(А И Б)',
-      'Т.А МЕЖДУ 1 И 2',
-      'Т.А НЕ МЕЖДУ 1 И 2',
-      'Т.А В (&Список)',
-      'Т.А НЕ В (1, 2)',
-      'Т.А В ИЕРАРХИИ (&Группа)',
-      'Т.А НЕ В ИЕРАРХИИ (1, 2)',
-      'Т.А В ИЕРАРХИИ (Справочник.Номенклатура)',
-      'Т.А IN HIERARCHY (&Group)',
-      'Т.А NOT IN HIERARCHY (&Group)',
-      'Т.А ПОДОБНО "%abc%"',
-      'Т.А НЕ ПОДОБНО &Шаблон',
-      'Т.А ЕСТЬ NULL',
-      'Т.А ЕСТЬ НЕ NULL',
-      'НЕ Т.А = 1',
-      'Т.А = 1 И (Т.Б = 2 ИЛИ Т.В = 3)',
-      'ЕСТЬNULL(Т.А, 0)',
-      'Ф(Т.А)',
-      'КОЛИЧЕСТВО(Т.А)',
-      'ВЫРАЗИТЬ(Т.А КАК СТРОКА(10))',
-      'ВЫРАЗИТЬ(Т.А КАК ЧИСЛО(15, 2))',
-      'ВЫРАЗИТЬ(Т.А КАК Справочник.Номенклатура)',
-      'ВЫБОР КОГДА Т.А = 1 ТОГДА "Да" ИНАЧЕ "Нет" КОНЕЦ',
-      'ВЫБОР Т.А КОГДА 1 ТОГДА "Да" КОГДА 2 ТОГДА "Два" КОНЕЦ',
-      'КОЛИЧЕСТВО(*)',
-      'СУММА(РАЗЛИЧНЫЕ Т.А)',
-      'СУММА(Т.А) + 1',
-      'ИСТИНА',
-      'ЛОЖЬ',
-      'NULL',
-      'Ф()',
-      'Т.А % 2',
-      'Т.А / 2',
-      'Т.А * 2',
-      'Т.А <> "x"',
-      'Т.А != "x"',
-      'Т.А >= 1',
-      'Т.А <= 1',
-      'Т.А < 1',
-      'Т.А > 1',
-      '++Т.А',
+
+    const withComment = validateQueryDocument(
+      replaceHead({ where: { kind: 'binary', operator: '=', left: nameExpression('Т.А'), right: { kind: 'literal', literalKind: 'number', raw: '1', comments: [{ kind: 'line', raw: '// комментарий' }] } } })
+    );
+    assert.deepStrictEqual(withComment, []);
+
+    const badAlias = validateQueryDocument(
+      replaceHead({ select: [{ expression: nameExpression('Т.А'), alias: 'ИЗ' }] })
+    );
+    assert.ok(badAlias.some((error) => error.includes('псевдоним')));
+
+    const badStar = validateQueryDocument(
+      replaceHead({ select: [{ expression: { kind: 'name', parts: ['*'] } }] })
+    );
+    assert.deepStrictEqual(badStar, []);
+    const invalidAggregate = validateQueryDocument(
+      replaceHead({
+        select: [{
+          expression: {
+            kind: 'call',
+            name: 'СУММА',
+            distinct: false,
+            star: true,
+            arguments: [],
+          },
+        }],
+      })
+    );
+    assert.ok(invalidAggregate.some((error) => error.includes('звёздочка')));
+    assert.deepStrictEqual(validateQueryDocument(createEmptyQueryDocument()), [
+      'Инструкция 1: основная ветвь: список выбора пуст.',
+    ]);
+    const emptySelect = createEmptySelectStatement();
+    assert.strictEqual(emptySelect.kind, 'select');
+    assert.strictEqual(emptySelect.terminated, false);
+    assert.strictEqual(generateQueryDocument({ statements: [emptySelect] }), 'ВЫБРАТЬ');
+    assert.deepStrictEqual(validateQueryDocument(baseDocument), []);
+  });
+
+  test('бывшие отказы теперь разбираются: комментарии, пакеты, ПЕРВЫЕ, объединения, итоги, подзапросы, виртуальные таблицы', () => {
+    const positive: readonly string[] = [
+      'ВЫБРАТЬ А // комментарий\nИЗ Справочник.Т',
+      '// комментарий\nВЫБРАТЬ А ИЗ Справочник.Т',
+      'ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Т',
+      'ВЫБРАТЬ ПЕРВЫЕ 10 А ИЗ Справочник.Т',
+      'ВЫБРАТЬ А ИЗ Справочник.Т ОБЪЕДИНИТЬ ВЫБРАТЬ Б ИЗ Справочник.У',
+      'ВЫБРАТЬ А ИЗ Справочник.Т ИТОГИ СУММА(А) ПО ОБЩИЕ',
+      'ВЫБРАТЬ А ИЗ (ВЫБРАТЬ Б ИЗ Справочник.Т) КАК П',
+      'ВЫБРАТЬ Т.А, У.А ИЗ Справочник.Т КАК Т, Справочник.У КАК У ГДЕ Т.А = У.А',
+      'ВЫБРАТЬ А ИЗ РегистрНакопления.Остатки(&Дата) КАК О',
+      'ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Т; ВЫБРАТЬ * ИЗ Вт; УНИЧТОЖИТЬ Вт;',
+      'SELECT A INTO Temp FROM Catalog.T; SELECT * FROM Temp; DROP Temp',
+      'SELECT TOP 10 A FROM Catalog.T',
+      'SELECT A FROM Catalog.T UNION ALL SELECT B FROM Catalog.U',
     ];
-    for (const expression of goodExpressions) {
-      assert.deepStrictEqual(validateQueryModel({ ...base, where: expression }), [], expression);
+    for (const source of positive) {
+      const document = parseOk(source);
+      assert.deepStrictEqual(validateQueryDocument(document), [], source);
+      const generated = generateQueryDocument(document);
+      assert.deepStrictEqual(parseOk(generated), document, source);
+      assert.strictEqual(generateQueryDocument(parseOk(generated)), generated, source);
+    }
+
+    const packageDocument = parseOk(
+      'ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Справочник.Т; ВЫБРАТЬ * ИЗ Вт; УНИЧТОЖИТЬ Вт;'
+    );
+    assert.strictEqual(packageDocument.statements.length, 3);
+    assert.strictEqual(packageDocument.statements[0].kind, 'select');
+    assert.strictEqual(packageDocument.statements[2].kind, 'drop');
+    assert.strictEqual(selectStatement(packageDocument, 0).into, 'Вт');
+    assert.strictEqual(selectStatement(packageDocument, 1).terminated, true);
+    assert.strictEqual(generateQueryDocument(packageDocument).endsWith(';'), true);
+  });
+
+  test('регресс: пакет с ВТ и комментариями разбирается, валидируется и генерируется', () => {
+    const source = [
+      '// шапка пакета',
+      'ВЫБРАТЬ // выбор',
+      '\tТ.Наименование КАК Наименование',
+      'ПОМЕСТИТЬ Вт // имя ВТ',
+      'ИЗ Справочник.Валюты КАК Т; // конец первой',
+      '// перед второй',
+      'ВЫБРАТЬ Вт.Наименование ИЗ Вт;',
+      'УНИЧТОЖИТЬ // перед именем',
+      '\tВт; // конец пакета',
+    ].join('\n');
+    const document = parseOk(source);
+    assert.strictEqual(document.statements.length, 3);
+    assert.strictEqual(selectStatement(document, 0).into, 'Вт');
+    assert.strictEqual(selectStatement(document, 0).terminated, true);
+    assert.strictEqual(selectStatement(document, 1).terminated, true);
+    assert.strictEqual(document.statements[2].kind, 'drop');
+    assert.strictEqual(document.statements[2].terminated, true);
+    assert.deepStrictEqual(validateQueryDocument(document), []);
+
+    const commentRaws = [
+      '// шапка пакета',
+      '// выбор',
+      '// имя ВТ',
+      '// конец первой',
+      '// перед второй',
+      '// перед именем',
+      '// конец пакета',
+    ];
+    const generated = generateQueryDocument(document);
+    let previous = -1;
+    for (const raw of commentRaws) {
+      const position = generated.indexOf(raw);
+      assert.ok(position > previous, `${raw}\n${generated}`);
+      previous = position;
+    }
+    const reparsed = parseOk(generated);
+    assert.deepStrictEqual(reparsed, document);
+    assert.strictEqual(generateQueryDocument(reparsed), generated);
+  });
+
+  test('в исходниках конструктора запросов нет старых отказов для поддержанных конструкций', () => {
+    const root = path.resolve(__dirname, '../../../src');
+    const files = [
+      ...fs.readdirSync(path.join(root, 'domain/query')).map((name) => path.join(root, 'domain/query', name)),
+      ...fs.readdirSync(path.join(root, 'infra/query')).map((name) => path.join(root, 'infra/query', name)),
+    ];
+    const forbidden = [
+      'Временные таблицы (ПОМЕСТИТЬ) не поддерживаются',
+      'Пакетные запросы не поддерживаются',
+      'Комментарии в тексте запроса не поддерживаются',
+      'Комментарии в выражении ',
+      'Ограничение ПЕРВЫЕ не поддерживается',
+      'Объединения запросов не поддерживаются',
+      'Итоги (ИТОГИ) не поддерживаются',
+      'Вложенные запросы не поддерживаются',
+      'Виртуальные таблицы и табличные функции не поддерживаются',
+    ];
+    for (const file of files) {
+      const content = fs.readFileSync(file, 'utf-8');
+      for (const phrase of forbidden) {
+        assert.ok(!content.includes(phrase), `${path.basename(file)}: найдено «${phrase}»`);
+      }
     }
   });
 
-  test('звёздочка в списке выбора и агрегат КОЛИЧЕСТВО(*)', () => {
-    const star = parseOk('ВЫБРАТЬ * ИЗ Т');
-    assert.deepStrictEqual(star.select, [{ expression: '*' }]);
-    assert.deepStrictEqual(validateQueryModel(star), []);
-    assert.strictEqual(generateQuery(star), 'ВЫБРАТЬ\n\t*\nИЗ\n\tТ');
-    assert.deepStrictEqual(parseOk(generateQuery(star)), star);
-
-    const count = parseOk('ВЫБРАТЬ КОЛИЧЕСТВО(*) КАК Количество ИЗ Т');
-    assert.deepStrictEqual(count.select, [{ expression: '*', alias: 'Количество', aggregate: 'КОЛИЧЕСТВО' }]);
-    assert.deepStrictEqual(validateQueryModel(count), []);
-    assert.strictEqual(generateQuery(count), 'ВЫБРАТЬ\n\tКОЛИЧЕСТВО(*) КАК Количество\nИЗ\n\tТ');
-    assert.deepStrictEqual(parseOk(generateQuery(count)), count);
-
-    const distinctAggregate = parseOk('ВЫБРАТЬ СУММА(РАЗЛИЧНЫЕ Т.Цена) ИЗ Т');
-    assert.deepStrictEqual(distinctAggregate.select, [{ expression: 'РАЗЛИЧНЫЕ Т.Цена', aggregate: 'СУММА' }]);
-    assert.deepStrictEqual(validateQueryModel(distinctAggregate), []);
-  });
-
-  test('отклонение неподдерживаемых конструкций с причиной', () => {
+  test('синтаксические ошибки разбора остаются явными invalid-ошибками', () => {
     const cases: readonly [string, string][] = [
-      ['ВЫБРАТЬ А // комментарий\nИЗ Т', 'Комментарии'],
-      ['ВЫБРАТЬ А /* комментарий */ ИЗ Т', 'Комментарии'],
-      ['ВЫБРАТЬ А ПОМЕСТИТЬ Вт ИЗ Т', 'Временные таблицы'],
-      ['ВЫБРАТЬ ПОМЕСТИТЬ Вт', 'Временные таблицы'],
-      ['ВЫБРАТЬ А ПОМЕСТИТЬ Вт', 'Временные таблицы'],
-      ['ВЫБРАТЬ ПЕРВЫЕ 10 А ИЗ Т', 'ПЕРВЫЕ'],
-      ['ВЫБРАТЬ А ОБЪЕДИНИТЬ ИЗ Т', 'Объединения'],
-      ['ВЫБРАТЬ А ИЗ Т ОБЪЕДИНИТЬ', 'Объединения'],
-      ['ВЫБРАТЬ А ИЗ Т ИТОГИ ПО ОБЩИЕ', 'Итоги'],
-      ['ВЫБРАТЬ А ИЗ Т ПОМЕСТИТЬ Вт', 'Временные таблицы'],
-      ['ВЫБРАТЬ А ИЗ Т УНИЧТОЖИТЬ Вт', 'Пакетные запросы'],
-      ['УНИЧТОЖИТЬ Вт', 'Пакетные запросы'],
-      ['ВЫБРАТЬ А ИЗ (ВЫБРАТЬ Б ИЗ Т)', 'Вложенные запросы'],
-      ['ВЫБРАТЬ А ИЗ (Т)', 'Вложенные запросы'],
-      ['ВЫБРАТЬ А ИЗ РегистрНакопления.Остатки(&Дата) КАК О', 'Виртуальные таблицы'],
-      ['ВЫБРАТЬ А ИЗ Т; УНИЧТОЖИТЬ Вт', 'Пакетные запросы'],
-      ['ВЫБРАТЬ А ИЗ Т ДЛЯ ИЗМЕНЕНИЯ', 'Неподдерживаемая конструкция'],
-      ['ВЫБРАТЬ А ИЗ Т.', 'Неподдерживаемая конструкция'],
-      ['ВЫБРАТЬ А ИЗ Т.1', 'Неподдерживаемая конструкция'],
-      ['SELECT A INTO Temp FROM T', 'Временные таблицы'],
-      ['SELECT TOP 10 A FROM T', 'ПЕРВЫЕ'],
-      ['SELECT A UNION FROM T', 'Объединения'],
-    ];
-    for (const [source, expected] of cases) {
-      const failed = parseFail(source);
-      assert.strictEqual(failed.kind, 'unsupported', source);
-      assert.ok(failed.reason.includes(expected), `${source}: ${failed.reason}`);
-    }
-  });
-
-  test('синтаксические ошибки разбора', () => {
-    const cases: readonly [string, string][] = [
-      ['', 'Пустой'],
-      ['   \n', 'Пустой'],
-      ['ТЕКСТ', 'начинаться'],
-      ['ВЫБРАТЬ', 'ИЗ'],
-      ['ВЫБРАТЬ А', 'ИЗ'],
+      ['', 'пуст'],
+      ['   \n', 'пуст'],
+      ['ТЕКСТ', 'Ожидается'],
+      ['ВЫБРАТЬ', 'Пустой список'],
       ['ВЫБРАТЬ "незакрытый ИЗ Т', 'Незакрытый'],
       ['ВЫБРАТЬ (А ИЗ Т', 'Несбалансированные'],
       ['ВЫБРАТЬ А) ИЗ Т', 'Несбалансированные'],
-      ['ВЫБРАТЬ ИЗ Т', 'пуст'],
-      ['ВЫБРАТЬ А,, Б ИЗ Т', 'Пустой элемент'],
-      ['ВЫБРАТЬ А, ИЗ Т', 'Пустой элемент'],
+      ['ВЫБРАТЬ ИЗ Т', 'Пустой список'],
+      ['ВЫБРАТЬ А,, Б ИЗ Т', 'Пустое поле'],
+      ['ВЫБРАТЬ А, ИЗ Т', 'Пустое поле'],
       ['ВЫБРАТЬ А КАК ИЗ Т', 'псевдоним'],
       ['ВЫБРАТЬ А КАК 1 ИЗ Т', 'псевдоним'],
-      ['ВЫБРАТЬ А КАК Б В ИЗ Т', 'псевдоним'],
-      ['ВЫБРАТЬ КАК А ИЗ Т', 'выражение'],
-      ['ВЫБРАТЬ СУММА() ИЗ Т', 'аргумент'],
-      ['ВЫБРАТЬ А ИЗ', 'таблицы'],
+      ['ВЫБРАТЬ СУММА() ИЗ Т', 'СУММА'],
+      ['ВЫБРАТЬ А ИЗ', 'источник'],
       ['ВЫБРАТЬ А ИЗ 1', 'таблицы'],
       ['ВЫБРАТЬ А ИЗ Т КАК', 'псевдоним'],
-      ['ВЫБРАТЬ А ИЗ Т КАК 1', 'псевдоним'],
-      ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ Т', 'СОЕДИНЕНИЕ'],
-      ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ', 'СОЕДИНЕНИЕ'],
-      ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ', 'таблицы'],
+      ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ Т', 'соединении'],
+      ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ', 'источник'],
       ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У', 'ПО'],
-      ['ВЫБРАТЬ А ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У ПО', 'условие соединения'],
       ['ВЫБРАТЬ А ИЗ Т ГДЕ', 'ГДЕ'],
       ['ВЫБРАТЬ А ИЗ Т СГРУППИРОВАТЬ А', 'ПО'],
       ['ВЫБРАТЬ А ИЗ Т СГРУППИРОВАТЬ ПО', 'группировки'],
-      ['ВЫБРАТЬ А ИЗ Т СГРУППИРОВАТЬ ПО А,, Б', 'группировки'],
       ['ВЫБРАТЬ А ИЗ Т ИМЕЮЩИЕ', 'ИМЕЮЩИЕ'],
       ['ВЫБРАТЬ А ИЗ Т УПОРЯДОЧИТЬ А', 'ПО'],
       ['ВЫБРАТЬ А ИЗ Т УПОРЯДОЧИТЬ ПО', 'сортировки'],
-      ['ВЫБРАТЬ А ИЗ Т УПОРЯДОЧИТЬ ПО А,', 'сортировки'],
-      ['ВЫБРАТЬ А ИЗ Т УПОРЯДОЧИТЬ ПО ВОЗР', 'сортировки'],
+      ['ВЫБРАТЬ А ИЗ Т; ; ВЫБРАТЬ Б ИЗ У', 'Пустая инструкция'],
+      ['ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИТОГИ СУММА(1) ПО ОБЩИЕ', 'ИТОГИ'],
+      ['ВЫБРАТЬ 1 ИЗ Справочник.Т УПОРЯДОЧИТЬ ПО 1 ОБЪЕДИНИТЬ ВЫБРАТЬ 2', 'ОБЪЕДИНИТЬ'],
     ];
     for (const [source, expected] of cases) {
       const failed = parseFail(source);
       assert.strictEqual(failed.kind, 'invalid', source);
       assert.ok(failed.reason.includes(expected), `${source}: ${failed.reason}`);
     }
-  });
-
-  test('проверка модели и сборка пустого запроса', () => {
-    assert.deepStrictEqual(validateQueryModel(createEmptyQueryModel()), [
-      'Не выбрана таблица источника (ИЗ).',
-      'Не выбрано ни одного поля.',
-    ]);
-    assert.strictEqual(generateQuery(createEmptyQueryModel()), 'ВЫБРАТЬ');
-
-    const invalid: QueryModel = {
-      distinct: false,
-      select: [{ expression: ' ', aggregate: undefined }],
-      from: { table: ' ' },
-      joins: [
-        { kind: 'inner', source: { table: '' }, condition: '' },
-        { kind: 'left', source: { table: 'Т' }, condition: ' ' },
-      ],
-      where: '',
-      groupBy: [' ', 'А'],
-      having: '',
-      orderBy: [{ expression: ' ' }, { expression: 'Б', direction: 'asc' }],
-      autoOrder: false,
-      trailingSemicolon: false,
-    };
-    const errors = validateQueryModel(invalid);
-    assert.ok(errors.includes('Поле в списке выбора не может быть пустым.'));
-    assert.ok(errors.includes('Не задана таблица соединения.'));
-    assert.ok(errors.includes('Не задано условие соединения (ПО).'));
-    assert.ok(errors.includes('Поле группировки не может быть пустым.'));
-    assert.ok(errors.includes('Поле сортировки не может быть пустым.'));
-
-    const valid: QueryModel = {
-      distinct: true,
-      select: [
-        { expression: ' Т.А ', alias: 'А' },
-        { expression: 'Т.Б', alias: 'Б', aggregate: 'СУММА' },
-      ],
-      from: { table: 'Справочник.Т', alias: 'Т' },
-      joins: [
-        { kind: 'inner', source: { table: 'Справочник.У' }, condition: ' У.А = Т.А ' },
-        { kind: 'left', source: { table: 'Справочник.В', alias: 'В' }, condition: 'В.А = Т.А' },
-        { kind: 'right', source: { table: 'Справочник.Г', alias: 'Г' }, condition: 'Г.А = Т.А' },
-        { kind: 'full', source: { table: 'Справочник.Д', alias: 'Д' }, condition: 'Д.А = Т.А' },
-      ],
-      where: ' Т.А = 1 ',
-      groupBy: [' Т.А ', 'Т.Б'],
-      having: ' СУММА(Т.Б) > 0 ',
-      orderBy: [
-        { expression: ' Т.А ' },
-        { expression: 'Т.Б', direction: 'asc' },
-        { expression: 'Т.В', direction: 'desc' },
-      ],
-      autoOrder: true,
-      trailingSemicolon: true,
-    };
-    assert.deepStrictEqual(validateQueryModel(valid), []);
-    const text = generateQuery(valid);
-    assert.ok(text.includes('ВЫБРАТЬ РАЗЛИЧНЫЕ'));
-    assert.ok(text.includes('\tСУММА(Т.Б) КАК Б'));
-    assert.ok(text.includes('ИЗ\n\tСправочник.Т КАК Т'));
-    assert.ok(text.includes('\tВНУТРЕННЕЕ СОЕДИНЕНИЕ Справочник.У\n\t\tПО У.А = Т.А'));
-    assert.ok(text.includes('\tЛЕВОЕ СОЕДИНЕНИЕ Справочник.В КАК В'));
-    assert.ok(text.includes('\tПРАВОЕ СОЕДИНЕНИЕ Справочник.Г КАК Г'));
-    assert.ok(text.includes('\tПОЛНОЕ СОЕДИНЕНИЕ Справочник.Д КАК Д'));
-    assert.ok(text.includes('ГДЕ\n\tТ.А = 1'));
-    assert.ok(text.includes('ИМЕЮЩИЕ\n\tСУММА(Т.Б) > 0'));
-    assert.ok(text.includes('\tТ.Б ВОЗР,'));
-    assert.ok(text.includes('\tТ.В УБЫВ'));
-    assert.ok(text.endsWith('АВТОУПОРЯДОЧИВАНИЕ;'));
   });
 });

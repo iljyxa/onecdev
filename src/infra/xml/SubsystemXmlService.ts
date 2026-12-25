@@ -3,7 +3,7 @@ import * as path from 'path';
 import { ConfigXmlReader } from './ConfigXmlReader';
 import { escapeXmlText, extractSimpleTag, unescapeXml, writeTextFilePreservingBomAndEol } from './XmlUtils';
 import { getMetaFolder, getMetaLabel, META_TYPES, type MetaKind } from '../../domain/MetaTypes';
-import { findObjectXmlInFolder } from '../fs/ObjectLocation';
+import { findObjectXmlInFolder, findRelativeObjectXmlInFolder } from '../fs/ObjectLocation';
 
 export type SubsystemPropertyKey =
   | 'Name'
@@ -427,7 +427,12 @@ export class SubsystemXmlService {
     const subsystem = this.readSubsystem(xmlPath);
     const children = subsystem.childSubsystems
       .map((childName) => {
-        const childXmlPath = findObjectXmlInFolder(subsystem.homeDir, 'Subsystems', childName);
+        const childXmlPath = findRelativeObjectXmlInFolder(
+          subsystem.configRoot,
+          subsystem.homeDir,
+          'Subsystems',
+          childName
+        );
         return childXmlPath
           ? this.buildSubsystemMembershipNode(childXmlPath, objectRef, nextVisited)
           : undefined;

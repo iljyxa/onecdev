@@ -17,6 +17,8 @@ export interface FakeWebviewPanel {
   readonly revealCount: () => number;
   /** Доставляет провайдеру сообщение так, как его прислал бы webview. */
   readonly receive: (message: unknown) => void;
+  /** Доставляет сообщение без автоматической подстановки sessionId. */
+  readonly receiveRaw: (message: unknown) => void;
 }
 
 export interface FakeWebviewPanelFactory {
@@ -75,13 +77,49 @@ function createFakePanel(title: string, onHtml: (panel: FakeWebviewPanel) => voi
     },
   } as unknown as vscode.WebviewPanel;
 
+  const latestQueryBuilderSessionId = (): number | undefined => {
+    for (let index = posted.length - 1; index >= 0; index--) {
+      const message = posted[index] as { type?: unknown; state?: { sessionId?: unknown } };
+      if (message.type === 'queryBuilderState' && typeof message.state?.sessionId === 'number') {
+        return message.state.sessionId;
+      }
+    }
+    for (let index = htmlHistory.length - 1; index >= 0; index--) {
+      const match = /id="onecdev-initial-state">([^<]*)<\/script>/.exec(htmlHistory[index]);
+      if (match === null) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(match[1]) as { state?: { sessionId?: unknown } };
+        if (typeof parsed.state?.sessionId === 'number') {
+          return parsed.state.sessionId;
+        }
+      } catch {
+        // Некорректный HTML в тесте не должен маскироваться подставкой sessionId.
+      }
+    }
+    return undefined;
+  };
+  const withCurrentSessionId = (message: unknown): unknown => {
+    if (
+      typeof message !== 'object' ||
+      message === null ||
+      Array.isArray(message) ||
+      'sessionId' in message
+    ) {
+      return message;
+    }
+    const sessionId = latestQueryBuilderSessionId();
+    return sessionId === undefined ? message : { ...message, sessionId };
+  };
   const fake: FakeWebviewPanel = {
     panel,
     htmlHistory,
     posted,
     isDisposed: () => disposed,
     revealCount: () => reveals,
-    receive: (message) => messages.fire(message),
+    receive: (message) => messages.fire(withCurrentSessionId(message)),
+    receiveRaw: (message) => messages.fire(message),
   };
   return fake;
 }

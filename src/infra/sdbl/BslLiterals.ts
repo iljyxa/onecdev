@@ -2,6 +2,7 @@
  * Сканирование строковых литералов BSL и кодирование многострочных строк
  * с продолжением через `|`. Чистый модуль: без vscode, fs и path.
  */
+import { tokenizeQueryStream, type QueryToken } from '../../domain/query/QueryTokenizer';
 
 export interface BslStringLiteral {
   readonly start: number;
@@ -182,7 +183,41 @@ export function isBslStringTemplateCall(scan: BslSourceScan, literal: BslStringL
   return index >= 0 && scan.tokens[index].kind === 'word' && scan.tokens[index].upper === 'СТРШАБЛОН';
 }
 
-/** В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... */
+function decodeQueryStringToken(token: QueryToken): string {
+  const raw = token.raw;
+  const quote = raw[0];
+  const inner = token.closed === false ? raw.slice(1) : raw.slice(1, -1);
+  return inner.split(quote + quote).join(quote);
+}
+
+/**
+ * В тексте запроса есть плейсхолдеры шаблона `%1`, `%2`, ... Плейсхолдером
+ * считается `%`, слитный со следующей цифрой (без пробела), в том числе после
+ * операнда: `5 %2` неоднозначен, потому что подстановка `СтрШаблон` может
+ * дать `5 + 2`. Однозначный бинарный остаток `5 % 2` разделён пробелом.
+ * Комментарии лексер отбрасывает, поэтому `// %1` не срабатывает.
+ * Содержимое строкового токена проверяется как обычный текст без повторной
+ * токенизации: иначе `//` внутри строки запроса (`"https://x/%1"`) превратил
+ * бы остаток строки в комментарий и скрыл плейсхолдер.
+ */
 export function hasBslQueryPlaceholders(queryText: string): boolean {
-  return /%\d+/u.test(queryText);
+  const tokens = tokenizeQueryStream(queryText).tokens;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.kind === 'string') {
+      if (/%\d/u.test(decodeQueryStringToken(token))) {
+        return true;
+      }
+      continue;
+    }
+    if (token.kind !== 'symbol' || token.raw !== '%') {
+      continue;
+    }
+    const next: QueryToken | undefined =
+      index + 1 < tokens.length ? tokens[index + 1] : undefined;
+    if (next?.kind === 'number' && next.start === token.end) {
+      return true;
+    }
+  }
+  return false;
 }

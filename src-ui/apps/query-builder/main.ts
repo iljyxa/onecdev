@@ -13,7 +13,5 @@ const messageBus = new MessageBus();
 
 const app = createApp(QueryBuilderApp, { initialState, messageBus });
 app.provide('messageBus', messageBus);
-app.mount('#app');
-
 messageBus.start();
-messageBus.send({ type: 'ready' });
+app.mount('#app');

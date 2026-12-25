@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { MetaObject } from '../../domain/MetaObject';
 import { ParseObjectXmlCache } from '../../infra/xml/ParseObjectXmlCache';
-import { parseObjectXml, parseObjectXmlCache } from '../../infra/xml';
+import { ObjectXmlReader, parseObjectXml, parseObjectXmlCache } from '../../infra/xml';
 
 const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
@@ -24,7 +24,7 @@ const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </MetaDataObject>
 `;
 
-suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime', () => {
+suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime и размеру', () => {
   let tmpDir: string;
   let xmlPath: string;
 
@@ -83,6 +83,80 @@ suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime', 
 
     cache.getOrParse(xmlPath, fakeParser);
     assert.strictEqual(parses, 2, 'после изменения mtime парсер должен быть вызван заново');
+  });
+
+  test('При изменении размера файла с тем же mtime кэш перечитывает результат', () => {
+    const cache = new ParseObjectXmlCache();
+    const reader = new ObjectXmlReader();
+    let parses = 0;
+    const parser = (input: string): MetaObject | null => {
+      parses++;
+      return reader.read(input);
+    };
+    const fixedTime = new Date('2030-01-01T00:00:00.000Z');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const first = cache.getOrParse(xmlPath, parser);
+    assert.strictEqual(first?.name, 'Тестовый');
+    assert.strictEqual(parses, 1);
+
+    const longerXml = SAMPLE_XML.replace('Тестовый', 'ОченьДлинноеИмя');
+    assert.ok(Buffer.byteLength(longerXml, 'utf8') > Buffer.byteLength(SAMPLE_XML, 'utf8'));
+    fs.writeFileSync(xmlPath, longerXml, 'utf-8');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const second = cache.getOrParse(xmlPath, parser);
+
+    assert.strictEqual(parses, 2, 'изменение размера при том же mtime должно сбросить кэш');
+    assert.strictEqual(second?.name, 'ОченьДлинноеИмя');
+  });
+
+  test('При изменении содержимого той же длины с тем же mtime кэш перечитывает результат', async () => {
+    const cache = new ParseObjectXmlCache();
+    const reader = new ObjectXmlReader();
+    let parses = 0;
+    const parser = (input: string): MetaObject | null => {
+      parses++;
+      return reader.read(input);
+    };
+    const fixedTime = new Date('2030-01-01T00:00:00.000Z');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const before = fs.statSync(xmlPath);
+    const first = cache.getOrParse(xmlPath, parser);
+    assert.strictEqual(first?.name, 'Тестовый');
+    assert.strictEqual(parses, 1);
+
+    const sameBytes = SAMPLE_XML.replace('Тестовый', 'ВторойАБ');
+    assert.strictEqual(Buffer.byteLength(sameBytes, 'utf8'), before.size);
+    let after = before;
+    for (let attempt = 0; attempt < 200 && after.ctimeMs === before.ctimeMs; attempt++) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      fs.writeFileSync(xmlPath, sameBytes, 'utf-8');
+      fs.utimesSync(xmlPath, fixedTime, fixedTime);
+      after = fs.statSync(xmlPath);
+    }
+    assert.strictEqual(after.size, before.size);
+    assert.strictEqual(after.mtimeMs, before.mtimeMs);
+    assert.notStrictEqual(after.ctimeMs, before.ctimeMs, 'ctime должен измениться');
+    const second = cache.getOrParse(xmlPath, parser);
+
+    assert.strictEqual(parses, 2, 'изменение содержимого при том же mtime и размере должно сбросить кэш');
+    assert.strictEqual(second?.name, 'ВторойАБ');
+  });
+
+  test('Несуществующий файл кэшируется как null без повторного вызова парсера', () => {
+    const cache = new ParseObjectXmlCache();
+    const reader = new ObjectXmlReader();
+    let parses = 0;
+    const parser = (input: string): MetaObject | null => {
+      parses++;
+      return reader.read(input);
+    };
+    const missing = path.join(tmpDir, 'НетТакого.xml');
+
+    assert.strictEqual(cache.getOrParse(missing, parser), null);
+    assert.strictEqual(cache.getOrParse(missing, parser), null);
+    assert.strictEqual(parses, 1);
   });
 
   test('LRU eviction — при превышении лимита выталкивается самая старая запись', () => {

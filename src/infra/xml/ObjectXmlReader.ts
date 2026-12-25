@@ -165,7 +165,15 @@ export class ObjectXmlReader {
       return undefined;
     }
     const nodes = getElementChildren(propertiesNode);
-    const result: { hierarchical?: boolean; hasOwners?: boolean } = {};
+    const result: {
+      hierarchical?: boolean;
+      hasOwners?: boolean;
+      periodicity?: string;
+      registerType?: string;
+      actionPeriod?: boolean;
+      baseCalculationRegisters?: readonly string[];
+      schedule?: string;
+    } = {};
     const hierarchicalNode = findDirectChildren(nodes, 'Hierarchical').at(0);
     if (hierarchicalNode) {
       const value = collectDirectText(getElementChildren(hierarchicalNode));
@@ -178,6 +186,45 @@ export class ObjectXmlReader {
     const ownersNode = findDirectChildren(nodes, 'Owners').at(0);
     if (ownersNode) {
       result.hasOwners = hasNonEmptyContent(getElementChildren(ownersNode));
+    }
+    const periodicityNode =
+      findDirectChildren(nodes, 'InformationRegisterPeriodicity').at(0) ??
+      findDirectChildren(nodes, 'Periodicity').at(0);
+    if (periodicityNode) {
+      const value = collectDirectText(getElementChildren(periodicityNode));
+      if (value !== '') {
+        result.periodicity = value;
+      }
+    }
+    const registerTypeNode = findDirectChildren(nodes, 'RegisterType').at(0);
+    if (registerTypeNode) {
+      const value = collectDirectText(getElementChildren(registerTypeNode));
+      if (value !== '') {
+        result.registerType = value;
+      }
+    }
+    const actionPeriodNode = findDirectChildren(nodes, 'ActionPeriod').at(0);
+    if (actionPeriodNode) {
+      const value = collectDirectText(getElementChildren(actionPeriodNode));
+      if (value === 'true') {
+        result.actionPeriod = true;
+      } else if (value === 'false') {
+        result.actionPeriod = false;
+      }
+    }
+    const baseRegistersNode = findDirectChildren(nodes, 'BaseCalculationRegisters').at(0);
+    if (baseRegistersNode) {
+      const names = collectBaseCalculationRegisterNames(baseRegistersNode);
+      if (names.length > 0) {
+        result.baseCalculationRegisters = names;
+      }
+    }
+    const scheduleNode = findDirectChildren(nodes, 'Schedule').at(0);
+    if (scheduleNode) {
+      const value = collectDirectText(getElementChildren(scheduleNode));
+      if (value !== '') {
+        result.schedule = value;
+      }
     }
     return Object.keys(result).length > 0 ? result : undefined;
   }
@@ -235,10 +282,12 @@ export class ObjectXmlReader {
   }
 
   private toMetaChild(tag: string, element: XmlElementNode): MetaChild {
+    const types = extractTypesFromElement(element);
     return {
       tag,
       name: extractSimpleTagFromElement(element, 'Name') ?? collectDirectText(getElementChildren(element)),
       synonym: extractSynonymFromElement(element),
+      ...(types === undefined ? {} : { types }),
     };
   }
 
@@ -518,6 +567,34 @@ export class ObjectXmlReader {
   }
 }
 
+function extractTypesFromElement(element: XmlElementNode): string[] | undefined {
+  const properties = findDirectChildren(getElementChildren(element), 'Properties').at(0);
+  if (!properties) {
+    return undefined;
+  }
+  const typeNode = findDirectChildren(getElementChildren(properties), 'Type').at(0);
+  if (!typeNode) {
+    return undefined;
+  }
+  const types: string[] = [];
+  for (const node of getElementChildren(typeNode)) {
+    const name = getElementName(node);
+    if (!name) {
+      continue;
+    }
+    const colon = name.indexOf(':');
+    const localName = colon === -1 ? name : name.slice(colon + 1);
+    if (localName !== 'Type') {
+      continue;
+    }
+    const value = collectDirectText(getElementChildren(node));
+    if (value !== '') {
+      types.push(value);
+    }
+  }
+  return types.length === 0 ? undefined : types;
+}
+
 function extractSimpleTagFromElement(element: XmlElementNode, tagName: string): string | undefined {
   const target = findFirstElement(getElementChildren(element), tagName);
   if (!target) {
@@ -555,6 +632,27 @@ function findFirstElementByLocalName(nodes: XmlNodeList, tagName: string): XmlEl
     }
   }
   return null;
+}
+
+/**
+ * Список базовых регистров расчёта: `<xr:Item>CalculationRegister.Имя</xr:Item>`
+ * (стандартный вид ссылки в `<Properties>`) либо прямой дочерний элемент с
+ * именем регистра; пустые элементы и текст между ними пропускаются.
+ */
+function collectBaseCalculationRegisterNames(node: XmlElementNode): string[] {
+  const names: string[] = [];
+  for (const child of getElementChildren(node)) {
+    if (isTextNode(child)) {
+      continue;
+    }
+    const raw = collectDirectText(getElementChildren(child));
+    if (raw === '') {
+      continue;
+    }
+    const dot = raw.lastIndexOf('.');
+    names.push(dot === -1 ? raw : raw.slice(dot + 1));
+  }
+  return names;
 }
 
 function collectDirectText(nodes: XmlNodeList): string {

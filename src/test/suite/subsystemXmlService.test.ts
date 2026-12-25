@@ -40,6 +40,51 @@ suite('SubsystemXmlService', () => {
     assert.ok(fs.readFileSync(purchasesPath, 'utf-8').includes('Catalog.Товары'));
     assert.ok(fs.readFileSync(retailPath, 'utf-8').includes('Catalog.Товары'));
   });
+
+  test('относительная циклическая ссылка дочерней подсистемы находится внутри корня', () => {
+    const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-subsystems-cycle-'));
+    try {
+      fs.writeFileSync(
+        path.join(configRoot, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="utf-8"?>
+<MetaDataObject>
+  <Configuration>
+    <Properties>
+      <Name>ТестоваяКонфигурация</Name>
+      <Synonym/>
+    </Properties>
+    <ChildObjects><Subsystem>Продажи</Subsystem></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      fs.mkdirSync(path.join(configRoot, 'Subsystems'), { recursive: true });
+      const rootXml = path.join(configRoot, 'Subsystems', 'Продажи.xml');
+      fs.writeFileSync(
+        rootXml,
+        buildSubsystemXml('Продажи', ['Catalog.Товары'], ['../../Продажи']),
+        'utf-8'
+      );
+
+      const snapshot = new SubsystemXmlService().readMembershipSnapshot(
+        configRoot,
+        'Catalog.Товары'
+      );
+
+      assert.strictEqual(snapshot.tree.length, 1);
+      const rootNode = snapshot.tree[0];
+      assert.strictEqual(rootNode.xmlPath, rootXml);
+      assert.strictEqual(rootNode.checked, true);
+      assert.strictEqual(rootNode.children.length, 1);
+      assert.strictEqual(rootNode.children[0].xmlPath, rootXml);
+      assert.strictEqual(rootNode.children[0].name, 'Продажи');
+      assert.strictEqual(rootNode.children[0].checked, true);
+      assert.deepStrictEqual(rootNode.children[0].children, []);
+      assert.deepStrictEqual(snapshot.selectedXmlPaths, [rootXml, rootXml]);
+    } finally {
+      fs.rmSync(configRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 function buildConfigXml(): string {
