@@ -1181,7 +1181,7 @@ suite('Конструктор запросов 1С: строгий разбор 
       [],
       {},
       { type: 1 },
-      { type: 'unknown' },
+      { type: 'unknown', sessionId: 1 },
       { type: 'ready', extra: 1 },
       { type: 'ready' },
       { type: 'ready', sessionId: 0 },

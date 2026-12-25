@@ -91,7 +91,7 @@ suite('Конструктор запросов 1С: протокол webview (#2
       42,
       [],
       {},
-      { type: 'unknown' },
+      { type: 'unknown', sessionId: 1 },
       { type: 'ready' },
       { type: 'ready', sessionId: 0 },
       { type: 'ready', sessionId: 1.5 },

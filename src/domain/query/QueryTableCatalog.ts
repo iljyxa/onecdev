@@ -90,10 +90,10 @@ function objectField(source: QueryVirtualFieldSource, suffix?: string): QueryVir
   };
 }
 
-function staticField(name: string, type?: string): QueryVirtualFieldRule {
+function staticField(name: string, type: string): QueryVirtualFieldRule {
   return {
     kind: 'static',
-    field: { name, synonym: name, ...(type === undefined ? {} : { type }) },
+    field: { name, synonym: name, type },
   };
 }
 
