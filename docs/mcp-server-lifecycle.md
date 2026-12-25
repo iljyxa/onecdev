@@ -107,7 +107,7 @@ stop(): Promise<void>;
 - `started` / `reuse` — ничего не показываем; `getStatus()` в обоих случаях `running: true` c реальным
   `endpoint` (для `reuse` — endpoint инстанса-владельца, «adopted»).
 - `conflict-foreign` — `buildMcpConflictPrompt` формирует сообщение с `projectRoot` занявшего процесса и
-  две кнопки: «Принудительно закрыть и запустить» → `mcpServer.forceRestart(options)` (```reclaimPort```
+  две кнопки: «Принудительно закрыть и запустить» → `mcpServer.forceRestart(options)` (`reclaimPort`
   → повторный `start`), «Сменить порт» → `workbench.action.openSettings` на `onecdev.mcp.port`.
 - `conflict-unknown` (порт занят процессом, не отвечающим нашим `/identity`) — только кнопка «Сменить
   порт»; принудительно гасить чужой процесс расширение не пытается.
@@ -115,6 +115,15 @@ stop(): Promise<void>;
 Ветвление «результат → текст/кнопки диалога» вынесено в чистый `McpConflictPrompt` и покрыто
 unit-тестом без extension host; в `Container` остаётся только исполнение выбора через
 `vscode.window.showWarningMessage`.
+
+Конфликт не ждёт клика пользователя, чтобы попасть в наблюдаемые каналы: `V8McpServer.start()` сразу
+пишет в журнал `[mcp][warn]` причину и `occupant`/`projectRoot` (с инструкцией сменить
+`onecdev.mcp.port`) и сохраняет структурированный `conflict` в `getStatus()` (`kind`, `port`,
+`occupant?`, `message`, `instruction`, `suggestedAction: 'change-port'`). Статус сбрасывается при
+успешном `start`/`reuse` и `stop`; это единственный источник записи о конфликте в журнал.
+В неинтерактивном контексте (`ExtensionMode.Test`) модальный диалог
+не открывается: старт завершается, конфликт остаётся в `getStatus().conflict` и отображается в панели
+«ИИ и MCP»; интерактивное окно по-прежнему показывает диалог с действиями.
 
 Тот же путь (`start` → `handleMcpStartResult`) используется и при рестарте по смене настройки
 `onecdev.mcp` (`wireMcpConfigurationWatcher`: `stop()` → `startMcpServer()`), и при ручном запуске из

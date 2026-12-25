@@ -21,7 +21,16 @@ export interface McpConflictPrompt {
   readonly actions: readonly string[];
 }
 
-/** Строит текст предупреждения и допустимые действия по типу конфликта старта. */
+/** Структурированное состояние конфликта для `getStatus()` и панели «ИИ и MCP». */
+export interface McpConflictStatus {
+  readonly kind: McpConflictInput['kind'];
+  readonly port: number;
+  readonly occupant?: McpServerIdentity;
+  readonly message: string;
+  readonly instruction: string;
+  readonly suggestedAction: 'change-port';
+}
+
 export function buildMcpConflictPrompt(input: McpConflictInput, port: number): McpConflictPrompt {
   if (input.kind === 'conflict-foreign') {
     return {
@@ -33,6 +42,28 @@ export function buildMcpConflictPrompt(input: McpConflictInput, port: number): M
     message: `Порт ${String(port)} занят другим процессом (не MCP onecdev).`,
     actions: [CHANGE_PORT_LABEL],
   };
+}
+
+/**
+ * Снимок конфликта без привязки к UI: используется и в лог, и в `getStatus()`,
+ * чтобы неинтерактивный запуск видел причину и инструкцию без модального окна.
+ */
+export function buildMcpConflictStatus(input: McpConflictInput, port: number): McpConflictStatus {
+  const prompt = buildMcpConflictPrompt(input, port);
+  return {
+    kind: input.kind,
+    port,
+    ...(input.kind === 'conflict-foreign' ? { occupant: input.occupant } : {}),
+    message: prompt.message,
+    instruction: `Смените порт в настройке onecdev.mcp.port (сейчас ${String(port)}) или остановите занявший порт процесс.`,
+    suggestedAction: 'change-port',
+  };
+}
+
+/** Строка журнала о конфликте: пишется сразу, не дожидаясь выбора пользователя. */
+export function formatMcpConflictLog(input: McpConflictInput, port: number): string {
+  const status = buildMcpConflictStatus(input, port);
+  return `[mcp][warn] ${status.message} ${status.instruction}`;
 }
 
 /** Транслирует выбранную пользователем метку действия в намерение. */

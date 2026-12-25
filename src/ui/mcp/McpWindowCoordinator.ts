@@ -24,6 +24,7 @@ export interface McpWindowCoordinatorDeps {
     isCurrent: () => boolean
   ) => Promise<McpConflictActionResult>;
   readonly openSettings: () => Promise<void> | void;
+  readonly isInteractive?: () => boolean;
   readonly log: (line: string) => void;
   readonly onStateChanged?: () => void;
 }
@@ -169,6 +170,11 @@ export class McpWindowCoordinator {
         return;
       }
       if (!guard.isCurrent()) {
+        return;
+      }
+      if (!(this.deps.isInteractive?.() ?? true)) {
+        // В тестовом/автоматизированном запуске не ждём клика в модальном
+        // диалоге: конфликт уже записан V8McpServer и остаётся в getStatus().
         return;
       }
       const action = await this.deps.askConflictAction(result, options, guard.isCurrent);

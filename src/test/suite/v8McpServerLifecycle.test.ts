@@ -259,6 +259,10 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
 
     const first = await server.start({ host: HOST, port });
     assert.deepStrictEqual(first, { kind: 'started', endpoint: `http://${HOST}:${String(port)}/mcp` });
+    assert.deepStrictEqual(server.getStatus(), {
+      running: true,
+      endpoint: `http://${HOST}:${String(port)}/mcp`,
+    });
 
     const second = await server.start({ host: HOST, port });
     assert.deepStrictEqual(
@@ -283,8 +287,9 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
 
   test('два инстанса на одном порту с РАЗНЫМ projectRoot: второй получает conflict-foreign с occupant', async () => {
     const port = await reserveFreePort();
+    const logB: string[] = [];
     const serverA = createServer('/tmp/onecdev-fixture/project-a', '0.4.1-a');
-    const serverB = createServer('/tmp/onecdev-fixture/project-b', '0.4.1-b');
+    const serverB = createServer('/tmp/onecdev-fixture/project-b', '0.4.1-b', logB);
     spawnedServers.push(serverA, serverB);
 
     await serverA.start({ host: HOST, port });
@@ -296,6 +301,21 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
     assert.strictEqual(resultB.occupant.projectRoot, '/tmp/onecdev-fixture/project-a');
     assert.strictEqual(resultB.occupant.pid, process.pid, 'занявший порт процесс — тот же тестовый процесс Node');
     assert.strictEqual(resultB.occupant.version, '0.4.1-a');
+
+    const status = serverB.getStatus();
+    assert.strictEqual(status.running, false);
+    assert.strictEqual(status.conflict?.kind, 'conflict-foreign');
+    assert.strictEqual(status.conflict.port, port);
+    assert.strictEqual(status.conflict.occupant?.projectRoot, '/tmp/onecdev-fixture/project-a');
+    assert.strictEqual(status.conflict.suggestedAction, 'change-port');
+    assert.ok(logB.some((line) =>
+      line.includes('[mcp][warn]')
+      && line.includes('/tmp/onecdev-fixture/project-a')
+      && line.includes('onecdev.mcp.port')),
+    'причина конфликта и occupant/projectRoot должны попадать в журнал сразу');
+
+    await serverB.stop();
+    assert.deepStrictEqual(serverB.getStatus(), { running: false });
   });
 
   test('порт занят сторонним http-сервером без /identity → conflict-unknown', async () => {
@@ -310,10 +330,19 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
       });
     });
     try {
-      const server = createServer('/tmp/onecdev-fixture/project-unknown');
+      const log: string[] = [];
+      const server = createServer('/tmp/onecdev-fixture/project-unknown', undefined, log);
       spawnedServers.push(server);
       const result = await server.start({ host: HOST, port });
       assert.deepStrictEqual(result, { kind: 'conflict-unknown' });
+      const status = server.getStatus();
+      assert.strictEqual(status.running, false);
+      assert.strictEqual(status.conflict?.kind, 'conflict-unknown');
+      assert.strictEqual('occupant' in (status.conflict ?? {}), false);
+      assert.ok(log.some((line) =>
+        line.includes('[mcp][warn]')
+        && line.includes(String(port))
+        && line.includes('onecdev.mcp.port')));
     } finally {
       await new Promise<void>((resolve) => foreign.close(() => resolve()));
     }

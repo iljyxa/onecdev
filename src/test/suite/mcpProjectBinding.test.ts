@@ -75,6 +75,7 @@ suite('McpWindowCoordinator — сериализация, поколения и 
     readonly calls: string[];
     autoStart: boolean;
     allowed: boolean;
+    interactive: boolean;
     reason?: string;
     startResult: (guard: McpOperationGuard) => Promise<McpStartResult>;
     forceResult: (guard: McpOperationGuard) => Promise<McpStartResult>;
@@ -89,6 +90,7 @@ suite('McpWindowCoordinator — сериализация, поколения и 
     const harness = {
       autoStart: true,
       allowed: true,
+      interactive: true,
       reason: undefined as string | undefined,
       stateChanges: 0,
       startResult: (): Promise<McpStartResult> => Promise.resolve({ kind: 'started', endpoint: 'http://127.0.0.1:38481/mcp' }),
@@ -122,6 +124,7 @@ suite('McpWindowCoordinator — сериализация, поколения и 
       openSettings: () => {
         calls.push('settings');
       },
+      isInteractive: () => harness.interactive,
       log: (line) => logs.push(line),
       onStateChanged: () => {
         harness.stateChanges += 1;
@@ -195,6 +198,47 @@ suite('McpWindowCoordinator — сериализация, поколения и 
     harness.conflictAction = () => Promise.resolve(undefined);
     await harness.coordinator.requestStart(true);
     assert.deepStrictEqual(harness.calls, ['start:38481', 'ask']);
+  });
+
+  test('неинтерактивный конфликт: диалог не открывается, состояние обновляется', async () => {
+    const harness = createHarness();
+    harness.interactive = false;
+    harness.startResult = () => Promise.resolve({
+      kind: 'conflict-foreign',
+      occupant: {
+        product: 'onecdev-mcp',
+        protocol: 1,
+        pid: 42,
+        projectRoot: '/other/project',
+        version: '1',
+        endpoint: 'http://127.0.0.1:38481/mcp',
+      },
+    });
+    await harness.coordinator.requestStart(true);
+
+    assert.deepStrictEqual(harness.calls, ['start:38481']);
+    assert.ok(harness.stateChanges >= 1, 'смена состояния должна обновить панель ИИ и MCP');
+  });
+
+  test('без isInteractive конфликт разрешается диалогом как в интерактивном окне', async () => {
+    const calls: string[] = [];
+    const coordinator = new McpWindowCoordinator({
+      getOptions: () => options,
+      isAutoStartEnabled: () => true,
+      isBindingAllowed: () => true,
+      bindingUnavailableReason: () => undefined,
+      startServer: () => Promise.resolve({ kind: 'conflict-unknown' }),
+      forceRestartServer: () => Promise.resolve({ kind: 'started', endpoint: 'http://127.0.0.1:38481/mcp' }),
+      stopServer: () => Promise.resolve(),
+      askConflictAction: () => {
+        calls.push('ask');
+        return Promise.resolve(undefined);
+      },
+      openSettings: () => undefined,
+      log: () => undefined,
+    });
+    await coordinator.requestStart(true);
+    assert.deepStrictEqual(calls, ['ask']);
   });
 
   test('устаревший guard после start и после диалога не запускает forceRestart', async () => {

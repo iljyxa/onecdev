@@ -9,6 +9,8 @@
 import * as assert from 'assert';
 import {
   buildMcpConflictPrompt,
+  buildMcpConflictStatus,
+  formatMcpConflictLog,
   resolveMcpConflictAction,
   FORCE_RESTART_LABEL,
   CHANGE_PORT_LABEL,
@@ -64,6 +66,32 @@ suite('infra/mcp/McpConflictPrompt', () => {
       // может оказаться посторонняя программа пользователя, поэтому доступна
       // только смена порта расширением.
       assert.deepStrictEqual(prompt.actions, [CHANGE_PORT_LABEL]);
+    });
+  });
+
+  suite('buildMcpConflictStatus и журнал', () => {
+    test('conflict-foreign: статус содержит occupant, инструкцию сменить порт и suggestedAction', () => {
+      const occupant = buildIdentity({ projectRoot: '/Users/dev/other-project' });
+      const status = buildMcpConflictStatus({ kind: 'conflict-foreign', occupant }, 38481);
+
+      assert.strictEqual(status.kind, 'conflict-foreign');
+      assert.strictEqual(status.port, 38481);
+      assert.deepStrictEqual(status.occupant, occupant);
+      assert.ok(status.message.includes('/Users/dev/other-project'));
+      assert.ok(status.instruction.includes('onecdev.mcp.port'));
+      assert.ok(status.instruction.includes('38481'));
+      assert.strictEqual(status.suggestedAction, 'change-port');
+    });
+
+    test('conflict-unknown: статус без occupant, журнал содержит причину и инструкцию', () => {
+      const status = buildMcpConflictStatus({ kind: 'conflict-unknown' }, 12345);
+
+      assert.strictEqual(status.kind, 'conflict-unknown');
+      assert.strictEqual('occupant' in status, false);
+      const line = formatMcpConflictLog({ kind: 'conflict-unknown' }, 12345);
+      assert.ok(line.startsWith('[mcp][warn] '));
+      assert.ok(line.includes('12345'));
+      assert.ok(line.includes('onecdev.mcp.port'));
     });
   });
 
