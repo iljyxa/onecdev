@@ -1,5 +1,13 @@
 <template>
   <div class="source-editor">
+    <div class="row">
+      <label>Вид источника
+        <select :value="source.kind" @change="setSourceKind(($event.target as HTMLSelectElement).value)">
+          <option value="table">Таблица</option>
+          <option value="subquery">Подзапрос</option>
+        </select>
+      </label>
+    </div>
     <template v-if="source.kind === 'table'">
       <div class="row">
         <label class="grow">Таблица
@@ -52,6 +60,14 @@
           </button>
         </div>
         <button type="button" class="secondary" @click="addParameter">Добавить параметр</button>
+        <button
+          v-if="source.parameters !== undefined"
+          type="button"
+          class="secondary"
+          @click="removeParameters"
+        >
+          Убрать скобки параметров
+        </button>
       </div>
     </template>
     <template v-else-if="source.kind === 'subquery'">
@@ -115,6 +131,10 @@ import type {
   QuerySubquerySource,
   QueryTableSource,
 } from '../../../../src/domain/query/QueryModel';
+import {
+  convertSubquerySourceToTable,
+  convertTableSourceToSubquery,
+} from '../../../../src/domain/query/QuerySourceConversion';
 import { commentsToText, withComments } from '../comments';
 import { QUERY_BUILDER_UI_KEY } from '../context';
 import QueryExpressionInput from './QueryExpressionInput.vue';
@@ -256,6 +276,31 @@ function removeParameter(index: number): void {
           parameters: current.parameters.filter((_, position) => position !== index),
         }
   );
+}
+
+function setSourceKind(value: string): void {
+  const current = source.value;
+  if ((value !== 'table' && value !== 'subquery') || current.kind === value) {
+    return;
+  }
+  parameterKeys.value = resetQueryBuilderRowKeys(parameterKeys.value, 0);
+  if (value === 'subquery') {
+    emitSource(convertTableSourceToSubquery(current as QueryTableSource));
+    return;
+  }
+  emitSource(convertSubquerySourceToTable(current as QuerySubquerySource));
+}
+
+function removeParameters(): void {
+  parameterKeys.value = resetQueryBuilderRowKeys(parameterKeys.value, 0);
+  updateTable((current) => {
+    if (current.parameters === undefined) {
+      return current;
+    }
+    const rest = { ...current };
+    Reflect.deleteProperty(rest, 'parameters');
+    return rest;
+  });
 }
 
 function setComments(value: string): void {

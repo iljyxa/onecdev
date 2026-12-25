@@ -556,16 +556,21 @@ function buildKnownSource(
   origin: QueryResolvedField['origin'],
   budget: FieldResolutionBudget
 ): ResolvedSourceInternal {
-  if (!reserveFields(budget, fields.length)) {
+  // `*` — внутренний маркер неизвестных полей ВТ/подзапроса, а не колонка:
+  // в подсказки и разрешённые поля он не попадает, а источник считается
+  // неполностью известным, чтобы `*` и дальше раскрывался как неизвестный.
+  const unknown = fields.some((field) => field.name === '*');
+  const knownFields = fields.filter((field) => field.name !== '*');
+  if (!reserveFields(budget, knownFields.length)) {
     return { resolved: { alias, table, fields: [] }, fieldsKnown: false };
   }
   return {
     resolved: {
       alias,
       table,
-      fields: fields.map((field) => toResolvedField(field, alias, origin)),
+      fields: knownFields.map((field) => toResolvedField(field, alias, origin)),
     },
-    fieldsKnown: true,
+    fieldsKnown: !unknown,
   };
 }
 

@@ -27,7 +27,7 @@ import {
 } from '../../domain/query/QueryTableCatalog';
 import { getStandardAttributePresentation, getStandardAttributeQueryName } from '../../domain/StandardAttribute';
 import { MetaPathResolver } from '../fs/MetaPathResolver';
-import { isRealPathInsideRoot } from '../fs/ObjectLocation';
+import { resolveRealPathInsideRoot } from '../fs/ObjectLocation';
 import { parseConfigXml, parseObjectXml } from '../xml';
 import { ONE_C_TYPE_NAMES } from '../repository/RepositoryObjectNames';
 
@@ -108,6 +108,7 @@ interface CachedFields {
 
 interface ResolvedObjectFiles {
   readonly xmlPath: string;
+  readonly readXmlPath: string;
   readonly objectFingerprint: string;
   readonly objectInfo: MetaObject | null;
 }
@@ -292,7 +293,8 @@ export class QueryMetadataService {
           virtualTable: virtualDef.name,
           parameters: virtualDef.parameters,
         };
-        let fieldGroups = this.loadFieldGroups(resolved);
+        const fieldGroups = this.loadFieldGroups(resolved);
+        let baseGroups: QueryTableFieldGroups | undefined;
         let scheduleResources: readonly QueryMetadataField[] | undefined;
         const dependencyFingerprints: string[] = [];
         if (virtualDef.name === 'ДанныеГрафика') {
@@ -312,12 +314,12 @@ export class QueryMetadataService {
               baseName
             );
             if (baseRegister === undefined) {
-              // Базовый регистр отсутствует в выгрузке: сохраняем прежний
-              // фолбэк на поля основного регистра, но отпечаток зависимости
-              // меняется, когда XML базового регистра появится.
+              // Базовый регистр отсутствует в выгрузке: поля регистра-хозяина
+              // остаются в таблице, производных полей базового регистра нет;
+              // отпечаток зависимости меняется, когда XML базового регистра появится.
               dependencyFingerprints.push('base:missing');
             } else {
-              fieldGroups = this.loadFieldGroups(baseRegister);
+              baseGroups = this.loadFieldGroups(baseRegister);
               dependencyFingerprints.push(
                 `${baseRegister.xmlPath}|${baseRegister.objectFingerprint}`
               );
@@ -331,6 +333,7 @@ export class QueryMetadataService {
             buildVirtualTableFields(virtualDef, fieldGroups, {
               periodic: isPeriodicRegister(objectInfo.properties),
               ...(scheduleResources === undefined ? {} : { scheduleResources }),
+              ...(baseGroups === undefined ? {} : { baseGroups }),
             }),
           dependencyFingerprints.join(';')
         );
@@ -452,15 +455,21 @@ export class QueryMetadataService {
     if (xmlPath === null) {
       return undefined;
     }
-    const objectFingerprint = fileFingerprint(xmlPath);
-    /* c8 ignore next 3 -- гонка с удалением файла между resolveXml (existsSync) и statSync; ветка защитная и детерминированно не воспроизводится */
+    const readXmlPath = resolveRealPathInsideRoot(configRoot, xmlPath);
+    /* c8 ignore next 3 -- гонка с удалением файла между resolveXml (existsSync) и realpathSync; ветка защитная и детерминированно не воспроизводится */
+    if (readXmlPath === undefined) {
+      return undefined;
+    }
+    const objectFingerprint = fileFingerprint(readXmlPath);
+    /* c8 ignore next 3 -- гонка с удалением файла между realpathSync и statSync; ветка защитная и детерминированно не воспроизводится */
     if (objectFingerprint === undefined) {
       return undefined;
     }
     return {
       xmlPath,
+      readXmlPath,
       objectFingerprint,
-      objectInfo: this.loadObject(xmlPath, objectFingerprint),
+      objectInfo: this.loadObject(readXmlPath, objectFingerprint),
     };
   }
 
@@ -534,20 +543,21 @@ export class QueryMetadataService {
   private loadConfig(configRoot: string): CachedConfig | undefined {
     const configPath = path.join(configRoot, 'Configuration.xml');
     try {
-      if (!isRealPathInsideRoot(configRoot, configPath)) {
+      const realConfigPath = resolveRealPathInsideRoot(configRoot, configPath);
+      if (realConfigPath === undefined) {
         // Configuration.xml тоже может оказаться симлинком/джункшном наружу:
         // не читаем его и не отдаём каталог по внешнему файлу.
         this.configCache.delete(configPath);
         this.tablesCache.delete(configRoot);
         return undefined;
       }
-      const stat = fs.statSync(configPath);
+      const stat = fs.statSync(realConfigPath);
       const fingerprint = `${stat.mtimeMs.toString()}:${stat.size.toString()}:${stat.ctimeMs.toString()}`;
       const cached = this.configCache.get(configPath);
       if (cached?.fingerprint === fingerprint) {
         return cached;
       }
-      const info = parseConfigXml(configPath);
+      const info = parseConfigXml(realConfigPath);
       const loaded = { fingerprint, info };
       this.configCache.set(configPath, loaded);
       return loaded;
@@ -590,7 +600,8 @@ function fileFingerprint(filePath: string): string | undefined {
 function safeFileFingerprint(configRoot: string, filePath: string): string | undefined {
   // Кандидат из Configuration.xml может оказаться симлинком наружу: такой
   // файл не читаем и не отдаём его stat-отпечаток, считаем отсутствующим.
-  return isRealPathInsideRoot(configRoot, filePath) ? fileFingerprint(filePath) : undefined;
+  const realPath = resolveRealPathInsideRoot(configRoot, filePath);
+  return realPath === undefined ? undefined : fileFingerprint(realPath);
 }
 
 function isPeriodicRegister(properties: MetaObjectProperties | undefined): boolean {

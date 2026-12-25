@@ -49,7 +49,17 @@ import {
 } from '../../domain/query/QueryModel';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
-import { queryDocumentBudgetViolation } from '../../domain/query/QueryDocumentBudget';
+import {
+  MAX_JSON_SERIALIZATION_DEPTH,
+  queryDocumentBudgetViolation,
+  withinJsonSerializationDepth,
+} from '../../domain/query/QueryDocumentBudget';
+import {
+  convertSubquerySourceToTable,
+  convertTableSourceToSubquery,
+  createDefaultSubqueryQuery,
+  createDefaultSubquerySource,
+} from '../../domain/query/QuerySourceConversion';
 import { parseQueryBuilderUiMessage } from '../../ui/views/queryBuilder/queryBuilderMessages';
 
 function parseOk(source: string): QueryDocument {
@@ -66,6 +76,7 @@ function initialState(
   fields: Readonly<Record<string, readonly { name: string; synonym?: string; type?: string }[]>> = {}
 ): QueryBuilderStateDto {
   return {
+    sessionId: 1,
     mode: 'create',
     document,
     activeStatementIndex,
@@ -495,6 +506,16 @@ suite('Конструктор запросов 1С: чистая UI-логика
     const subquery = parseOk('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1) КАК П');
     const subqueryUi = createQueryBuilderUiState({ ...state, document: subquery });
     assert.deepStrictEqual(availableQueryBuilderFields(subqueryUi), emptyFields);
+    const starTemp = parseOk([
+      'ВЫБРАТЬ * ПОМЕСТИТЬ ВтЗвёздочка ИЗ Справочник.Неизвестная КАК Т;',
+      'ВЫБРАТЬ * ИЗ ВтЗвёздочка КАК Вр',
+    ].join('\n'));
+    const starTempUi = createQueryBuilderUiState({
+      ...state,
+      document: starTemp,
+      activeStatementIndex: 1,
+    });
+    assert.deepStrictEqual(availableQueryBuilderFields(starTempUi), emptyFields);
   });
 
   test('availableFields не дублирует одинаковые поля источников', () => {
@@ -1096,6 +1117,84 @@ suite('Конструктор запросов 1С: чистая UI-логика
     assert.strictEqual(ui.statusMessage, '');
   });
 
+  test('преобразование вида источника сохраняет псевдоним и комментарии', () => {
+    const defaultQuery = createDefaultSubqueryQuery();
+    assert.deepStrictEqual(
+      defaultQuery.head.select.map((item) => item.alias),
+      ['Поле']
+    );
+    assert.strictEqual(
+      generateQueryDocument({ statements: [{ kind: 'select', query: defaultQuery, terminated: false }] }),
+      'ВЫБРАТЬ\n\t1 КАК Поле'
+    );
+    assert.deepStrictEqual(createDefaultSubquerySource(), {
+      kind: 'subquery',
+      alias: 'Подзапрос',
+      query: defaultQuery,
+    });
+    assert.strictEqual(createDefaultSubquerySource('  ').alias, 'Подзапрос');
+    assert.strictEqual(createDefaultSubquerySource(' П ').alias, 'П');
+
+    const comment = { kind: 'line' as const, raw: '// источник' };
+    assert.deepStrictEqual(convertTableSourceToSubquery({ kind: 'table', table: '' }), {
+      kind: 'subquery',
+      alias: 'Подзапрос',
+      query: defaultQuery,
+    });
+    assert.deepStrictEqual(
+      convertTableSourceToSubquery({ kind: 'table', table: 'Т', alias: ' Т1 ', comments: [comment] }),
+      {
+        kind: 'subquery',
+        alias: 'Т1',
+        query: defaultQuery,
+        comments: [comment],
+      }
+    );
+    assert.deepStrictEqual(
+      convertTableSourceToSubquery({ kind: 'table', table: 'Т', alias: '   ' }),
+      {
+        kind: 'subquery',
+        alias: 'Подзапрос',
+        query: defaultQuery,
+      }
+    );
+    assert.deepStrictEqual(
+      convertSubquerySourceToTable({ kind: 'subquery', alias: ' П ', query: defaultQuery, comments: [comment] }),
+      { kind: 'table', table: '', alias: 'П', comments: [comment] }
+    );
+    assert.deepStrictEqual(
+      convertSubquerySourceToTable({ kind: 'subquery', alias: ' ', query: defaultQuery }),
+      { kind: 'table', table: '' }
+    );
+  });
+
+  test('withinJsonSerializationDepth ограничивает фактическую вложенность объектов и массивов', () => {
+    assert.strictEqual(withinJsonSerializationDepth(null), true);
+    assert.strictEqual(withinJsonSerializationDepth(42), true);
+    assert.strictEqual(withinJsonSerializationDepth([1, 'а', null, {}]), true);
+
+    let allowed: unknown = 1;
+    for (let index = 0; index < MAX_JSON_SERIALIZATION_DEPTH; index++) {
+      allowed = { next: allowed };
+    }
+    assert.strictEqual(withinJsonSerializationDepth(allowed), true);
+
+    let arrayAllowed: unknown = 1;
+    for (let index = 0; index < MAX_JSON_SERIALIZATION_DEPTH; index++) {
+      arrayAllowed = [arrayAllowed];
+    }
+    assert.strictEqual(withinJsonSerializationDepth(arrayAllowed), true);
+
+    let rejected: unknown = 1;
+    for (let index = 0; index <= MAX_JSON_SERIALIZATION_DEPTH; index++) {
+      rejected = { next: rejected };
+    }
+    assert.strictEqual(withinJsonSerializationDepth(rejected), false);
+
+    const deepFieldAccess = parseOk(`ВЫБРАТЬ (1)${'.Поле'.repeat(MAX_JSON_SERIALIZATION_DEPTH + 10)}`);
+    assert.strictEqual(withinJsonSerializationDepth(deepFieldAccess), false);
+  });
+
   test('queryDocumentBudgetViolation принимает плоские значения и null в пределах лимита', () => {
     assert.strictEqual(queryDocumentBudgetViolation(null), undefined);
     assert.strictEqual(queryDocumentBudgetViolation({ statements: [], trailingComments: null }), undefined);
@@ -1202,7 +1301,7 @@ suite('Конструктор запросов 1С: чистая UI-логика
       }
       assert.notStrictEqual(updateMessage.document, document);
       assert.strictEqual(generateQueryDocument(updateMessage.document), expectedText);
-      const parsedUpdate = parseQueryBuilderUiMessage(updateMessage);
+      const parsedUpdate = parseQueryBuilderUiMessage({ ...updateMessage, sessionId: 1 });
       if (parsedUpdate?.type !== 'update') {
         assert.fail('хост должен принять update с глубокой плоской цепочкой');
       }
@@ -1216,7 +1315,7 @@ suite('Конструктор запросов 1С: чистая UI-логика
       }
       assert.notStrictEqual(confirmMessage.document, document);
       assert.strictEqual(generateQueryDocument(confirmMessage.document), expectedText);
-      const parsedConfirm = parseQueryBuilderUiMessage(confirmMessage);
+      const parsedConfirm = parseQueryBuilderUiMessage({ ...confirmMessage, sessionId: 1 });
       if (parsedConfirm?.type !== 'confirm') {
         assert.fail('хост должен принять confirm с глубокой плоской цепочкой');
       }

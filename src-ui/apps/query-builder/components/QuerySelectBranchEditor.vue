@@ -99,7 +99,8 @@
 
     <div class="section-title">Источник (ИЗ)</div>
     <div v-if="branch.from === null" class="row">
-      <button type="button" class="secondary" @click="addFrom">Добавить источник</button>
+      <button type="button" class="secondary" @click="addFrom('table')">Добавить источник</button>
+      <button type="button" class="secondary" @click="addFrom('subquery')">Добавить подзапрос</button>
     </div>
     <div v-else>
       <QuerySourceEditor
@@ -151,7 +152,8 @@
           />
         </label>
       </div>
-      <button type="button" class="secondary" @click="addJoin">Добавить соединение</button>
+      <button type="button" class="secondary" @click="addJoin('table')">Добавить соединение</button>
+      <button type="button" class="secondary" @click="addJoin('subquery')">Добавить соединение-подзапрос</button>
     </div>
 
     <div class="section">
@@ -227,6 +229,7 @@ import {
   formatQueryNestedFieldsText,
   parseQueryNestedFieldsText,
 } from '../../../../src/domain/query/QueryExpressionListText';
+import { createDefaultSubquerySource } from '../../../../src/domain/query/QuerySourceConversion';
 import type {
   QueryCommaJoin,
   QueryExplicitJoin,
@@ -544,11 +547,15 @@ function updateFrom(update: (current: QueryFromClause) => QueryFromClause): void
   );
 }
 
-function addFrom(): void {
+function defaultSource(kind: QuerySource['kind']): QuerySource {
+  return kind === 'subquery' ? createDefaultSubquerySource() : { kind: 'table', table: '' };
+}
+
+function addFrom(kind: QuerySource['kind'] = 'table'): void {
   joinKeys.value = resetQueryBuilderRowKeys(joinKeys.value, 0);
   updateBranch((current) => ({
     ...current,
-    from: { source: { kind: 'table', table: '' }, joins: [] },
+    from: { source: defaultSource(kind), joins: [] },
   }));
 }
 
@@ -570,7 +577,7 @@ function updateJoin(index: number, update: (join: QueryJoin) => QueryJoin): void
   }));
 }
 
-function addJoin(): void {
+function addJoin(kind: QuerySource['kind'] = 'table'): void {
   joinKeys.value = appendQueryBuilderRowKey(joinKeys.value);
   updateFrom((current) => ({
     ...current,
@@ -578,7 +585,7 @@ function addJoin(): void {
       ...current.joins,
       {
         kind: 'inner',
-        source: { kind: 'table', table: '' },
+        source: defaultSource(kind),
         condition: defaultCondition(),
       },
     ],

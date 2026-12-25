@@ -71,13 +71,19 @@
     Декларации полей: правила `objectField` с источниками `dimensions`/`resources`/`attributes`/
     `standard`/`all`, `graphResource` и `QUERY_GRAPH_PERIOD_SUFFIXES` для ресурсов графика в
     `ДанныеГрафика`/`ScheduleData`, `getQueryBaseRegisterName` и правила полей базовых таблиц
-    (`Базовые<Имя>`/`Base<Имя>`);
+    (`Базовые<Имя>`/`Base<Имя>`): поля регистра-хозяина плюс производные базового регистра
+    `baseRegisterField` (измерения → `<Измерение>Разрез`, ресурсы → `<Ресурс>База`) и `Период`, без
+    статического `База` и без реквизитов базового регистра;
   - `QueryFieldResolver.ts` (новый) — вычисление полей/псевдонимов ВТ, подзапросов и источников (элемент
     с `nestedFields` даёт одну колонку — последнюю часть пути или псевдоним, поэтому подзапрос видит
     `Q.Товары`);
-  - `QueryBuilderProtocol.ts` — DTO и сообщения webview под `QueryDocument`, включая `expressionErrors`,
-    `nestedFields`/`QuerySelectNestedFieldDto`, `indexBy` (в `QuerySelectStatement`), `forUpdate` и
-    `periods` (в `QuerySelectQuery`/группировке `ИТОГИ`), `documentPending`;
+  - `QueryBuilderProtocol.ts` — DTO и сообщения webview под `QueryDocument`, включая `sessionId`
+    (`QueryBuilderStateDto` и обязательный `sessionId` входящих `QueryBuilderUiIncomingMessage`),
+    `expressionErrors`, `nestedFields`/`QuerySelectNestedFieldDto`, `indexBy` (в `QuerySelectStatement`),
+    `forUpdate` и `periods` (в `QuerySelectQuery`/группировке `ИТОГИ`), `documentPending`;
+  - `QuerySourceConversion.ts` — чистые преобразования вида источника «Таблица» ↔ «Подзапрос» для UI
+    (`createDefaultSubqueryQuery`, `createDefaultSubquerySource`, `convertTableSourceToSubquery`,
+    `convertSubquerySourceToTable`), сохраняющие псевдоним и комментарии;
   - `QueryBuilderUiState.ts` — чистая UI-логика пакета, активной инструкции, редактирования и
     автодополнения; проверка бюджета DTO перед отправкой `update`/`confirm` (`confirmQueryBuilderDocument`)
     с отправкой `documentPending` при превышении; константы сообщений блокировки
@@ -94,11 +100,13 @@
     удаление, наследования от прежних элементов нет, повторяющиеся поля разбираются независимо; псевдоним
     вложенного поля берётся только из разобранного текста, явно удалённый псевдоним не восстанавливается);
   - `QueryDocumentBudget.ts` — общий бюджет DTO (`MAX_DOCUMENT_DEPTH = 512`, `MAX_DOCUMENT_NODES = 50_000`,
-    `withinDocumentSize`, `withinDocumentDepth`, `queryDocumentBudgetViolation`) для строгого разбора
+    `MAX_JSON_SERIALIZATION_DEPTH = 1024`, `withinDocumentSize`, `withinDocumentDepth`,
+    `withinJsonSerializationDepth`, `queryDocumentBudgetViolation`) для строгого разбора
     сообщений webview, проверки в самом webview перед `update`/`confirm` и проверки запроса до открытия
     панели; подсчёт глубины согласован с DTO-парсером: плоские цепочки `binary`/`fieldAccess` и
     `comments` глубину не наращивают, чередование unary/binary и ветви `case` учитываются теми же
-    правилами.
+    правилами; отдельная проверка фактической вложенности JSON-контейнеров (объектов/массивов) до
+    создания панели не даёт `JSON.stringify` переполнить стек на плоских цепочках 5000+.
 - `src/domain/MetaObject.ts` (аддитивно) — `MetaObjectProperties.periodicity`, `MetaObjectProperties.registerType`
   (`<RegisterType>` регистра накопления: `Balance`/`Turnovers`), `MetaObjectProperties.actionPeriod`
   (`<ActionPeriod>` регистра расчёта), `MetaObjectProperties.baseCalculationRegisters`
@@ -110,8 +118,10 @@
   валидируют имена объектов из `Configuration.xml`: безопасные сегменты пути (без разделителей,
   абсолютных/дисковых имён, `.`/`..` и недопустимых в Windows символов) и containment кандидата внутри
   `configRoot`; небезопасное имя даёт `[]`/`null`. Для существующего кандидата дополнительно проверяется
-  физическая цель (`isRealPathInsideRoot`: `realpathSync` кандидата и корня), поэтому симлинк/джункшн
-  наружу не читается и считается отсутствующим; `findRelativeObjectXmlInFolder` с containment относительно
+  физическая цель (`resolveRealPathInsideRoot`: `realpathSync` кандидата и корня возвращает проверенный
+  путь внутри корня), поэтому симлинк/джункшн наружу не читается и считается отсутствующим; чтение XML
+  объекта, `Configuration.xml` и отпечатки выполняются по проверенному realpath, а не по исходному
+  имени, что закрывает окно TOCTOU между проверкой и чтением. `findRelativeObjectXmlInFolder` с containment относительно
   корня используется `MetadataCache` и `SubsystemXmlService` для относительных ссылок дочерних подсистем
   (`../../Продажи`). Через эту проверку идут `MetaPathResolver.resolveXml`/`resolveXmlCandidates` и
   `QueryMetadataService.resolveObject`, поэтому `../../outside` и абсолютные пути не читают файлы вне
@@ -127,17 +137,22 @@
     `<Schedule>` получают производные поля ресурсов связанного регистра сведений-графика с суффиксами
     `QUERY_GRAPH_PERIOD_SUFFIXES` (`БазовыйПериод`, `ПериодДействия`, `ПериодРегистрации`,
     `ФактическийПериодДействия`), без графика — остаются поля регистра расчёта; поля
-    `Базовые<Имя>`/`Base<Имя>` строятся из групп базового регистра (измерения, ресурсы, реквизиты,
-    стандартные поля) плюс `Период`, `Разрез`, `База`, а при отсутствии базового регистра в выгрузке —
-    фолбэк на группы основного регистра; в отпечаток кэша полей входит отпечаток XML графика или базового
-    регистра (или маркер отсутствия), поэтому их появление/изменение инвалидирует кэш;
+    `Базовые<Имя>`/`Base<Имя>` строятся из полей регистра-хозяина (измерения, ресурсы, реквизиты,
+    стандартные поля) плюс производные поля базового регистра по `baseRegisterField` (измерения →
+    `<Измерение>Разрез`, ресурсы → `<Ресурс>База`) и `Период`; при отсутствии базового регистра в
+    выгрузке — только поля регистра-хозяина; `Configuration.xml` и XML объектов читаются по
+    `resolveRealPathInsideRoot`, отпечатки считаются по проверенному пути; в отпечаток кэша полей входит
+    отпечаток XML графика или базового регистра (или маркер отсутствия), поэтому их
+    появление/изменение инвалидирует кэш;
   - `BslQueryLiteral.ts` — открытие/замена литерала с ведущими комментариями и пакетами; возвращает
     `QueryDocument`; `renderQueryLiteralEdit`/`renderQueryInsertion` и проверки конкатенации/шаблонов
     сохраняются;
   - `QueryConfigSelector.ts` — без изменений контракта.
 - `src/ui/views/queryBuilder/`:
-  - `QueryBuilderViewProvider.ts` — сессия хранит `QueryDocument`, `configKind`, `catalogIncomplete`,
-    `expressionErrors`, `lostDraft`, `pendingDocument`; собирает все таблицы документа рекурсивно (пакет,
+  - `QueryBuilderViewProvider.ts` — сессия хранит `sessionId`, `QueryDocument`, `configKind`,
+    `catalogIncomplete`, `expressionErrors`, `lostDraft`, `pendingDocument`; входящие сообщения с чужим
+    `sessionId` игнорируются, при открытии проверяются бюджет DTO и фактическая глубина JSON; собирает
+    все таблицы документа рекурсивно (пакет,
     объединения, подзапросы), валидирует и применяет правку с прежними guard'ами; состояние и
     предпросмотр (`update`) валидируются по снимку каталога сессии (`validationOptions`, без повторного
     `readTables`), подтверждение перечитывает актуальный каталог через `freshValidationOptions` →
@@ -149,7 +164,7 @@
     сообщения и т.п.);
   - `queryBuilderMessages.ts` — публичная точка входа входящих сообщений (реэкспорт строгого разбора
     `parseQueryBuilderUiMessage`/`parseQueryDocumentDto` из `queryDocumentMessageParser.ts` без `any`,
-    с ограничением глубины), чтобы не растить God-файл;
+    с ограничением глубины и обязательным положительным целым `sessionId`), чтобы не растить God-файл;
   - `src/ui/commands/query/QueryBuilderCommands.ts` — контракт команд не меняется.
 - `src-ui/`:
   - `shared/types/queryBuilder.ts` — реэкспорт новых типов из `QueryBuilderProtocol.ts`;
@@ -162,9 +177,13 @@
     `QuerySelectBranchEditor.vue` (включая «Вложенные
     поля» у элемента выбора — многострочное `textarea` (`list-text`, `rows=2`), чтобы не терять перевод
     строки между комментарием и именем; удаление строки выбора очищает ошибку и черновик вложенных полей),
-    `QuerySourceEditor.vue` (смена имени таблицы не сбрасывает `parameterKeys`, чтобы не терять
-    черновики/ошибки параметров; ключи сбрасываются только при смене вида источника или внешней замене
-    параметров), `QueryTotalsEditor.vue` (включая `ПЕРИОДАМИ`: периодичность, комментарии, необязательные
+    `QuerySourceEditor.vue` (селектор вида источника «Таблица»/«Подзапрос» через `QuerySourceConversion`
+    с сохранением псевдонима/комментариев, кнопка «Убрать скобки параметров» удаляет свойство
+    `parameters`, тогда как удаление последнего параметра оставляет `[]` для `Функция()`; смена имени
+    таблицы не сбрасывает `parameterKeys`, чтобы не терять черновики/ошибки параметров; ключи
+    сбрасываются только при смене вида источника или внешней замене параметров),
+    `QuerySelectBranchEditor.vue` (кнопки добавления источника-подзапроса и соединения-подзапроса),
+    `QueryTotalsEditor.vue` (включая `ПЕРИОДАМИ`: периодичность, комментарии, необязательные
     начало/конец с кнопками добавления/удаления и «Добавить/Убрать ПЕРИОДАМИ»),
     `QueryExpressionInput.vue` (AST ↔ текст через
     `parseQueryExpression`/`formatQueryExpression`), `styles.css`.
@@ -175,7 +194,8 @@
   `bslQueryLiteral.test.ts`, `queryBuilderMessages.test.ts`, `queryBuilderUiState.test.ts`,
   `queryBuilderViewProvider.test.ts`, `queryBuilderCommands.test.ts`, `queryBuilderE2E.test.ts`,
   `objectLocation.test.ts`, `metaPathResolver.test.ts`, `queryDocumentMessageParser.test.ts`,
-  `queryDocumentValidation.test.ts`.
+  `queryDocumentValidation.test.ts`, `queryKeywordsTokenizer.test.ts`, `queryDocumentParser.test.ts`,
+  `parseObjectXmlCache.test.ts`.
 - Документация: `docs/bsl-language-support.md` (разделы «Конструктор запросов 1С» — этапы 7/documenter).
 
 ## Привязка к контрактам
@@ -345,7 +365,9 @@ export type QueryTotalsGroup =
 
 `УПОРЯДОЧИТЬ ПО`, `АВТОУПОРЯДОЧИВАНИЕ` и `ИТОГИ` относятся только к `QuerySelectQuery` (после всех
 ветвей `ОБЪЕДИНИТЬ`), а не к отдельной ветви. Парсер отвергает `УПОРЯДОЧИТЬ ПО`/`ИТОГИ` до
-`ОБЪЕДИНИТЬ` и внутри ветвей объединения с явной причиной; для пакета `ИТОГИ` запрещены у инструкции с
+`ОБЪЕДИНИТЬ` и внутри ветвей объединения с явной причиной; необязательное `ВНЕШНЕЕ`/`OUTER` допускается
+только в порядке `[ВНЕШНЕЕ] ЛЕВОЕ/ПРАВОЕ/ПОЛНОЕ`, а `ВНЕШНЕЕ ЛЕВОЕ`/`OUTER LEFT JOIN` отклоняется
+как некорректный вид соединения; для пакета `ИТОГИ` запрещены у инструкции с
 `into` (результат помещается в таблицу), `УПОРЯДОЧИТЬ ПО` у `ПОМЕСТИТЬ` разбирается и сохраняется, но
 валидация/генератор не теряют его; по умолчанию порядок генерации: ветви/объединения → `УПОРЯДОЧИТЬ ПО`
 → `АВТОУПОРЯДОЧИВАНИЕ` → `ИТОГИ ... ПО ...` → `ДЛЯ ИЗМЕНЕНИЯ [Т1, Т2]` (в конце инструкции, после
@@ -609,9 +631,10 @@ export interface QueryParenExpression {
   (`QUERY_GRAPH_PERIOD_SUFFIXES`, без графика производных полей нет), `БазовыеДанные`,
   `ФактическийПериодДействия` (алиасы `ФактическиеДействия`, `ActualActionPeriod`),
   а также динамические `Базовые<Имя>`/`Base<Имя>` по каждому базовому регистру из
-  `<BaseCalculationRegisters>` — измерения, ресурсы, реквизиты и стандартные поля базового регистра,
-  плюс `Период`, `Разрез`, `База`; при отсутствии базового регистра в выгрузке — фолбэк на группы полей
-  основного регистра с теми же правилами), а также виртуальные таблицы планов/иных видов, где их
+  `<BaseCalculationRegisters>` — поля регистра-хозяина (измерения, ресурсы, реквизиты, стандартные поля)
+  и производные поля базового регистра (`<Измерение>Разрез`, `<Ресурс>База` по `baseRegisterField`)
+  плюс `Период`; при отсутствии базового регистра в выгрузке — только поля регистра-хозяина), а также
+  виртуальные таблицы планов/иных видов, где их
   предоставляет платформа (реестр расширяемый, тест сверяет состав ключей с `META_TYPES`).
   `QueryMetadataService` (`listTables`/`readTables`, `getTableSchema`/`getTableFields`,
   `getVirtualTableParameters`, `getTableFieldGroups`, проверка дочерних таблиц) через единую
@@ -658,12 +681,16 @@ export interface QueryParenExpression {
   и `findQueryVirtualTableDef(kind, name, baseRegisters?)` для каждого базового регистра дают
   `Базовые<Имя>`/`Base<Имя>`: канон зависит от алфавита имени (начинается с латинской буквы →
   `Base<Имя>`, иначе `Базовые<Имя>`), второй вариант — алиас; параметры совпадают с `БазовыеДанные`
-  (`НачалоПериода`, `КонецПериода`, `ВидРасчета`, `Условие`), поля — измерения, ресурсы, реквизиты,
-  стандартные поля (`standard`) и `Период`, `Разрез`, `База`; `getQueryBaseRegisterName` выделяет имя
-  базового регистра из имени таблицы, `requiresPeriodicity: false`. `QueryMetadataService` берёт группы
-  полей из XML базового регистра (`CalculationRegister` с этим именем), а если базовый регистр не найден
-  в выгрузке — фолбэк на группы полей основного регистра. Состав и типы производных полей `Разрез`/`База`
-  и суффиксы графика требуют сверки со справкой платформы. Общая `БазовыеДанные`/`BaseData` сохранена; регистр без
+  (`НачалоПериода`, `КонецПериода`, `ВидРасчета`, `Условие`); поля — измерения, ресурсы, реквизиты и
+  стандартные поля (`standard`) регистра-хозяина плюс производные поля базового регистра по
+  `baseRegisterField`: каждое измерение базового регистра с суффиксом `Разрез` (`<Измерение>Разрез`),
+  каждый ресурс с суффиксом `База` (`<Ресурс>База`), плюс `Период`; реквизиты базового регистра и
+  статическое поле `База` не входят. `getQueryBaseRegisterName` выделяет имя базового регистра из имени
+  таблицы, `requiresPeriodicity: false`. `QueryMetadataService` берёт группы полей хозяина из XML
+  текущего регистра, а производные поля — из XML базового регистра (`CalculationRegister` с этим
+  именем); если базовый регистр не найден в выгрузке, производных полей нет, остаются поля
+  регистра-хозяина. Состав и типы производных полей (`Разрез`/`База`) и суффиксы графика требуют сверки
+  со справкой платформы. Общая `БазовыеДанные`/`BaseData` сохранена; регистр без
   базовых регистров (или с пустым `<BaseCalculationRegisters/>`) динамических таблиц не получает.
   `normalizeQueryTableName` сводит варианты `Базовые<Имя>`/`Base<Имя>` к канону по алфавиту суффикса
   только для трёхчастного имени регистра расчёта, `isQueryBaseRegisterTableName` отличает их от
@@ -690,8 +717,10 @@ export interface QueryParenExpression {
     `resolveXmlCandidates` и `ObjectLocation`, которые валидируют безопасные сегменты пути и containment
     внутри `configRoot`: небезопасные имена (`../../outside`, абсолютные пути, разделители в имени) дают
     `null`/`[]` и пропускаются как отсутствующие, не читая файлы вне корня; для существующего кандидата
-    проверяется физическая цель (`realpathSync` кандидата и корня): симлинк/джункшн наружу считается
-    отсутствующим и не отдаёт отпечаток;
+    `resolveRealPathInsideRoot` возвращает физическую цель (`realpathSync` кандидата и корня) внутри
+    корня, и именно этот путь используется для `statSync`/`parseObjectXml`/`parseConfigXml` и
+    отпечатков, поэтому симлинк/джункшн наружу считается отсутствующим и не отдаёт отпечаток, а подмена
+    пути между проверкой и чтением не выводит чтение за корень;
   - кэш таблиц по отпечатку `Configuration.xml` дополняется кэшем полей объекта по отпечатку XML (без
     повторного `parseObjectXml` на каждый запрос поля); нижний кэш `parseObjectXml` (`ParseObjectXmlCache`)
     использует тот же отпечаток `mtimeMs:size:ctimeMs` (отсутствие файла — маркер `missing`), поэтому
@@ -739,6 +768,10 @@ export interface QueryParenExpression {
   ошибка;
 - правила размещения `УПОРЯДОЧИТЬ ПО`/`ИТОГИ`/`ДЛЯ ИЗМЕНЕНИЯ` (см. выше), корректная структура `ИТОГИ`
   (не-массив агрегатов и пустые группировки — ошибка);
+- число выходных колонок ветвей `ОБЪЕДИНИТЬ`: при переданных `options.metadataFields` ширина `*`/`Т.*`
+  считается по схеме источника, временные таблицы и подзапросы дают ширину без схемы, неизвестная ширина
+  и битые структуры не считаются доказанным несовпадением; псевдонимы источников в одной ветви без учёта
+  регистра должны быть уникальны (у подзапроса отдельная область проверки);
 - контрольный roundtrip: `generateQueryDocument(document)` разбирается `parseQueryDocument`; при ошибке
   возвращается причина; идемпотентность генерации проверяется тестами, а не только валидацией.
 
@@ -820,8 +853,13 @@ Webview проверяет документ общим бюджетом DTO (`Qu
 `undefined`/`null`, работает с reactive Proxy Vue; плоские цепочки `fieldAccess` из 5000+ `.Б` и суммы
 из 5000 слагаемых проходят клон и отправку `update`/`confirm` без `RangeError`; при фактическом
 подтверждении хоста сумма длиннее `MAX_QUERY_FLAT_CHAIN = 1024` отклоняется контрольным roundtrip
-`validateQueryDocument` (ошибка разбора, документ не меняется). Хост хранит в сессии
-`expressionErrors`, `lostDraft` и `pendingDocument`: подтверждение блокируется при `lostDraft` (приоритет),
+`validateQueryDocument` (ошибка разбора, документ не меняется). Фактическая глубина вложенности
+JSON-контейнеров проверяется `withinJsonSerializationDepth` (`MAX_JSON_SERIALIZATION_DEPTH = 1024`)
+до создания панели: запрос с цепочкой `fieldAccess` глубже лимита отклоняется предупреждением без
+изменения BSL, не доходя до `WebviewHtmlFactory`/`JSON.stringify`. Vue-обёртка подписывает все
+исходящие сообщения текущим `sessionId`, а хост игнорирует сообщения с чужим номером после
+переоткрытия панели. Хост хранит в сессии `sessionId`, `expressionErrors`, `lostDraft` и
+`pendingDocument`: подтверждение блокируется при `lostDraft` (приоритет),
 затем при `pendingDocument`, затем при ошибках выражений; при перезагрузке webview (`ready`) с
 `expressionErrors` или `pendingDocument` хост фиксирует потерю ввода (`lostDraft = true`, `expressionErrors`
 очищается, `pendingDocument` сохраняется, если был), показывает сообщение и блокирует `confirm` до
@@ -832,7 +870,8 @@ Webview проверяет документ общим бюджетом DTO (`Qu
 `lostDraft`/`pendingDocument`, сбрасывает статус блокировки черновика (`queryBuilderStatus` с
 `kind: 'idle'` и пустым сообщением), если последним был именно такой статус; чужие статусы (валидация,
 ошибка сообщения и т.п.) не стираются. При открытии статического запроса до показа панели документ проверяется тем же разбором
-`parseQueryDocumentDto` и бюджетом DTO: при превышении показывается предупреждение, панель не открывается.
+`parseQueryDocumentDto`, бюджетом DTO и фактической глубиной JSON (`withinJsonSerializationDepth`): при
+превышении показывается предупреждение, панель не открывается.
 Сессия хранит `configKind` выбранной конфигурации и `catalogIncomplete`; для CFE (`kind !== 'cf'`) каталог
 таблиц расширения не считается полным каталогом доступных таблиц, поэтому проверка отсутствия таблицы в
 метаданных отключается, структурная валидация и контрольный roundtrip сохраняются; для основной
@@ -856,7 +895,9 @@ Webview проверяет документ общим бюджетом DTO (`Qu
 `renderQueryLiteralEdit`/`renderQueryInsertion` и `encodeBslStringLiteral` не меняют контракт; ведущие
 комментарии и пакет входят в `queryText`, экранирование кавычек, префикс `|` на строках, `indent` и `eol`
 документа сохраняются. Проверки `isBslLiteralConcatenated`, `isBslStringTemplateCall`,
-`hasBslQueryPlaceholders`, нескольких литералов остаются без изменений и покрываются тестами.
+`hasBslQueryPlaceholders`, нескольких литералов остаются без изменений и покрываются тестами;
+`hasBslQueryPlaceholders` проверяет содержимое строкового токена как текст `/%\d/u` без повторной
+токенизации, поэтому `//` внутри строки (`"https://x/%1"`) не скрывает плейсхолдер.
 
 ## Сигнатуры (контракт для implementer)
 
@@ -1103,6 +1144,7 @@ export interface QueryMetadataFieldDto {
   readonly type?: string;
 }
 export interface QueryBuilderStateDto {
+  readonly sessionId: number;
   readonly mode: 'create' | 'edit';
   readonly document: QueryDocument;
   readonly activeStatementIndex: number;
@@ -1119,6 +1161,8 @@ export type QueryBuilderUiMessage =
   | { readonly type: 'documentPending' }
   | { readonly type: 'confirm'; readonly document: QueryDocument }
   | { readonly type: 'cancel' };
+export type QueryBuilderUiIncomingMessage =
+  QueryBuilderUiMessage & { readonly sessionId: number };
 export type QueryBuilderHostMessage =
   | { readonly type: 'queryBuilderState'; readonly state: QueryBuilderStateDto; readonly replaceDocument: boolean }
   | { readonly type: 'queryBuilderPreview'; readonly previewQuery: string; readonly validationErrors: readonly string[] }
@@ -1186,11 +1230,22 @@ export function applyQueryBuilderHostStatus(ui: QueryBuilderUiState, message: Qu
 // src/domain/query/QueryDocumentBudget.ts
 export const MAX_DOCUMENT_DEPTH = 512;
 export const MAX_DOCUMENT_NODES = 50_000;
+export const MAX_JSON_SERIALIZATION_DEPTH = 1024;
 export type QueryDocumentBudgetViolation = 'depth' | 'nodes';
 export function withinDocumentSize(raw: unknown): boolean;
 /** Глубина согласована с DTO-парсером: плоские binary/fieldAccess и comments не наращивают уровень. */
 export function withinDocumentDepth(raw: unknown): boolean;
+/** Фактическая вложенность JSON-объектов/массивов (для JSON.stringify до открытия панели). */
+export function withinJsonSerializationDepth(raw: unknown): boolean;
 export function queryDocumentBudgetViolation(raw: unknown): QueryDocumentBudgetViolation | undefined;
+```
+
+```ts
+// src/domain/query/QuerySourceConversion.ts
+export function createDefaultSubqueryQuery(): QuerySelectQuery;
+export function createDefaultSubquerySource(alias?: string): QuerySubquerySource;
+export function convertTableSourceToSubquery(source: QueryTableSource): QuerySubquerySource;
+export function convertSubquerySourceToTable(source: QuerySubquerySource): QueryTableSource;
 ```
 
 ```ts
@@ -1314,15 +1369,17 @@ export interface MetaChild {
     `Т.Товары.(*)`, `Т.Товары.*`, псевдонимы, комментарии пути/полей, круглые скобки; ошибки пустого
     списка, висячей запятой, недопустимого имени/псевдонима, незакрытой скобки и незавершённого пути
     `Т.Товары.`;
-  - одиночный запрос: `РАЗЛИЧНЫЕ`, `ПЕРВЫЕ N`/`TOP`, все виды соединений (включая необязательное
-    `ВНЕШНЕЕ`/`OUTER`), несколько соединений, соединения с подзапросом/ВТ/виртуальной таблицей,
+  - одиночный запрос: `РАЗЛИЧНЫЕ`, `ПЕРВЫЕ N`/`TOP`, все виды соединений (необязательное
+    `ВНЕШНЕЕ`/`OUTER` принимается только в допустимом порядке; `ВНЕШНЕЕ ЛЕВОЕ`/`OUTER LEFT JOIN`
+    отклоняются), несколько соединений, соединения с подзапросом/ВТ/виртуальной таблицей,
     `ГДЕ`, `СГРУППИРОВАТЬ ПО`, `ИМЕЮЩИЕ`, `УПОРЯДОЧИТЬ ПО` с направлениями, `АВТОУПОРЯДОЧИВАНИЕ`,
     `ИТОГИ` с агрегатами и `ПО ОБЩИЕ`, `ПО полю ИЕРАРХИЯ`, `ТОЛЬКО ИЕРАРХИЯ`, `ПЕРИОДАМИ`/`PERIODS` с
     необязательными границами периода, комментариями и порядком с `ИЕРАРХИЯ`, `ДЛЯ ИЗМЕНЕНИЯ`/`FOR UPDATE`
     с необязательным списком таблиц, комментариями и ошибками;
   - `ОБЪЕДИНИТЬ`/`ОБЪЕДИНИТЬ ВСЕ`/`UNION ALL`, правила размещения `УПОРЯДОЧИТЬ ПО`/`ИТОГИ` после
     ветвей; негативные: `УПОРЯДОЧИТЬ ПО` до `ОБЪЕДИНИТЬ`, `ИТОГИ` у `ПОМЕСТИТЬ` — `kind: 'invalid'` с
-    причиной;
+    причиной; `joinKindByKeywords` и парсер отклоняют `ВНЕШНЕЕ` перед `ЛЕВОЕ`/`ПРАВОЕ`/`ПОЛНОЕ`
+    (`OUTER LEFT JOIN`);
   - подзапросы в `ИЗ`, `ГДЕ`, `ИМЕЮЩИЕ`, `ПО`, списке выбора, `ВЫБОР`; обязательный псевдоним в `ИЗ`;
     табличные функции/виртуальные таблицы с параметрами (`Остатки(&Дата, Условие)`), вложенные
     подзапросы произвольной глубины до лимита (превышение — `unsupported` с причиной, без падения);
@@ -1412,21 +1469,24 @@ export interface MetaChild {
     `ФактическийПериодДействия` с алиасами `ФактическиеДействия`/`ActualActionPeriod`; базовые регистры
     расчёта
     (`<BaseCalculationRegisters>`): динамические `Базовые<Имя>`/`Base<Имя>` с каноном по алфавиту,
-    алиасом, параметрами `БазовыеДанные` и полями из групп базового регистра
-    (измерения/ресурсы/реквизиты/стандартные поля) плюс `Период`, `Разрез`, `База`; при отсутствии
-    базового регистра в выгрузке — фолбэк на поля основного регистра, без динамических таблиц у
-    регистра без базовых регистров; неизвестная виртуальная
+    алиасом, параметрами `БазовыеДанные`, полями регистра-хозяина
+    (измерения/ресурсы/реквизиты/стандартные поля) и производными базового регистра
+    `<Измерение>Разрез`/`<Ресурс>База` плюс `Период`, без статического `База` и реквизитов базового
+    регистра; при отсутствии базового регистра в выгрузке — только поля регистра-хозяина, без
+    динамических таблиц у регистра без базовых регистров; неизвестная виртуальная
     таблица/неизвестный объект/битый XML/отсутствующий `Configuration.xml` — пустой результат/ошибка без
     исключения; имена объектов из `Configuration.xml` с выходом за корень (`../../outside`, абсолютные
     пути, `a/b`) не читают XML вне корня (`ObjectLocation`/`MetaPathResolver`/`QueryMetadataService`,
     `resolveXml`/`resolveXmlCandidates` → `null`/`[]`, объект пропускается с `incomplete`), а симлинк/
     джункшн наружу (включая сам `Configuration.xml` перед чтением) отклоняется проверкой `realpath`;
-    относительные дочерние подсистемы (`../../Продажи`)
+    чтение объекта, `Configuration.xml` и расчёт отпечатков идут по проверенному `resolveRealPathInsideRoot`
+    пути, а не по исходному имени; относительные дочерние подсистемы (`../../Продажи`)
     находятся внутри корня в `SubsystemXmlService`/`MetadataCache`; изменение размера или содержимого XML
     при неизменном `mtimeMs` (включая правку той же длины — меняется `ctimeMs`) обновляет и верхний,
     и нижний (`ParseObjectXmlCache`) кэш; кэш таблиц и
     полей (повторный вызов не читает XML заново — проверить по mtime/смене файла и инвалидации, включая
-    отпечаток зависимости графика/базового регистра);
+    отпечаток зависимости графика/базового регистра); `ParseObjectXmlCache` проверяется на реальном
+    `ObjectXmlReader.read` по размеру/ctime/mtime и имени файла;
   - тест привязки: список видов с таблицами запросов выводится из `META_TYPES[kind].queryTables`;
     для каждого вида `getQueryTableKindDef` определён, `supportsTabularSections` совпадает с
     `META_TYPES`, префикс есть в `ONE_C_TYPE_NAMES`; каждый ключ `QUERY_TABLE_KIND_DEFS` имеет
@@ -1525,15 +1585,21 @@ export interface MetaChild {
     `ОстаткиИОбороты`); пустой документ/источник без
     псевдонима/пустая таблица; `inferQuerySelectItemName` для имени/квалифицированного имени/вызова/
     одного вложенного поля; `collectQueryMetadataTables` обходит выражения `indexBy`;
+  - резолвер: маркер `*` в источнике делает набор полей неизвестным (`fieldsKnown: false`) и не попадает
+    в `fields`;
   - UI-state: автодополнение полей ВТ, созданной предыдущей инструкцией, для активной инструкции;
     активная инструкция `УНИЧТОЖИТЬ` не даёт полей; смена активной; операции добавления/удаления/
     перемещения сохраняют комментарии и `terminated`; `trailingSemicolon` переключает завершение
     последней инструкции; предпросмотр (через `update`) содержит весь пакет; ошибки валидации
-    показываются, но локальный документ не откатывается; итеративный `cloneQueryDocument` сохраняет
+    показываются, но локальный документ не откатывается; преобразование вида источника
+    (`QuerySourceConversion`) сохраняет псевдоним/комментарии и даёт пустой `table`/дефолтный подзапрос;
+    итеративный `cloneQueryDocument` сохраняет
     прототип/собственный `__proto__`/`undefined` и работает с reactive Proxy; плоские цепочки
     `fieldAccess` 5000+ `.Б` и суммы из 5000 слагаемых проходят клон и отправку `update`/`confirm` без
     `RangeError` (фактическое подтверждение суммы >1024 отклоняется контрольным roundtrip);
-  - ViewProvider: запрос полей для виртуальной таблицы (`РегистрНакопления.ТоварыНаСкладах.Остатки`),
+    `withinJsonSerializationDepth` ограничивает фактическую вложенность JSON-контейнеров 1024;
+  - ViewProvider: игнорирование сообщений с чужим `sessionId` после переоткрытия панели, отказ открытия
+    по фактической глубине JSON; запрос полей для виртуальной таблицы (`РегистрНакопления.ТоварыНаСкладах.Остатки`),
     подзапроса и пакета; повторный запрос не дублирует; `collectQueryMetadataTables` не просит поля ВТ;
     подтверждение пакета с ВТ проходит `validateQueryDocument` и сохраняет порядок/комментарии;
     состояние/предпросмотр используют снимок каталога без повторного `readTables`, а `confirm`
@@ -1597,8 +1663,9 @@ export interface MetaChild {
   на каждой строке, включая строки комментариев и пакеты. Не заменять литерал, если он часть конкатенации/
   `СтрШаблон`/плейсхолдеров: `%`, слитный со следующей цифрой (`%1`, `%2`), считается неоднозначным
   плейсхолдером даже после операнда (`5 %2` отклоняется), а однозначный остаток `5 % 2` с пробелом
-  открывается; комментарии лексер отбрасывает (`// %1` допустим), строковые токены запроса проверяются
-  тем же правилом после раскрытия кавычек и удвоения.
+  открывается; комментарии лексер отбрасывает (`// %1` допустим); содержимое строкового токена запроса
+  проверяется как обычный текст `/%\d/u` без повторной токенизации, поэтому `//` внутри строки
+  (`"https://x/%1"`) не скрывает плейсхолдер.
 - **Совместимость существующих тестов и API**: удаление `QueryModel`/`QueryParser`/`QueryGenerator`/
   `QueryExpression` в этапе 5 ломает все их потребители; миграция выполняется одним этапом вместе с
   протоколом, Vue и тестами, до этого новые модули сосуществуют со старыми. `tokenizeQuery` сохраняет
@@ -1624,7 +1691,9 @@ export interface MetaChild {
   линейный лексер/парсер без regex-бэктрекинга, лимиты `MAX_QUERY_DEPTH = 64` (глубина вложенности) и
   `MAX_QUERY_FLAT_CHAIN = 1024` (плоские бинарные цепочки) с явным отказом `unsupported`, итеративные
   разбор/форматирование/валидация/обход резолвера и клонирование документа (`cloneQueryDocument` без
-  `JSON.stringify`), устойчивость к плоским цепочкам 5000+ узлов, отсутствие повторного `parseObjectXml`
+  `JSON.stringify`), устойчивость к плоским цепочкам 5000+ узлов, проверка фактической JSON-глубины
+  `withinJsonSerializationDepth` до открытия панели (`MAX_JSON_SERIALIZATION_DEPTH = 1024`),
+  отсутствие повторного `parseObjectXml`
   на каждый запрос и `readTables` на каждое `update` (снимок каталога, перечитывание при `confirm`);
   тест большого запроса.
 - **God-объекты (~800 строк)**: парсер/генератор/валидация/резолвер/форматтер/парсер сообщений и Vue
@@ -1639,13 +1708,17 @@ export interface MetaChild {
   `actionPeriod`/`baseCalculationRegisters`/`schedule` заполняются только в `infra/xml/ObjectXmlReader`,
   без regex вне `infra/xml` и без изменения `PropertySchema`/ruleset. Имена объектов из `Configuration.xml`
   недоверенные: `ObjectLocation` проверяет безопасные сегменты, containment и физическую цель
-  (`realpathSync`) внутри корня выгрузки (проверка действует для `MetaPathResolver` и
-  `QueryMetadataService`), поэтому симлинк/джункшн наружу не читается; относительные дочерние подсистемы
+  (`resolveRealPathInsideRoot`/`realpathSync`) внутри корня выгрузки (проверка действует для
+  `MetaPathResolver` и `QueryMetadataService`), поэтому симлинк/джункшн наружу не читается; чтение XML
+  объекта и `Configuration.xml`, а также `statSync`-отпечатки выполняются по проверенному realpath, а
+  не по исходному имени, поэтому подмена пути между проверкой и чтением не выводит чтение за корень;
+  относительные дочерние подсистемы
   ищутся `findRelativeObjectXmlInFolder` с containment относительно корня; кэши `QueryMetadataService` и
   `ParseObjectXmlCache` согласованы по отпечатку `mtimeMs:size:ctimeMs`; кэш полей регистра расчёта
   учитывает отпечаток XML графика из `<Schedule>` и базового регистра из `<BaseCalculationRegisters>`.
-  Суффиксы производных полей `ДанныеГрафика` и состав/типы полей `Базовые<Имя>` (`Разрез`/`База`)
-  требуют сверки со справкой платформы; канон `ФактическийПериодДействия` взят по справке 1С (проверка
+  Суффиксы производных полей `ДанныеГрафика` и состав полей `Базовые<Имя>` (поля регистра-хозяина и
+  производные `<Измерение>Разрез`/`<Ресурс>База`) требуют сверки со справкой платформы; канон
+  `ФактическийПериодДействия` взят по справке 1С (проверка
   на реальной платформе целевой версии не выполнялась).
 - **Поведение при отказе**: все существующие guard'ы `QueryBuilderViewProvider.confirm` (версия документа,
   закрытие/переоткрытие, disk snapshot, актуальность цели, `applyEdit`) сохраняются для `QueryDocument`;

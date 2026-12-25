@@ -196,28 +196,27 @@ function decodeQueryStringToken(token: QueryToken): string {
  * операнда: `5 %2` неоднозначен, потому что подстановка `СтрШаблон` может
  * дать `5 + 2`. Однозначный бинарный остаток `5 % 2` разделён пробелом.
  * Комментарии лексер отбрасывает, поэтому `// %1` не срабатывает.
- * Строковые токены запроса раскрываются и проверяются тем же правилом.
+ * Содержимое строкового токена проверяется как обычный текст без повторной
+ * токенизации: иначе `//` внутри строки запроса (`"https://x/%1"`) превратил
+ * бы остаток строки в комментарий и скрыл плейсхолдер.
  */
 export function hasBslQueryPlaceholders(queryText: string): boolean {
-  const pending = [queryText];
-  while (pending.length > 0) {
-    const text = pending[pending.length - 1];
-    pending.length -= 1;
-    const tokens = tokenizeQueryStream(text).tokens;
-    for (let index = 0; index < tokens.length; index++) {
-      const token = tokens[index];
-      if (token.kind === 'string') {
-        pending.push(decodeQueryStringToken(token));
-        continue;
-      }
-      if (token.kind !== 'symbol' || token.raw !== '%') {
-        continue;
-      }
-      const next: QueryToken | undefined =
-        index + 1 < tokens.length ? tokens[index + 1] : undefined;
-      if (next?.kind === 'number' && next.start === token.end) {
+  const tokens = tokenizeQueryStream(queryText).tokens;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.kind === 'string') {
+      if (/%\d/u.test(decodeQueryStringToken(token))) {
         return true;
       }
+      continue;
+    }
+    if (token.kind !== 'symbol' || token.raw !== '%') {
+      continue;
+    }
+    const next: QueryToken | undefined =
+      index + 1 < tokens.length ? tokens[index + 1] : undefined;
+    if (next?.kind === 'number' && next.start === token.end) {
+      return true;
     }
   }
   return false;

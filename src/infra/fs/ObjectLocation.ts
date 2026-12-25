@@ -92,18 +92,32 @@ export function getObjectXmlCandidates(configRoot: string, folderName: string, o
 }
 
 /**
+ * Возвращает физическую цель существующего пути, если она лежит внутри
+ * физического корня конфигурации. Возвращённый путь можно читать вместо
+ * исходного симлинка, чтобы не следовать повторно по перенаправленной ссылке.
+ */
+export function resolveRealPathInsideRoot(
+  rootPath: string,
+  candidatePath: string
+): string | undefined {
+  try {
+    const realRoot = fs.realpathSync(rootPath);
+    const realCandidate = fs.realpathSync(candidatePath);
+    return isPathInsideRoot(realRoot, realCandidate) ? realCandidate : undefined;
+  } catch {
+    // Битый симлинк или гонка удаления — кандидат не считается безопасным.
+    return undefined;
+  }
+}
+
+/**
  * Проверяет физическую цель существующего пути: симлинк/джункшн внутри
  * выгрузки не должен выводить чтение XML за пределы корня конфигурации.
  * Лексическая проверка `isPathInsideRoot` этого не ловит, поэтому для
  * существующего файла сравниваем realpath кандидата и корня.
  */
 export function isRealPathInsideRoot(rootPath: string, candidatePath: string): boolean {
-  try {
-    return isPathInsideRoot(fs.realpathSync(rootPath), fs.realpathSync(candidatePath));
-  } catch {
-    // Битый симлинк или гонка удаления — кандидат не считается безопасным.
-    return false;
-  }
+  return resolveRealPathInsideRoot(rootPath, candidatePath) !== undefined;
 }
 
 export function findObjectXmlInFolder(configRoot: string, folderName: string, objectName: string): string | null {

@@ -1310,6 +1310,173 @@ suite('Конструктор запросов 1С: валидация доку�
     );
   });
 
+  test('ОБЪЕДИНИТЬ: число колонок ветвей и ширина * по доступной схеме', () => {
+    const fields = {
+      'Справочник.Т': [{ name: 'А' }, { name: 'Б' }],
+      'Справочник.У': [{ name: 'В' }],
+    };
+    assertInvalidSource('ВЫБРАТЬ 1 ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2', 'число колонок');
+    assertValid('ВЫБРАТЬ 1, 2 ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 3, 4');
+    assertValid('ВЫБРАТЬ 1, 2 ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 3, 4 ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 5, 6');
+
+    // Без схемы ширина * неизвестна — несовпадение не доказывается.
+    assertValid('ВЫБРАТЬ 1 ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ * ИЗ Справочник.Т КАК Т');
+    assertValid('ВЫБРАТЬ * ИЗ Справочник.Т КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1');
+    assertValid('ВЫБРАТЬ * ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2');
+
+    assertValid('ВЫБРАТЬ * ИЗ Справочник.Т КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2', {
+      metadataFields: fields,
+    });
+    assertInvalidSource(
+      'ВЫБРАТЬ * ИЗ Справочник.Т КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      'число колонок',
+      { metadataFields: fields }
+    );
+    assertValid('ВЫБРАТЬ Т.* ИЗ Справочник.Т КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2', {
+      metadataFields: fields,
+    });
+    assertInvalidSource(
+      'ВЫБРАТЬ Справочник.Т.* ИЗ Справочник.Т КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      'число колонок',
+      { metadataFields: fields }
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ * ИЗ Справочник.Т КАК Т, Справочник.У КАК У ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      'число колонок',
+      { metadataFields: fields }
+    );
+    assertValid(
+      'ВЫБРАТЬ * ИЗ Справочник.Неизвестная КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      { metadataFields: fields }
+    );
+    assertValid(
+      'ВЫБРАТЬ Нет.* ИЗ Справочник.Т КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      { metadataFields: fields }
+    );
+
+    // Временные таблицы и подзапросы дают ширину без схемы метаданных.
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 КАК А, 2 КАК Б ПОМЕСТИТЬ Вт; ВЫБРАТЬ * ИЗ Вт КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      'число колонок'
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ * ИЗ (ВЫБРАТЬ 1, 2) КАК П ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      'число колонок'
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ Т.Товары.(А, Б) ИЗ Документ.Заказ КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2',
+      'число колонок'
+    );
+    assertValid(
+      'ВЫБРАТЬ * ПОМЕСТИТЬ ВтНеизв ИЗ Справочник.Неизвестная КАК Т; ВЫБРАТЬ * ИЗ ВтНеизв КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      { metadataFields: fields }
+    );
+    assertValid(
+      'ВЫБРАТЬ * ПОМЕСТИТЬ Вт2 ИЗ Справочник.Т КАК Т; ВЫБРАТЬ * ИЗ Вт2 КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2',
+      { metadataFields: fields }
+    );
+    // Повторное создание ВТ после УНИЧТОЖИТЬ обновляет её ширину.
+    assertInvalidSource(
+      'ВЫБРАТЬ * ПОМЕСТИТЬ Вт3 ИЗ Справочник.Т КАК Т; УНИЧТОЖИТЬ Вт3; ВЫБРАТЬ 1, 2, 3 ПОМЕСТИТЬ Вт3; ВЫБРАТЬ * ИЗ Вт3 КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1',
+      'число колонок',
+      { metadataFields: fields }
+    );
+  });
+
+  test('ОБЪЕДИНИТЬ: некорректные структуры ветвей не дают ложного несовпадения колонок', () => {
+    const withHead = (head: Record<string, unknown>): QueryDocument => ({
+      statements: [
+        {
+          kind: 'select',
+          terminated: false,
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression: { kind: 'name', parts: ['*'] } }],
+              from: null,
+              groupBy: [],
+              ...head,
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+        },
+      ],
+    });
+    assertInvalid(withHead({ from: { source: null, joins: [] } }), 'источник');
+    assertInvalid(
+      withHead({
+        select: [{ expression: { kind: 'name', parts: [42, '*'] } }],
+        from: null,
+      }),
+      'имя'
+    );
+    assertInvalid(
+      withHead({ from: { source: { kind: 'table', table: 'Т' }, joins: [null] } }),
+      'соединения'
+    );
+    assertInvalid(withHead({ from: 'нет' }), 'раздел ИЗ');
+    assertInvalid(
+      withHead({ from: { source: { kind: 'table', table: 'Т' }, joins: null } }),
+      'список соединений'
+    );
+    assertInvalid(
+      withHead({
+        select: [{ expression: { kind: 'name', parts: ['Т', '*'] } }],
+        from: { source: null, joins: [] },
+      }),
+      'источник'
+    );
+    assertInvalid(
+      withHead({
+        select: [{ expression: { kind: 'name', parts: ['Т', '*'] } }],
+        from: {
+          source: { kind: 'table', table: 42, alias: 42 },
+          joins: [],
+        },
+      }),
+      'имя таблицы'
+    );
+    assertInvalid(
+      withHead({
+        select: [{ expression: { kind: 'name', parts: ['*'] } }],
+        from: { source: { kind: 'subquery', query: null, alias: 'П' }, joins: [] },
+      }),
+      'запрос'
+    );
+    assertInvalid(
+      withHead({
+        select: [{ expression: { kind: 'name', parts: ['*'] } }],
+        from: { source: { kind: 'неизвестно' }, joins: [] },
+      }),
+      'неизвестный вид источника'
+    );
+  });
+
+  test('повторные псевдонимы источников одной ветви отклоняются, у подзапроса своя область', () => {
+    assertInvalidSource(
+      'ВЫБРАТЬ Т.Код ИЗ Справочник.А КАК Т, Справочник.Б КАК Т',
+      'уже используется'
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ Справочник.А КАК Т ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Б КАК т ПО 1 = 1',
+      'уже используется'
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ Справочник.А КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1 ИЗ Справочник.Б КАК Т'
+    );
+    assertValid(
+      'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ИЗ Справочник.Б КАК Т) КАК Т'
+    );
+    assertInvalidSource(
+      'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ИЗ Справочник.Б КАК Т, Справочник.В КАК Т) КАК П',
+      'уже используется'
+    );
+    assertValid('ВЫБРАТЬ 1 ИЗ Справочник.А, Справочник.Б');
+    assertValid('ВЫБРАТЬ 1 ИЗ Справочник.А КАК Т, Справочник.Б');
+  });
+
   test('выборка вложенной таблицы в списке выбора: структура nestedFields', () => {
     assertValid('ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол, *) ИЗ Документ.Заказ КАК Т');
     assertValid('ВЫБРАТЬ Т.Товары.* ИЗ Документ.Заказ КАК Т');

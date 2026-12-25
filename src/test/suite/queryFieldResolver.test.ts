@@ -666,11 +666,15 @@ suite('Конструктор запросов 1С: резолвер полей 
         'ПОМЕСТИТЬ ВтПоля ИЗ Справочник.Товары КАК Т;',
       ].join('\n'),
       'ВЫБРАТЬ ТЧ.Кол ИЗ Справочник.Товары.ТЧ КАК ТЧ;',
-      'ВЫБРАТЬ Справочник.Товары.* ПОМЕСТИТЬ ВтЗвездаПоИмени ИЗ Справочник.Товары КАК Т',
+      'ВЫБРАТЬ Справочник.Товары.* ПОМЕСТИТЬ ВтЗвездаПоИмени ИЗ Справочник.Товары КАК Т;',
+      'ВЫБРАТЬ * ИЗ ВтЗвёздочкаНеизв КАК З',
     ].join('\n'));
     const result = resolveQueryDocumentFields(document, { metadataFields: extendedMetadata });
     assert.deepStrictEqual(result.tempTables['ВтЗвёздочкаНеизв'], [{ name: '*' }]);
     assert.deepStrictEqual(result.tempTables['ВтБезИсточника'], [{ name: '*' }]);
+    assert.deepStrictEqual(result.statementSources[5].head, [
+      { alias: 'З', table: 'ВтЗвёздочкаНеизв', fields: [] },
+    ]);
     assert.deepStrictEqual(result.tempTables['ВтЗвездаПоИмени'], [
       { name: 'Код', synonym: 'Код товара', type: 'Строка' },
       { name: 'Наименование' },

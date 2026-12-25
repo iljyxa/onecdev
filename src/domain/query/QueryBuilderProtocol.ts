@@ -48,6 +48,8 @@ export interface QueryMetadataFieldDto {
 }
 
 export interface QueryBuilderStateDto {
+  /** Идентификатор сеанса панели: webview возвращает его в каждом сообщении. */
+  readonly sessionId: number;
   readonly mode: 'create' | 'edit';
   readonly document: QueryDocument;
   readonly activeStatementIndex: number;
@@ -68,6 +70,13 @@ export type QueryBuilderUiMessage =
   | { readonly type: 'documentPending' }
   | { readonly type: 'confirm'; readonly document: QueryDocument }
   | { readonly type: 'cancel' };
+
+type WithSessionId<Message> = Message extends unknown
+  ? Message & { readonly sessionId: number }
+  : never;
+
+/** Входящее на хосте сообщение webview: тот же конверт плюс id сеанса панели. */
+export type QueryBuilderUiIncomingMessage = WithSessionId<QueryBuilderUiMessage>;
 
 export type QueryBuilderHostMessage =
   | {

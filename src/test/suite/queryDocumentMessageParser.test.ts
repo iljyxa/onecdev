@@ -753,7 +753,7 @@ suite('Конструктор запросов 1С: строгий разбор 
         }
         const raw = JSON.parse(JSON.stringify(result.document)) as unknown;
         assert.deepStrictEqual(parseQueryDocumentDto(raw), result.document);
-        const message = parseQueryBuilderUiMessage({ type: 'update', document: raw });
+        const message = parseQueryBuilderUiMessage({ type: 'update', sessionId: 1, document: raw });
         if (message?.type !== 'update') {
           assert.fail(`UI-сообщение отклонено на глубине ${String(depth)}`);
         }
@@ -773,7 +773,7 @@ suite('Конструктор запросов 1С: строгий разбор 
     }
     const raw = JSON.parse(JSON.stringify(result.document)) as unknown;
     assert.deepStrictEqual(parseQueryDocumentDto(raw), result.document);
-    const message = parseQueryBuilderUiMessage({ type: 'update', document: raw });
+    const message = parseQueryBuilderUiMessage({ type: 'update', sessionId: 1, document: raw });
     if (message?.type !== 'update') {
       assert.fail('ожидалось сообщение update');
     }
@@ -1157,18 +1157,18 @@ suite('Конструктор запросов 1С: строгий разбор 
     const minimal: QueryDocument = {
       statements: [{ kind: 'select', query: minimalQuery(), terminated: false }],
     };
-    assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'ready' }), { type: 'ready' });
-    assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'cancel' }), { type: 'cancel' });
+    assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'ready', sessionId: 1 }), { type: 'ready', sessionId: 1 });
+    assert.deepStrictEqual(parseQueryBuilderUiMessage({ type: 'cancel', sessionId: 1 }), { type: 'cancel', sessionId: 1 });
     assert.deepStrictEqual(
-      parseQueryBuilderUiMessage({ type: 'requestTableFields', table: ' Справочник.Т ' }),
-      { type: 'requestTableFields', table: ' Справочник.Т ' }
+      parseQueryBuilderUiMessage({ type: 'requestTableFields', sessionId: 1, table: ' Справочник.Т ' }),
+      { type: 'requestTableFields', sessionId: 1, table: ' Справочник.Т ' }
     );
-    const update = parseQueryBuilderUiMessage({ type: 'update', document: minimal });
+    const update = parseQueryBuilderUiMessage({ type: 'update', sessionId: 1, document: minimal });
     if (update?.type !== 'update') {
       assert.fail('ожидалось сообщение update');
     }
     assert.deepStrictEqual(update.document, minimal);
-    const confirm = parseQueryBuilderUiMessage({ type: 'confirm', document: minimal });
+    const confirm = parseQueryBuilderUiMessage({ type: 'confirm', sessionId: 1, document: minimal });
     if (confirm?.type !== 'confirm') {
       assert.fail('ожидалось сообщение confirm');
     }
@@ -1183,18 +1183,25 @@ suite('Конструктор запросов 1С: строгий разбор 
       { type: 1 },
       { type: 'unknown' },
       { type: 'ready', extra: 1 },
+      { type: 'ready' },
+      { type: 'ready', sessionId: 0 },
+      { type: 'ready', sessionId: 1, extra: 1 },
       { type: 'cancel', extra: 1 },
+      { type: 'cancel' },
       { type: 'requestTableFields' },
-      { type: 'requestTableFields', table: '' },
-      { type: 'requestTableFields', table: '   ' },
-      { type: 'requestTableFields', table: 1 },
-      { type: 'requestTableFields', table: 'Т', extra: 1 },
+      { type: 'requestTableFields', sessionId: 1 },
+      { type: 'requestTableFields', sessionId: 1, table: '' },
+      { type: 'requestTableFields', sessionId: 1, table: '   ' },
+      { type: 'requestTableFields', sessionId: 1, table: 1 },
+      { type: 'requestTableFields', sessionId: 1, table: 'Т', extra: 1 },
       { type: 'update' },
-      { type: 'update', document: null },
-      { type: 'update', document: minimal, extra: 1 },
+      { type: 'update', sessionId: 1 },
+      { type: 'update', sessionId: 1, document: null },
+      { type: 'update', sessionId: 1, document: minimal, extra: 1 },
       { type: 'confirm' },
-      { type: 'confirm', document: {} },
-      { type: 'confirm', document: minimal, extra: 1 },
+      { type: 'confirm', sessionId: 1 },
+      { type: 'confirm', sessionId: 1, document: {} },
+      { type: 'confirm', sessionId: 1, document: minimal, extra: 1 },
     ];
     for (const raw of invalidMessages) {
       assert.strictEqual(parseQueryBuilderUiMessage(raw), undefined, JSON.stringify(raw));

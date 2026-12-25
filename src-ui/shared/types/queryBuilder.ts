@@ -19,5 +19,6 @@ export type {
   QueryBuilderStateDto,
   QueryBuilderStatusKind,
   QueryBuilderUiMessage,
+  QueryBuilderUiIncomingMessage,
   QueryBuilderHostMessage,
 } from '../../../src/domain/query/QueryBuilderProtocol';

@@ -5,6 +5,40 @@
  */
 export const MAX_DOCUMENT_DEPTH = 512;
 export const MAX_DOCUMENT_NODES = 50_000;
+/**
+ * Предел фактической вложенности контейнеров для обычного `JSON.stringify`
+ * (стартовое состояние webview в `WebviewHtmlFactory` и transport): плоские
+ * цепочки `binary`/`fieldAccess` не наращивают DTO-глубину, но в JSON остаются
+ * вложенными объектами и на 6000+ уровнях переполняют стек.
+ */
+export const MAX_JSON_SERIALIZATION_DEPTH = 1024;
+
+/** Итеративная проверка фактической вложенности объектов/массивов для JSON.stringify. */
+export function withinJsonSerializationDepth(raw: unknown): boolean {
+  const stack: DocumentDepthFrame[] = [{ value: raw, depth: 1 }];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    stack.length -= 1;
+    const value = frame.value;
+    if (typeof value !== 'object' || value === null) {
+      continue;
+    }
+    if (frame.depth > MAX_JSON_SERIALIZATION_DEPTH) {
+      return false;
+    }
+    const childDepth = frame.depth + 1;
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        stack.push({ value: child, depth: childDepth });
+      }
+    } else {
+      for (const child of Object.values(value)) {
+        stack.push({ value: child, depth: childDepth });
+      }
+    }
+  }
+  return true;
+}
 
 export type QueryDocumentBudgetViolation = 'depth' | 'nodes';
 

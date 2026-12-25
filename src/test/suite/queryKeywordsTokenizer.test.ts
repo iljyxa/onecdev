@@ -165,6 +165,10 @@ suite('Конструктор запросов 1С: ключевые слова 
     assert.strictEqual(joinKindByKeywords('ПРАВОЕ', 'СОЕДИНЕНИЕ'), 'right');
     assert.strictEqual(joinKindByKeywords('FULL', 'OUTER', 'JOIN'), 'full');
     assert.strictEqual(joinKindByKeywords('ВНЕШНЕЕ', 'СОЕДИНЕНИЕ'), 'inner');
+    assert.strictEqual(joinKindByKeywords('OUTER', 'LEFT', 'JOIN'), undefined);
+    assert.strictEqual(joinKindByKeywords('ВНЕШНЕЕ', 'ЛЕВОЕ', 'СОЕДИНЕНИЕ'), undefined);
+    assert.strictEqual(joinKindByKeywords('OUTER', 'RIGHT', 'JOIN'), undefined);
+    assert.strictEqual(joinKindByKeywords('OUTER', 'FULL', 'JOIN'), undefined);
     assert.strictEqual(joinKindByKeywords('LEFT', 'JOIN', 'EXTRA'), undefined);
     assert.strictEqual(joinKindByKeywords('OUTER', 'OUTER', 'JOIN'), undefined);
     assert.strictEqual(joinKindByKeywords('LEFT', 'RIGHT', 'JOIN'), undefined);

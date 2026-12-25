@@ -391,17 +391,19 @@ suite('Конструктор запросов 1С: каталог таблиц 
     );
     assert.deepStrictEqual(
       russianBase.fields.map((rule) =>
-        rule.kind === 'static' ? rule.field.name : rule.kind === 'graphResource' ? rule.suffix : rule.source
+        rule.kind === 'static'
+          ? rule.field.name
+          : rule.kind === 'graphResource'
+            ? rule.suffix
+            : rule.kind === 'baseRegisterField'
+              ? `${rule.source}:${rule.suffix}`
+              : rule.source
       ),
-      ['dimensions', 'resources', 'attributes', 'standard', 'Период', 'Разрез', 'База']
+      ['dimensions', 'resources', 'attributes', 'standard', 'Период', 'dimensions:Разрез', 'resources:База']
     );
     assert.deepStrictEqual(
       russianBase.fields.filter((rule) => rule.kind === 'static').map((rule) => rule.field),
-      [
-        { name: 'Период', synonym: 'Период', type: 'Дата' },
-        { name: 'Разрез', synonym: 'Разрез' },
-        { name: 'База', synonym: 'База' },
-      ]
+      [{ name: 'Период', synonym: 'Период', type: 'Дата' }]
     );
 
     const latinBase = findQueryVirtualTableDef('CalculationRegister', 'BaseAccruals', ['Accruals']);
@@ -586,7 +588,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
 
     const baseDef = findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый', ['Базовый']);
     assert.ok(baseDef);
-    const baseFields = buildVirtualTableFields(baseDef, {
+    const hostGroups = {
       dimensions: [{ name: 'Организация' }],
       resources: [{ name: 'Сумма', type: 'Число' }],
       attributes: [{ name: 'Комментарий' }],
@@ -594,17 +596,35 @@ suite('Конструктор запросов 1С: каталог таблиц 
         { name: 'ВидРасчета', synonym: 'Вид расчета' },
         { name: 'Регистратор', synonym: 'Регистратор' },
       ],
-    });
-    assert.deepStrictEqual(baseFields, [
-      { name: 'Организация' },
-      { name: 'Сумма', type: 'Число' },
-      { name: 'Комментарий' },
-      { name: 'ВидРасчета', synonym: 'Вид расчета' },
-      { name: 'Регистратор', synonym: 'Регистратор' },
-      { name: 'Период', synonym: 'Период', type: 'Дата' },
-      { name: 'Разрез', synonym: 'Разрез' },
-      { name: 'База', synonym: 'База' },
-    ]);
+    };
+    const baseGroups = {
+      dimensions: [{ name: 'Сотрудник', synonym: 'Сотрудник', type: 'Справочник.Сотрудники' }],
+      resources: [{ name: 'Оклад', type: 'Число' }, { name: 'Надбавка' }],
+      attributes: [{ name: 'Примечание', type: 'Строка' }],
+      standard: [{ name: 'Регистратор', synonym: 'Регистратор' }],
+    };
+    assert.deepStrictEqual(
+      buildVirtualTableFields(baseDef, hostGroups, { baseGroups }),
+      [
+        { name: 'Организация' },
+        { name: 'Сумма', type: 'Число' },
+        { name: 'Комментарий' },
+        { name: 'ВидРасчета', synonym: 'Вид расчета' },
+        { name: 'Регистратор', synonym: 'Регистратор' },
+        { name: 'Период', synonym: 'Период', type: 'Дата' },
+        {
+          name: 'СотрудникРазрез',
+          synonym: 'СотрудникРазрез',
+          type: 'Справочник.Сотрудники',
+        },
+        { name: 'ОкладБаза', type: 'Число' },
+        { name: 'НадбавкаБаза' },
+      ]
+    );
+    assert.deepStrictEqual(
+      buildVirtualTableFields(baseDef, hostGroups).map((field) => field.name),
+      ['Организация', 'Сумма', 'Комментарий', 'ВидРасчета', 'Регистратор', 'Период']
+    );
   });
 
   test('formatQueryFieldType переводит типы XML в имена типов запроса', () => {

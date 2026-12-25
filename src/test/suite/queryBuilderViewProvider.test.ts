@@ -1031,6 +1031,20 @@ suite('Конструктор запросов 1С: панель и правки
     );
   });
 
+  test('открытие запроса с фактической глубиной JSON сверх лимита не открывает панель', async () => {
+    const query = `ВЫБРАТЬ (1)${'.Поле'.repeat(1100)}`;
+    const content = `Текст = ${encodeBslStringLiteral(query, '', '\n')};`;
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    assert.strictEqual(panels.panels.length, 0);
+    assert.ok(
+      warnings.some((message) => message.includes('слишком глубокий')),
+      warnings.join('\n')
+    );
+  });
+
   test('повторное открытие переиспользует панель, dispose закрывает, collectQueryTables рекурсивно собирает таблицы', async () => {
     const editor = await openEditor('Текст = "ВЫБРАТЬ А ИЗ Т";');
     const cursor = editor.document.positionAt(editor.document.getText().indexOf('ВЫБРАТЬ'));
@@ -1354,5 +1368,33 @@ suite('Конструктор запросов 1С: панель и правки
     } finally {
       localProvider.dispose();
     }
+  });
+
+  test('запоздавшие сообщения старого сеанса после переоткрытия панели игнорируются', async () => {
+    const content = 'Текст = "ВЫБРАТЬ А ИЗ Справочник.Валюты";';
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    const panel = panels.panels[0];
+    const firstSessionId = stateOf(panel).sessionId;
+
+    provider.open(editor, ENTRIES);
+    assert.strictEqual(panels.panels.length, 1);
+    const lastPosted = panel.posted[panel.posted.length - 1] as {
+      type: string;
+      state: QueryBuilderStateDto;
+    };
+    assert.strictEqual(lastPosted.type, 'queryBuilderState');
+    assert.notStrictEqual(lastPosted.state.sessionId, firstSessionId);
+
+    panel.receive({ type: 'documentPending', sessionId: firstSessionId });
+    panel.receive({ type: 'expressionErrors', sessionId: firstSessionId, errors: ['Старая ошибка.'] });
+    panel.receive({ type: 'cancel', sessionId: firstSessionId });
+    assert.strictEqual(panel.isDisposed(), false);
+
+    panel.receive({ type: 'confirm', document: parseOk('ВЫБРАТЬ Код ИЗ Справочник.Валюты') });
+    await waitFor(() => panel.isDisposed(), 'панель закрыта после подтверждения нового сеанса');
+    assert.ok(editor.document.getText().includes('Справочник.Валюты'));
   });
 });

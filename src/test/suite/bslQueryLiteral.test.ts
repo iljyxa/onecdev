@@ -231,9 +231,17 @@ suite('Конструктор запросов 1С: BSL-литералы и пр
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ %1 ИЗ Т'), true);
     assert.strictEqual(hasBslQueryPlaceholders('// комментарий %1\nВЫБРАТЬ 1'), false);
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "%1" КАК Поле'), true);
+    assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "https://x/%1" КАК Поле'), true);
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 %2" КАК Поле'), true);
     assert.strictEqual(hasBslQueryPlaceholders('ВЫБРАТЬ "5 % 2" КАК Поле'), false);
     assert.strictEqual(hasBslQueryPlaceholders('"он сказал ""%1"""'), true);
+
+    const urlPlaceholder = encodeBslStringLiteral('ВЫБРАТЬ "https://x/%1" КАК Поле', '', '\n');
+    const urlSource = `Текст = ${urlPlaceholder};`;
+    const urlResult = expectRejected(
+      locateQueryLiteralTarget(urlSource, urlSource.indexOf('ВЫБРАТЬ'), urlSource.indexOf('ВЫБРАТЬ'))
+    );
+    assert.ok(urlResult.reason.includes('%1'), urlResult.reason);
   });
 
   test('ведущие комментарии, пакеты и виртуальные таблицы открываются как документ', () => {

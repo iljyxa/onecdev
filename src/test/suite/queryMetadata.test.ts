@@ -1932,34 +1932,41 @@ suite('Конструктор запросов 1С: метаданные и вы
         assert.strictEqual(schema.table.name, canonicalTable);
         assert.strictEqual(schema.virtualTable?.name, canonical);
         const fieldNames = schema.fields.map((field) => field.name);
-        for (const derived of ['Период', 'Разрез', 'База', 'ВидРасчета', 'Регистратор', 'ПериодДействия']) {
-          assert.ok(fieldNames.includes(derived), `${canonicalTable}: ${derived}`);
+        for (const expected of ['Период', 'ВидРасчета', 'Регистратор', 'ПериодДействия']) {
+          assert.ok(fieldNames.includes(expected), `${canonicalTable}: ${expected}`);
         }
+        assert.ok(
+          schema.fields.some((field) => field.name === 'Сумма' && field.type === 'Число'),
+          `${canonicalTable}: поле регистра-хозяина`
+        );
+        assert.ok(
+          schema.fields.some(
+            (field) => field.name === 'Организация' && field.type === 'Справочник.Организации'
+          ),
+          `${canonicalTable}: измерение регистра-хозяина`
+        );
+        assert.ok(!fieldNames.includes('База'), `${canonicalTable}: нет статического поля База`);
         if (baseName === 'Базовый') {
           assert.ok(
-            schema.fields.some((field) => field.name === 'Оклад' && field.type === 'Число'),
-            `${canonicalTable}: поля базового регистра`
+            schema.fields.some((field) => field.name === 'ОкладБаза' && field.type === 'Число'),
+            `${canonicalTable}: ресурс базового регистра с суффиксом База`
           );
           assert.ok(
             schema.fields.some(
-              (field) => field.name === 'Сотрудник' && field.type === 'Справочник.Сотрудники'
+              (field) =>
+                field.name === 'СотрудникРазрез' &&
+                field.type === 'Справочник.Сотрудники'
             ),
-            `${canonicalTable}: измерение базового регистра`
+            `${canonicalTable}: измерение базового регистра с суффиксом Разрез`
           );
-          assert.ok(
-            schema.fields.some((field) => field.name === 'Примечание' && field.type === 'Строка'),
-            `${canonicalTable}: реквизит базового регистра`
-          );
-          assert.ok(!fieldNames.includes('Сумма'), `${canonicalTable}: не должно быть полей основного`);
-          assert.ok(!fieldNames.includes('Организация'), canonicalTable);
+          assert.ok(!fieldNames.includes('Оклад'), canonicalTable);
+          assert.ok(!fieldNames.includes('Сотрудник'), canonicalTable);
+          assert.ok(!fieldNames.includes('Примечание'), `${canonicalTable}: реквизит базового регистра не входит`);
         } else {
-          // Не найденный в выгрузке базовый регистр использует фолбэк на поля основного.
-          assert.ok(schema.fields.some((field) => field.name === 'Сумма' && field.type === 'Число'));
-          assert.ok(
-            schema.fields.some(
-              (field) => field.name === 'Организация' && field.type === 'Справочник.Организации'
-            )
-          );
+          // Не найденный в выгрузке базовый регистр не даёт производных полей,
+          // но поля регистра-хозяина остаются доступны.
+          assert.ok(!fieldNames.includes('СуммаБаза'), canonicalTable);
+          assert.ok(!fieldNames.includes('ОрганизацияРазрез'), canonicalTable);
         }
         assert.deepStrictEqual(service.getTableFields(root, `CalculationRegister.Начисления.${alias}`), schema.fields);
         const aliasSchema = service.getTableSchema(

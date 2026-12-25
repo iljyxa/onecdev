@@ -15,6 +15,7 @@ import {
   findRelativeObjectXmlInFolder,
   getObjectXmlCandidates,
   isRealPathInsideRoot,
+  resolveRealPathInsideRoot,
 } from '../../infra/fs/ObjectLocation';
 import { findObjectXmlInFolder as findObjectXmlInFolderViaIndex } from '../../infra/fs';
 
@@ -121,6 +122,9 @@ suite('findObjectXmlInFolder', () => {
     assert.strictEqual(isRealPathInsideRoot(root, insidePath), true);
     assert.strictEqual(isRealPathInsideRoot(root, outsidePath), false);
     assert.strictEqual(isRealPathInsideRoot(root, path.join(root, 'Нет.xml')), false);
+    assert.strictEqual(resolveRealPathInsideRoot(root, insidePath), fs.realpathSync(insidePath));
+    assert.strictEqual(resolveRealPathInsideRoot(root, outsidePath), undefined);
+    assert.strictEqual(resolveRealPathInsideRoot(root, path.join(root, 'Нет.xml')), undefined);
   });
 
   test('findObjectXmlInFolder и findRelativeObjectXmlInFolder отклоняют симлинк наружу', function () {
@@ -136,7 +140,7 @@ suite('findObjectXmlInFolder', () => {
     fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
     try {
       fs.symlinkSync(
-        outsideDir,
+        path.dirname(outsideXml),
         path.join(root, 'Catalogs', 'Объект'),
         process.platform === 'win32' ? 'junction' : 'dir'
       );

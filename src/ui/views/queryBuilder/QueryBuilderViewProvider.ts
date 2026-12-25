@@ -11,6 +11,7 @@ import {
   validateQueryDocument,
   type QueryValidationOptions,
 } from '../../../domain/query/QueryValidation';
+import { withinJsonSerializationDepth } from '../../../domain/query/QueryDocumentBudget';
 import type {
   QueryBuilderHostMessage,
   QueryBuilderStateDto,
@@ -39,6 +40,8 @@ export type { QueryBuilderStateDto } from '../../../domain/query/QueryBuilderPro
 type QueryEditTarget = QueryLiteralTarget | QueryInsertionTarget;
 
 interface QueryBuilderSession {
+  /** Уникальный номер сеанса: сообщения старого сеанса не применяются к преемнику. */
+  readonly sessionId: number;
   readonly document: vscode.TextDocument;
   readonly documentUri: vscode.Uri;
   readonly sourceText: string;
@@ -118,6 +121,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
    * черновика, чтобы сбросить его после успешного `update`.
    */
   private readonly panelStatuses = new WeakMap<vscode.WebviewPanel, QueryBuilderPanelStatus>();
+  private nextSessionId = 1;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -140,6 +144,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       void vscode.window.showWarningMessage(tableResult.error);
     }
     const session: QueryBuilderSession = {
+      sessionId: this.nextSessionId++,
       document,
       documentUri: document.uri,
       sourceText: source,
@@ -180,9 +185,13 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       void vscode.window.showWarningMessage(`Конструктор запроса: ${result.reason}`);
       return;
     }
-    // Протокол webview не примет документ вне бюджета DTO: проверяем
-    // его до открытия панели, чтобы пользователь сразу увидел причину.
-    if (parseQueryDocumentDto(result.document) === undefined) {
+    // Протокол webview не примет документ вне бюджета DTO, а стартовое
+    // состояние сериализуется обычным JSON.stringify: проверяем и бюджет DTO,
+    // и фактическую глубину JSON до создания панели.
+    if (
+      parseQueryDocumentDto(result.document) === undefined ||
+      !withinJsonSerializationDepth(result.document)
+    ) {
       void vscode.window.showWarningMessage(
         'Конструктор запроса: запрос слишком большой или слишком глубокий для редактирования в панели.'
       );
@@ -201,6 +210,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       fields.set(table, this.metadata.getTableFields(config.rootPath, table));
     }
     const session: QueryBuilderSession = {
+      sessionId: this.nextSessionId++,
       document,
       documentUri: document.uri,
       sourceText: source,
@@ -294,6 +304,11 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       return;
     }
     const session = sessionRef.current;
+    if (message.sessionId !== session.sessionId) {
+      // Запоздавшее сообщение от предыдущего открытия панели не должно
+      // блокировать подтверждение или менять документ нового сеанса.
+      return;
+    }
     switch (message.type) {
       case 'ready': {
         // Перезагрузка контекста webview сбрасывает локальный текст выражений:
@@ -461,7 +476,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     if (session.configKind !== 'cf' || session.catalogIncomplete) {
       return {};
     }
-    return buildValidationOptions(session.tables);
+    return buildValidationOptions(session.tables, session.fields);
   }
 
   /**
@@ -479,7 +494,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     ) {
       return {};
     }
-    return buildValidationOptions(tableResult.tables);
+    return buildValidationOptions(tableResult.tables, session.fields);
   }
 
   private buildState(session: QueryBuilderSession): QueryBuilderStateDto {
@@ -489,6 +504,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     }
     const documentModel = session.documentModel;
     return {
+      sessionId: session.sessionId,
       mode: session.mode,
       document: documentModel,
       activeStatementIndex: 0,
@@ -514,17 +530,22 @@ export function collectQueryTables(documentModel: QueryDocument): string[] {
 }
 
 function buildValidationOptions(
-  tables: readonly QueryMetadataTable[]
+  tables: readonly QueryMetadataTable[],
+  fields: ReadonlyMap<string, readonly QueryMetadataField[]>
 ): QueryValidationOptions {
   const metadataTables = new Set<string>();
   const virtualTables: Record<string, readonly QueryVirtualTableParameter[]> = {};
+  const metadataFields: Record<string, readonly QueryMetadataField[]> = {};
   for (const table of tables) {
     metadataTables.add(table.name);
     if (table.virtualTable !== undefined && table.parameters !== undefined) {
       virtualTables[table.name] = table.parameters;
     }
   }
-  return { metadataTables, virtualTables };
+  for (const [table, list] of fields) {
+    metadataFields[table] = list;
+  }
+  return { metadataTables, virtualTables, metadataFields };
 }
 
 function withDocumentEol<T extends QueryEditTarget>(target: T, document: vscode.TextDocument): T {

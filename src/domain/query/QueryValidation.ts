@@ -7,6 +7,7 @@
  */
 import type { QueryDocument } from './QueryModel';
 import { QUERY_AGGREGATE_FUNCTIONS } from './QueryModel';
+import type { QueryMetadataFieldDto } from './QueryBuilderProtocol';
 import { generateQueryDocument } from './QueryGenerator';
 import { parseQueryDocument } from './QueryParser';
 import { isReservedAliasWord } from './QueryKeywords';
@@ -25,6 +26,11 @@ import {
 export interface QueryValidationOptions {
   readonly metadataTables?: ReadonlySet<string>;
   readonly virtualTables?: Readonly<Record<string, readonly QueryVirtualTableParameter[]>>;
+  /**
+   * Поля таблиц метаданных (имя таблицы → поля) для оценки ширины `*` при
+   * сравнении числа колонок ветвей `ОБЪЕДИНИТЬ`; без них ширина `*` неизвестна.
+   */
+  readonly metadataFields?: Readonly<Record<string, readonly QueryMetadataFieldDto[]>>;
   readonly maxDepth?: number;
 }
 
@@ -42,12 +48,15 @@ interface ValidationContext {
   readonly errors: string[];
   readonly metadataTables: ReadonlySet<string> | undefined;
   readonly virtualTables: ReadonlyMap<string, readonly QueryVirtualTableParameter[]> | undefined;
+  readonly metadataFieldCounts: ReadonlyMap<string, number> | undefined;
   readonly maxDepth: number;
 }
 
 interface PackageState {
   readonly activeTempTables: Set<string>;
   readonly destroyedTempTables: Set<string>;
+  /** Ширина временной таблицы; `undefined` — неизвестна (например, после `*`). */
+  readonly tempTableColumns: Map<string, number | undefined>;
 }
 
 interface StatementContext {
@@ -78,6 +87,19 @@ function buildMetadataSet(
     normalized.add(normalizeQueryTableName(table));
   }
   return normalized;
+}
+
+function buildMetadataFieldCounts(
+  fields: Readonly<Record<string, readonly QueryMetadataFieldDto[]>> | undefined
+): ReadonlyMap<string, number> | undefined {
+  if (fields === undefined) {
+    return undefined;
+  }
+  const counts = new Map<string, number>();
+  for (const [name, list] of Object.entries(fields)) {
+    counts.set(normalizeQueryTableName(name), list.length);
+  }
+  return counts;
 }
 
 function isIdentifier(value: unknown): value is string {
@@ -132,6 +154,7 @@ export function validateQueryDocument(
     errors: [],
     metadataTables: buildMetadataSet(options?.metadataTables),
     virtualTables,
+    metadataFieldCounts: buildMetadataFieldCounts(options?.metadataFields),
     maxDepth: options?.maxDepth ?? DEFAULT_MAX_DEPTH,
   };
   const root: unknown = document;
@@ -143,6 +166,7 @@ export function validateQueryDocument(
   const state: PackageState = {
     activeTempTables: new Set<string>(),
     destroyedTempTables: new Set<string>(),
+    tempTableColumns: new Map<string, number | undefined>(),
   };
   if (statements === undefined) {
     ctx.errors.push('Документ запроса: список инструкций отсутствует.');
@@ -208,8 +232,10 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
         `${where}: временная таблица «${intoName}» уже создана (сначала выполните УНИЧТОЖИТЬ).`
       );
     } else {
+      const width = isRecord(query) ? countBranchColumns(ctx, state, query.head) : undefined;
       state.activeTempTables.add(normalized);
       state.destroyedTempTables.delete(normalized);
+      state.tempTableColumns.set(normalized, width);
     }
   }
 }
@@ -265,6 +291,7 @@ function validateDropStatement(ctx: ValidationContext, state: PackageState, stat
   if (state.activeTempTables.has(normalized)) {
     state.activeTempTables.delete(normalized);
   }
+  state.tempTableColumns.delete(normalized);
   state.destroyedTempTables.add(normalized);
 }
 
@@ -277,6 +304,7 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
     return;
   }
   validateSelectBranch(ctx, stmt, query.head, depth, `${where}: основная ветвь`);
+  const headWidth = countBranchColumns(ctx, stmt.state, query.head);
   const unions = asArray(query.unions);
   if (unions === undefined) {
     ctx.errors.push(`${where}: список объединений имеет некорректный вид.`);
@@ -290,6 +318,16 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
       }
       validateComments(ctx, union.comments, unionWhere);
       validateSelectBranch(ctx, stmt, union.branch, depth, `${unionWhere}: ветвь`);
+      const branchWidth = countBranchColumns(ctx, stmt.state, union.branch);
+      if (
+        headWidth !== undefined &&
+        branchWidth !== undefined &&
+        headWidth !== branchWidth
+      ) {
+        ctx.errors.push(
+          `${unionWhere}: число колонок ветви (${String(branchWidth)}) не совпадает с основной ветвью (${String(headWidth)}).`
+        );
+      }
     }
   }
   const orderBy = asArray(query.orderBy);
@@ -455,6 +493,28 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
     ctx.errors.push(`${where}: раздел ИЗ имеет некорректную структуру.`);
     return;
   }
+  const seenAliases = new Set<string>();
+  const registerAlias = (source: unknown, sourceWhere: string): void => {
+    if (!isRecord(source)) {
+      return;
+    }
+    const alias = source.alias;
+    if (typeof alias !== 'string') {
+      return;
+    }
+    const normalized = alias.trim().toLowerCase();
+    if (normalized === '') {
+      return;
+    }
+    if (seenAliases.has(normalized)) {
+      ctx.errors.push(
+        `${sourceWhere}: псевдоним источника «${alias.trim()}» уже используется в этой ветви.`
+      );
+      return;
+    }
+    seenAliases.add(normalized);
+  };
+  registerAlias(from.source, `${where}: источник`);
   validateSource(ctx, stmt, from.source, depth, `${where}: источник`);
   const joins = asArray(from.joins);
   if (joins === undefined) {
@@ -472,6 +532,7 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
     if (typeof join.kind !== 'string' || !JOIN_KINDS.has(join.kind)) {
       ctx.errors.push(`${joinWhere}: некорректный вид соединения «${describeValue(join.kind)}».`);
     }
+    registerAlias(join.source, `${joinWhere}: источник`);
     validateSource(ctx, stmt, join.source, depth, `${joinWhere}: источник`);
     if (join.kind === 'cross') {
       if (join.condition !== undefined) {
@@ -483,6 +544,139 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
     }
     validateExpression(ctx, stmt, join.condition, depth, `${joinWhere}: условие ПО`, false);
   }
+}
+
+function sourceColumnCount(
+  ctx: ValidationContext,
+  state: PackageState,
+  source: unknown
+): number | undefined {
+  if (!isRecord(source)) {
+    return undefined;
+  }
+  if (source.kind === 'subquery') {
+    if (!isRecord(source.query)) {
+      return undefined;
+    }
+    return countBranchColumns(ctx, state, source.query.head);
+  }
+  if (source.kind !== 'table' || typeof source.table !== 'string') {
+    return undefined;
+  }
+  const table = source.table.trim();
+  const tempKey = normalizeQueryTempTableName(table);
+  if (state.tempTableColumns.has(tempKey)) {
+    return state.tempTableColumns.get(tempKey);
+  }
+  if (ctx.metadataFieldCounts === undefined) {
+    return undefined;
+  }
+  return ctx.metadataFieldCounts.get(normalizeQueryTableName(table));
+}
+
+function fromSources(from: unknown): unknown[] | undefined {
+  if (from === null) {
+    return [];
+  }
+  if (!isRecord(from)) {
+    return undefined;
+  }
+  const joins = asArray(from.joins);
+  if (joins === undefined) {
+    return undefined;
+  }
+  const sources: unknown[] = [from.source];
+  for (const join of joins) {
+    if (!isRecord(join)) {
+      return undefined;
+    }
+    sources.push(join.source);
+  }
+  return sources;
+}
+
+function starWidth(
+  ctx: ValidationContext,
+  state: PackageState,
+  parts: readonly string[],
+  from: unknown
+): number | undefined {
+  const sources = fromSources(from);
+  if (sources === undefined) {
+    return undefined;
+  }
+  if (parts.length === 1) {
+    if (sources.length === 0) {
+      return undefined;
+    }
+    let total = 0;
+    for (const source of sources) {
+      const width = sourceColumnCount(ctx, state, source);
+      if (width === undefined) {
+        return undefined;
+      }
+      total += width;
+    }
+    return total;
+  }
+  const qualifier = parts.slice(0, -1).join('.').toLowerCase();
+  for (const source of sources) {
+    if (!isRecord(source)) {
+      continue;
+    }
+    const alias = typeof source.alias === 'string' ? source.alias.trim().toLowerCase() : '';
+    const table =
+      source.kind === 'table' && typeof source.table === 'string'
+        ? source.table.trim().toLowerCase()
+        : '';
+    if ((alias !== '' && alias === qualifier) || (table !== '' && table === qualifier)) {
+      return sourceColumnCount(ctx, state, source);
+    }
+  }
+  return undefined;
+}
+
+function countBranchColumns(
+  ctx: ValidationContext,
+  state: PackageState,
+  branch: unknown
+): number | undefined {
+  if (!isRecord(branch) || !Array.isArray(branch.select) || branch.select.length === 0) {
+    return undefined;
+  }
+  let total = 0;
+  for (const item of branch.select as unknown[]) {
+    if (!isRecord(item)) {
+      return undefined;
+    }
+    if (item.nestedFields !== undefined) {
+      total += 1;
+      continue;
+    }
+    const expression = item.expression;
+    if (
+      isRecord(expression) &&
+      expression.kind === 'name' &&
+      Array.isArray(expression.parts)
+    ) {
+      const parts = expression.parts;
+      if (parts.some((part) => typeof part !== 'string')) {
+        return undefined;
+      }
+      const stringParts = parts as readonly string[];
+      const last = stringParts.length === 0 ? '' : stringParts[stringParts.length - 1].trim();
+      if (last === '*') {
+        const width = starWidth(ctx, state, stringParts, branch.from);
+        if (width === undefined) {
+          return undefined;
+        }
+        total += width;
+        continue;
+      }
+    }
+    total += 1;
+  }
+  return total;
 }
 
 function validateSource(ctx: ValidationContext, stmt: StatementContext, source: unknown, depth: number, where: string): void {

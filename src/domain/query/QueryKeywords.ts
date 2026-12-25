@@ -214,7 +214,7 @@ export function joinKindByKeywords(...words: readonly string[]): Exclude<QueryJo
       continue;
     }
     const direction = JOIN_KIND_BY_CANONICAL.get(canonical ?? '');
-    if (direction === undefined || kind !== undefined) {
+    if (direction === undefined || kind !== undefined || outer) {
       return undefined;
     }
     kind = direction;

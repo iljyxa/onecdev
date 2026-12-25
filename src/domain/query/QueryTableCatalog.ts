@@ -32,6 +32,8 @@ export type QueryVirtualFieldSource =
 
 export type QueryVirtualFieldRule =
   | { readonly kind: 'objectField'; readonly source: QueryVirtualFieldSource; readonly suffix?: string; readonly type?: string }
+  /** Производное поле базового регистра расчёта: измерения → `…Разрез`, ресурсы → `…База`. */
+  | { readonly kind: 'baseRegisterField'; readonly source: 'dimensions' | 'resources'; readonly suffix: string }
   /** Производное поле ресурса связанного графика (регистра сведений из `<Schedule>`). */
   | { readonly kind: 'graphResource'; readonly suffix: string }
   | { readonly kind: 'static'; readonly field: QueryVirtualFieldDef };
@@ -212,17 +214,18 @@ const SUBCONTO_FIELDS: readonly QueryVirtualFieldRule[] = [1, 2, 3].map((index) 
 
 const PERIOD_FIELD = staticField('Период', 'Дата');
 
-// Поля виртуальной таблицы базового регистра расчёта: собственные поля
-// базового регистра, стандартные реквизиты таблицы и производные «Разрез»/
-// «База». Типы и полный состав производных полей требуют сверки со справкой.
+// Поля таблицы `Базовые<Имя>`/`Base<Имя>`: регистр-хозяин (измерения, ресурсы,
+// реквизиты и стандартные поля), затем производные поля базового регистра —
+// каждое его измерение с суффиксом «Разрез» и каждый ресурс с суффиксом «База»,
+// а также период. Статического поля «База» в таблице нет.
 const BASE_REGISTER_TABLE_FIELDS: readonly QueryVirtualFieldRule[] = [
   objectField('dimensions'),
   objectField('resources'),
   objectField('attributes'),
   objectField('standard'),
   PERIOD_FIELD,
-  staticField('Разрез'),
-  staticField('База'),
+  { kind: 'baseRegisterField', source: 'dimensions', suffix: 'Разрез' },
+  { kind: 'baseRegisterField', source: 'resources', suffix: 'База' },
 ];
 
 const PERIOD_CONDITIONAL_FIELDS: readonly QueryVirtualConditionalFieldRule[] = [
@@ -676,6 +679,8 @@ export function buildVirtualTableFields(
   options?: {
     readonly periodic?: boolean;
     readonly scheduleResources?: readonly QueryMetadataFieldDto[];
+    /** Группы полей базового регистра расчёта для правил `baseRegisterField`. */
+    readonly baseGroups?: QueryObjectFieldGroups;
   }
 ): readonly QueryMetadataFieldDto[] {
   const result: QueryMetadataFieldDto[] = [];
@@ -706,6 +711,21 @@ export function buildVirtualTableFields(
         add({
           name: `${field.name}${suffix}`,
           synonym: `${synonym}${suffix}`,
+          ...(field.type === undefined ? {} : { type: field.type }),
+        });
+      }
+      continue;
+    }
+    if (rule.kind === 'baseRegisterField') {
+      const baseGroups = options?.baseGroups;
+      if (baseGroups === undefined) {
+        continue;
+      }
+      for (const field of selectVirtualSourceFields(rule.source, baseGroups)) {
+        const suffix = rule.suffix;
+        add({
+          name: `${field.name}${suffix}`,
+          ...(field.synonym === undefined ? {} : { synonym: `${field.synonym}${suffix}` }),
           ...(field.type === undefined ? {} : { type: field.type }),
         });
       }
