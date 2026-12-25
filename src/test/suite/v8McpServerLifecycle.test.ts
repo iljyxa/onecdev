@@ -259,6 +259,10 @@ suite('V8McpServer — жизненный цикл (identity, reuse/conflict, fo
 
     const first = await server.start({ host: HOST, port });
     assert.deepStrictEqual(first, { kind: 'started', endpoint: `http://${HOST}:${String(port)}/mcp` });
+    assert.deepStrictEqual(server.getStatus(), {
+      running: true,
+      endpoint: `http://${HOST}:${String(port)}/mcp`,
+    });
 
     const second = await server.start({ host: HOST, port });
     assert.deepStrictEqual(
