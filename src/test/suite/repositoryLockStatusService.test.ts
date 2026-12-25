@@ -328,7 +328,7 @@ suite('RepositoryLockStatusService — сетевое хранилище (issue 
     const envPath = ws.service.getEnvJsonPath();
     const raw = JSON.parse(fs.readFileSync(envPath, 'utf-8')) as { default: Record<string, unknown> };
     Object.assign(raw.default, env);
-    fs.writeFileSync(envPath, JSON.stringify(raw), 'utf-8');
+    writeFileShiftingMtime(envPath, JSON.stringify(raw));
     return ws;
   }
 
