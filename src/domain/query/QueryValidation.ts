@@ -62,6 +62,8 @@ interface PackageState {
 interface StatementContext {
   readonly number: number;
   readonly state: PackageState;
+  /** Глубина вложенности запросов (подзапросов); выражения считаются отдельно с нуля. */
+  readonly queryDepth: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,9 +129,22 @@ function validateAlias(ctx: ValidationContext, alias: unknown, where: string): v
   }
 }
 
-function validateTableName(ctx: ValidationContext, table: unknown, where: string): string[] | undefined {
+function validateTableName(
+  ctx: ValidationContext,
+  table: unknown,
+  where: string,
+  allowParameter = false
+): string[] | undefined {
   if (typeof table !== 'string' || table.trim() === '') {
     ctx.errors.push(`${where}: пустое или некорректное имя таблицы.`);
+    return undefined;
+  }
+  const trimmed = table.trim();
+  if (trimmed.startsWith('&')) {
+    if (allowParameter && QUERY_IDENTIFIER.test(trimmed.slice(1))) {
+      return undefined;
+    }
+    ctx.errors.push(`${where}: некорректное имя таблицы «${table}».`);
     return undefined;
   }
   const parts = table.split('.').map((part) => part.trim());
@@ -223,7 +238,7 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
   }
   validateIndexBy(ctx, state, statement.indexBy, into !== undefined, number, where);
 
-  validateSelectQuery(ctx, { number, state }, query, 0, where);
+  validateSelectQuery(ctx, { number, state, queryDepth: 0 }, query, 0, where);
   // ВТ из ПОМЕСТИТЬ становится доступной только последующим инструкциям.
   if (intoName !== undefined) {
     const normalized = normalizeQueryTempTableName(intoName);
@@ -261,7 +276,7 @@ function validateIndexBy(
     ctx.errors.push(`${where}: список полей ИНДЕКСИРОВАТЬ ПО пуст или имеет неверный вид.`);
     return;
   }
-  const stmt: StatementContext = { number, state };
+  const stmt: StatementContext = { number, state, queryDepth: 0 };
   for (const item of items) {
     validateExpression(ctx, stmt, item, 0, `${where}: ИНДЕКСИРОВАТЬ ПО`, false);
   }
@@ -295,15 +310,16 @@ function validateDropStatement(ctx: ValidationContext, state: PackageState, stat
   state.destroyedTempTables.add(normalized);
 }
 
-function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, query: unknown, depth: number, where: string): void {
-  if (!withinDepth(ctx, depth)) {
+function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, query: unknown, queryDepth: number, where: string): void {
+  if (!withinDepth(ctx, queryDepth)) {
     return;
   }
   if (!isRecord(query)) {
     ctx.errors.push(`${where}: запрос имеет некорректную структуру.`);
     return;
   }
-  validateSelectBranch(ctx, stmt, query.head, depth, `${where}: основная ветвь`);
+  const scopedStmt: StatementContext = { ...stmt, queryDepth };
+  validateSelectBranch(ctx, scopedStmt, query.head, `${where}: основная ветвь`);
   const headWidth = countBranchColumns(ctx, stmt.state, query.head);
   const unions = asArray(query.unions);
   if (unions === undefined) {
@@ -317,7 +333,7 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
         continue;
       }
       validateComments(ctx, union.comments, unionWhere);
-      validateSelectBranch(ctx, stmt, union.branch, depth, `${unionWhere}: ветвь`);
+      validateSelectBranch(ctx, scopedStmt, union.branch, `${unionWhere}: ветвь`);
       const branchWidth = countBranchColumns(ctx, stmt.state, union.branch);
       if (
         headWidth !== undefined &&
@@ -342,7 +358,7 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
         continue;
       }
       validateComments(ctx, item.comments, itemWhere);
-      validateExpression(ctx, stmt, item.expression, depth, itemWhere, false);
+      validateExpression(ctx, scopedStmt, item.expression, 0, itemWhere, false);
       if (
         item.direction !== undefined &&
         (typeof item.direction !== 'string' || !SORT_DIRECTIONS.has(item.direction))
@@ -354,7 +370,7 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
     }
   }
   if (query.totals !== undefined) {
-    validateTotals(ctx, stmt, query.totals, depth, where);
+    validateTotals(ctx, scopedStmt, query.totals, where);
   }
   if (query.forUpdate !== undefined) {
     validateForUpdate(ctx, query.forUpdate, where);
@@ -384,7 +400,7 @@ function validateForUpdate(ctx: ValidationContext, forUpdate: unknown, where: st
   }
 }
 
-function validateSelectBranch(ctx: ValidationContext, stmt: StatementContext, branch: unknown, depth: number, where: string): void {
+function validateSelectBranch(ctx: ValidationContext, stmt: StatementContext, branch: unknown, where: string): void {
   if (!isRecord(branch)) {
     ctx.errors.push(`${where}: ветвь запроса имеет некорректную структуру.`);
     return;
@@ -413,14 +429,13 @@ function validateSelectBranch(ctx: ValidationContext, stmt: StatementContext, br
         ctx,
         stmt,
         select[index],
-        depth,
         `${where}: поле ${String(index + 1)}`
       );
     }
   }
-  validateFrom(ctx, stmt, branch.from, depth, where);
+  validateFrom(ctx, stmt, branch.from, where);
   if (branch.where !== undefined) {
-    validateExpression(ctx, stmt, branch.where, depth, `${where}: ГДЕ`, false);
+    validateExpression(ctx, stmt, branch.where, 0, `${where}: ГДЕ`, false);
   }
   const groupBy = asArray(branch.groupBy);
   if (groupBy === undefined) {
@@ -431,24 +446,24 @@ function validateSelectBranch(ctx: ValidationContext, stmt: StatementContext, br
         ctx,
         stmt,
         groupBy[index],
-        depth,
+        0,
         `${where}: группировка ${String(index + 1)}`,
         false
       );
     }
   }
   if (branch.having !== undefined) {
-    validateExpression(ctx, stmt, branch.having, depth, `${where}: ИМЕЮЩИЕ`, false);
+    validateExpression(ctx, stmt, branch.having, 0, `${where}: ИМЕЮЩИЕ`, false);
   }
 }
 
-function validateSelectItem(ctx: ValidationContext, stmt: StatementContext, item: unknown, depth: number, where: string): void {
+function validateSelectItem(ctx: ValidationContext, stmt: StatementContext, item: unknown, where: string): void {
   if (!isRecord(item)) {
     ctx.errors.push(`${where}: поле списка выбора имеет некорректную структуру.`);
     return;
   }
   validateComments(ctx, item.comments, where);
-  validateExpression(ctx, stmt, item.expression, depth, where, true);
+  validateExpression(ctx, stmt, item.expression, 0, where, true);
   validateAlias(ctx, item.alias, `${where}: псевдоним`);
   validateNestedFields(ctx, item.nestedFields, where);
 }
@@ -485,7 +500,7 @@ function validateNestedFields(
   }
 }
 
-function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unknown, depth: number, where: string): void {
+function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unknown, where: string): void {
   if (from === null) {
     return;
   }
@@ -515,7 +530,7 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
     seenAliases.add(normalized);
   };
   registerAlias(from.source, `${where}: источник`);
-  validateSource(ctx, stmt, from.source, depth, `${where}: источник`);
+  validateSource(ctx, stmt, from.source, `${where}: источник`);
   const joins = asArray(from.joins);
   if (joins === undefined) {
     ctx.errors.push(`${where}: список соединений имеет некорректный вид.`);
@@ -533,7 +548,7 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
       ctx.errors.push(`${joinWhere}: некорректный вид соединения «${describeValue(join.kind)}».`);
     }
     registerAlias(join.source, `${joinWhere}: источник`);
-    validateSource(ctx, stmt, join.source, depth, `${joinWhere}: источник`);
+    validateSource(ctx, stmt, join.source, `${joinWhere}: источник`);
     if (join.kind === 'cross') {
       if (join.condition !== undefined) {
         ctx.errors.push(
@@ -542,7 +557,7 @@ function validateFrom(ctx: ValidationContext, stmt: StatementContext, from: unkn
       }
       continue;
     }
-    validateExpression(ctx, stmt, join.condition, depth, `${joinWhere}: условие ПО`, false);
+    validateExpression(ctx, stmt, join.condition, 0, `${joinWhere}: условие ПО`, false);
   }
 }
 
@@ -679,19 +694,19 @@ function countBranchColumns(
   return total;
 }
 
-function validateSource(ctx: ValidationContext, stmt: StatementContext, source: unknown, depth: number, where: string): void {
+function validateSource(ctx: ValidationContext, stmt: StatementContext, source: unknown, where: string): void {
   if (!isRecord(source)) {
     ctx.errors.push(`${where}: источник имеет некорректную структуру.`);
     return;
   }
   validateComments(ctx, source.comments, where);
   if (source.kind === 'table') {
-    validateTableSource(ctx, stmt, source, depth, where);
+    validateTableSource(ctx, stmt, source, where);
     return;
   }
   if (source.kind === 'subquery') {
     validateAliasRequired(ctx, source.alias, `${where}: подзапрос требует псевдоним`);
-    validateSelectQuery(ctx, stmt, source.query, depth + 1, where);
+    validateSelectQuery(ctx, stmt, source.query, stmt.queryDepth + 1, where);
     return;
   }
   ctx.errors.push(`${where}: неизвестный вид источника «${describeValue(source.kind)}».`);
@@ -703,8 +718,8 @@ function validateAliasRequired(ctx: ValidationContext, alias: unknown, where: st
   }
 }
 
-function validateTableSource(ctx: ValidationContext, stmt: StatementContext, source: Record<string, unknown>, depth: number, where: string): void {
-  const parts = validateTableName(ctx, source.table, where);
+function validateTableSource(ctx: ValidationContext, stmt: StatementContext, source: Record<string, unknown>, where: string): void {
+  const parts = validateTableName(ctx, source.table, where, true);
   validateAlias(ctx, source.alias, `${where}: псевдоним`);
   const parameters = source.parameters;
   const parameterList = parameters === undefined ? undefined : asArray(parameters);
@@ -721,7 +736,7 @@ function validateTableSource(ctx: ValidationContext, stmt: StatementContext, sou
           ctx,
           stmt,
           parameter,
-          depth + 1,
+          0,
           `${where}: параметр ${String(index + 1)}`,
           false
         );
@@ -806,7 +821,7 @@ function validateVirtualTableParameters(
   }
 }
 
-function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: unknown, depth: number, where: string): void {
+function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: unknown, where: string): void {
   if (!isRecord(totals)) {
     ctx.errors.push(`${where}: раздел ИТОГИ имеет некорректную структуру.`);
     return;
@@ -824,7 +839,7 @@ function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: 
         continue;
       }
       validateComments(ctx, item.comments, itemWhere);
-      validateExpression(ctx, stmt, item.expression, depth, itemWhere, false);
+      validateExpression(ctx, stmt, item.expression, 0, itemWhere, false);
       validateAlias(ctx, item.alias, `${itemWhere}: псевдоним`);
     }
   }
@@ -847,7 +862,7 @@ function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: 
         ctx.errors.push(`${groupWhere}: неизвестный вид группировки «${describeValue(group.kind)}».`);
         continue;
       }
-      validateExpression(ctx, stmt, group.expression, depth, groupWhere, false);
+      validateExpression(ctx, stmt, group.expression, 0, groupWhere, false);
       if (
         typeof group.hierarchy !== 'string' ||
         !HIERARCHY_KINDS.has(group.hierarchy)
@@ -855,7 +870,7 @@ function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: 
         ctx.errors.push(`${groupWhere}: некорректный признак ИЕРАРХИЯ.`);
       }
       if (group.periods !== undefined) {
-        validateTotalsPeriods(ctx, stmt, group.periods, depth, groupWhere);
+        validateTotalsPeriods(ctx, stmt, group.periods, groupWhere);
       }
     }
   }
@@ -865,7 +880,6 @@ function validateTotalsPeriods(
   ctx: ValidationContext,
   stmt: StatementContext,
   periods: unknown,
-  depth: number,
   where: string
 ): void {
   if (!isRecord(periods)) {
@@ -876,13 +890,13 @@ function validateTotalsPeriods(
   if (periods.periodicity === undefined) {
     ctx.errors.push(`${where}: в ПЕРИОДАМИ не указана периодичность.`);
   } else {
-    validateExpression(ctx, stmt, periods.periodicity, depth, `${where}: ПЕРИОДАМИ`, false);
+    validateExpression(ctx, stmt, periods.periodicity, 0, `${where}: ПЕРИОДАМИ`, false);
   }
   if (periods.start !== undefined) {
-    validateExpression(ctx, stmt, periods.start, depth, `${where}: ПЕРИОДАМИ`, false);
+    validateExpression(ctx, stmt, periods.start, 0, `${where}: ПЕРИОДАМИ`, false);
   }
   if (periods.end !== undefined) {
-    validateExpression(ctx, stmt, periods.end, depth, `${where}: ПЕРИОДАМИ`, false);
+    validateExpression(ctx, stmt, periods.end, 0, `${where}: ПЕРИОДАМИ`, false);
   }
 }
 
@@ -981,7 +995,7 @@ function validateExpression(ctx: ValidationContext, stmt: StatementContext, expr
         pending.push({ kind: 'expression', expression: current.value, allowStar: false });
         break;
       case 'subquery':
-        validateSelectQuery(ctx, stmt, current.query, depth + 1, where);
+        validateSelectQuery(ctx, stmt, current.query, stmt.queryDepth + 1, where);
         break;
       case 'paren':
         validateExpression(ctx, stmt, current.expression, depth + 1, where, false);
@@ -1053,7 +1067,7 @@ function validateInExpression(ctx: ValidationContext, stmt: StatementContext, ex
     }
     return;
   }
-  validateSelectQuery(ctx, stmt, target, depth + 1, where);
+  validateSelectQuery(ctx, stmt, target, stmt.queryDepth + 1, where);
 }
 
 function validateTypeReference(

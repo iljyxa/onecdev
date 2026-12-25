@@ -1370,6 +1370,97 @@ suite('Конструктор запросов 1С: панель и правки
     }
   });
 
+  test('ready без sessionId отклоняется, а ready с sessionId восстанавливает документ', async () => {
+    const content = 'Текст = "ВЫБРАТЬ Код ИЗ Справочник.Валюты";';
+    const editor = await openEditor(content);
+    const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+    editor.selection = new vscode.Selection(cursor, cursor);
+    provider.open(editor, ENTRIES);
+    const panel = panels.panels[0];
+    const initial = stateOf(panel);
+    const updated = parseOk('ВЫБРАТЬ Наименование ИЗ Справочник.Валюты');
+    panel.receive({ type: 'update', document: updated });
+    const postedBeforeRaw = panel.posted.length;
+    panel.receiveRaw({ type: 'ready' });
+    assert.strictEqual(lastStatus(panel).kind, 'error');
+    assert.ok(lastStatus(panel).message.includes('Некорректное сообщение'));
+    const rawStates = panel.posted
+      .slice(postedBeforeRaw)
+      .filter((message) => (message as { type?: string }).type === 'queryBuilderState');
+    assert.deepStrictEqual(rawStates, []);
+
+    panel.receive({ type: 'ready' });
+    const restored = panel.posted[panel.posted.length - 1] as {
+      type: string;
+      replaceDocument: boolean;
+      state: QueryBuilderStateDto;
+    };
+    assert.strictEqual(restored.type, 'queryBuilderState');
+    assert.strictEqual(restored.replaceDocument, true);
+    assert.strictEqual(restored.state.sessionId, initial.sessionId);
+    assert.deepStrictEqual(restored.state.document, updated);
+  });
+
+  test('confirm перечитывает поля табличной части и не использует устаревший снимок', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-fresh-fields-'));
+    try {
+      fs.mkdirSync(path.join(temp, 'Catalogs'), { recursive: true });
+      const configPath = path.join(temp, 'Configuration.xml');
+      const catalogPath = path.join(temp, 'Catalogs', 'Т.xml');
+      let stamp = Date.now() + 5000;
+      const writeWithTime = (file: string, content: string): void => {
+        fs.writeFileSync(file, content, 'utf-8');
+        const time = new Date((stamp += 1000));
+        fs.utimesSync(file, time, time);
+      };
+      const configXml = `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>Т</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`;
+      const catalogXml = (children: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>Т</Name></Properties>
+    <ChildObjects>
+      <TabularSection><Properties><Name>ТЧ</Name></Properties><ChildObjects>${children}</ChildObjects></TabularSection>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      const queryText = 'ВЫБРАТЬ * ИЗ Справочник.Т.ТЧ ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2';
+      writeWithTime(configPath, configXml);
+      writeWithTime(catalogPath, catalogXml(''));
+
+      const content = `Текст = "${queryText}";`;
+      const editor = await openEditor(content);
+      const cursor = editor.document.positionAt(content.indexOf('ВЫБРАТЬ'));
+      editor.selection = new vscode.Selection(cursor, cursor);
+      provider.open(editor, [{ rootPath: temp, kind: 'cf' as const }]);
+      const panel = panels.panels[0];
+      assert.deepStrictEqual(stateOf(panel).validationErrors, []);
+
+      // Новая колонка меняет ширину `*`: снимок сессии ещё даёт 2 колонки,
+      // а подтверждение обязано перечитать поля и увидеть 3.
+      writeWithTime(
+        catalogPath,
+        catalogXml(
+          '<Attribute><Properties><Name>В</Name><Type><v8:Type>xs:string</v8:Type></Type></Properties></Attribute>'
+        )
+      );
+      const query = parseOk(queryText);
+      panel.receive({ type: 'update', document: query });
+      assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+      panel.receive({ type: 'confirm', document: query });
+      assert.strictEqual(panel.isDisposed(), false);
+      assert.strictEqual(lastStatus(panel).kind, 'error');
+      assert.ok(lastStatus(panel).message.includes('число колонок'), lastStatus(panel).message);
+    } finally {
+      await closeEditorsAndRemove(temp);
+    }
+  });
+
   test('запоздавшие сообщения старого сеанса после переоткрытия панели игнорируются', async () => {
     const content = 'Текст = "ВЫБРАТЬ А ИЗ Справочник.Валюты";';
     const editor = await openEditor(content);

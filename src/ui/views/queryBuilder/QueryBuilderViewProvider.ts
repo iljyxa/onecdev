@@ -393,7 +393,10 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     const session = sessionRef.current;
     // Каталог перечитывается только при подтверждении: XML мог измениться
     // после открытия панели (сервис кэширует и сам инвалидирует по отпечаткам).
-    const errors = validateQueryDocument(documentModel, this.freshValidationOptions(session));
+    const errors = validateQueryDocument(
+      documentModel,
+      this.freshValidationOptions(session, documentModel)
+    );
     if (errors.length > 0) {
       this.postPreview(panel, session);
       this.postStatus(panel, 'error', errors[0]);
@@ -481,9 +484,13 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
 
   /**
    * Актуальный каталог для подтверждения: XML мог измениться после открытия
-   * панели, поэтому confirm перечитывает таблицы через сервис.
+   * панели, поэтому confirm перечитывает таблицы и поля используемых таблиц
+   * через сервис; для предпросмотра остаётся снимок session.fields.
    */
-  private freshValidationOptions(session: QueryBuilderSession): QueryValidationOptions {
+  private freshValidationOptions(
+    session: QueryBuilderSession,
+    documentModel: QueryDocument
+  ): QueryValidationOptions {
     if (session.configKind !== 'cf') {
       return {};
     }
@@ -494,7 +501,11 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
     ) {
       return {};
     }
-    return buildValidationOptions(tableResult.tables, session.fields);
+    const fields = new Map(session.fields);
+    for (const table of collectQueryMetadataTables(documentModel)) {
+      fields.set(table, this.metadata.getTableFields(session.configRoot, table));
+    }
+    return buildValidationOptions(tableResult.tables, fields);
   }
 
   private buildState(session: QueryBuilderSession): QueryBuilderStateDto {

@@ -171,8 +171,8 @@ suite('Конструктор запросов 1С: модель, разбор �
     const tabularFrom = selectStatement(tabular).query.head.from;
     assert.strictEqual(sourceTableName(tabularFrom?.source), 'Документ.Заказ.ТабличнаяЧасть1');
     assert.strictEqual(sourceAlias(tabularFrom?.source), 'Т');
-    const outer = parseOk('ВЫБРАТЬ А ИЗ Т ВНЕШНЕЕ СОЕДИНЕНИЕ У КАК ВН ПО Т.А = ВН.А');
-    assert.strictEqual(selectStatement(outer).query.head.from?.joins[0].kind, 'inner');
+    const outer = parseOk('ВЫБРАТЬ А ИЗ Т ЛЕВОЕ ВНЕШНЕЕ СОЕДИНЕНИЕ У КАК ВН ПО Т.А = ВН.А');
+    assert.strictEqual(selectStatement(outer).query.head.from?.joins[0].kind, 'left');
   });
 
   test('выражения, агрегаты, строки и необязательные секции', () => {

@@ -453,6 +453,33 @@ suite('Конструктор запросов 1С: строгий разбор 
     };
     assert.deepStrictEqual(parseQueryDocumentDto(JSON.parse(JSON.stringify(medium))), medium);
 
+    const parameterSource: QueryDocument = {
+      statements: [
+        {
+          kind: 'select',
+          query: {
+            head: {
+              distinct: false,
+              select: [{ expression: NAME }],
+              from: {
+                source: { kind: 'table', table: '&Таблица', alias: 'Т' },
+                joins: [],
+              },
+              groupBy: [],
+            },
+            unions: [],
+            orderBy: [],
+            autoOrder: false,
+          },
+          terminated: false,
+        },
+      ],
+    };
+    assert.deepStrictEqual(
+      parseQueryDocumentDto(JSON.parse(JSON.stringify(parameterSource))),
+      parameterSource
+    );
+
     const emptyStatements: QueryDocument = { statements: [] };
     assert.deepStrictEqual(parseQueryDocumentDto({ statements: [] }), emptyStatements);
 

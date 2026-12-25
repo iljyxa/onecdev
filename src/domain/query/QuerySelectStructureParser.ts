@@ -222,6 +222,25 @@ export abstract class SelectQueryStructureParser {
   }
 
   protected parseTableSource(first: QueryToken): QueryTableSource {
+    if (first.kind === 'parameter') {
+      // Параметр-таблица (например, `ИЗ &Таблица КАК Т`) — источник из
+      // таблицы значений или результата запроса, переданного из BSL.
+      const comments = commentsOf(first);
+      this.index++;
+      let parameterSource: QueryTableSource = {
+        kind: 'table',
+        table: first.raw,
+        ...(comments.length === 0 ? {} : { comments }),
+      };
+      const aliasResult = this.parseOptionalAlias();
+      if (aliasResult.comments.length > 0) {
+        parameterSource = appendTableSourceComments(parameterSource, aliasResult.comments);
+      }
+      if (aliasResult.alias !== undefined) {
+        parameterSource = { ...parameterSource, alias: aliasResult.alias };
+      }
+      return parameterSource;
+    }
     if (first.kind !== 'word' || isReservedAliasWord(first.raw)) {
       throw fail('ожидается имя таблицы-источника.');
     }

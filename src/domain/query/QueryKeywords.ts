@@ -201,7 +201,7 @@ export function joinKindByKeywords(...words: readonly string[]): Exclude<QueryJo
   for (let index = 0; index < words.length; index++) {
     const canonical = canonicalQueryKeyword(words[index]);
     if (canonical === 'СОЕДИНЕНИЕ') {
-      if (index !== words.length - 1) {
+      if (index !== words.length - 1 || (outer && (kind === undefined || kind === 'inner'))) {
         return undefined;
       }
       return kind ?? 'inner';

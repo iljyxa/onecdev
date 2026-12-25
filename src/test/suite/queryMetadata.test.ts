@@ -223,7 +223,13 @@ suite('Конструктор запросов 1С: метаданные и вы
     });
 
     const tabularFields = service.getTableFields(CF_ROOT, 'Документ.Заказ.ТабличнаяЧасть1');
-    assert.deepStrictEqual(tabularFields.map((field) => field.name), ['Реквизит1', 'Реквизит2', 'Реквизит3']);
+    assert.deepStrictEqual(tabularFields.map((field) => field.name), [
+      'Ссылка',
+      'НомерСтроки',
+      'Реквизит1',
+      'Реквизит2',
+      'Реквизит3',
+    ]);
 
     const registerFields = service.getTableFields(CF_ROOT, 'РегистрНакопления.ТоварыНаСкладах');
     const registerNames = registerFields.map((field) => field.name);
@@ -264,6 +270,8 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.ok(fields.some((field) => field.name === 'Ссылка'));
 
     assert.deepStrictEqual(service.getTableFields(tempRoot, 'Справочник.СРеквизитами.тч'), [
+      { name: 'Ссылка', synonym: 'Ссылка', type: 'Ссылка' },
+      { name: 'НомерСтроки', synonym: 'НомерСтроки', type: 'Число' },
       { name: 'Колонка1' },
       { name: 'Колонка2', synonym: 'Вторая колонка' },
     ]);
@@ -772,7 +780,11 @@ suite('Конструктор запросов 1С: метаданные и вы
       const tabularSchema = service.getTableSchema(root, 'Справочник.Объект_Catalog.ТЧ');
       assert.ok(tabularSchema);
       assert.strictEqual(tabularSchema.table.tabularSection, 'ТЧ');
-      assert.deepStrictEqual(tabularSchema.fields, [{ name: 'Колонка', type: 'Число' }]);
+      assert.deepStrictEqual(tabularSchema.fields, [
+        { name: 'Ссылка', synonym: 'Ссылка', type: 'Ссылка' },
+        { name: 'НомерСтроки', synonym: 'НомерСтроки', type: 'Число' },
+        { name: 'Колонка', type: 'Число' },
+      ]);
       assert.strictEqual(
         service.getTableSchema(root, 'Документ.Объект_Document.ТЧ')?.table.kind,
         'Document'

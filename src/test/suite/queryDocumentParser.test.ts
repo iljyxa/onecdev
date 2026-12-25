@@ -700,6 +700,34 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт) КАК П', 'invalid', 'ПОМЕСТИТЬ');
   });
 
+  test('источник-параметр &Таблица сохраняется при разборе и генерации', () => {
+    const source = 'ВЫБРАТЬ Т.Код ПОМЕСТИТЬ Вт ИЗ &Таблица КАК Т';
+    const document = parseOk(source);
+    const table = asTable(fromOf(asSelect(document)).source);
+    assert.strictEqual(table.table, '&Таблица');
+    assert.strictEqual(table.alias, 'Т');
+    assert.strictEqual(
+      generateQueryDocument(document),
+      'ВЫБРАТЬ\n\tТ.Код\nПОМЕСТИТЬ Вт\nИЗ\n\t&Таблица КАК Т'
+    );
+
+    const commented = parseOk('ВЫБРАТЬ 1 ИЗ // перед параметром\n&Таблица Т');
+    const commentedTable = asTable(fromOf(asSelect(commented)).source);
+    assert.strictEqual(commentedTable.table, '&Таблица');
+    assert.strictEqual(commentedTable.alias, 'Т');
+    assert.deepStrictEqual(commentedTable.comments, [
+      { kind: 'line', raw: '// перед параметром' },
+    ]);
+    const aliasCommented = parseOk('ВЫБРАТЬ 1 ИЗ &Таблица // перед псевдонимом\nТ');
+    const aliasCommentedTable = asTable(fromOf(asSelect(aliasCommented)).source);
+    assert.strictEqual(aliasCommentedTable.alias, 'Т');
+    assert.deepStrictEqual(aliasCommentedTable.comments, [
+      { kind: 'line', raw: '// перед псевдонимом' },
+    ]);
+    parseFail('ВЫБРАТЬ 1 ИЗ &Таблица.Поле', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИЗ &Таблица КАК', 'invalid', 'псевдоним');
+  });
+
   test('пропущенные позиционные параметры таблицы: начало, середина и конец списка', () => {
     const document = parseOk(
       'ВЫБРАТЬ QuantityBalance ИЗ AccumulationRegister.Inventory.Balance(, Item = &Item)'
@@ -1001,6 +1029,10 @@ suite('Конструктор запросов 1С: парсер докумен�
     parseFail('ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ СОЕДИНЕНИЕ У КАК У ПО', 'invalid', 'условие');
     parseFail('ВЫБРАТЬ 1 ИЗ Т ВНЕШНЕЕ У КАК У ПО 1 = 1', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИЗ Т OUTER LEFT JOIN У КАК У ПО 1 = 1', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИЗ Т ВНЕШНЕЕ СОЕДИНЕНИЕ У КАК У ПО 1 = 1', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИЗ Т OUTER JOIN У КАК У ПО 1 = 1', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИЗ Т INNER OUTER JOIN У КАК У ПО 1 = 1', 'invalid');
+    parseFail('ВЫБРАТЬ 1 ИЗ Т ВНУТРЕННЕЕ ВНЕШНЕЕ СОЕДИНЕНИЕ У КАК У ПО 1 = 1', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИЗ Т ЛЕВОЕ ПРАВОЕ СОЕДИНЕНИЕ У КАК У ПО 1 = 1', 'invalid');
     parseFail('ВЫБРАТЬ 1 ИЗ Т,', 'invalid', 'источник');
     parseFail('ВЫБРАТЬ 1 КАК', 'invalid', 'псевдоним');

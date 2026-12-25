@@ -88,6 +88,7 @@ export type QueryTotalsGroup =
 
 export interface QueryTableSource {
   readonly kind: 'table';
+  /** Имя таблицы; `&Имя` — параметр-таблица (таблица значений или результат запроса из BSL). */
   readonly table: string;
   /** Позиционные параметры; `null` — пропущенный слот (например, `Таблица(, Условие = &У)`). */
   readonly parameters?: readonly (QueryExpression | null)[];

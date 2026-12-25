@@ -284,6 +284,9 @@ onMounted(() => {
   props.messageBus.on('queryBuilderState', handleState);
   props.messageBus.on('queryBuilderPreview', handlePreview);
   props.messageBus.on('queryBuilderStatus', handleStatus);
+  // ready идёт через sink: без sessionId хост отклонит сообщение и не
+  // восстановит последнюю принятую версию документа после перезагрузки webview.
+  sink.send({ type: 'ready' });
   requestInitialQueryBuilderFields(ui, sink);
 });
 

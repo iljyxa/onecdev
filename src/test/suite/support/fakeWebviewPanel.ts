@@ -17,6 +17,8 @@ export interface FakeWebviewPanel {
   readonly revealCount: () => number;
   /** Доставляет провайдеру сообщение так, как его прислал бы webview. */
   readonly receive: (message: unknown) => void;
+  /** Доставляет сообщение без автоматической подстановки sessionId. */
+  readonly receiveRaw: (message: unknown) => void;
 }
 
 export interface FakeWebviewPanelFactory {
@@ -117,6 +119,7 @@ function createFakePanel(title: string, onHtml: (panel: FakeWebviewPanel) => voi
     isDisposed: () => disposed,
     revealCount: () => reveals,
     receive: (message) => messages.fire(withCurrentSessionId(message)),
+    receiveRaw: (message) => messages.fire(message),
   };
   return fake;
 }

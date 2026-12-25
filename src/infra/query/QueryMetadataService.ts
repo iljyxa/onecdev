@@ -355,9 +355,11 @@ export class QueryMetadataService {
         tabularSection: section.name,
       };
       const columns = section.columns as readonly MetaChild[];
-      const fields = this.cachedFields(resolved, table.name, () =>
-        columns.map(fieldFromChild)
-      );
+      const fields = this.cachedFields(resolved, table.name, () => [
+        { name: 'Ссылка', synonym: 'Ссылка', type: 'Ссылка' },
+        { name: 'НомерСтроки', synonym: 'НомерСтроки', type: 'Число' },
+        ...columns.map(fieldFromChild),
+      ]);
       return { table, fields };
     }
     const table: QueryMetadataTable = {

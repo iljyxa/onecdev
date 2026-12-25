@@ -1219,6 +1219,41 @@ suite('Конструктор запросов 1С: валидация доку�
     const terms = Array.from({ length: 600 }, (_, index) => String(index + 1)).join(' + ');
     const chain = parseOk(`ВЫБРАТЬ ${terms}`);
     assert.deepStrictEqual(validateQueryDocument(chain, { maxDepth: 5 }), []);
+
+    // Глубина подзапросов и вложенность выражений считаются отдельно:
+    // допустимое 64-уровневое дерево подзапросов с ВЫБОР в глубине проходит.
+    let nestedSource = 'ВЫБРАТЬ ВЫБОР КОГДА ИСТИНА ТОГДА 1 КОНЕЦ';
+    for (let level = 0; level < 64; level++) {
+      nestedSource = `ВЫБРАТЬ 1 ИЗ (${nestedSource}) КАК П${String(level)}`;
+    }
+    const deepWithCase = parseOk(nestedSource);
+    assert.deepStrictEqual(validateQueryDocument(deepWithCase), []);
+    assertInvalid(deepWithCase, 'лимит вложенности', { maxDepth: 63 });
+  });
+
+  test('источник-параметр &Таблица проходит валидацию без проверки метаданных', () => {
+    const options: QueryValidationOptions = {
+      metadataTables: new Set(['Справочник.Товары']),
+      metadataFields: { 'Справочник.Товары': [{ name: 'Код' }] },
+    };
+    assertValid('ВЫБРАТЬ Т.Код ПОМЕСТИТЬ Вт ИЗ &Таблица КАК Т', options);
+    assertValid('ВЫБРАТЬ * ИЗ &Таблица КАК Т ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1, 2', options);
+
+    assertInvalid(
+      docWithBranch({
+        from: {
+          source: { kind: 'table', table: '&1Таблица' },
+          joins: [],
+        },
+      }),
+      'некорректное имя таблицы'
+    );
+    assertInvalid(
+      {
+        statements: [{ kind: 'drop', table: '&Таблица', terminated: false }],
+      },
+      'некорректное имя таблицы'
+    );
   });
 
   test('контрольный roundtrip сообщает причину, если генерация дала неразбираемый текст', () => {
