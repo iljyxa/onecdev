@@ -120,8 +120,8 @@ unit-тестом без extension host; в `Container` остаётся тол�
 пишет в журнал `[mcp][warn]` причину и `occupant`/`projectRoot` (с инструкцией сменить
 `onecdev.mcp.port`) и сохраняет структурированный `conflict` в `getStatus()` (`kind`, `port`,
 `occupant?`, `message`, `instruction`, `suggestedAction: 'change-port'`). Статус сбрасывается при
-успешном `start`/`reuse` и `stop`. `McpWindowCoordinator` дублирует запись о конфликте в журнал
-независимо от выбранного исхода. В неинтерактивном контексте (`ExtensionMode.Test`) модальный диалог
+успешном `start`/`reuse` и `stop`; это единственный источник записи о конфликте в журнал.
+В неинтерактивном контексте (`ExtensionMode.Test`) модальный диалог
 не открывается: старт завершается, конфликт остаётся в `getStatus().conflict` и отображается в панели
 «ИИ и MCP»; интерактивное окно по-прежнему показывает диалог с действиями.
 

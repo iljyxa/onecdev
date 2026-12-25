@@ -200,7 +200,7 @@ suite('McpWindowCoordinator — сериализация, поколения и 
     assert.deepStrictEqual(harness.calls, ['start:38481', 'ask']);
   });
 
-  test('неинтерактивный конфликт: причина пишется сразу, диалог не открывается', async () => {
+  test('неинтерактивный конфликт: диалог не открывается, состояние обновляется', async () => {
     const harness = createHarness();
     harness.interactive = false;
     harness.startResult = () => Promise.resolve({
