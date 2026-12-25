@@ -64,7 +64,6 @@ function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | unde
     }
   }
   let notChain = 0;
-  let unarySignChain = 0;
   let caseDepth = 0;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
@@ -93,20 +92,9 @@ function precheckTokens(tokens: readonly QueryToken[]): QueryParseFailure | unde
       } else if (keyword === 'КОНЕЦ' && !qualifiedPart) {
         caseDepth = Math.max(0, caseDepth - 1);
       }
-      unarySignChain = 0;
       continue;
     }
     notChain = 0;
-    if (token.kind === 'symbol' && (token.raw === '+' || token.raw === '-')) {
-      unarySignChain++;
-      if (unarySignChain > MAX_QUERY_DEPTH) {
-        return unsupported(
-          `Превышен лимит вложенности унарных операторов (${String(MAX_QUERY_DEPTH)}).`
-        );
-      }
-    } else {
-      unarySignChain = 0;
-    }
   }
   let depth = 0;
   for (const token of tokens) {

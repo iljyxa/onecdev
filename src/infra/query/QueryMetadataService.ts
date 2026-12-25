@@ -534,6 +534,13 @@ export class QueryMetadataService {
   private loadConfig(configRoot: string): CachedConfig | undefined {
     const configPath = path.join(configRoot, 'Configuration.xml');
     try {
+      if (!isRealPathInsideRoot(configRoot, configPath)) {
+        // Configuration.xml тоже может оказаться симлинком/джункшном наружу:
+        // не читаем его и не отдаём каталог по внешнему файлу.
+        this.configCache.delete(configPath);
+        this.tablesCache.delete(configRoot);
+        return undefined;
+      }
       const stat = fs.statSync(configPath);
       const fingerprint = `${stat.mtimeMs.toString()}:${stat.size.toString()}:${stat.ctimeMs.toString()}`;
       const cached = this.configCache.get(configPath);

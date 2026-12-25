@@ -356,6 +356,10 @@ export function inferQuerySelectItemName(item: QuerySelectItem): string | undefi
     const name = expression.name.trim();
     return name === '' ? undefined : name;
   }
+  if (expression.kind === 'fieldAccess') {
+    const name = expression.field.trim();
+    return name === '' ? undefined : name;
+  }
   return undefined;
 }
 
@@ -526,6 +530,16 @@ function computeSelectFields(
     }
     if (expression.kind === 'call') {
       const name = expression.name.trim();
+      if (name !== '') {
+        reserveFields(budget, 1);
+        result.push({ name });
+      }
+      continue;
+    }
+    if (expression.kind === 'fieldAccess') {
+      // Постфиксный доступ `ВЫРАЗИТЬ(...).Поле` без псевдонима отдаёт колонку
+      // с именем последнего поля (как и обращение к полю `Т.Поле`).
+      const name = expression.field.trim();
       if (name !== '') {
         reserveFields(budget, 1);
         result.push({ name });

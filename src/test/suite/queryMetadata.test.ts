@@ -8,7 +8,6 @@ import { parseObjectXml } from '../../infra/xml';
 import { getStandardAttributePresentation, getStandardAttributeQueryName } from '../../domain/StandardAttribute';
 import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
 import {
-  QUERY_TABLE_KIND_DEFS,
   getQueryTableKindDef,
   type QueryVirtualTableParameter,
 } from '../../domain/query/QueryTableCatalog';
@@ -72,10 +71,14 @@ function xmlForKind(kind: MetaKind, name: string, supportsTabularSections: boole
 </MetaDataObject>`;
 }
 
+const QUERY_KINDS: readonly MetaKind[] = (Object.keys(META_TYPES) as MetaKind[]).filter(
+  (kind) => META_TYPES[kind].queryTables !== undefined
+);
+
 function createAllKindsConfig(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-kinds-'));
   const childObjects: string[] = [];
-  for (const kind of Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]) {
+  for (const kind of QUERY_KINDS) {
     const folder = META_TYPES[kind].folder;
     if (folder === undefined) {
       throw new Error(`Нет папки выгрузки для ${kind}`);
@@ -723,7 +726,7 @@ suite('Конструктор запросов 1С: метаданные и вы
     try {
       const tables = service.listTables(root);
       const names = new Set(tables.map((table) => table.name));
-      for (const kind of Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]) {
+      for (const kind of QUERY_KINDS) {
         const def = getQueryTableKindDef(kind);
         assert.ok(def, kind);
         const prefix = ONE_C_TYPE_NAMES[kind];
@@ -985,9 +988,22 @@ suite('Конструктор запросов 1С: метаданные и вы
       assert.ok(repeated.some((field) => field.name === 'Первое'));
 
       // Меняем содержимое на ту же длину и тот же mtime: ctime меняется,
-      // поэтому оба уровня кэша обязаны перечитать XML.
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      writeWithTime(catalogXml('Старое'), fixedTime);
+      // поэтому оба уровня кэша обязаны перечитать XML. Ждём фактической
+      // смены ctime ограниченным циклом повторной записи, а не таймером.
+      const before = fs.statSync(objectPath);
+      const sameBytes = catalogXml('Старое');
+      assert.strictEqual(Buffer.byteLength(sameBytes, 'utf8'), before.size);
+      let after = before;
+      for (let attempt = 0; attempt < 200 && after.ctimeMs === before.ctimeMs; attempt++) {
+        if (attempt > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        writeWithTime(sameBytes, fixedTime);
+        after = fs.statSync(objectPath);
+      }
+      assert.strictEqual(after.size, before.size);
+      assert.strictEqual(after.mtimeMs, before.mtimeMs);
+      assert.notStrictEqual(after.ctimeMs, before.ctimeMs, 'ctime должен измениться');
       const refreshed = service.getTableFields(root, 'Справочник.Объект');
       assert.ok(refreshed.some((field) => field.name === 'Старое'));
       assert.ok(!refreshed.some((field) => field.name === 'Первое'));
@@ -1130,6 +1146,42 @@ suite('Конструктор запросов 1С: метаданные и вы
         names,
         'повторный вызов проверяет отпечатки без stat внешнего симлинка'
       );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('Configuration.xml-симлинк наружу не читается сервисом', function () {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-config-symlink-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-config-outside-'));
+    try {
+      const outsideConfig = path.join(outside, 'Configuration.xml');
+      fs.writeFileSync(
+        outsideConfig,
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Внешняя</Name></Properties>
+    <ChildObjects><Catalog>Секрет</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      try {
+        fs.symlinkSync(outsideConfig, path.join(root, 'Configuration.xml'), 'file');
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EPERM' || code === 'EACCES' || code === 'EINVAL') {
+          this.skip();
+          return;
+        }
+        throw error;
+      }
+      const result = service.readTables(root);
+      assert.ok(result.error !== undefined);
+      assert.deepStrictEqual(result.tables, []);
+      assert.deepStrictEqual(service.getTableFields(root, 'Справочник.Секрет'), []);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(outside, { recursive: true, force: true });

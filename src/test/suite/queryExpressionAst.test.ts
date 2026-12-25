@@ -742,6 +742,24 @@ suite('Конструктор запросов 1С: AST и разбор выра
     assert.strictEqual(documentSigns.kind, 'unsupported');
     assert.ok(documentSigns.reason.includes('унарных'), documentSigns.reason);
 
+    // Бинарный знак перед цепочкой не входит в длину унарной цепочки.
+    for (const operator of ['+', '-'] as const) {
+      const allowedAfterBinary = parseQueryDocument(
+        `ВЫБРАТЬ 1 ${operator} ${operator.repeat(MAX_QUERY_DEPTH)}1 ИЗ Т`
+      );
+      if (!allowedAfterBinary.ok) {
+        assert.fail(`ожидался разбор: ${allowedAfterBinary.kind}: ${allowedAfterBinary.reason}`);
+      }
+      const overAfterBinary = parseQueryDocument(
+        `ВЫБРАТЬ 1 ${operator} ${operator.repeat(MAX_QUERY_DEPTH + 1)}1 ИЗ Т`
+      );
+      if (overAfterBinary.ok) {
+        assert.fail('ожидался отказ разбора цепочки из 65 унарных знаков');
+      }
+      assert.strictEqual(overAfterBinary.kind, 'unsupported');
+      assert.ok(overAfterBinary.reason.includes('унарных'), overAfterBinary.reason);
+    }
+
     const nestedCase = (depth: number): string => {
       let inner = '1';
       for (let index = 0; index < depth; index++) {

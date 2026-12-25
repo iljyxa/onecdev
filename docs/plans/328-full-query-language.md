@@ -62,11 +62,12 @@
     `ПЕРИОДАМИ` после `ИЕРАРХИЯ`/`ТОЛЬКО ИЕРАРХИЯ`);
   - `QueryValidation.ts` (новый) — `validateQueryDocument` (структура, ВТ, псевдонимы, размещение секций,
     структура `forUpdate` и `periods`, roundtrip);
-  - `QueryTableCatalog.ts` (новый) — доменный каталог таблиц запросов поверх `MetaKind`: декларативные
-    сведения о видах таблиц и виртуальных таблицах (префиксы не дублируются — берутся из
-    `ONE_C_TYPE_NAMES`). Это не параллельный реестр типов метаданных: `META_TYPES` остаётся единым
-    реестром типов (новый вид метаданных — одна запись в нём), а `QUERY_TABLE_KIND_DEFS` перечисляет
-    только виды, у которых есть таблицы запросов; виды без таблиц запросов в каталоге не перечисляются.
+  - `QueryTableCatalog.ts` (новый) — доменный каталог особых правил таблиц запросов поверх `MetaKind`:
+    доступность таблиц запросов и поддержка табличных частей объявляются один раз в
+    `META_TYPES[kind].queryTables` (новый вид метаданных — одна запись в `META_TYPES`); обычная таблица
+    вида строится из неё без записи в каталоге, а `QUERY_TABLE_KIND_DEFS` уточняет только особые
+    правила грамматики (встроенные поля, виртуальные таблицы) для видов, которым они нужны. Префиксы
+    не дублируются — берутся из `ONE_C_TYPE_NAMES`/`META_TYPES`.
     Декларации полей: правила `objectField` с источниками `dimensions`/`resources`/`attributes`/
     `standard`/`all`, `graphResource` и `QUERY_GRAPH_PERIOD_SUFFIXES` для ресурсов графика в
     `ДанныеГрафика`/`ScheduleData`, `getQueryBaseRegisterName` и правила полей базовых таблиц
@@ -179,29 +180,22 @@
 
 ## Привязка к контрактам
 
-- **`META_TYPES`**: `META_TYPES` — единый реестр типов метаданных (новый вид — одна запись в нём), а
-  `QUERY_TABLE_KIND_DEFS` — доменный каталог таблиц запросов поверх `MetaKind`, не параллельный реестр
-  типов метаданных. Запись в каталоге нужна только для видов, у которых есть таблицы запросов или особые
-  правила запросов (префикс/ВТ/ТЧ/виртуальные таблицы/параметры/правила полей); отсутствие вида в каталоге
-  не означает отсутствия типа в `META_TYPES`. **Осознанное исключение из правила «новый вид — только одна
-  запись в `META_TYPES`»**: вид с таблицами запросов дополнительно описывается в `QUERY_TABLE_KIND_DEFS`,
-  потому что `META_TYPES` описывает метаданные объектов (папка, метка, слоты, иконка), а не грамматику
-  таблиц запросов — виртуальные таблицы, параметры, суффиксы полей и доступность
-  (`requiresPeriodicity`/`requiresBalanceRegister`/`requiresActionPeriod`); ключ каталога — существующий
-  `MetaKind` из `META_TYPES`, поэтому реестр типов не дублируется. **Переносить декларации каталога в
-  `META_TYPES` или генерировать `QUERY_TABLE_KIND_DEFS` из `META_TYPES` не нужно и не следует**. Обратная
-  проверка от пропусков: `queryTableCatalog.test.ts` фиксирует полный список `EXPECTED_KINDS` видов с
-  таблицами запросов и сверяет его с ключами `QUERY_TABLE_KIND_DEFS`; новый вид с таблицами запросов без
-  записи в каталоге (как и запись каталога без вида в `META_TYPES`) роняет тест.
-  `QueryTableCatalog.ts` хранит декларации только для существующих `MetaKind`
-  (`Catalog`, `Document`, `DocumentJournal`, `Enum`, `Constant`, `InformationRegister`,
-  `AccumulationRegister`, `AccountingRegister`, `CalculationRegister`, `ChartOfCharacteristicTypes`,
-  `ChartOfAccounts`, `ChartOfCalculationTypes`, `ExchangePlan`, `BusinessProcess`, `Task`); виды без
-  таблиц запросов в каталоге не перечисляются.
-  Тест фиксирует, что каждый ключ каталога есть в `META_TYPES`, а русский префикс берётся из
-  существующего `ONE_C_TYPE_NAMES` (`src/infra/repository/RepositoryObjectNames.ts`). Новый словарь
-  `typeToPrefix` не заводится; для `Перечисление` и `Константа` используются уже имеющиеся записи
-  `ONE_C_TYPE_NAMES`.
+- **`META_TYPES`**: `META_TYPES` — единый реестр типов метаданных (новый вид — одна запись в нём).
+  Вид, предоставляющий таблицы запросов, объявляет это одним полем `queryTables:
+  { supportsTabularSections }` в своей записи `META_TYPES`; `getQueryTableKindDef(kind)` строит из него
+  обычную таблицу (и поддерживает нормализацию префикса по `META_TYPES`/`ONE_C_TYPE_NAMES`). Вторая запись
+  в `QUERY_TABLE_KIND_DEFS` для такого вида не требуется. `QUERY_TABLE_KIND_DEFS` — доменные правила
+  особой грамматики поверх `MetaKind` (встроенные поля и виртуальные таблицы с параметрами/полями/
+  доступностью `requiresPeriodicity`/`requiresBalanceRegister`/`requiresActionPeriod`), а не реестр видов:
+  туда попадают только виды, которым нужны такие правила (`Enum`, `Constant`, `InformationRegister`,
+  `AccumulationRegister`, `AccountingRegister`, `CalculationRegister`); виды без правил
+  (`Catalog`, `Document`, `DocumentJournal`, `ChartOfCharacteristicTypes`, `ChartOfAccounts`,
+  `ChartOfCalculationTypes`, `ExchangePlan`, `BusinessProcess`, `Task`) описаны только в `META_TYPES`.
+  Тест `queryTableCatalog.test.ts` выводит список видов запросов из `META_TYPES[kind].queryTables`
+  (без фиксированного списка), проверяет для каждого `getQueryTableKindDef`, совпадение
+  `supportsTabularSections`, префикс из `ONE_C_TYPE_NAMES` и что каждый ключ `QUERY_TABLE_KIND_DEFS`
+  имеет `queryTables` в `META_TYPES`. Новый словарь `typeToPrefix` не заводится; для `Перечисление` и
+  `Константа` используются уже имеющиеся записи `ONE_C_TYPE_NAMES`.
 - **`MetaPathResolver`**: `QueryMetadataService` продолжает получать XML объектов только через
   `pathResolver.resolveXml(configRoot, kind, name)` и `resolveXmlCandidates`; пути в `QueryTableCatalog` и
   парсере не вычисляются. `parseConfigXml` задаёт состав объектов (`ConfigInfo.childObjects`),
@@ -599,7 +593,7 @@ export interface QueryParenExpression {
 
 `QueryTableCatalog.ts` — декларативные правила по `MetaKind`:
 
-- обычные таблицы: все виды из `QUERY_TABLE_KIND_DEFS`, включая `Enum`/`Constant`; табличные части
+- обычные таблицы: все виды с `META_TYPES[kind].queryTables`, включая `Enum`/`Constant`; табличные части
   добавляются для видов, где они есть; стандартные реквизиты переводятся через
   `getStandardAttributeQueryName` и фильтруются по `MetaObjectProperties` (как сейчас);
 - виртуальные таблицы: `РегистрСведений` (`СрезПоследних`, `СрезПервых` только у периодического
@@ -824,7 +818,9 @@ Webview проверяет документ общим бюджетом DTO (`Qu
 а чередование unary/binary и вложенные `case` ограничиваются так же, как в парсере. `cloneQueryDocument`
 итеративный (без `JSON.stringify`), сохраняет прототип и собственный ключ `__proto__`,
 `undefined`/`null`, работает с reactive Proxy Vue; плоские цепочки `fieldAccess` из 5000+ `.Б` и суммы
-из 5000 слагаемых проходят клон, `update` и `confirm` без `RangeError`. Хост хранит в сессии
+из 5000 слагаемых проходят клон и отправку `update`/`confirm` без `RangeError`; при фактическом
+подтверждении хоста сумма длиннее `MAX_QUERY_FLAT_CHAIN = 1024` отклоняется контрольным roundtrip
+`validateQueryDocument` (ошибка разбора, документ не меняется). Хост хранит в сессии
 `expressionErrors`, `lostDraft` и `pendingDocument`: подтверждение блокируется при `lostDraft` (приоритет),
 затем при `pendingDocument`, затем при ошибках выражений; при перезагрузке webview (`ready`) с
 `expressionErrors` или `pendingDocument` хост фиксирует потерю ввода (`lostDraft = true`, `expressionErrors`
@@ -1396,7 +1392,7 @@ export interface MetaChild {
     таблицы для имеющихся регистров (сведения/накопления и др.), параметры, поля с суффиксами и типами;
     существующие проверки полей справочника/регистра/расширения сохраняются (аддитивные поля не ломают
     `deepStrictEqual`, где DTO сравнивается целиком — при необходимости добавить `type` в ожидания);
-  - временная конфигурация со всеми видами `QUERY_TABLE_KIND_DEFS` (минимальные XML для Catalog,
+  - временная конфигурация со всеми видами с `META_TYPES[kind].queryTables` (минимальные XML для Catalog,
     Document, DocumentJournal, Enum, Constant, InformationRegister с `InformationRegisterPeriodicity`,
     AccumulationRegister, AccountingRegister, CalculationRegister, ChartOf*, ExchangePlan, BusinessProcess,
     Task): список таблиц, поля `Перечисление` (`Ссылка`, `Порядок`), `Константа` (`Значение`), типы из
@@ -1424,15 +1420,17 @@ export interface MetaChild {
     исключения; имена объектов из `Configuration.xml` с выходом за корень (`../../outside`, абсолютные
     пути, `a/b`) не читают XML вне корня (`ObjectLocation`/`MetaPathResolver`/`QueryMetadataService`,
     `resolveXml`/`resolveXmlCandidates` → `null`/`[]`, объект пропускается с `incomplete`), а симлинк/
-    джункшн наружу отклоняется проверкой `realpath`; относительные дочерние подсистемы (`../../Продажи`)
+    джункшн наружу (включая сам `Configuration.xml` перед чтением) отклоняется проверкой `realpath`;
+    относительные дочерние подсистемы (`../../Продажи`)
     находятся внутри корня в `SubsystemXmlService`/`MetadataCache`; изменение размера или содержимого XML
     при неизменном `mtimeMs` (включая правку той же длины — меняется `ctimeMs`) обновляет и верхний,
     и нижний (`ParseObjectXmlCache`) кэш; кэш таблиц и
     полей (повторный вызов не читает XML заново — проверить по mtime/смене файла и инвалидации, включая
     отпечаток зависимости графика/базового регистра);
-  - тест привязки: каждый ключ `QUERY_TABLE_KIND_DEFS` есть в `META_TYPES` и в `ONE_C_TYPE_NAMES`;
-    обратная проверка — полный список `EXPECTED_KINDS` видов с таблицами запросов сверяется с ключами
-    каталога (новый вид с таблицами запросов без записи в каталоге роняет тест);
+  - тест привязки: список видов с таблицами запросов выводится из `META_TYPES[kind].queryTables`;
+    для каждого вида `getQueryTableKindDef` определён, `supportsTabularSections` совпадает с
+    `META_TYPES`, префикс есть в `ONE_C_TYPE_NAMES`; каждый ключ `QUERY_TABLE_KIND_DEFS` имеет
+    `queryTables` в `META_TYPES`;
     `QueryMetadataTableDto.kind` нормализуется; `QueryBuilderStateDto` старые поля `model` ещё
     поддерживаются до этапа 5 (аддитивность) — либо этап 4 не меняет `QueryBuilderStateDto`, только
     `QueryMetadataTableDto`/`QueryMetadataFieldDto` (предпочтительно: `tables` уже передаются в state).
@@ -1533,8 +1531,8 @@ export interface MetaChild {
     последней инструкции; предпросмотр (через `update`) содержит весь пакет; ошибки валидации
     показываются, но локальный документ не откатывается; итеративный `cloneQueryDocument` сохраняет
     прототип/собственный `__proto__`/`undefined` и работает с reactive Proxy; плоские цепочки
-    `fieldAccess` 5000+ `.Б` и суммы из 5000 слагаемых проходят клон, `update` и `confirm` без
-    `RangeError`;
+    `fieldAccess` 5000+ `.Б` и суммы из 5000 слагаемых проходят клон и отправку `update`/`confirm` без
+    `RangeError` (фактическое подтверждение суммы >1024 отклоняется контрольным roundtrip);
   - ViewProvider: запрос полей для виртуальной таблицы (`РегистрНакопления.ТоварыНаСкладах.Остатки`),
     подзапроса и пакета; повторный запрос не дублирует; `collectQueryMetadataTables` не просит поля ВТ;
     подтверждение пакета с ВТ проходит `validateQueryDocument` и сохраняет порядок/комментарии;

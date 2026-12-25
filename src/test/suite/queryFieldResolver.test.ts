@@ -354,6 +354,26 @@ suite('Конструктор запросов 1С: резолвер полей 
       }),
       undefined
     );
+    assert.strictEqual(
+      inferQuerySelectItemName({
+        expression: {
+          kind: 'fieldAccess',
+          value: { kind: 'name', parts: ['Т', 'Ссылка'] },
+          field: ' Код ',
+        },
+      }),
+      'Код'
+    );
+    assert.strictEqual(
+      inferQuerySelectItemName({
+        expression: {
+          kind: 'fieldAccess',
+          value: { kind: 'name', parts: ['Т', 'Ссылка'] },
+          field: '  ',
+        },
+      }),
+      undefined
+    );
     assert.strictEqual(inferQuerySelectItemName({ expression: literal }), undefined);
   });
 
@@ -1199,6 +1219,44 @@ suite('Конструктор запросов 1С: резолвер полей 
       resolveQueryDocumentFields(malformed, { metadataFields }).tempTables['ВтСтраннаяВложенная'],
       []
     );
+  });
+
+  test('постфиксный доступ: колонка по последнему полю, псевдоним приоритетнее, подзапрос и ВТ', () => {
+    const temp = resolveQueryDocumentFields(
+      parseOk(
+        'ВЫБРАТЬ ВЫРАЗИТЬ(Т.Ссылка КАК Справочник.Товары).Код ПОМЕСТИТЬ ВтКод ИЗ Справочник.Товары КАК Т'
+      ),
+      { metadataFields }
+    );
+    assert.deepStrictEqual(temp.tempTables['ВтКод'], [{ name: 'Код' }]);
+
+    const aliased = resolveQueryDocumentFields(
+      parseOk(
+        'ВЫБРАТЬ ВЫРАЗИТЬ(Т.Ссылка КАК Справочник.Товары).Код КАК Номер ПОМЕСТИТЬ ВтНомер ИЗ Справочник.Товары КАК Т'
+      ),
+      { metadataFields }
+    );
+    assert.deepStrictEqual(aliased.tempTables['ВтНомер'], [{ name: 'Номер' }]);
+
+    const subquery = resolveQueryDocumentFields(
+      parseOk(
+        'ВЫБРАТЬ Q.Код ИЗ (ВЫБРАТЬ ВЫРАЗИТЬ(Т.Ссылка КАК Справочник.Товары).Код ИЗ Справочник.Товары КАК Т) КАК Q'
+      ),
+      { metadataFields }
+    );
+    assert.deepStrictEqual(subquery.statementSources[0].head, [
+      {
+        alias: 'Q',
+        table: '',
+        fields: [
+          {
+            name: 'Код',
+            qualifiedName: 'Q.Код',
+            origin: 'subquery',
+          },
+        ],
+      },
+    ]);
   });
 
   test('ОстаткиИОбороты: поле КоличествоОборот раскрывается через * и переносится в ВТ', () => {

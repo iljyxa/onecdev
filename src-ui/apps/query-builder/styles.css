@@ -169,10 +169,15 @@
 
 .query-builder .expression-input {
   position: relative;
-  flex: 1 1 220px;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.query-builder .row .expression-input,
+.query-builder .item-row .expression-input {
+  flex: 1 1 220px;
 }
 
 .query-builder .expression-input textarea {
@@ -219,6 +224,11 @@
 }
 
 .query-builder .comments-label {
+  flex: 0 0 auto;
+}
+
+.query-builder .row .comments-label,
+.query-builder .item-row .comments-label {
   flex: 1 1 180px;
 }
 

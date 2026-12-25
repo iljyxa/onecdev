@@ -335,6 +335,16 @@ function blurNestedFields(index: number): void {
   if (key === undefined || nestedErrors.value[key] !== undefined) {
     return;
   }
+  const draft = nestedDrafts.value[key];
+  if (draft !== undefined) {
+    const parsed = parseQueryNestedFieldsText(draft);
+    if (!parsed.ok) {
+      return;
+    }
+    if (parsed.fields.length === 0) {
+      removeNestedFieldsAt(index);
+    }
+  }
   clearNestedDraft(key);
 }
 
@@ -349,20 +359,13 @@ function commitNestedFields(key: string, text: string): void {
     return;
   }
   setNestedFieldsError(key, '');
-  updateSelectItem(index, (current) => {
-    if (parsed.fields.length === 0) {
-      if (current.nestedFields === undefined) {
-        return current;
-      }
-      const rest = { ...current };
-      Reflect.deleteProperty(rest, 'nestedFields');
-      return rest;
-    }
-    return { ...current, nestedFields: parsed.fields };
-  });
   if (parsed.fields.length === 0) {
-    clearNestedDraft(key);
+    // Пустой ввод во время редактирования сохраняет textarea и черновик:
+    // иначе v-if скроет поле и пользователь потеряет фокус. Удаление
+    // nestedFields выполняется на blur или кнопкой «Убрать вложенные поля».
+    return;
   }
+  updateSelectItem(index, (current) => ({ ...current, nestedFields: parsed.fields }));
 }
 
 function setItemNestedFieldsText(index: number, value: string): void {
@@ -381,12 +384,7 @@ function addItemNestedFields(index: number): void {
   }));
 }
 
-function removeItemNestedFields(index: number): void {
-  const key = selectKeys.value.keys[index];
-  if (key !== undefined) {
-    setNestedFieldsError(key, '');
-    clearNestedDraft(key);
-  }
+function removeNestedFieldsAt(index: number): void {
   updateSelectItem(index, (current) => {
     if (current.nestedFields === undefined) {
       return current;
@@ -395,6 +393,15 @@ function removeItemNestedFields(index: number): void {
     Reflect.deleteProperty(rest, 'nestedFields');
     return rest;
   });
+}
+
+function removeItemNestedFields(index: number): void {
+  const key = selectKeys.value.keys[index];
+  if (key !== undefined) {
+    setNestedFieldsError(key, '');
+    clearNestedDraft(key);
+  }
+  removeNestedFieldsAt(index);
 }
 
 function updateBranch(update: (current: QuerySelectBranch) => QuerySelectBranch): void {

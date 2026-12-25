@@ -113,14 +113,23 @@ suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime и
     };
     const fixedTime = new Date('2030-01-01T00:00:00.000Z');
     fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const before = fs.statSync(xmlPath);
     cache.getOrParse(xmlPath, parser);
 
-    // Ждём смены ctime на ФС с грубой точностью меток времени.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    const sameLength = SAMPLE_XML.replace('Тестовый', 'Второй12');
-    assert.strictEqual(sameLength.length, SAMPLE_XML.length);
-    fs.writeFileSync(xmlPath, sameLength, 'utf-8');
-    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const sameBytes = SAMPLE_XML.replace('Тестовый', 'ВторойАБ');
+    assert.strictEqual(Buffer.byteLength(sameBytes, 'utf8'), before.size);
+    let after = before;
+    for (let attempt = 0; attempt < 200 && after.ctimeMs === before.ctimeMs; attempt++) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      fs.writeFileSync(xmlPath, sameBytes, 'utf-8');
+      fs.utimesSync(xmlPath, fixedTime, fixedTime);
+      after = fs.statSync(xmlPath);
+    }
+    assert.strictEqual(after.size, before.size);
+    assert.strictEqual(after.mtimeMs, before.mtimeMs);
+    assert.notStrictEqual(after.ctimeMs, before.ctimeMs, 'ctime должен измениться');
     const second = cache.getOrParse(xmlPath, parser);
 
     assert.strictEqual(parses, 2, 'изменение содержимого при том же mtime и размере должно сбросить кэш');

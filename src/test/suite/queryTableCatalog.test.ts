@@ -17,35 +17,22 @@ import {
 } from '../../domain/query/QueryTableCatalog';
 import { ONE_C_TYPE_NAMES } from '../../infra/repository/RepositoryObjectNames';
 
-const EXPECTED_KINDS: readonly MetaKind[] = [
-  'Catalog',
-  'Document',
-  'DocumentJournal',
-  'Enum',
-  'Constant',
-  'InformationRegister',
-  'AccumulationRegister',
-  'AccountingRegister',
-  'CalculationRegister',
-  'ChartOfCharacteristicTypes',
-  'ChartOfAccounts',
-  'ChartOfCalculationTypes',
-  'ExchangePlan',
-  'BusinessProcess',
-  'Task',
-];
+const QUERY_KINDS: readonly MetaKind[] = (Object.keys(META_TYPES) as MetaKind[]).filter(
+  (kind) => META_TYPES[kind].queryTables !== undefined
+);
 
 suite('Конструктор запросов 1С: каталог таблиц (#328, этап 4)', () => {
   test('каталог привязан к META_TYPES и ONE_C_TYPE_NAMES', () => {
-    const keys = Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[];
-    assert.deepStrictEqual([...keys].sort(), [...EXPECTED_KINDS].sort());
-    for (const kind of keys) {
+    for (const kind of QUERY_KINDS) {
       assert.strictEqual(META_TYPES[kind].kind, kind, kind);
+      const queryTables = META_TYPES[kind].queryTables;
+      assert.ok(queryTables, kind);
       const prefix = ONE_C_TYPE_NAMES[kind];
       assert.ok(prefix !== undefined && prefix !== '', `нет русского префикса для ${kind}`);
       const def = getQueryTableKindDef(kind);
       assert.ok(def, kind);
       assert.strictEqual(def.kind, kind);
+      assert.strictEqual(def.supportsTabularSections, queryTables.supportsTabularSections, kind);
       for (const virtualTable of def.virtualTables) {
         assert.ok(virtualTable.name !== '', `${kind}: пустое имя виртуальной таблицы`);
         for (const parameter of virtualTable.parameters) {
@@ -55,10 +42,17 @@ suite('Конструктор запросов 1С: каталог таблиц 
         }
       }
     }
+    for (const kind of Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]) {
+      assert.ok(
+        META_TYPES[kind].queryTables !== undefined,
+        `${kind}: особая запись каталога требует queryTables в META_TYPES`
+      );
+      assert.strictEqual(getQueryTableKindDef(kind), QUERY_TABLE_KIND_DEFS[kind]);
+    }
     assert.strictEqual(getQueryTableKindDef('Report'), undefined);
     assert.strictEqual(getQueryTableKindDef('configuration'), undefined);
 
-    for (const kind of keys) {
+    for (const kind of QUERY_KINDS) {
       const prefix = ONE_C_TYPE_NAMES[kind];
       assert.ok(prefix !== undefined);
       assert.strictEqual(
@@ -93,7 +87,7 @@ suite('Конструктор запросов 1С: каталог таблиц 
       'BusinessProcess',
       'Task',
     ];
-    for (const kind of EXPECTED_KINDS) {
+    for (const kind of QUERY_KINDS) {
       const def = getQueryTableKindDef(kind);
       assert.ok(def, kind);
       assert.strictEqual(def.supportsTabularSections, tabularKinds.includes(kind), kind);

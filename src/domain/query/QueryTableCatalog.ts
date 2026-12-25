@@ -1,11 +1,11 @@
 /**
- * Декларативный каталог таблиц запросов 1С по видам метаданных (`MetaKind`).
- * Ключи — только существующие виды из `META_TYPES`; русские префиксы таблиц
- * берутся в инфраструктуре из `ONE_C_TYPE_NAMES`, а не дублируются здесь.
- * Осознанное исключение из правила одной записи в `META_TYPES`: вид с таблицами
- * запросов дополнительно получает запись здесь (грамматика таблиц — не
- * метаданные объекта); полноту списка видов с таблицами запросов страхует
- * обратная проверка `EXPECTED_KINDS` в `queryTableCatalog.test.ts`.
+ * Декларативный каталог особых правил таблиц запросов 1С по видам метаданных.
+ * Доступность таблиц запросов и поддержка табличных частей объявляются один
+ * раз — в `META_TYPES[kind].queryTables`; русские префиксы таблиц берутся в
+ * инфраструктуре из `ONE_C_TYPE_NAMES`, а не дублируются здесь. Этот объект
+ * уточняет только особые правила грамматики (встроенные поля и виртуальные
+ * таблицы) для видов, которым они нужны; обычная таблица вида строится из
+ * `META_TYPES` без записи здесь.
  */
 import { META_TYPES, type MetaKind } from '../MetaTypes';
 import type { QueryMetadataFieldDto } from './QueryBuilderProtocol';
@@ -263,21 +263,6 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
     builtInFields: [{ name: 'Значение' }],
     virtualTables: [],
   },
-  Catalog: {
-    kind: 'Catalog',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  Document: {
-    kind: 'Document',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  DocumentJournal: {
-    kind: 'DocumentJournal',
-    supportsTabularSections: false,
-    virtualTables: [],
-  },
   Enum: {
     kind: 'Enum',
     supportsTabularSections: false,
@@ -484,36 +469,6 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
       },
     ],
   },
-  ChartOfCharacteristicTypes: {
-    kind: 'ChartOfCharacteristicTypes',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  ChartOfAccounts: {
-    kind: 'ChartOfAccounts',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  ChartOfCalculationTypes: {
-    kind: 'ChartOfCalculationTypes',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  ExchangePlan: {
-    kind: 'ExchangePlan',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  BusinessProcess: {
-    kind: 'BusinessProcess',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
-  Task: {
-    kind: 'Task',
-    supportsTabularSections: true,
-    virtualTables: [],
-  },
 };
 
 /**
@@ -528,15 +483,17 @@ function queryTableRussianPrefix(kind: MetaKind): string {
 }
 
 const QUERY_TABLE_KIND_BY_PREFIX: ReadonlyMap<string, MetaKind> = new Map(
-  (Object.keys(QUERY_TABLE_KIND_DEFS) as MetaKind[]).flatMap((kind) => {
-    /* c8 ignore next -- все виды каталога сейчас имеют englishKind; fallback защищает будущие виды META_TYPES */
-    const english = META_TYPES[kind].englishKind ?? kind;
-    const entries: [string, MetaKind][] = [
-      [queryTableRussianPrefix(kind).toLowerCase(), kind],
-      [english.toLowerCase(), kind],
-    ];
-    return entries;
-  })
+  (Object.keys(META_TYPES) as MetaKind[])
+    .filter((kind) => META_TYPES[kind].queryTables !== undefined)
+    .flatMap((kind) => {
+      /* c8 ignore next -- все виды каталога сейчас имеют englishKind; fallback защищает будущие виды META_TYPES */
+      const english = META_TYPES[kind].englishKind ?? kind;
+      const entries: [string, MetaKind][] = [
+        [queryTableRussianPrefix(kind).toLowerCase(), kind],
+        [english.toLowerCase(), kind],
+      ];
+      return entries;
+    })
 );
 
 const BASE_REGISTER_TABLE_PREFIX_RU = 'Базовые';
@@ -609,7 +566,19 @@ export function normalizeQueryTempTableName(name: string): string {
 }
 
 export function getQueryTableKindDef(kind: MetaKind): QueryTableKindDef | undefined {
-  return QUERY_TABLE_KIND_DEFS[kind];
+  const special = QUERY_TABLE_KIND_DEFS[kind];
+  if (special !== undefined) {
+    return special;
+  }
+  const queryTables = META_TYPES[kind].queryTables;
+  if (queryTables === undefined) {
+    return undefined;
+  }
+  return {
+    kind,
+    supportsTabularSections: queryTables.supportsTabularSections,
+    virtualTables: [],
+  };
 }
 
 const BASE_REGISTER_TABLE_DEFS = new Map<string, QueryVirtualTableDef>();
