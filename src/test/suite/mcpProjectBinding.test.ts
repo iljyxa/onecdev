@@ -217,15 +217,10 @@ suite('McpWindowCoordinator — сериализация, поколения и 
     await harness.coordinator.requestStart(true);
 
     assert.deepStrictEqual(harness.calls, ['start:38481']);
-    assert.ok(harness.logs.some((line) =>
-      line.includes('[mcp][warn]')
-      && line.includes('/other/project')
-      && line.includes('onecdev.mcp.port')));
     assert.ok(harness.stateChanges >= 1, 'смена состояния должна обновить панель ИИ и MCP');
   });
 
   test('без isInteractive конфликт разрешается диалогом как в интерактивном окне', async () => {
-    const logs: string[] = [];
     const calls: string[] = [];
     const coordinator = new McpWindowCoordinator({
       getOptions: () => options,
@@ -240,11 +235,10 @@ suite('McpWindowCoordinator — сериализация, поколения и 
         return Promise.resolve(undefined);
       },
       openSettings: () => undefined,
-      log: (line) => logs.push(line),
+      log: () => undefined,
     });
     await coordinator.requestStart(true);
     assert.deepStrictEqual(calls, ['ask']);
-    assert.ok(logs.some((line) => line.includes('[mcp][warn]')));
   });
 
   test('устаревший guard после start и после диалога не запускает forceRestart', async () => {

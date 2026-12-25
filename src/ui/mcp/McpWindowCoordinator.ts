@@ -1,5 +1,4 @@
 import type { McpOperationGuard, McpStartResult, V8McpServerOptions } from './V8McpServer';
-import { formatMcpConflictLog } from '../../infra/mcp/McpConflictPrompt';
 
 export type McpConflictActionResult = 'force-restart' | 'change-port' | undefined;
 
@@ -173,10 +172,9 @@ export class McpWindowCoordinator {
       if (!guard.isCurrent()) {
         return;
       }
-      this.deps.log(formatMcpConflictLog(result, options.port));
       if (!(this.deps.isInteractive?.() ?? true)) {
         // В тестовом/автоматизированном запуске не ждём клика в модальном
-        // диалоге: конфликт остаётся в getStatus().conflict и журнале.
+        // диалоге: конфликт уже записан V8McpServer и остаётся в getStatus().
         return;
       }
       const action = await this.deps.askConflictAction(result, options, guard.isCurrent);

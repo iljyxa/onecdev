@@ -457,6 +457,8 @@ export class Container {
       openSettings: async () => {
         await vscode.commands.executeCommand('workbench.action.openSettings', 'onecdev.mcp.port');
       },
+      // В тестовом Extension Host (CI/headless) модальный диалог конфликта
+      // блокирует автозапуск без пользователя; в обычном UI оставляем его.
       isInteractive: () => this.context.extensionMode !== vscode.ExtensionMode.Test,
       log: (line) => this.outputChannel.appendLine(line),
       onStateChanged: () => this.aiMcpViewProviderValue?.refresh(),
