@@ -50,6 +50,12 @@ interface UnlockLeaseResult {
   etalons?: UnlockEtalons;
 }
 
+interface CommitLeaseResult {
+  cli: Awaited<ReturnType<RepositoryFileSyncDeps['runRepositoryCli']>>;
+  subject: RepositorySubject;
+  released?: string[];
+}
+
 /**
  * Отмена захвата: в аренде Конфигуратор, состояние захвата и (если эталона нет)
  * выгрузка версии хранилища; сравнение с эталоном и откат — после аренды.
@@ -150,9 +156,9 @@ export async function runRepositoryCommitFlow(
   }
   const objectLabel = node.label ?? target.displayName;
   const label = `Помещение «${objectLabel}»`;
-  let leased: Awaited<ReturnType<typeof runRepositoryExclusive<UnlockLeaseResult>>>;
+  let leased: Awaited<ReturnType<typeof runRepositoryExclusive<CommitLeaseResult>>>;
   try {
-    leased = await runRepositoryExclusive<UnlockLeaseResult>(services, deps, label, async () => {
+    leased = await runRepositoryExclusive<CommitLeaseResult>(services, deps, label, async () => {
       const subject = prepareRepositorySubject(node, formData.recursive, target, services);
       const cli = await runSubjectCli(
         subject,
@@ -175,10 +181,11 @@ export async function runRepositoryCommitFlow(
   if (cli.status !== 'done') {
     return reportCliOutcome(cli, label, deps);
   }
+  deps.onAffectedUnits?.(subject.members);
   let snapshotFailures: SnapshotStepFailure[] = [];
-  if (subject && released) {
+  if (released) {
     snapshotFailures = discardSubjectSnapshots(services, subject, released, formData.recursive);
-  } else if (subject && deps.isFileSyncEnabled()) {
+  } else if (deps.isFileSyncEnabled()) {
     snapshotFailures = recaptureSnapshotsFromProject(services, subject);
   }
   reportSnapshotFailures(deps, objectLabel, snapshotFailures);

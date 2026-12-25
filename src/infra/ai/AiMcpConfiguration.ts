@@ -365,6 +365,12 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   },
   {
     profile: 'extension',
+    name: 'onecdev_repository_commit',
+    description: 'Поместить изменения в хранилище: комментарий, keepLocked, подтверждение confirm.',
+    requirement: 'Подключённое хранилище, канонический path, непустой comment, confirm: true',
+  },
+  {
+    profile: 'extension',
     name: 'onecdev_get_properties',
     description: 'ВСЕ свойства объекта по каноническому пути, включая readonly, со всеми допустимыми enum/multiEnum-значениями; для metadataType-свойств в notes указано, каким tool менять значение.',
     requirement: 'Канонический путь (path)',

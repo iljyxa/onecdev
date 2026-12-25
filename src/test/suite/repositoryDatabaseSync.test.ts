@@ -17,6 +17,7 @@ import {
   runPostRepositorySync,
   ensureTargetUpdatedBeforeCommit,
   refreshRepositoryUi,
+  updateTargetBeforeCommitNonInteractive,
   type RepositoryDatabaseSyncDeps,
   type RepositoryDatabaseSyncServices,
 } from '../../ui/commands/repository/RepositoryDatabaseSync';
@@ -547,6 +548,132 @@ suite('RepositoryDatabaseSync — ensureTargetUpdatedBeforeCommit', () => {
     const result = await ensureTargetUpdatedBeforeCommit(target, harness.services);
 
     assert.strictEqual(result, true);
+  });
+});
+
+suite('RepositoryDatabaseSync — updateTargetBeforeCommitNonInteractive (#353)', () => {
+  const target: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: 'Основная конфигурация' };
+
+  function changedTarget(forTarget: RepositoryTarget = target): ChangedConfiguration {
+    return { kind: forTarget.configKind, rootPath: forTarget.configRoot, name: forTarget.displayName, changedFilesCount: 2 };
+  }
+
+  test('изменений целевого корня нет — done без вызова update', async () => {
+    const harness = createHarness({ getChangedConfigurations: () => [] });
+    const deps = baseDeps();
+
+    const result = await updateTargetBeforeCommitNonInteractive(target, harness.services, deps);
+
+    assert.deepStrictEqual(result, { status: 'done' });
+    assert.deepStrictEqual(harness.events, []);
+  });
+
+  test('guard занят — busy без вызова update и захвата аренды', async () => {
+    const harness = createHarness({ getChangedConfigurations: () => [changedTarget()] });
+    const lease = harness.guard.tryAcquire('Чужая операция');
+    assert.ok(lease);
+    try {
+      const result = await updateTargetBeforeCommitNonInteractive(target, harness.services, baseDeps());
+      assert.deepStrictEqual(result, { status: 'busy', message: CONFIGURATION_OPERATION_BUSY_MESSAGE });
+      assert.strictEqual(harness.guard.heldBy, 'Чужая операция');
+    } finally {
+      lease.release();
+    }
+  });
+
+  TARGETS.forEach(({ label, target: parametrizedTarget }) => {
+    test(`тихое обновление (${label}): hooks.silent, showSuccessMessage=false, markClean, refresh`, async () => {
+      const harness = createHarness({
+        getChangedConfigurations: () => [changedTarget(parametrizedTarget)],
+      });
+      let updateCalls = 0;
+      const deps = baseDeps({
+        updateMainConfiguration: parametrizedTarget.configKind === 'cf'
+          ? (_name, _root, _ws, _out, _secrets, showSuccessMessage, hooks) => {
+            updateCalls += 1;
+            assert.strictEqual(harness.guard.isBusy, true);
+            assert.strictEqual(showSuccessMessage, false);
+            assert.strictEqual(hooks?.silent, true);
+            return Promise.resolve(true);
+          }
+          : notCalled('updateMainConfiguration'),
+        updateExtension: parametrizedTarget.configKind === 'cfe'
+          ? (_name, _root, _ws, _out, _secrets, showSuccessMessage, hooks) => {
+            updateCalls += 1;
+            assert.strictEqual(harness.guard.isBusy, true);
+            assert.strictEqual(showSuccessMessage, false);
+            assert.strictEqual(hooks?.silent, true);
+            return Promise.resolve(true);
+          }
+          : notCalled('updateExtension'),
+      });
+      const testTarget = { ...parametrizedTarget, configRoot: parametrizedTarget.configRoot };
+
+      const result = await updateTargetBeforeCommitNonInteractive(testTarget, harness.services, deps);
+
+      assert.deepStrictEqual(result, { status: 'done' });
+      assert.strictEqual(updateCalls, 1);
+      assert.deepStrictEqual(harness.markCleanCalls, [[testTarget.configRoot]]);
+      assert.strictEqual(harness.treeRefreshCalls, 1);
+      assert.strictEqual(harness.actionsViewCalls, 1);
+      assert.strictEqual(harness.guard.isBusy, false);
+    });
+  });
+
+  test('update вернул false с onFailureReason — failed с причиной, markClean не вызван', async () => {
+    const harness = createHarness({ getChangedConfigurations: () => [changedTarget()] });
+    const deps = baseDeps({
+      updateMainConfiguration: (_name, _root, _ws, _out, _secrets, _show, hooks) => {
+        hooks?.onFailureReason?.('база недоступна');
+        return Promise.resolve(false);
+      },
+    });
+
+    const result = await updateTargetBeforeCommitNonInteractive(target, harness.services, deps);
+
+    assert.deepStrictEqual(result, { status: 'failed', message: 'база недоступна' });
+    assert.strictEqual(harness.markCleanCalls.length, 0);
+    assert.strictEqual(harness.guard.isBusy, false);
+  });
+
+  test('update вернул false без причины — failed с общим сообщением', async () => {
+    const harness = createHarness({ getChangedConfigurations: () => [changedTarget()] });
+    const deps = baseDeps({ updateMainConfiguration: () => Promise.resolve(false) });
+
+    const result = await updateTargetBeforeCommitNonInteractive(target, harness.services, deps);
+
+    assert.strictEqual(result.status, 'failed');
+    assert.match(result.message, /Не удалось обновить/);
+  });
+
+  test('исключение Error и не-Error — failed с текстом, guard свободен', async () => {
+    const harness = createHarness({ getChangedConfigurations: () => [changedTarget()] });
+    const withError = baseDeps({ updateMainConfiguration: () => Promise.reject(new Error('сбой обновления')) });
+    const first = await updateTargetBeforeCommitNonInteractive(target, harness.services, withError);
+    assert.deepStrictEqual(first, { status: 'failed', message: 'сбой обновления' });
+
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    const withString = baseDeps({ updateMainConfiguration: () => Promise.reject('строковый сбой') });
+    const second = await updateTargetBeforeCommitNonInteractive(target, harness.services, withString);
+    assert.deepStrictEqual(second, { status: 'failed', message: 'строковый сбой' });
+    assert.strictEqual(harness.guard.isBusy, false);
+    assert.ok(harness.outputLines.some((line) => line.includes('[repository][update-before-commit][error]')));
+  });
+
+  test('guard занят между проверкой и runExclusive — busy', async () => {
+    let lease: ReturnType<ConfigurationOperationGuard['tryAcquire']> | undefined;
+    const harness = createHarness({
+      getChangedConfigurations: () => {
+        lease ??= harness.guard.tryAcquire('Чужая операция');
+        return [changedTarget()];
+      },
+    });
+    try {
+      const result = await updateTargetBeforeCommitNonInteractive(target, harness.services, baseDeps());
+      assert.deepStrictEqual(result, { status: 'busy', message: CONFIGURATION_OPERATION_BUSY_MESSAGE });
+    } finally {
+      lease?.release();
+    }
   });
 });
 

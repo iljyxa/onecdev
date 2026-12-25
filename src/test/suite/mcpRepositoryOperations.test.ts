@@ -24,6 +24,8 @@ import { buildPendingRepositoryDir, type FullUpdatePendingView } from '../../inf
 import type { FullUpdateMetrics } from '../../infra/repository/RepositoryFullUpdateMetrics';
 import type { RepositoryFullUpdateConflict } from '../../ui/commands/repository/RepositoryFullUpdate';
 import { decodeLogFile, type RepositoryCliResult } from '../../ui/commands/repository/RepositoryCommandRunner';
+import { DEFAULT_REPOSITORY_DATABASE_SYNC_DEPS } from '../../ui/commands/repository/RepositoryDatabaseSync';
+import type { ChangedConfiguration } from '../../infra/fs/ConfigurationChangeDetector';
 import type { MergeDiffPair, NotificationAction } from '../../ui/commands/repository/RepositoryFileSyncDialogs';
 import { DEFAULT_REPOSITORY_FILE_SYNC_DEPS } from '../../ui/commands/repository/RepositoryFileSyncShared';
 import { McpMetadataPathService } from '../../ui/mcp/McpMetadataPathService';
@@ -105,6 +107,10 @@ suite('MCP-операции хранилища (#191, #315)', function () {
   let prompts: string[];
   let notificationActions: NotificationAction[];
   let onRefresh: () => void;
+  let changedConfigurations: ChangedConfiguration[];
+  let getChangedConfigurations: () => ChangedConfiguration[];
+  let updateBeforeCommitCalls: { kind: 'cf' | 'cfe'; name: string; showSuccessMessage: boolean; silent: boolean }[];
+  let updateBeforeCommitResult: boolean;
   let handlers: Map<string, (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<CallToolResult>>;
 
   setup(async () => {
@@ -117,6 +123,10 @@ suite('MCP-операции хранилища (#191, #315)', function () {
     markChangedCalls = [];
     cleanCalls = [];
     dirtyPaths = [];
+    changedConfigurations = [];
+    getChangedConfigurations = () => changedConfigurations;
+    updateBeforeCommitCalls = [];
+    updateBeforeCommitResult = true;
     fullDump = undefined;
     dumpDisposed = 0;
     fullDumpDirs = [];
@@ -129,6 +139,7 @@ suite('MCP-операции хранилища (#191, #315)', function () {
       suppressConfigurationReloadForFiles: () => undefined,
       markChangedConfigurationByFiles: (files: string[]) => { markChangedCalls.push([...files]); },
       markConfigurationsClean: (roots: string[]) => { cleanCalls.push([...roots]); },
+      getChangedConfigurations: () => getChangedConfigurations(),
       assertProjectWriteTarget: () => undefined,
       refreshActionsView: () => onRefresh(),
       reloadEntries: () => Promise.resolve(),
@@ -187,6 +198,22 @@ suite('MCP-операции хранилища (#191, #315)', function () {
         getDirtyFilePaths: () => dirtyPaths,
         isFileSyncEnabled: () => sync,
         now: () => new Date(Date.now() + 3_600_000),
+      },
+      databaseSyncDeps: {
+        ...DEFAULT_REPOSITORY_DATABASE_SYNC_DEPS,
+        confirmUpdateBeforeCommit: () => {
+          throw new Error('интерактивное подтверждение не должно вызываться в MCP');
+        },
+        updateMainConfiguration: (name, _root, _ws, _out, _secrets, showSuccessMessage, hooks) => {
+          updateBeforeCommitCalls.push({ kind: 'cf', name, showSuccessMessage: showSuccessMessage !== false, silent: hooks?.silent === true });
+          assert.strictEqual(guard.isBusy, true);
+          return Promise.resolve(updateBeforeCommitResult);
+        },
+        updateExtension: (name, _root, _ws, _out, _secrets, showSuccessMessage, hooks) => {
+          updateBeforeCommitCalls.push({ kind: 'cfe', name, showSuccessMessage: showSuccessMessage !== false, silent: hooks?.silent === true });
+          assert.strictEqual(guard.isBusy, true);
+          return Promise.resolve(updateBeforeCommitResult);
+        },
       },
     };
     uiGuard = new UiInteractionGuard();
@@ -1650,6 +1677,199 @@ suite('MCP-операции хранилища (#191, #315)', function () {
       extensionTree?.dispose();
       fs.rmSync(extensionWorkspace, { recursive: true, force: true });
       fs.rmSync(dumpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('commit без confirm возвращает decision-required без запуска Конфигуратора и побочных эффектов (#353)', async () => {
+    const result = await ok('commit', { path: CATALOG, comment: 'Правка объекта', keepLocked: true, recursive: true });
+
+    assert.strictEqual(result.outcome, 'decision-required');
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(result.units, []);
+    const { decision } = result;
+    assert.ok(decision);
+    assert.strictEqual(decision.kind, 'confirmation');
+    assert.strictEqual(decision.reason, 'confirmation-required');
+    assert.deepStrictEqual(decision.options, ['confirm', 'cancel']);
+    assert.strictEqual(decision.required, true);
+    assert.strictEqual(decision.data?.updateRequired, false);
+    assert.deepStrictEqual(decision.continueWith, {
+      tool: 'onecdev_repository_commit',
+      arguments: { path: CATALOG, recursive: true, comment: 'Правка объекта', keepLocked: true, confirm: true },
+    });
+    assert.strictEqual(workspace.service.getLockInfo(workspace.target, 'Справочник.Контрагенты').state, 'free');
+  });
+
+  test('commit без confirm сохраняет configuration в continueWith и сообщает об обязательном обновлении (#353)', async () => {
+    changedConfigurations = [{
+      kind: 'cf',
+      rootPath: workspace.configRoot,
+      name: workspace.target.displayName,
+      changedFilesCount: 1,
+    }];
+    const result = await ok('commit', { path: CATALOG, configuration: 'ТорговыйУчет', comment: 'Правка', keepLocked: false });
+
+    assert.strictEqual(result.outcome, 'decision-required');
+    const decision = result.decision;
+    assert.ok(decision);
+    assert.strictEqual(decision.reason, 'update-required');
+    assert.deepStrictEqual(decision.continueWith, {
+      tool: 'onecdev_repository_commit',
+      arguments: { path: CATALOG, configuration: 'ТорговыйУчет', comment: 'Правка', keepLocked: false, confirm: true },
+    });
+    assert.deepStrictEqual(calls, []);
+  });
+
+  test('commit с confirm помещает объект, передаёт комментарий и keepLocked, обновляет UI (#353)', async () => {
+    let refreshes = 0;
+    onRefresh = () => { refreshes += 1; };
+    const result = await ok('commit', { path: CATALOG, comment: 'Правка объекта', keepLocked: true, confirm: true });
+
+    assert.strictEqual(result.outcome, 'done');
+    assert.strictEqual(result.decision, undefined);
+    assert.deepStrictEqual(result.units, ['Справочник.Контрагенты']);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].command, 'repository-commit');
+    assert.strictEqual(calls[0].externalProgress, true);
+    assert.ok(calls[0].flags.includes('-Comment'));
+    assert.ok(calls[0].flags.includes('Правка объекта'));
+    assert.ok(calls[0].flags.includes('-KeepLocked'));
+    assert.ok(!calls[0].flags.includes('-Force'));
+    assert.ok(calls[0].objects.includes('Справочник.Контрагенты'));
+    assert.ok(refreshes > 0);
+    assertNoUi();
+  });
+
+  test('commit корня рекурсивно передаёт подчинённые объекты и возвращает корневой путь в units (#353)', async () => {
+    const result = await ok('commit', { path: ROOT, recursive: true, comment: 'Корневое помещение', confirm: true });
+
+    assert.strictEqual(result.outcome, 'done');
+    assert.strictEqual(result.recursive, true);
+    assert.deepStrictEqual(result.units, [ROOT]);
+    assert.strictEqual(calls.length, 1);
+    assert.match(calls[0].objects, /includeChildObjects="true"/);
+  });
+
+  test('commit без комментария и с неканоническим путём отклоняется до запуска CLI (#353)', async () => {
+    await rejects('commit', { path: CATALOG }, /непустой комментарий/);
+    await rejects('commit', { path: CATALOG, comment: '   ', confirm: true }, /непустой комментарий/);
+    await rejects('commit', { path: 'Catalog.Контрагенты', comment: 'Правка', confirm: true }, /Catalog/);
+    await rejects('commit', { path: `${CATALOG}.ИНН`, comment: 'Правка', confirm: true }, /не является единицей/);
+    assert.deepStrictEqual(calls, []);
+  });
+
+  test('commit при занятом guard возвращает busy до подтверждения и вызова Конфигуратора (#353)', async () => {
+    const lease = guard.tryAcquire('Импорт конфигурации');
+    assert.ok(lease);
+    try {
+      const result = await ok('commit', { path: CATALOG, comment: 'Правка' });
+      assert.strictEqual(result.outcome, 'busy');
+      assert.match(result.messages.join('\n'), /Импорт конфигурации/);
+      assert.strictEqual(result.decision, undefined);
+      assert.deepStrictEqual(calls, []);
+    } finally {
+      lease.release();
+    }
+  });
+
+  test('commit: ошибка и прерывание Конфигуратора возвращают failed/interrupted в warnings (#353)', async () => {
+    cliResult = { status: 'failed', message: 'объект изменён в базе' };
+    const failed = await ok('commit', { path: CATALOG, comment: 'Правка', confirm: true });
+    assert.strictEqual(failed.outcome, 'failed');
+    assert.deepStrictEqual(failed.units, []);
+    assert.match(failed.warnings.join('\n'), /объект изменён в базе/);
+
+    calls = [];
+    cliResult = { status: 'interrupted', message: 'процесс прерван' };
+    const interrupted = await ok('commit', { path: CATALOG, comment: 'Правка', confirm: true });
+    assert.strictEqual(interrupted.outcome, 'interrupted');
+    assert.match(interrupted.warnings.join('\n'), /процесс прерван/);
+  });
+
+  test('commit с отменённым сигналом не запускает CLI и не возвращает решение (#353)', async () => {
+    request.abort();
+    const result = await ok('commit', { path: CATALOG, comment: 'Правка', confirm: true });
+    assert.strictEqual(result.outcome, 'cancelled');
+    assert.match(result.messages.join('\n'), /Операция отменена/);
+    assert.strictEqual(result.decision, undefined);
+    assert.deepStrictEqual(calls, []);
+  });
+
+  test('commit при незагруженных в базу изменениях: без confirm — decision-required, с confirm — тихое обновление и помещение (#353)', async () => {
+    changedConfigurations = [{
+      kind: 'cf',
+      rootPath: workspace.configRoot,
+      name: workspace.target.displayName,
+      changedFilesCount: 2,
+    }];
+
+    const pending = await ok('commit', { path: CATALOG, comment: 'Правка' });
+    assert.strictEqual(pending.outcome, 'decision-required');
+    const decision = pending.decision;
+    assert.ok(decision);
+    assert.strictEqual(decision.reason, 'update-required');
+    const data = decision.data;
+    assert.ok(data);
+    assert.strictEqual(data.updateRequired, true);
+    assert.match(decision.message, /загружены в базу/);
+    assert.deepStrictEqual(decision.continueWith, {
+      tool: 'onecdev_repository_commit',
+      arguments: { path: CATALOG, comment: 'Правка', confirm: true },
+    });
+    assert.deepStrictEqual(updateBeforeCommitCalls, []);
+    assert.strictEqual(calls.length, 0);
+
+    const done = await ok('commit', { path: CATALOG, comment: 'Правка', confirm: true });
+    assert.strictEqual(done.outcome, 'done');
+    assert.deepStrictEqual(updateBeforeCommitCalls, [{ kind: 'cf', name: workspace.target.displayName, showSuccessMessage: false, silent: true }]);
+    assert.deepStrictEqual(cleanCalls, [[workspace.configRoot]]);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].command, 'repository-commit');
+    assertNoUi();
+  });
+
+  test('commit: сбой предварительного обновления даёт failed без запуска Конфигуратора (#353)', async () => {
+    changedConfigurations = [{
+      kind: 'cf',
+      rootPath: workspace.configRoot,
+      name: workspace.target.displayName,
+      changedFilesCount: 1,
+    }];
+    updateBeforeCommitResult = false;
+
+    const result = await ok('commit', { path: CATALOG, comment: 'Правка', confirm: true });
+    assert.strictEqual(result.outcome, 'failed');
+    assert.match(result.warnings.join('\n'), /Не удалось обновить/);
+    assert.strictEqual(updateBeforeCommitCalls.length, 1);
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(guard.isBusy, false);
+  });
+
+  test('commit: guard занят между проверкой и предварительным обновлением — busy без CLI (#353)', async () => {
+    changedConfigurations = [{
+      kind: 'cf',
+      rootPath: workspace.configRoot,
+      name: workspace.target.displayName,
+      changedFilesCount: 1,
+    }];
+    let readCount = 0;
+    let lease: ReturnType<ConfigurationOperationGuard['tryAcquire']> | undefined;
+    getChangedConfigurations = () => {
+      readCount += 1;
+      if (readCount === 2) {
+        lease = guard.tryAcquire('Чужая операция');
+      }
+      return changedConfigurations;
+    };
+
+    try {
+      const result = await ok('commit', { path: CATALOG, comment: 'Правка', confirm: true });
+      assert.strictEqual(result.outcome, 'busy');
+      assert.match(result.messages.join('\n'), /уже выполняется/);
+      assert.deepStrictEqual(updateBeforeCommitCalls, []);
+      assert.deepStrictEqual(calls, []);
+    } finally {
+      lease?.release();
     }
   });
 });

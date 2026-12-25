@@ -16,7 +16,12 @@ import {
 } from '../../../infra/repository/RepositoryPendingDecisions';
 import { isRepositoryUnitNode, type RepositoryNodeRef, type RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import { resolveRepositoryTarget } from '../../commands/repository/RepositoryCommandRunner';
-import { refreshRepositoryUi } from '../../commands/repository/RepositoryDatabaseSync';
+import {
+  hasTargetChangesBeforeCommit,
+  refreshRepositoryUi,
+  updateTargetBeforeCommitNonInteractive,
+  type RepositoryDatabaseSyncDeps,
+} from '../../commands/repository/RepositoryDatabaseSync';
 import {
   DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
   createNonInteractiveRepositoryDeps,
@@ -33,7 +38,7 @@ import {
   syncTargets,
 } from '../../commands/repository/RepositoryLockStatusCommands';
 import { resolveRepositoryPendingDecision } from '../../commands/repository/RepositoryResolution';
-import { runRepositoryUnlockFlow } from '../../commands/repository/RepositoryUnlockSync';
+import { runRepositoryCommitFlow, runRepositoryUnlockFlow } from '../../commands/repository/RepositoryUnlockSync';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 interface RepositoryOperationInput {
@@ -49,6 +54,8 @@ interface RepositoryOperationInput {
   full?: boolean;
   pendingId?: string;
   resolution?: MergeChoice;
+  comment?: string;
+  keepLocked?: boolean;
 }
 
 const ROOT_NODE_KINDS: ReadonlySet<string> = new Set(['configuration', 'extension']);
@@ -58,6 +65,7 @@ type RepositoryOperation = 'lock' | 'unlock' | 'update';
 interface McpRepositoryOperationDeps {
   flow: RepositoryFileSyncDeps;
   pendingRoot?: string;
+  databaseSyncDeps?: RepositoryDatabaseSyncDeps;
 }
 
 export interface RepositoryOperationOutput {
@@ -178,6 +186,21 @@ export function registerRepositoryOperations(
       ? runFullUpdate(input, deps, repositoryDeps, signal)
       : runOperation('update', input, deps, repositoryDeps, signal);
   }));
+
+  server.registerTool('onecdev_repository_commit', {
+    title: 'Поместить в хранилище',
+    description: 'Помещает изменения единицы хранилища с непустым комментарием. '
+      + 'Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith без побочных эффектов. '
+      + 'Если локальные изменения ещё не загружены в базу, с confirm: true они сначала загружаются в базу без интерактивных диалогов. '
+      + 'keepLocked: true сохраняет захват после помещения; по умолчанию захват снимается. '
+      + 'Ответ: путь, цель, исход, units, changedFiles, warnings, messages и decision при decision-required.',
+    inputSchema: z.object({
+      ...subjectInput,
+      comment: z.string(),
+      keepLocked: z.boolean().optional(),
+      confirm: z.boolean().optional(),
+    }),
+  }, (input, { signal }) => gate.wrapAsync(() => runCommit(input, deps, repositoryDeps, signal)));
 }
 
 function validateUpdateArguments(input: RepositoryOperationInput): void {
@@ -515,6 +538,127 @@ async function runOperation(
     return `${verb} «${path}»${scope} для «${target.displayName}» из хранилища${versionLabel}? `
       + 'Операция может заменить непомещённые изменения в базе.';
   }
+}
+
+async function runCommit(
+  input: RepositoryOperationInput,
+  deps: McpRegistrationDeps,
+  repositoryDeps: McpRepositoryOperationDeps,
+  signal: AbortSignal
+): Promise<RepositoryOperationOutput> {
+  const comment = input.comment;
+  if (comment === undefined || comment.trim().length === 0) {
+    throw new Error('Для помещения требуется непустой комментарий.');
+  }
+  const { services } = deps;
+  const { path, node, target } = resolveSubject(input.path, input.configuration, deps);
+  const capture = createRepositoryFeedbackCollector();
+  const flow = createNonInteractiveRepositoryDeps(repositoryDeps.flow, capture);
+  const recursive = input.recursive === true && services.repositoryService.canApplyRecursively(node);
+  let decision: McpDecision | undefined;
+  let outcome: RepositoryOperationOutput['outcome'] = 'cancelled';
+  if (!signal.aborted) {
+    if (!ensureRepositoryGuardFree(services, flow, `Помещение «${path}»`)) {
+      outcome = 'busy';
+    } else {
+      const updateRequired = hasTargetChangesBeforeCommit(target, services);
+      if (input.confirm !== true) {
+        const message = commitConfirmationMessage(path, target, recursive, updateRequired);
+        capture.messages.push(message);
+        outcome = 'decision-required';
+        decision = commitConfirmationDecision(input, path, target, recursive, updateRequired, message, comment);
+      } else {
+        const prepared = await updateTargetBeforeCommitNonInteractive(
+          target,
+          services,
+          repositoryDeps.databaseSyncDeps
+        );
+        if (prepared.status === 'busy') {
+          capture.messages.push(prepared.message);
+          outcome = 'busy';
+        } else if (prepared.status === 'failed') {
+          capture.warnings.push(prepared.message);
+          outcome = 'failed';
+        } else {
+          outcome = await runRepositoryCommitFlow(
+            node,
+            {
+              recursive,
+              comment,
+              keepLocked: input.keepLocked === true,
+              force: false,
+            },
+            services,
+            flow
+          );
+        }
+      }
+    }
+  }
+  if (outcome === 'cancelled') {
+    capture.messages.push('Операция отменена.');
+  } else if (outcome === 'done' || outcome === 'decision-required') {
+    refreshRepositoryUi(services);
+  }
+  const units = [...new Set(capture.units.map((unit) => isRootLockName(unit) ? path : unit))];
+  return {
+    path,
+    target: target.displayName,
+    outcome,
+    recursive,
+    units,
+    changedFiles: [...capture.changedFiles],
+    conflicts: capture.conflicts.map((item) => item.path),
+    conflictDetails: [...capture.conflicts],
+    warnings: [...capture.warnings],
+    messages: [...capture.messages],
+    ...(decision === undefined ? {} : { decision }),
+  };
+}
+
+function commitConfirmationMessage(
+  path: string,
+  target: RepositoryTarget,
+  recursive: boolean,
+  updateRequired: boolean
+): string {
+  const scope = recursive ? ' с подчинёнными объектами' : '';
+  const update = updateRequired ? ' Локальные изменения сначала будут загружены в базу.' : '';
+  return `Поместить «${path}»${scope} в хранилище для «${target.displayName}»?${update}`;
+}
+
+function commitConfirmationDecision(
+  input: RepositoryOperationInput,
+  path: string,
+  target: RepositoryTarget,
+  recursive: boolean,
+  updateRequired: boolean,
+  message: string,
+  comment: string
+): McpDecision {
+  const args: Record<string, unknown> = {
+    path: input.path,
+    comment,
+    confirm: true,
+  };
+  if (input.configuration !== undefined) {
+    args.configuration = input.configuration;
+  }
+  if (recursive) {
+    args.recursive = true;
+  }
+  if (input.keepLocked !== undefined) {
+    args.keepLocked = input.keepLocked;
+  }
+  return {
+    kind: 'confirmation',
+    reason: updateRequired ? 'update-required' : 'confirmation-required',
+    message,
+    options: ['confirm', 'cancel'],
+    required: true,
+    data: { path, target: target.displayName, recursive, updateRequired },
+    continueWith: { tool: 'onecdev_repository_commit', arguments: args },
+  };
 }
 
 function lockConfirmationDecision(

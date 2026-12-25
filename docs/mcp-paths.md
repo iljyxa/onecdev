@@ -676,6 +676,7 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_repository_unlock` | Освобождение захвата; при расхождении файлов возвращает `decision-required`, `rollbackFiles: true` откатывает файлы. См. §6.5. | Канон единицы хранилища |
 | `onecdev_repository_status` | Статусы захватов, опционально с обновлением из хранилища (`refresh: true` без UI-уведомлений — предложения и переходы идут в `warnings`). См. §6.5. | Канон единицы хранилища или массив путей |
 | `onecdev_repository_update` | Получение версии из хранилища без подтверждения в редакторе; при конфликтах — `decision-required` с `conflictDetails` и `decision`, продолжение по `conflictDecisionId` + `conflictResolution`. `full: true` — полное обновление корня без подтверждения, конфликты через `pending`/`resolution`. См. §6.5. | Канон единицы хранилища (для `full: true` — только корень) |
+| `onecdev_repository_commit` | Помещение изменений в хранилище с непустым комментарием. Требует `confirm: true`; без него — `decision-required` без побочных эффектов. Не загруженные в базу локальные изменения при `confirm: true` сначала тихо загружаются в базу. См. §6.5. | Канон единицы хранилища |
 | `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, `confirm: boolean` подтверждает полную загрузку/ответ агента `Да`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
@@ -810,6 +811,7 @@ MCP-инструменты принимают только канон. Люба�
 | `unlock` | `recursive`; `force: true` отменяет непомещённые изменения в базе; `rollbackFiles: true` разрешает откат файлов проекта к версии хранилища; `conflictDecisionId` продолжает отложенное решение захвата |
 | `status` | `path` принимает и массив путей; `configuration?`; `refresh: true` обновляет статусы выбранной конфигурации перед чтением без UI-уведомлений (предложения и переходы добавляются в `warnings`) |
 | `update` | `recursive`; `version` — положительный целый номер (без номера — актуальная версия); `confirm` — подтверждение неинтерактивного вызова; `conflictDecisionId` + `conflictResolution` (`compare`/`replace`/`keep-local`) продолжают отложенное решение конфликтов; `full: true` — полное обновление корня; `pendingId` + `resolution` (`compare`/`replace`/`keep-local`) — продолжение конфликтной полной операции. `full: true` несовместим с `version` и `conflictDecisionId`/`conflictResolution`, `pendingId`/`resolution` допустимы только вместе и только с `full: true` |
+| `commit` | `recursive`; `comment` — обязательный непустой комментарий; `keepLocked: true` сохраняет захват (по умолчанию снимается); `confirm: true` подтверждает запуск Конфигуратора и тихое предварительное обновление базы, если локальные изменения ещё не загружены |
 
 Все флаги по умолчанию выключены. Перед изменением объекта в подключённом хранилище проверьте `status` и
 при необходимости захватите его через `lock`. `status` возвращает `items` с состоянием `free`, `own`,
@@ -819,7 +821,7 @@ MCP-инструменты принимают только канон. Люба�
 **Неинтерактивные исходы.** Диалогов, уведомлений и окон сравнения нет: все сообщения, предупреждения и
 подробности конфликтов приходят в результате; кнопка «Сравнить» в MCP не открывается.
 
-`lock`, `unlock` и `update` возвращают `path`, `target`, `outcome` (`done`, `failed`, `interrupted`, `busy`,
+`lock`, `unlock`, `update` и `commit` возвращают `path`, `target`, `outcome` (`done`, `failed`, `interrupted`, `busy`,
 `cancelled` или `decision-required`), `recursive`, единицы операции (`units`), абсолютные пути записанных и
 удалённых файлов (`changedFiles`), относительные пути конфликтов (`conflicts`), машиночитаемые конфликты
 (`conflictDetails`), `warnings`, `messages`, а при отложенном решении — `decision`; для повтора уже
@@ -840,6 +842,16 @@ MCP-инструменты принимают только канон. Люба�
   `decision-required` с `conflictDetails` и `decision` (`kind: 'conflict-resolution'`,
   `reason: 'conflicts-detected'`, `options: ['compare', 'replace', 'keep-local']`). Если клиент отменил
   запрос (`AbortSignal`) до старта, Конфигуратор не запускается, исход `cancelled`.
+- **`commit`.** Пустой или пробельный `comment`, неканонический путь и отключённое хранилище — ошибка
+  инструмента до запуска Конфигуратора. Занятый guard возвращает `busy` до подтверждения. Без `confirm: true`
+  возвращается `decision-required` без побочных эффектов: `decision.kind = 'confirmation'`,
+  `reason = 'confirmation-required'` (или `'update-required'`, если локальные изменения ещё не загружены в
+  базу, а `data.updateRequired = true`), `options = ['confirm', 'cancel']`,
+  `continueWith.tool = 'onecdev_repository_commit'` с `path`/`configuration`/`recursive`/`comment`/`keepLocked`
+  и `confirm: true`. С `confirm: true` незагруженные изменения целевой конфигурации сначала тихо загружаются в
+  базу (без QuickPick и уведомлений; ошибка — `failed` с причиной в `warnings` без запуска помещения), затем
+  выполняется штатная операция помещения. `units` — помещённые единицы, `changedFiles` — файлы, изменённые
+  операцией; при успехе дерево и панель действий обновляются.
 - **`unlock`.** При расхождении файлов и `rollbackFiles !== true` захват в базе снимается, файлы проекта
   остаются, снимки сохраняются до решения, а инструмент возвращает `decision-required` с конфликтами и
   `decision` (`kind: 'conflict-resolution'`, `reason: 'rollback-conflicts'`,

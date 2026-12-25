@@ -205,9 +205,10 @@ suite('McpRepositoryTools — onecdev_repository_history (#117)', () => {
     return target.displayName;
   }
 
-  test('регистрируются история и четыре операции хранилища, схема истории сохраняется', () => {
+  test('регистрируются история и пять операций хранилища, схема истории сохраняется', () => {
     assert.deepStrictEqual(registered.map((t) => t.name), [
       TOOL, 'onecdev_repository_lock', 'onecdev_repository_unlock', 'onecdev_repository_status', 'onecdev_repository_update',
+      'onecdev_repository_commit',
     ]);
     const shape = (registered[0].inputSchema as { shape: Record<string, { def?: { type?: string } }> }).shape;
     assert.deepStrictEqual(

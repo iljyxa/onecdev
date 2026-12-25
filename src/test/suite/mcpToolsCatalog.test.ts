@@ -18,7 +18,8 @@
  *     ключей inputSchema с их опциональностью. Было 59 на момент снятия эталона;
  *     +2 — пакетные onecdev_dump_all_cfe/onecdev_load_all_cfe (новая
  *     функциональность, а не дробление: см. cfeBatch*.test.ts); +1 —
- *     onecdev_repository_history (#117); ещё четыре операции хранилища добавлены в #191.
+ *     onecdev_repository_history (#117); ещё четыре операции хранилища добавлены в #191;
+ *     +1 — onecdev_repository_commit (#353).
  *     Отдельно вызываемые `registerAllAddTools` (45 root + 11 child = 56 tools)
  *     сюда не входят — они уже застрахованы `mcpAddTools.test.ts` как
  *     самостоятельный декомпозированный модуль.
@@ -667,24 +668,34 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
       + '(compare/replace/keep-local).',
     schemaKeys: { path: false, configuration: true, recursive: true, version: true, confirm: true, conflictDecisionId: true, conflictResolution: true, full: true, pendingId: true, resolution: true },
   },
+  {
+    name: 'onecdev_repository_commit',
+    title: 'Поместить в хранилище',
+    description: 'Помещает изменения единицы хранилища с непустым комментарием. '
+      + 'Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith без побочных эффектов. '
+      + 'Если локальные изменения ещё не загружены в базу, с confirm: true они сначала загружаются в базу без интерактивных диалогов. '
+      + 'keepLocked: true сохраняет захват после помещения; по умолчанию захват снимается. '
+      + 'Ответ: путь, цель, исход, units, changedFiles, warnings, messages и decision при decision-required.',
+    schemaKeys: { path: false, configuration: true, recursive: true, comment: false, keepLocked: true, confirm: true },
+  },
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 66 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 67 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createBaselineServices());
     // registerAllAddTools добавляет ещё 45 root + 11 child = 56 tool-ов поверх
-    // этих 66 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
+    // этих 67 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
     // фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 56,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (66 прямых + 56 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (67 прямых + 56 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 66 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 66);
+  test('ровно 67 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 67);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });
