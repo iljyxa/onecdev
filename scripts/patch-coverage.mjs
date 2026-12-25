@@ -375,7 +375,7 @@ const lcovPath = path.join(ROOT, 'coverage', 'lcov.info');
 const lcov = existsSync(lcovPath)
   ? new Map(
       [...parseLcov(readFileSync(lcovPath, 'utf-8'))].map(([sf, entry]) => [
-        path.relative(ROOT, path.resolve(ROOT, sf)),
+        path.relative(ROOT, path.resolve(ROOT, sf)).split(path.sep).join('/'),
         entry,
       ])
     )

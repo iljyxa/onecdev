@@ -43,8 +43,15 @@ function countAllTests(suite: Mocha.Suite): number {
   return suite.tests.length + suite.suites.reduce((sum, child) => sum + countAllTests(child), 0);
 }
 
+// На Windows под нагрузкой шардов синхронная работа с диском (копирование фикстур
+// example/, запись снимков кэша) не укладывается в дефолтные 2 с Mocha: тест
+// MetadataCache занимает ~1.4 с даже на простое, а под конкуренцией за диск
+// превышает 2 с. Это не зависание, поэтому дефолт поднят только на win32;
+// семантику Linux CI и явные this.timeout(...) в сьютах это не меняет.
+const MOCHA_DEFAULT_TIMEOUT_MS = process.platform === 'win32' ? 15_000 : 2_000;
+
 export function run(): Promise<void> {
-  const mocha = new Mocha({ ui: 'tdd', color: true });
+  const mocha = new Mocha({ ui: 'tdd', color: true, timeout: MOCHA_DEFAULT_TIMEOUT_MS });
   // Фильтр одного теста/сьюта без правки кода `.only`: `MOCHA_GREP='<regex>' npm run test:fast`.
   // Нужен для быстрой итерации (developer/test-writer гоняют свой набор, а не всю матрицу
   // из ~1200 тестов через полный бут Electron). Пустая переменная = прогон всех тестов.

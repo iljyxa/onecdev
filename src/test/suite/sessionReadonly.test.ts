@@ -36,11 +36,14 @@ suite('sessionReadonly — collectOpenTabs/runWithResourceActive (issue #63)', (
     await vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(fileA), vscode.Uri.file(fileB), 'А ↔ Б', { preview: false });
 
     const tabs = collectOpenTabs().map((tab) => ({ path: tab.path, role: tab.role, visible: tab.visible, viewColumn: tab.viewColumn, label: tab.diff?.label }));
+    // VS Code на Windows нормализует букву диска в Uri.fsPath к нижнему регистру.
+    const expectedA = vscode.Uri.file(fileA).fsPath;
+    const expectedB = vscode.Uri.file(fileB).fsPath;
 
     assert.deepStrictEqual(tabs, [
-      { path: fileB, role: 'text', visible: false, viewColumn: 1, label: undefined },
-      { path: fileB, role: 'diff-modified', visible: true, viewColumn: 1, label: 'А ↔ Б' },
-      { path: fileA, role: 'diff-original', visible: true, viewColumn: 1, label: 'А ↔ Б' },
+      { path: expectedB, role: 'text', visible: false, viewColumn: 1, label: undefined },
+      { path: expectedB, role: 'diff-modified', visible: true, viewColumn: 1, label: 'А ↔ Б' },
+      { path: expectedA, role: 'diff-original', visible: true, viewColumn: 1, label: 'А ↔ Б' },
     ]);
   });
 
@@ -73,7 +76,7 @@ suite('sessionReadonly — collectOpenTabs/runWithResourceActive (issue #63)', (
 
     assert.strictEqual(outcome, 'skipped');
     assert.strictEqual(applied, 0);
-    assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, fileB);
+    assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, vscode.Uri.file(fileB).fsPath);
   });
 
   test('после активации активен не целевой ресурс → skipped, действие не выполняется', async function () {

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { fixtureUuid, writeObjectXml } from './flatMetadataFixtures';
+import { createTempDir, removeTempDir } from './tempDirectory';
 
 /**
  * Пути к реальным выгрузкам платформы 1С в `example/`, используемым как эталон
@@ -94,7 +94,7 @@ export interface SupportFixtureRoot {
  * объектами разных кодов режима, а не единичный XML.
  */
 export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): SupportFixtureRoot {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-support-fixture-'));
+  const tempDir = createTempDir('onecdev-support-fixture-');
   const configRoot = path.join(tempDir, 'cf');
   const source = EXAMPLE_CF_ROOTS['2.21'];
 
@@ -140,7 +140,7 @@ export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): Suppor
     prihodTovaraXmlPath,
     unlistedCatalogXmlPath,
     dispose(): void {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      removeTempDir(tempDir);
     },
   };
 }

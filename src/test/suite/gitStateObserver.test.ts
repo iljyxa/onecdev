@@ -19,14 +19,20 @@
  */
 import * as assert from 'assert';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import * as vscode from 'vscode';
+import { pathKey } from '../../infra/fs/PathKey';
 import { GitStateObserver } from '../../ui/git/GitStateObserver';
 import type { GitApiLike, RepositoryLike } from '../../ui/git/gitExtensionApi';
 import { buildChangesBaselineRepo, removeFixtureRepo, type ChangesFixture } from './support/changesFixtures';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
+
+/** Сравнение git-корней без различий разделителей `/`/`\\` и регистра диска. */
+function canonicalRoots(values: readonly (string | null)[]): (string | null)[] {
+  return values.map((value) => (value === null ? null : pathKey(value)));
+}
 
 /** Один репозиторий Git Extension API — верная in-memory реализация формы `RepositoryLike`. */
 function createFakeRepository(root: string): RepositoryLike {
@@ -93,11 +99,11 @@ suite('GitStateObserver — наличие репозитория рабочей
   let folder: string;
 
   setup(() => {
-    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'onec-git-root-'));
+    folder = createTempDir('onec-git-root-');
   });
 
   teardown(() => {
-    fs.rmSync(folder, { recursive: true, force: true });
+    removeTempDir(folder);
   });
 
   test('без Git API проверяет рабочую папку один раз и находит родительский репозиторий', () => {
@@ -115,7 +121,7 @@ suite('GitStateObserver — наличие репозитория рабочей
 
     const afterInit = new GitStateObserver(undefined, workspace, onChange, recordRoot);
     afterInit.start();
-    assert.deepStrictEqual(roots, [null, fs.realpathSync(folder)]);
+    assert.deepStrictEqual(canonicalRoots(roots), [null, pathKey(folder)]);
     beforeInit.dispose();
     afterInit.dispose();
   });
@@ -133,30 +139,34 @@ suite('GitStateObserver — наличие репозитория рабочей
 
       execFileSync('git', ['init', '--quiet', folder]);
       api.addRepository(repo);
-      assert.deepStrictEqual(roots, [null, fs.realpathSync(folder)]);
+      assert.deepStrictEqual(canonicalRoots(roots), [null, pathKey(folder)]);
       repo._fireStateChange();
       assert.strictEqual(changes, 1);
 
       api.closeRepository(repo);
-      assert.deepStrictEqual(roots, [null, fs.realpathSync(folder)], 'закрытие в SCM сохраняет существующий корень');
+      assert.deepStrictEqual(
+        canonicalRoots(roots),
+        [null, pathKey(folder)],
+        'закрытие в SCM сохраняет существующий корень'
+      );
       repo._fireStateChange();
       assert.strictEqual(changes, 1);
       api.addRepository(repo);
 
-      fs.rmSync(path.join(folder, '.git'), { recursive: true });
+      removeTempDir(path.join(folder, '.git'));
       api.closeRepository(repo);
-      assert.deepStrictEqual(roots, [null, fs.realpathSync(folder), null]);
+      assert.deepStrictEqual(canonicalRoots(roots), [null, pathKey(folder), null]);
 
       execFileSync('git', ['init', '--quiet', folder]);
       api.addRepository(reopened);
       repo._fireStateChange();
       reopened._fireStateChange();
-      assert.deepStrictEqual(roots, [null, fs.realpathSync(folder), null, fs.realpathSync(folder)]);
+      assert.deepStrictEqual(canonicalRoots(roots), [null, pathKey(folder), null, pathKey(folder)]);
       assert.strictEqual(changes, 2);
 
-      fs.rmSync(path.join(folder, '.git'), { recursive: true });
+      removeTempDir(path.join(folder, '.git'));
       observer.recheckRepository();
-      assert.deepStrictEqual(roots, [null, fs.realpathSync(folder), null, fs.realpathSync(folder), null]);
+      assert.deepStrictEqual(canonicalRoots(roots), [null, pathKey(folder), null, pathKey(folder), null]);
       reopened._fireStateChange();
       assert.strictEqual(changes, 2, 'при пропущенном onDidCloseRepository подписка всё равно снимается');
     } finally {
@@ -191,11 +201,12 @@ suite('GitStateObserver — наличие репозитория рабочей
 
       const created = new Promise<string | null>((resolve) => { notify = resolve; });
       fs.renameSync(pendingObjects, objects);
-      assert.strictEqual(await created, fs.realpathSync(folder));
+      const createdRoot = await created;
+      assert.strictEqual(createdRoot === null ? null : pathKey(createdRoot), pathKey(folder));
       assert.deepStrictEqual(api.repositories, []);
 
       const removed = new Promise<string | null>((resolve) => { notify = resolve; });
-      fs.rmSync(path.join(folder, '.git'), { recursive: true });
+      removeTempDir(path.join(folder, '.git'));
       assert.strictEqual(await removed, null);
     } finally {
       observer.dispose();

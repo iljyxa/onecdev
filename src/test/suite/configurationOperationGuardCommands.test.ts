@@ -44,6 +44,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpDecision } from '../../domain/McpDecisions';
 import { DEFAULT_EXTENSION_COMMANDS_DEPS, type ExtensionCommandsDeps, registerExtensionCommands } from '../../ui/commands/ext/ExtensionCommands';
 import { disposeCachedAgentOperationServices } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { collectImportTargets, extractRootConfigurationTarget } from '../../ui/commands/ext/configurationCommandTargets';
@@ -71,6 +72,7 @@ import {
 } from '../../ui/commands/repository/RepositoryFileSyncShared';
 import { createLockWorkspace, lockFixturePath } from './support/repositoryLockFixtures';
 import { createPartialDumpFixture } from './support/partialDumpFixture';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 import {
   buildCommandDesignerArgs,
   type RepositoryCliRequest,
@@ -434,7 +436,10 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       assert.strictEqual(getChangedCalls, 1);
       assert.strictEqual(observedDuringGetChanged, false);
       assert.deepStrictEqual(events, []);
-      assert.deepStrictEqual(bridgeInformationMessages, ['Изменений в конфигурациях не обнаружено.']);
+      assert.deepStrictEqual(
+        bridgeInformationMessages,
+        request === undefined ? ['Изменений в конфигурациях не обнаружено.'] : []
+      );
     });
   });
 
@@ -857,16 +862,53 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
 
       const outcome = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
 
-      assert.deepStrictEqual(outcome, { status: 'done', completed: [CF_NAME] });
+      const expectedWarning = restart === 'stopped'
+        ? 'Операция "Импорт конфигураций" выполнена, но автономный сервер не перешёл в состояние "запущен": Сервер остановлен'
+        : 'Операция "Импорт конфигураций" выполнена, но автономный сервер не запустился.\nСбой запуска';
+      assert.deepStrictEqual(outcome, {
+        status: 'done',
+        completed: [CF_NAME],
+        warnings: [expectedWarning],
+      });
       assert.deepStrictEqual(events, ['refresh', 'refresh']);
       assert.strictEqual(guard.heldBy, undefined);
-      assert.strictEqual(bridgeWarningMessages.length, restart === 'stopped' ? 1 : 0);
-      assert.strictEqual(bridgeErrorMessages.length, restart === 'error' ? 1 : 0);
+      assert.deepStrictEqual(bridgeWarningMessages, []);
+      assert.deepStrictEqual(bridgeErrorMessages, []);
     });
   }
 
+  test('импорт без запроса (UI-путь): предупреждение и ошибка автономного сервера показываются пользователю', async () => {
+    const guard = new ConfigurationOperationGuard();
+    servicesBox.current = createServices({
+      configurationOperationGuard: guard,
+      treeProvider: { getEntries: () => [{ kind: 'cf', rootPath: EXAMPLE_CF }] } as unknown as CommandServices['treeProvider'],
+      standaloneServerService: {
+        refreshHealth: () => Promise.resolve({ configured: true, state: 'unresponsive', pid: 123 }),
+        stop: () => Promise.resolve(),
+        start: () => Promise.reject(new Error('Сбой запуска')),
+      } as unknown as CommandServices['standaloneServerService'],
+      refreshActionsView: () => undefined,
+      setTreeProcessingState: () => undefined,
+      markConfigurationsClean: () => undefined,
+      reloadEntries: () => Promise.resolve(),
+    });
+    depsBox.current = createDeps({
+      pickImportTargets: targets => Promise.resolve(targets),
+      decompileMainConfiguration: () => Promise.resolve(true),
+    });
+
+    const outcome = await vscode.commands.executeCommand('onecdev.importConfigurations');
+
+    assert.deepStrictEqual(outcome, { status: 'done', completed: [CF_NAME] });
+    assert.strictEqual(bridgeErrorMessages.length, 1);
+    assert.match(bridgeErrorMessages[0], /автономный сервер не запустился/);
+  });
+
   test('импорт собирает начальную cf из src/cf и использует имя каталога, если XML отсутствует или имя пустое', async () => {
-    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-import-targets-'));
+    // Команда читает корень через workspaceFolder.uri.fsPath, а `Uri.file` на
+    // Windows нормализует букву диска к нижнему регистру — канонизируем тем же
+    // способом, чтобы ожидания сравнивались с реальными путями.
+    const workspaceRoot = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), 'v8-import-targets-'))).fsPath;
     try {
       const cfRoot = path.join(workspaceRoot, 'src', 'cf');
       const cfeRoot = path.join(workspaceRoot, 'src', 'cfe', 'Повреждено');
@@ -1288,7 +1330,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         const result = await vscode.commands.executeCommand('onecdev.updateChangedConfigurations', { mode: 'auto' });
 
         assert.deepStrictEqual(result, { status: 'busy', heldBy: 'Хранилище: синхронизация' });
-        assert.deepStrictEqual(bridgeInformationMessages, [CONFIGURATION_OPERATION_BUSY_MESSAGE]);
+        assert.deepStrictEqual(bridgeInformationMessages, []);
         lease?.release();
       });
 
@@ -2220,7 +2262,9 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     }
 
     setup(() => {
-      workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-connect-extension-'));
+      // См. обоснование выше: connectExtension строит путь от
+      // workspaceFolder.uri.fsPath, где на Windows буква диска в нижнем регистре.
+      workspaceRoot = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), 'v8-connect-extension-'))).fsPath;
       extensionRoot = path.join(workspaceRoot, 'src', 'cfe', 'EVOLC');
       informationMessages = [];
       errorMessages = [];
@@ -2923,6 +2967,153 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
     });
 
+    test('import из MCP с подключённым хранилищем возвращает lockSync и не показывает UI', async () => {
+      const target: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: CF_NAME };
+      const repositoryService = {
+        resolveTargetByConfigRoot: (root: string) => root === EXAMPLE_CF ? target : null,
+        isConnected: () => true,
+        lockStatus: {
+          syncTargetUnderGuard: () => Promise.resolve({
+            status: 'synced', foreign: 0, own: 0, unmatched: 0,
+            confirmedOwnElsewhere: [], ownElsewhere: [], released: [], changed: [],
+          }),
+        },
+        lockState: { getUnmarkedLocks: () => [] },
+      } as unknown as RepositoryService;
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        treeProvider: { getEntries: () => [{ kind: 'cf', rootPath: EXAMPLE_CF }] } as unknown as CommandServices['treeProvider'],
+        repositoryService,
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+        reloadEntries: () => Promise.resolve(),
+      });
+      depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations' });
+        ui.assertNoUi();
+        const response = extractResponse(result);
+        assert.strictEqual(isErrorResult(result), false);
+        assert.strictEqual(response.outcome, 'done');
+        assert.strictEqual(response.result, true);
+        assert.deepStrictEqual(response.completed, [CF_NAME]);
+        assert.deepStrictEqual(response.lockSync, [{
+          adopted: [], failed: [], keptLocal: 0, warnings: [], messages: [],
+        }]);
+        assert.strictEqual(response.warnings, undefined);
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('import из MCP: decision-required возвращает lockSync и перезапускает остановленный сервер', async () => {
+      const target: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: CF_NAME };
+      const repositoryService = {
+        resolveTargetByConfigRoot: (root: string) => root === EXAMPLE_CF ? target : null,
+        isConnected: () => true,
+        lockStatus: {
+          syncTargetUnderGuard: () => Promise.resolve({
+            status: 'synced', foreign: 0, own: 0, unmatched: 0,
+            confirmedOwnElsewhere: [], ownElsewhere: [], released: [], changed: [],
+          }),
+        },
+        lockState: { getUnmarkedLocks: () => [] },
+      } as unknown as RepositoryService;
+      let stopCalls = 0;
+      let startCalls = 0;
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        treeProvider: {
+          getEntries: () => [
+            { kind: 'cf', rootPath: EXAMPLE_CF },
+            { kind: 'cfe', rootPath: EXAMPLE_CFE_EVOLC },
+          ],
+        } as unknown as CommandServices['treeProvider'],
+        repositoryService,
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: true, state: 'running', pid: 42 }),
+          stop: () => { stopCalls += 1; return Promise.resolve(); },
+          start: () => { startCalls += 1; return Promise.resolve({ state: 'running', pid: 43 }); },
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+        reloadEntries: () => Promise.resolve(),
+        refreshActionsView: () => undefined,
+      });
+      const decision: McpDecision = {
+        kind: 'full-sync-fallback',
+        reason: 'partial-load-refused',
+        message: 'Не удалось выполнить быструю загрузку. Выполнить полную загрузку?',
+        options: ['confirm', 'cancel'],
+        required: true,
+        data: { failureReason: 'причина' },
+      };
+      depsBox.current = createDeps({
+        decompileMainConfiguration: () => Promise.resolve(true),
+        decompileExtension: (_name, _root, _folder, _out, _secrets, hooks) => {
+          hooks?.onDecisionRequired?.(decision);
+          return Promise.resolve(false);
+        },
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations', all: true });
+        ui.assertNoUi();
+        const response = extractResponse(result);
+        assert.strictEqual(response.outcome, 'decision-required', JSON.stringify(response));
+        assert.deepStrictEqual(response.completed, [CF_NAME]);
+        assert.deepStrictEqual(response.lockSync, [{
+          adopted: [], failed: [], keptLocal: 0, warnings: [], messages: [],
+        }]);
+        assert.strictEqual(stopCalls, 1);
+        assert.strictEqual(startCalls, 1);
+        assert.strictEqual((response.decision as McpDecision | undefined)?.continueWith?.tool, 'onecdev_execute_command');
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('import из MCP с подключённым хранилищем переносит предупреждения сводки в warnings', async () => {
+      const target: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: CF_NAME };
+      const repositoryService = {
+        resolveTargetByConfigRoot: (root: string) => root === EXAMPLE_CF ? target : null,
+        isConnected: () => true,
+        lockStatus: {
+          syncTargetUnderGuard: () => Promise.resolve({
+            status: 'failed', code: 'unknown', reason: 'сервер недоступен',
+          }),
+        },
+        lockState: { getUnmarkedLocks: () => [] },
+      } as unknown as RepositoryService;
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        treeProvider: { getEntries: () => [{ kind: 'cf', rootPath: EXAMPLE_CF }] } as unknown as CommandServices['treeProvider'],
+        repositoryService,
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+        reloadEntries: () => Promise.resolve(),
+      });
+      depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations' });
+        ui.assertNoUi();
+        const response = extractResponse(result);
+        assert.strictEqual(response.outcome, 'done');
+        assert.ok(Array.isArray(response.lockSync));
+        assert.match((response.warnings as string[]).join('\n'), /сервер недоступен/);
+      } finally {
+        ui.dispose();
+      }
+    });
+
     test('import configurations [Нет] — invalid-selection unknown-names с unknown', async () => {
       servicesBox.current = importServices([
         { kind: 'cf', rootPath: EXAMPLE_CF },
@@ -2980,6 +3171,220 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       lease?.release();
     });
 
+    test('MCP: busy не показывает уведомление о занятости', async () => {
+      const guard = new ConfigurationOperationGuard();
+      const lease = guard.tryAcquire('Другая операция');
+      servicesBox.current = createServices({ configurationOperationGuard: guard });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.updateChangedConfigurations', confirm: true });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.updateChangedConfigurations',
+          outcome: 'busy',
+          heldBy: 'Другая операция',
+          result: false,
+        });
+      } finally {
+        ui.dispose();
+        lease?.release();
+      }
+    });
+
+    test('MCP: no-changes не показывает информационное уведомление', async () => {
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        getChangedConfigurations: () => [],
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.updateChangedConfigurations' });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.updateChangedConfigurations',
+          outcome: 'no-changes',
+          result: true,
+        });
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('MCP: no-targets не показывает предупреждение', async () => {
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        treeProvider: { getEntries: () => [] } as unknown as CommandServices['treeProvider'],
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations' });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.importConfigurations',
+          outcome: 'no-targets',
+          result: false,
+        });
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('MCP: ошибка runner возвращается в error без уведомления об ошибке', async () => {
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        getChangedConfigurations: () => [{ kind: 'cf', rootPath: EXAMPLE_CF, name: CF_NAME, changedFilesCount: 1 }],
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+      });
+      depsBox.current = createDeps({
+        updateMainConfiguration: () => Promise.reject(new Error('Конфигуратор упал')),
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.updateChangedConfigurations' });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.updateChangedConfigurations',
+          outcome: 'failed',
+          completed: [],
+          error: 'Конфигуратор упал',
+          result: false,
+        });
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('MCP: предупреждения runner попадают в warnings', async () => {
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        getChangedConfigurations: () => [{ kind: 'cf', rootPath: EXAMPLE_CF, name: CF_NAME, changedFilesCount: 1 }],
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+      });
+      const observed: { silent?: boolean; confirm?: boolean } = {};
+      depsBox.current = createDeps({
+        updateMainConfiguration: (_name, _root, _folder, _out, _secrets, _show, hooks) => {
+          observed.silent = hooks?.silent;
+          observed.confirm = hooks?.confirmFullSyncFallback;
+          hooks?.onWarning?.('Предупреждение операции');
+          return Promise.resolve(true);
+        },
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.updateChangedConfigurations' });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.updateChangedConfigurations',
+          outcome: 'done',
+          completed: [CF_NAME],
+          warnings: ['Предупреждение операции'],
+          result: true,
+        });
+        assert.deepStrictEqual(observed, { silent: true, confirm: false });
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('MCP: decision-required возвращает decision с continueWith и предупреждениями', async () => {
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        getChangedConfigurations: () => [{ kind: 'cf', rootPath: EXAMPLE_CF, name: CF_NAME, changedFilesCount: 1 }],
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+      });
+      const decision: McpDecision = {
+        kind: 'full-sync-fallback',
+        reason: 'partial-load-refused',
+        message: 'Не удалось выполнить быструю загрузку. Выполнить полную загрузку?',
+        options: ['confirm', 'cancel'],
+        required: true,
+        data: { failureReason: 'причина' },
+      };
+      depsBox.current = createDeps({
+        updateMainConfiguration: (_name, _root, _folder, _out, _secrets, _show, hooks) => {
+          hooks?.onWarning?.('Отказ частичной загрузки');
+          hooks?.onDecisionRequired?.(decision);
+          return Promise.resolve(false);
+        },
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({ command: 'onecdev.updateChangedConfigurations', configurations: [CF_NAME] });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.updateChangedConfigurations',
+          outcome: 'decision-required',
+          completed: [],
+          decision: {
+            ...decision,
+            continueWith: {
+              tool: 'onecdev_execute_command',
+              arguments: {
+                command: 'onecdev.updateChangedConfigurations',
+                configurations: [CF_NAME],
+                confirm: true,
+              },
+            },
+          },
+          warnings: ['Отказ частичной загрузки'],
+          result: false,
+        });
+      } finally {
+        ui.dispose();
+      }
+    });
+
+    test('MCP: confirm=true передаётся в hooks без повторного decision-required', async () => {
+      servicesBox.current = createServices({
+        configurationOperationGuard: new ConfigurationOperationGuard(),
+        getChangedConfigurations: () => [{ kind: 'cf', rootPath: EXAMPLE_CF, name: CF_NAME, changedFilesCount: 1 }],
+        standaloneServerService: {
+          refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+        } as unknown as CommandServices['standaloneServerService'],
+        setTreeProcessingState: () => undefined,
+        markConfigurationsClean: () => undefined,
+      });
+      const observed: { silent?: boolean; fullSync?: boolean; agent?: boolean } = {};
+      depsBox.current = createDeps({
+        updateMainConfiguration: (_name, _root, _folder, _out, _secrets, _show, hooks) => {
+          observed.silent = hooks?.silent;
+          observed.fullSync = hooks?.confirmFullSyncFallback;
+          observed.agent = hooks?.confirmAgentQuestions;
+          return Promise.resolve(true);
+        },
+      });
+      const ui = new UiInteractionGuard();
+      try {
+        const result = await executeCommandTool({
+          command: 'onecdev.updateChangedConfigurations',
+          configurations: [CF_NAME],
+          confirm: true,
+        });
+        ui.assertNoUi();
+        assert.deepStrictEqual(extractResponse(result), {
+          command: 'onecdev.updateChangedConfigurations',
+          outcome: 'done',
+          completed: [CF_NAME],
+          result: true,
+        });
+        assert.deepStrictEqual(observed, { silent: true, fullSync: true, agent: true });
+      } finally {
+        ui.dispose();
+      }
+    });
+
     suite('refresh — фейковая регистрация команды на время теста', () => {
       let disposable: vscode.Disposable | undefined;
 
@@ -3003,7 +3408,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         assert.strictEqual(calls, 1);
       });
 
-      [{ configurations: ['X'] }, { all: true }, { all: false }].forEach((args) => {
+      [{ configurations: ['X'] }, { all: true }, { all: false }, { confirm: true }, { confirm: false }].forEach((args) => {
         test(`refresh с ${JSON.stringify(args)} — isError, команда не вызвана`, async () => {
           let calls = 0;
           disposable = vscode.commands.registerCommand('onecdev.refresh', () => { calls += 1; });
@@ -3238,7 +3643,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
     }
 
-    const defaultOutput = path.join(os.tmpdir(), 'onecdev-repo-dump.cf');
+    const defaultOutput = vscode.Uri.file(path.join(os.tmpdir(), 'onecdev-repo-dump.cf')).fsPath;
     const adminOptions = [
       { command: 'addUser', required: 2, args: ['-User', 'значение', '-Pwd', 'значение', '-Rights', 'Administration'] },
       { command: 'copyUsers', required: 3, args: ['-Path', 'значение', '-User', 'значение', '-Pwd', 'значение'] },

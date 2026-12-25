@@ -102,6 +102,16 @@ export function createLockStatusContinuation(services: CommandServices): LockSta
 }
 /* c8 ignore stop */
 
+/** Неинтерактивное продолжение MCP-статуса: предложение и переходы идут в предупреждения ответа. */
+export function createNonInteractiveLockStatusContinuation(
+  onNotice: (message: string) => void
+): LockStatusContinuation {
+  return {
+    offer: (message, action) => { onNotice(`${message} Действие: «${action.label}».`); },
+    resume: () => undefined,
+  };
+}
+
 export function registerRepositoryLockStatusCommands(
   context: vscode.ExtensionContext,
   services: CommandServices,

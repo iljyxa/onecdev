@@ -5,6 +5,7 @@ import * as path from 'path';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { buildMergeBackupDir } from '../../infra/repository/RepositoryMergeApplier';
+import { pruneFullUpdatePending } from '../../infra/repository/RepositoryFullUpdatePending';
 import { RepositoryService } from '../../infra/repository/RepositoryService';
 import {
   DEFAULT_MERGE_BACKUP_RETENTION,
@@ -13,7 +14,9 @@ import {
   getRepositoryMergeRoot,
   getRepositoryObjectsDir,
   getRepositoryPendingDir,
+  getRepositoryPendingRoot,
   pruneMergeBackups,
+  prunePendingDecisions,
   OBJECTS_FILE_MAX_AGE_MS,
   pruneRepositoryObjectsFiles,
   readDirOrEmpty,
@@ -73,6 +76,7 @@ suite('RepositoryTempCleanup — раскладка каталогов (issue #6
     assert.strictEqual(getRepositoryObjectsDir(root), path.join(root, '.onecdev', 'repository', 'objects'));
     assert.strictEqual(getRepositoryMergeRoot(root), path.join(root, '.onecdev', 'repository', 'merge'));
     assert.strictEqual(getRepositoryPendingDir(root), path.join(root, '.onecdev', 'repository', 'pending'));
+    assert.strictEqual(getRepositoryPendingRoot(root), getRepositoryPendingDir(root));
   });
 
   test('createObjectsFileForNode пишет файл в getRepositoryObjectsDir, buildMergeBackupDir — под getRepositoryMergeRoot', () => {
@@ -241,6 +245,92 @@ suite('RepositoryTempCleanup — pruneMergeBackups', () => {
     const workspaceRoot = makeWorkspace();
     writeFile(getRepositoryMergeRoot(workspaceRoot), 'не каталог');
     assert.throws(() => pruneMergeBackups(workspaceRoot, NOW), /ENOTDIR/);
+  });
+});
+
+suite('RepositoryTempCleanup — prunePendingDecisions', () => {
+  test('каталога pending/ нет — пустой результат', () => {
+    assert.deepStrictEqual(prunePendingDecisions(makeWorkspace(), NOW), []);
+  });
+
+  test('истёкший манифест удаляется, свежий остаётся; файлы и каталоги без манифеста — по возрасту mtime', () => {
+    const workspaceRoot = makeWorkspace();
+    const root = getRepositoryPendingRoot(workspaceRoot);
+    const expired = path.join(root, 'expired');
+    const fresh = path.join(root, 'fresh');
+    writeFile(path.join(expired, 'manifest.json'), JSON.stringify({ expiresAt: new Date(NOW.getTime() - 1).toISOString() }));
+    writeFile(path.join(fresh, 'manifest.json'), JSON.stringify({ expiresAt: new Date(NOW.getTime() + HOUR).toISOString() }));
+    writeFile(path.join(root, 'not-a-dir.txt'), 'x');
+    const oldWithoutManifest = path.join(root, 'old-without-manifest');
+    const freshWithoutManifest = path.join(root, 'fresh-without-manifest');
+    fs.mkdirSync(oldWithoutManifest, { recursive: true });
+    fs.mkdirSync(freshWithoutManifest, { recursive: true });
+    const oldTime = NOW.getTime() / 1000 - 2 * DAY / 1000;
+    const freshTime = NOW.getTime() / 1000 - HOUR / 1000;
+    fs.utimesSync(oldWithoutManifest, oldTime, oldTime);
+    fs.utimesSync(freshWithoutManifest, freshTime, freshTime);
+    writeFile(path.join(root, 'broken', 'manifest.json'), 'не json');
+    const brokenTime = NOW.getTime() / 1000 - 2 * DAY / 1000;
+    fs.utimesSync(path.join(root, 'broken'), brokenTime, brokenTime);
+    const oldWithoutExpiry = path.join(root, 'old-without-expiry');
+    writeFile(path.join(oldWithoutExpiry, 'manifest.json'), '{}');
+    fs.utimesSync(oldWithoutExpiry, brokenTime, brokenTime);
+    const oldInvalidExpiry = path.join(root, 'old-invalid-expiry');
+    writeFile(path.join(oldInvalidExpiry, 'manifest.json'), JSON.stringify({ expiresAt: 'не дата' }));
+    fs.utimesSync(oldInvalidExpiry, brokenTime, brokenTime);
+    const freshInvalidExpiry = path.join(root, 'fresh-invalid-expiry');
+    writeFile(path.join(freshInvalidExpiry, 'manifest.json'), JSON.stringify({ expiresAt: 'не дата' }));
+    fs.utimesSync(freshInvalidExpiry, freshTime, freshTime);
+    const futureWithoutManifest = path.join(root, 'future-without-manifest');
+    fs.mkdirSync(futureWithoutManifest, { recursive: true });
+    const futureTime = NOW.getTime() / 1000 + HOUR / 1000;
+    fs.utimesSync(futureWithoutManifest, futureTime, futureTime);
+
+    const removed = prunePendingDecisions(workspaceRoot, NOW);
+
+    assert.deepStrictEqual(
+      [...removed].sort(),
+      [expired, oldWithoutManifest, path.join(root, 'broken'), oldWithoutExpiry, oldInvalidExpiry].sort()
+    );
+    assert.ok(fs.existsSync(fresh));
+    assert.ok(fs.existsSync(freshInvalidExpiry));
+    assert.ok(fs.existsSync(freshWithoutManifest));
+    assert.ok(fs.existsSync(futureWithoutManifest));
+    assert.ok(fs.existsSync(path.join(root, 'not-a-dir.txt')));
+  });
+
+  test('очистка #315 и #314 не удаляет pending-артефакты другого формата', () => {
+    const workspaceRoot = makeWorkspace();
+    const root = getRepositoryPendingRoot(workspaceRoot);
+    const oldTime = NOW.getTime() / 1000 - 2 * DAY / 1000;
+    const scopeDir = path.join(root, 'scope-key-314');
+    const sessionDir = path.join(scopeDir, 'session-314');
+    writeFile(path.join(sessionDir, 'pending.json'), JSON.stringify({
+      createdAt: new Date(NOW.getTime() - 2 * DAY).toISOString(),
+    }));
+    fs.utimesSync(sessionDir, oldTime, oldTime);
+    fs.utimesSync(scopeDir, oldTime, oldTime);
+    const decisionDir = path.join(root, 'decision-315');
+    writeFile(path.join(decisionDir, 'manifest.json'), JSON.stringify({
+      expiresAt: new Date(NOW.getTime() - 1).toISOString(),
+    }));
+    writeFile(path.join(decisionDir, 'result.json'), '{}');
+    fs.utimesSync(decisionDir, oldTime, oldTime);
+
+    assert.deepStrictEqual(prunePendingDecisions(workspaceRoot, NOW), [decisionDir]);
+    assert.ok(fs.existsSync(path.join(sessionDir, 'pending.json')), '#314-сессия не удалена очисткой #315');
+
+    writeFile(path.join(decisionDir, 'manifest.json'), JSON.stringify({
+      expiresAt: new Date(NOW.getTime() - 1).toISOString(),
+    }));
+    writeFile(path.join(decisionDir, 'result.json'), '{}');
+    fs.utimesSync(decisionDir, oldTime, oldTime);
+    const removedBy314 = pruneFullUpdatePending(workspaceRoot, NOW);
+
+    assert.deepStrictEqual(removedBy314, [sessionDir]);
+    assert.strictEqual(fs.existsSync(sessionDir), false);
+    assert.ok(fs.existsSync(path.join(decisionDir, 'manifest.json')), '#315-решение не удалено очисткой #314');
+    assert.ok(fs.existsSync(path.join(decisionDir, 'result.json')));
   });
 });
 

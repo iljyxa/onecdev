@@ -1,13 +1,13 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { GitMetadataStatusService } from '../../infra/git/GitMetadataStatusService';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import { getIconUris } from '../../ui/tree/presentation/icon';
 import { buildNodeDto, buildNodeKey } from '../../ui/views/universal/nodeDtoBuilder';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const extensionUri = vscode.Uri.file(path.resolve(__dirname, '../../../'));
 
@@ -71,7 +71,7 @@ suite('DTO узла универсальной панели', () => {
   });
 
   test('Git-цель вложенного элемента имеет приоритет над путём декорации и XML', () => {
-    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-node-dto-')));
+    const repo = createTempDir('onecdev-node-dto-');
     try {
       execFileSync('git', ['init', '-q', repo]);
       const changed = path.join(repo, 'Изменённый.xml');
@@ -91,7 +91,7 @@ suite('DTO узла универсальной панели', () => {
       assert.strictEqual(buildNodeDto(decorated, stateFor(decorated), dtoContext).gitStatus, undefined);
       assert.strictEqual(buildNodeDto(catalog, stateFor(catalog), dtoContext).gitStatus, 'added');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 });

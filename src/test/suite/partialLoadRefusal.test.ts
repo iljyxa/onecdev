@@ -104,10 +104,6 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
   let errorAnswer: string | undefined;
 
   suiteSetup(function () {
-    // Подменный Конфигуратор — POSIX-скрипт; на Windows его не исполнить.
-    if (process.platform === 'win32') {
-      this.skip();
-    }
     skipWithoutCorpus(this);
   });
 
@@ -231,5 +227,63 @@ suite('ExtensionCommandRunner — обновление при отказе ча�
     assert.deepStrictEqual(errors, []);
     assert.ok(lines.includes('[update-configuration] Частичная загрузка конфигурации "cf" недоступна, запрашиваю подтверждение полной загрузки.'), lines.join('\n'));
     assert.ok(lines.includes('[update-configuration] Полная загрузка отклонена пользователем.'));
+  });
+
+  test('MCP-профиль: несовпадение идентификатора — decision с пояснением о пересоздании базы', async () => {
+    const workspaceFolder = prepareWorkspace('Идентификатор загружаемой конфигурации отличается от сохраненной');
+    const { channel } = createChannel();
+    const decisions: { message: string; data?: Readonly<Record<string, unknown>> }[] = [];
+
+    const result = await runUpdateMainConfiguration(
+      'cf',
+      path.join(tempDir, 'src', 'cf'),
+      workspaceFolder,
+      channel,
+      createTestProjectSecretStorage(tempDir),
+      false,
+      {
+        silent: true,
+        confirmFullSyncFallback: false,
+        onDecisionRequired: decision => decisions.push(decision),
+      }
+    );
+
+    assert.strictEqual(result, false);
+    assert.strictEqual(decisions.length, 1);
+    assert.ok(
+      decisions[0].message.includes('Идентификатор конфигурации в файлах не совпадает с идентификатором базы'),
+      decisions[0].message
+    );
+    assert.match(String(decisions[0].data?.failureReason), /Идентификатор загружаемой конфигурации/);
+  });
+
+  test('MCP-профиль: отказ хранилища без UI, причина в onWarning/onFailureReason', async () => {
+    const workspaceFolder = prepareWorkspace(fs.readFileSync(NOT_LOCKED_OUT, 'utf-8'));
+    const { channel, lines } = createChannel();
+    const hookWarnings: string[] = [];
+    const failureReasons: string[] = [];
+
+    const result = await runUpdateMainConfiguration(
+      'cf',
+      path.join(tempDir, 'src', 'cf'),
+      workspaceFolder,
+      channel,
+      createTestProjectSecretStorage(tempDir),
+      false,
+      {
+        silent: true,
+        confirmFullSyncFallback: false,
+        onWarning: message => hookWarnings.push(message),
+        onFailureReason: reason => failureReasons.push(reason),
+      }
+    );
+
+    assert.strictEqual(result, false);
+    assert.deepStrictEqual(errors, [], 'в MCP отказ хранилища не показывается ошибкой UI');
+    assert.deepStrictEqual(warnings, [], 'модальное предложение полной загрузки не показывается');
+    assert.ok(hookWarnings.some(message => message.includes('не захвачены: Catalog.Номенклатура.')), hookWarnings.join('\n'));
+    assert.ok(failureReasons.some(reason => reason.includes('не захвачены: Catalog.Номенклатура.')), failureReasons.join('\n'));
+    assert.ok(lines.some(line => line.includes('[update-configuration] Загрузка изменений конфигурации "cf" отклонена платформой')), lines.join('\n'));
+    assert.ok(!lines.some(line => line.includes('sync-configuration-full')), 'полная загрузка не запускается');
   });
 });

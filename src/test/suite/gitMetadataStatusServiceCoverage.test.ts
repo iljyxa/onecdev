@@ -1,10 +1,10 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { GitMetadataStatusService } from '../../infra/git/GitMetadataStatusService';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 /**
  * Дополняет `gitMetadataStatusServiceCharacterization.test.ts` (сфокусирован на
@@ -41,9 +41,9 @@ function attributeRange(xml: string, name: string, from = 0): { start: number; e
 }
 
 function tmpRepo(prefix: string): string {
-  // realpathSync: см. gitPorcelainReader.test.ts — иначе /tmp на macOS разойдётся
-  // с тем, что вернёт `git rev-parse --show-toplevel`.
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  // Канонический путь: /tmp на macOS и короткая 8.3-форма на Windows не должны
+  // расходиться с тем, что вернёт `git rev-parse --show-toplevel`.
+  return createTempDir(prefix);
 }
 
 /** Готовит репозиторий с одним закоммиченным реальным объектом-справочником. */
@@ -87,7 +87,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const fresh = service.getStatus({ kind: 'paths', ownerXmlPath: xmlPath, childKind: 'Attribute', paths: [xmlPath] });
       assert.strictEqual(fresh, 'modified', 'после clear() статус должен быть пересчитан по актуальному git status');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -99,7 +99,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
 
       assert.doesNotThrow(() => { service.invalidate([]); });
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -116,7 +116,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const after = service.getStatus({ kind: 'paths', ownerXmlPath: xmlPath, childKind: 'Attribute', paths: [xmlPath] });
       assert.strictEqual(after, 'modified', 'invalidate() должен форсировать перечитывание batch-карты');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -127,7 +127,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Attribute', name: 'Описание' });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -139,7 +139,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Attribute' });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -158,7 +158,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, 'added');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -181,7 +181,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Attribute', name: 'ОписаниеДоп' });
       assert.strictEqual(status, 'added', 'реквизит присутствует только в текущей версии файла');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -197,7 +197,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Attribute', name: 'Описание' });
       assert.strictEqual(status, 'deleted', 'реквизит присутствовал в HEAD, в текущей версии файла отсутствует');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -210,7 +210,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Attribute', name: 'Описание' });
       assert.strictEqual(status, 'deleted');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -234,7 +234,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'group', ownerXmlPath: xmlPath, childKind: 'Attribute' });
       assert.strictEqual(status, undefined, 'группа «Реквизиты» не изменилась — правка была вне ChildObjects');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -248,7 +248,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'group', ownerXmlPath: neverCommitted, childKind: 'Attribute' });
       assert.strictEqual(status, 'modified');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -263,7 +263,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'group', ownerXmlPath: xmlPath, childKind: 'Attribute' });
       assert.strictEqual(status, 'modified');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -276,7 +276,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'group', ownerXmlPath: xmlPath, childKind: 'Attribute' });
       assert.strictEqual(status, 'modified');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -323,7 +323,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, 'modified');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -358,7 +358,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, 'modified');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -376,7 +376,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(outsideAnyRepo, { recursive: true, force: true });
+      removeTempDir(outsideAnyRepo);
     }
   });
 
@@ -399,7 +399,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       service.setGitRoot(null);
       assert.strictEqual(status(), undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -415,7 +415,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -435,7 +435,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, undefined, 'изменения в Documents не должны отражаться на агрегате Catalogs');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -455,7 +455,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, 'added');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -479,7 +479,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       });
       assert.strictEqual(status, 'deleted');
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -492,7 +492,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'paths', ownerXmlPath: xmlPath, childKind: 'Attribute' });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -507,7 +507,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Column', name: 'СостояниеЗадачи' });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -521,7 +521,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const status = service.getStatus({ kind: 'child', ownerXmlPath: xmlPath, childKind: 'Method', name: 'POST' });
       assert.strictEqual(status, undefined);
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 
@@ -533,7 +533,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
       const before = service.getStatus({ kind: 'paths', ownerXmlPath: xmlPath, childKind: 'Attribute', paths: [xmlPath] });
       assert.strictEqual(before, undefined);
 
-      fs.rmSync(path.join(repo, '.git'), { recursive: true, force: true });
+      removeTempDir(path.join(repo, '.git'));
       // invalidate() не трогает мемоизированный this.gitRoot — только сбрасывает
       // `loaded`, форсируя повторный (теперь уже проваливающийся) git status.
       service.invalidate([xmlPath]);
@@ -543,7 +543,7 @@ suite('GitMetadataStatusService — дополнительное покрыти�
         assert.strictEqual(after, undefined, 'после исчезновения репозитория git status падает — карта остаётся пустой');
       });
     } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
+      removeTempDir(repo);
     }
   });
 });

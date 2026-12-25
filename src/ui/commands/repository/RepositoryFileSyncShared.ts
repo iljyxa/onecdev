@@ -1,4 +1,5 @@
 import type { ReportProgress } from '../../../domain/OperationProgress';
+import type { McpDecision } from '../../../domain/McpDecisions';
 import { startOperationProgress } from '../operationProgress';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -20,9 +21,11 @@ import {
   isTextMergeFile,
   planRepositoryMerge,
   type MergePlan,
+  type MergePlanEntry,
 } from '../../../infra/repository/RepositoryMergePlanner';
 import type { RepositoryLockMode } from '../../../infra/repository/RepositoryLockState';
 import { buildRootDumpListName, isRootLockName } from '../../../infra/repository/RepositoryObjectNames';
+import type { RepositoryConflictInfo } from '../../../infra/repository/RepositoryConflictContract';
 import {
   resolveObjectScope,
   toPosixRel,
@@ -31,7 +34,11 @@ import {
 } from '../../../infra/repository/RepositoryObjectScope';
 import type { RepositoryNodeRef, RepositoryTarget } from '../../../infra/repository/RepositoryService';
 import { pruneFullUpdatePending } from '../../../infra/repository/RepositoryFullUpdatePending';
-import { pruneMergeBackups, pruneRepositoryObjectsFiles } from '../../../infra/repository/RepositoryTempCleanup';
+import {
+  pruneMergeBackups,
+  prunePendingDecisions,
+  pruneRepositoryObjectsFiles,
+} from '../../../infra/repository/RepositoryTempCleanup';
 import type { CommandServices } from '../_shared';
 import { dumpConfigurationToTemp } from '../ext/ConfigurationDumpRunner';
 import { notifyConfigurationOperationBusy } from '../ext/configurationOperationBusy';
@@ -87,7 +94,35 @@ export function repositoryProgress(
   return { report: report ?? (() => undefined), dispose: () => undefined };
 }
 
-export type RepositoryFlowOutcome = 'done' | 'busy' | 'failed' | 'interrupted';
+export type RepositoryFlowOutcome = 'done' | 'busy' | 'failed' | 'interrupted' | 'decision-required';
+
+export interface RepositoryConflictReport {
+  readonly operation: 'lock' | 'update' | 'unlock';
+  readonly objectLabel: string;
+  readonly conflicts: readonly RepositoryConflictInfo[];
+  readonly choice: MergeChoice | 'skip';
+}
+
+export interface RepositoryMergeReport {
+  readonly operation: 'lock' | 'update' | 'unlock';
+  readonly objectLabel: string;
+  readonly conflicts: readonly RepositoryConflictInfo[];
+  readonly backupDir?: string;
+  readonly changedFiles: readonly string[];
+  readonly keptLocalFiles: readonly string[];
+  readonly backups: readonly string[];
+  readonly repositoryCopies: readonly string[];
+}
+
+export interface RepositoryFeedbackCollector {
+  readonly warnings: string[];
+  readonly messages: string[];
+  readonly conflicts: RepositoryConflictInfo[];
+  readonly changedFiles: string[];
+  readonly units: string[];
+  readonly backups: string[];
+  readonly decisions: McpDecision[];
+}
 
 export interface RepositoryTempDump {
   dir: string;
@@ -123,6 +158,138 @@ export interface RepositoryFileSyncDeps {
   /** Абсолютные пути файлов с несохранёнными изменениями в редакторах. */
   getDirtyFilePaths: () => readonly string[];
   now: () => Date;
+  readonly onConflictReport?: (report: RepositoryConflictReport) => void;
+  readonly onMergeReport?: (report: RepositoryMergeReport) => void;
+  /** Переопределение корня хранения отложенных решений (по умолчанию — корень рабочей области). */
+  readonly pendingRoot?: string;
+}
+
+export function createRepositoryFeedbackCollector(): RepositoryFeedbackCollector {
+  return { warnings: [], messages: [], conflicts: [], changedFiles: [], units: [], backups: [], decisions: [] };
+}
+
+export interface RepositoryConflictInfoInput {
+  readonly rel: string;
+  readonly kind: RepositoryConflictInfo['kind'];
+  readonly localHash: string | null;
+  readonly repositoryHash: string | null;
+  readonly baseHash: string | null;
+  readonly repositoryPath?: string | null;
+  readonly options?: readonly MergeChoice[];
+}
+
+/** Описание конфликта с проектом для MCP-ответа и отложенных решений (#314). */
+export function createRepositoryConflictInfo(
+  services: Pick<RepositoryFileSyncServices, 'repositoryService' | 'supportService'>,
+  target: RepositoryTarget,
+  input: RepositoryConflictInfoInput
+): RepositoryConflictInfo {
+  const projectPath = path.join(target.configRoot, input.rel);
+  return {
+    path: input.rel,
+    kind: input.kind,
+    localPath: input.localHash !== null ? projectPath : null,
+    repositoryPath: input.repositoryPath ?? null,
+    localHash: input.localHash,
+    repositoryHash: input.repositoryHash,
+    baseHash: input.baseHash,
+    writable: isProjectFileWritable(services, projectPath),
+    options: input.options ?? ['compare', 'replace', 'keep-local'],
+  };
+}
+
+/**
+ * Неинтерактивный профиль потоков хранилища для MCP: не вызывает `vscode.window`,
+ * собирает уведомления, конфликты, изменённые файлы и решения в коллектор.
+ * Конфликтный выбор по умолчанию — `keep-local` (чистые файлы синхронизируются,
+ * конфликтные остаются в проекте, копии версии хранилища — в backup-каталоге),
+ * откат при освобождении — только по явному `rollbackFiles: true`.
+ */
+export function createNonInteractiveRepositoryDeps(
+  base: RepositoryFileSyncDeps,
+  capture: RepositoryFeedbackCollector,
+  options: {
+    readonly conflictResolution?: MergeChoice;
+    readonly rollbackFiles?: boolean;
+    readonly onDecision?: (decision: McpDecision) => void;
+  } = {}
+): RepositoryFileSyncDeps {
+  let pendingConflict: RepositoryConflictReport | undefined;
+  let emittedDecision = false;
+  const choice = options.conflictResolution ?? 'keep-local';
+  const pushUnique = (target: string[], values: readonly string[]): void => {
+    for (const value of values) {
+      if (!target.includes(value)) {
+        target.push(value);
+      }
+    }
+  };
+  const emitDecision = (decision: McpDecision): void => {
+    capture.decisions.push(decision);
+    options.onDecision?.(decision);
+  };
+  return {
+    runRepositoryCli: (request, services) => base.runRepositoryCli({ ...request, externalProgress: true }, services),
+    dumpToTemp: (target, request, services, onProgress) => base.dumpToTemp(target, request, services, onProgress),
+    chooseConflictResolution: () => Promise.resolve(choice),
+    confirmRollback: () => Promise.resolve(options.rollbackFiles === true),
+    openDiffs: () => Promise.resolve(),
+    notifyBusy: (message) => { capture.messages.push(message); },
+    notifyInfo: (message) => { capture.messages.push(message); },
+    notifyWarning: (message) => { capture.warnings.push(message); },
+    notifyError: (message) => { capture.warnings.push(message); },
+    onChangedFiles: (files) => {
+      pushUnique(capture.changedFiles, files);
+      base.onChangedFiles?.(files);
+    },
+    onAffectedUnits: (units) => {
+      pushUnique(capture.units, units);
+      base.onAffectedUnits?.(units);
+    },
+    isFileSyncEnabled: base.isFileSyncEnabled,
+    getDirtyFilePaths: base.getDirtyFilePaths,
+    now: base.now,
+    onConflictReport: (report) => {
+      capture.conflicts.splice(0, capture.conflicts.length, ...report.conflicts);
+      pendingConflict = report;
+    },
+    onMergeReport: (report) => {
+      if (report.conflicts.length > 0) {
+        capture.conflicts.splice(0, capture.conflicts.length, ...report.conflicts);
+      }
+      pushUnique(capture.backups, report.backups);
+      pushUnique(capture.changedFiles, report.changedFiles);
+      if (pendingConflict?.choice === 'keep-local' && !emittedDecision) {
+        emittedDecision = true;
+        emitDecision(buildConflictDecision(pendingConflict, report));
+      }
+    },
+  };
+}
+
+function buildConflictDecision(report: RepositoryConflictReport, merge: RepositoryMergeReport): McpDecision {
+  const conflicts = merge.conflicts.length > 0 ? merge.conflicts : report.conflicts;
+  const count = conflicts.length;
+  const rollback = report.operation === 'unlock';
+  const message = rollback
+    ? `Захват «${report.objectLabel}» отменён, но файлы отличаются от версии хранилища (${String(count)}). `
+      + 'Укажите rollbackFiles: true, чтобы откатить файлы к версии хранилища, или keep-local, чтобы оставить локальные изменения.'
+    : `«${report.objectLabel}»: конфликтов с версией хранилища — ${String(count)}. `
+      + 'Чистые файлы синхронизированы, локальные конфликтные файлы не изменены, копии версии хранилища сохранены. '
+      + 'Выберите compare, replace или keep-local.';
+  return {
+    kind: 'conflict-resolution',
+    reason: rollback ? 'rollback-conflicts' : 'conflicts-detected',
+    message,
+    options: rollback ? ['rollbackFiles', 'keep-local'] : ['compare', 'replace', 'keep-local'],
+    required: true,
+    data: {
+      operation: report.operation,
+      objectLabel: report.objectLabel,
+      conflicts,
+      ...(merge.backupDir === undefined ? {} : { backupDir: merge.backupDir }),
+    },
+  };
 }
 
 /* c8 ignore start -- тонкие обёртки над vscode.window и запуском выгрузки; сами потоки
@@ -216,9 +383,9 @@ export async function runRepositoryExclusive<T>(
 
 /**
  * Подметание хвостов прошлых операций хранилища: файлов `objects/`, устаревших
- * резервных копий слияния и просроченных pending-сессий полного обновления.
- * Шаги независимы, сбой любого — предупреждение в журнал: очистка не должна
- * срывать операцию, ради которой взята аренда.
+ * резервных копий слияния, отложенных решений #315 и просроченных pending-сессий
+ * полного обновления #314. Шаги независимы, сбой любого — предупреждение в журнал:
+ * очистка не должна срывать операцию, ради которой взята аренда.
  */
 export function sweepRepositoryTempArtifacts(
   services: Pick<RepositoryFileSyncServices, 'workspaceFolder' | 'outputChannel'>,
@@ -228,6 +395,7 @@ export function sweepRepositoryTempArtifacts(
   const steps: readonly (() => string[])[] = [
     () => pruneRepositoryObjectsFiles(workspaceRoot, now),
     () => pruneMergeBackups(workspaceRoot, now),
+    () => prunePendingDecisions(workspaceRoot, now),
     () => pruneFullUpdatePending(workspaceRoot, now),
   ];
   let removed = 0;
@@ -421,10 +589,13 @@ export function planMergeSources(
   }));
 }
 
-/** UI спрашивает один раз, MCP может остановить синхронизацию целиком. */
+/** UI спрашивает один раз; MCP выбирает keep-local и возвращает decision-required с деталями конфликтов. */
 export async function resolveConflictChoice(
+  services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps,
+  target: RepositoryTarget,
   planned: readonly PlannedMergeSource[],
+  operation: RepositoryConflictReport['operation'],
   operationLabel: string,
   objectLabel: string
 ): Promise<MergeChoice | 'skip'> {
@@ -432,12 +603,36 @@ export async function resolveConflictChoice(
   if (conflicts.length === 0) {
     return 'replace';
   }
-  return deps.chooseConflictResolution({
+  const choice = await deps.chooseConflictResolution({
     operationLabel,
     objectLabel,
     conflictCount: conflicts.length,
     files: conflicts.map((entry) => entry.rel),
   });
+  deps.onConflictReport?.({
+    operation,
+    objectLabel,
+    conflicts: planned.flatMap((source) => buildMergeConflictInfos(services, target, source.plan.conflicts)),
+    choice,
+  });
+  return choice;
+}
+
+function buildMergeConflictInfos(
+  services: Pick<RepositoryFileSyncServices, 'repositoryService' | 'supportService'>,
+  target: RepositoryTarget,
+  conflicts: readonly MergePlanEntry[],
+  repositoryCopies: readonly { rel: string; repositoryPath: string }[] = []
+): RepositoryConflictInfo[] {
+  const copies = new Map(repositoryCopies.map((copy) => [copy.rel, copy.repositoryPath]));
+  return conflicts.map((entry) => createRepositoryConflictInfo(services, target, {
+    rel: entry.rel,
+    kind: entry.action === 'conflict-delete' ? 'conflict-delete' : 'conflict-write',
+    localHash: entry.localHash,
+    repositoryHash: entry.repositoryHash,
+    baseHash: entry.baseHash,
+    repositoryPath: copies.get(entry.rel) ?? null,
+  }));
 }
 
 export interface RepositoryMergeBatch {
@@ -457,6 +652,11 @@ export interface MergeApplicationRequest {
   configDumpInfoSource?: string;
   onChangedFiles?: RepositoryFileSyncDeps['onChangedFiles'];
   batch?: RepositoryMergeBatch;
+  onMergeReport?: RepositoryFileSyncDeps['onMergeReport'];
+  report?: {
+    readonly operation: RepositoryConflictReport['operation'];
+    readonly objectLabel: string;
+  };
 }
 
 export interface MergeApplicationResult {
@@ -552,6 +752,18 @@ export async function applyMergeWithPostMutation(
   } else {
     await finishPostMutation(services, mutation);
   }
+  if (request.onMergeReport && request.report) {
+    request.onMergeReport({
+      operation: request.report.operation,
+      objectLabel: request.report.objectLabel,
+      conflicts: request.sources.flatMap((source) => buildMergeConflictInfos(services, target, source.plan.conflicts, merge.repositoryCopies)),
+      backupDir: request.backupDir,
+      changedFiles: [...changedFiles],
+      keptLocalFiles: [...merge.keptLocalFiles],
+      backups: merge.backups.map((backup) => backup.backupPath),
+      repositoryCopies: merge.repositoryCopies.map((copy) => copy.repositoryPath),
+    });
+  }
   return { merge, changedFiles };
 }
 
@@ -605,7 +817,10 @@ export function buildOperationBackupDir(
   return buildMergeBackupDir(services.workspaceFolder.uri.fsPath, buildRepositoryScopeKey(target), label, deps.now());
 }
 
-function isProjectFileWritable(services: RepositoryFileSyncServices, filePath: string): boolean {
+function isProjectFileWritable(
+  services: Pick<RepositoryFileSyncServices, 'repositoryService' | 'supportService'>,
+  filePath: string
+): boolean {
   return !services.repositoryService.isEditRestricted(filePath) && !(services.supportService?.isLocked(filePath) ?? false);
 }
 
@@ -641,16 +856,38 @@ function selectDiffPairs(services: RepositoryFileSyncServices, candidates: reado
  * Сообщения и сравнения после слияния — вне аренды. Сравнение всегда «слева локальное
  * состояние, справа версия хранилища»: «Сравнить» открывает «резервная копия ↔ файл
  * проекта», keep-local — немодальное сообщение с кнопкой для «файл проекта ↔ копия
- * хранилища».
+ * хранилища». В неинтерактивном MCP-профиле сообщение собирается в результат без кнопки,
+ * окно сравнения не открывается.
  */
+export interface MergeReportContext {
+  readonly target: RepositoryTarget;
+  readonly operation: RepositoryConflictReport['operation'];
+  readonly backupDir: string;
+}
+
 export async function reportMergeOutcome(
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps,
   planned: readonly PlannedMergeSource[],
   applied: MergeApplicationResult,
   choice: MergeChoice,
-  objectLabel: string
+  objectLabel: string,
+  context?: MergeReportContext
 ): Promise<void> {
+  const { merge } = applied;
+  if (context && deps.onMergeReport) {
+    deps.onMergeReport({
+      operation: context.operation,
+      objectLabel,
+      conflicts: planned.flatMap((source) => buildMergeConflictInfos(services, context.target, source.plan.conflicts, merge.repositoryCopies)),
+      backupDir: context.backupDir,
+      changedFiles: [...applied.changedFiles],
+      keptLocalFiles: [...merge.keptLocalFiles],
+      backups: merge.backups.map((backup) => backup.backupPath),
+      repositoryCopies: merge.repositoryCopies.map((copy) => copy.repositoryPath),
+    });
+  }
+  const interactive = deps.onMergeReport === undefined;
   const skipped = planned.flatMap((source) => source.plan.skipped.map((entry) => entry.rel));
   if (skipped.length > 0) {
     logFileSync(services, `«${objectLabel}»: нет в выгрузке, локальные файлы не тронуты: ${skipped.join(', ')}`);
@@ -658,12 +895,14 @@ export async function reportMergeOutcome(
       `«${objectLabel}»: выгрузка из базы неполная, ${String(skipped.length)} файл(ов) оставлены без изменений (см. журнал).`
     );
   }
-  const { merge } = applied;
   if (merge.backups.length > 0) {
     logFileSync(services, `резервные копии: ${merge.backups.map((backup) => backup.backupPath).join(', ')}`);
   }
   const log = (message: string): void => logFileSync(services, message);
   if (choice === 'compare') {
+    if (!interactive) {
+      return;
+    }
     const pairs = selectDiffPairs(
       services,
       merge.backups.map((backup) => ({ rel: backup.rel, local: backup.backupPath, repository: backup.projectPath, projectSide: 'repository' }))
@@ -679,17 +918,18 @@ export async function reportMergeOutcome(
       merge.repositoryCopies.map((copy) => ({ rel: copy.rel, local: copy.projectPath, repository: copy.repositoryPath, projectSide: 'local' }))
     );
     const hint = pairs.some((pair) => !pair.writable) ? ' Захватите объект, чтобы перенести правки.' : '';
+    const actions: readonly NotificationAction[] = interactive && pairs.length > 0 ? [{
+      label: 'Сравнить',
+      run: () => {
+        // К моменту нажатия пользователь мог уже освободить захват.
+        const currentPairs = pairs.map((pair) => ({ ...pair, writable: isProjectFileWritable(services, pair.local) }));
+        void deps.openDiffs(currentPairs, log);
+      },
+    }] : [];
     deps.notifyInfo(
       `«${objectLabel}»: локальные файлы оставлены без изменений (${String(merge.keptLocalFiles.length)}), ` +
         `версия хранилища сохранена рядом с резервными копиями.${hint}`,
-      pairs.length > 0 ? [{
-        label: 'Сравнить',
-        run: () => {
-          // К моменту нажатия пользователь мог уже освободить захват.
-          const currentPairs = pairs.map((pair) => ({ ...pair, writable: isProjectFileWritable(services, pair.local) }));
-          void deps.openDiffs(currentPairs, log);
-        },
-      }] : []
+      actions
     );
   }
 }

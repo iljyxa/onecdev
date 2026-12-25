@@ -21,7 +21,8 @@ suite('McpDebugSources', () => {
   const formRelative = 'Catalogs/Контрагенты/Forms/ФормаЭлемента/Ext/Form/Module.bsl';
 
   setup(() => {
-    temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onec-mcp-debug-sources-')));
+    // native даёт канонический путь, совпадающий с fs/promises.realpath в McpDebugSources.
+    temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'onec-mcp-debug-sources-')));
     root = path.join(temp, 'cf');
     cfe = path.join(temp, 'cfe');
     fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), root, { recursive: true });

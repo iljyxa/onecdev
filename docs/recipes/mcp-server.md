@@ -19,13 +19,41 @@
   [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp).
 
 - **Изменение MCP-отладки BSL**: `ui/mcp/registration/McpDebugTools.ts` (строгие схемы, публичные вызовы)
-  → `ui/mcp/McpDebugService.ts` (владение сеансом, проверка доступа, оркестрация)
+  → `ui/mcp/McpDebugService.ts` (владение сеансом, проверка доступа по machine-настройке
+  `onecdev.mcp.debugVariablesAccess`, оркестрация)
   → `ui/mcp/McpDebugSources.ts` (канон путей, `McpMetadataPathService`/`MetaPathResolver`)
   → общий `ui/debug/DebugSessionController.ts`, ограниченный `DebugProtocolClient.ts`,
   `ui/debug/DebugBreakpoints.ts` и `infra/debug/DebugSessionState.ts`. Владельца MCP задаёт
-  `V8McpServer` для конкретного транспорта, не аргумент инструмента. Обновлять контракты в
+  `V8McpServer` для конкретного транспорта, не аргумент инструмента. MCP-отладка не показывает диалогов и
+  уведомлений VS Code; отказ доступа — `isError` с кодом `ACCESS_DENIED`, диагностика закрытия — в
+  `outputChannel`. Обновлять контракты в
   [mcp-paths.md](../mcp-paths.md#67-отладка-bsl), сценарии доступа/завершения в
   [mcp-server-lifecycle.md](../mcp-server-lifecycle.md#сеанс-отладки-bsl-и-владелец-mcp) и
   [инструкцию отладки](../bsl-debugging.md). Тесты `mcpDebug*.test.ts`, `debugSessionState.test.ts`,
-  `debugBreakpoints.test.ts`, `debugProtocolClient.test.ts`. Сквозная проверка `mcpDebug.integration.test.ts`
+  `debugSessionController.test.ts`, `debugBreakpoints.test.ts`, `debugProtocolClient.test.ts` и сквозная
+  матрица `mcpNoUiAudit.test.ts`. Сквозная проверка `mcpDebug.integration.test.ts`
   использует отдельную стендовую ИБ и проверенный архив через `ONEC_DEBUG_UI_ARCHIVE`.
+
+- **Изменение неинтерактивного контракта MCP (решения, конфликты, отказы без UI)**:
+  - чистые типы решений — `src/domain/McpDecisions.ts` (`McpDecision`, `continueWith`, `isMcpDecision`)
+    → контракт конфликтов — `src/infra/repository/RepositoryConflictContract.ts`
+    (`RepositoryConflictInfo`) → отложенные решения — `src/infra/repository/RepositoryPendingDecisions.ts`
+    (манифест/результат/применение, TTL и очистка в `RepositoryTempCleanup.ts`) → применение выбора —
+    `src/ui/commands/repository/RepositoryResolution.ts` (`resolveRepositoryPendingDecision`);
+  - неинтерактивный профиль общих потоков — `createNonInteractiveRepositoryDeps`/`createRepositoryFeedbackCollector`
+    в `RepositoryFileSyncShared.ts` (UI-профиль по умолчанию сохраняет диалоги), неинтерактивные вопросы
+    Конфигуратора и сбор предупреждений — `ui/commands/ext/configurationInteraction.ts`, `silent`/`hooks` в
+    `ExtensionCommandRunner.ts`/`ConfigurationDumpRunner.ts`/`CfFileCommandRunner.ts`/`CfeBatchCommandRunner.ts`;
+    `ConfigurationCommandOutcome` (`configurationCommandOutcome.ts`) включает `decision-required`;
+  - MCP-мосты — `ui/mcp/McpDebugService.ts`, `ui/mcp/registration/{McpRepositoryOperations,McpConfigLifecycleTools,McpDebugTools}.ts`;
+    в них не должно быть `vscode.window.show*`, QuickPick/InputBox и UI-команд (`vscode.diff`,
+    `workbench.action.openSettings`, `onecdev.configureEnvironment`) — только возврат решений/ошибок в
+    результате;
+  - тесты: `mcpNoUiAudit.test.ts` (матрица всех MCP-инструментов поверх `support/uiInteractionGuard.ts`
+    и `support/mcpNoUiScenarios.ts`; новый инструмент без сценария роняет тест), `mcpDecisions.test.ts`,
+    `uiInteractionGuard.test.ts`, `repositoryPendingDecisions.test.ts`, `repositoryResolution.test.ts`,
+    `repositoryFileSyncDialogs.test.ts` (UI-регрессия), `mcpToolsCatalog.test.ts` (golden-описания/схемы).
+    Документация — [mcp-paths.md](../mcp-paths.md) (§6, §6.5–§6.7),
+    [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp),
+    [bsl-debugging.md](../bsl-debugging.md), [mcp-server-lifecycle.md](../mcp-server-lifecycle.md).
+    Полное обновление из хранилища (#314) использует собственные контракт конфликтов/результата и раскладку pending-сессий (`RepositoryFullUpdatePending.ts`, `pending/<scopeKey>/<id>/pending.json`); с неинтерактивными решениями обычных MCP-операций (#315, `pending/<id>/manifest.json`) общи только корневая директория `.onecdev/repository/pending/` и её очистка (`prunePendingDecisions`/`pruneFullUpdatePending`), форматы не смешиваются.

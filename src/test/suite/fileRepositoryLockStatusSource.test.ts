@@ -105,7 +105,8 @@ suite('FileRepositoryLockStatusSource — ошибки', () => {
   });
 
   test('файл без прав на чтение → unavailable (тесты идут не от root)', async function () {
-    if (process.getuid?.() === 0) {
+    // POSIX chmod 000 не ограничивает чтение на Windows: там права задаёт ACL.
+    if (process.platform === 'win32' || process.getuid?.() === 0) {
       this.skip();
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-file-src-'));

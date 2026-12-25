@@ -4,9 +4,10 @@ import { removePathWithRetries } from '../fs/PathRemoval';
 
 /**
  * Временные артефакты операций хранилища в `.onecdev/repository`: файлы `Objects.xml`
- * для `-ObjectsFile`, каталоги резервных копий слияния и pending-сессии MCP полного
- * обновления. Единственное место, знающее их раскладку, — и запись, и очистка
- * опираются на функции этого модуля.
+ * для `-ObjectsFile`, каталоги резервных копий слияния, отложенные решения конфликтов
+ * (#315: `pending/<id>`) и pending-сессии MCP полного обновления (#314:
+ * `pending/<scopeKey>/<pendingId>`). Единственное место, знающее их раскладку, — и запись,
+ * и очистка опираются на функции этого модуля.
  */
 
 export interface MergeBackupRetention {
@@ -39,9 +40,71 @@ export function getRepositoryMergeRoot(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'merge');
 }
 
-/** Ожидающие разрешения конфликтов MCP-сессии полного обновления. */
+/** Корень pending-артефактов: отложенные решения #315 и сессии полного обновления #314. */
 export function getRepositoryPendingDir(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'pending');
+}
+
+/** Историческое имя #315; раскладка едина с `getRepositoryPendingDir`. */
+export function getRepositoryPendingRoot(workspaceRoot: string): string {
+  return getRepositoryPendingDir(workspaceRoot);
+}
+
+/** TTL отложенных решений конфликтов; манифест хранит собственный `expiresAt`. */
+export const PENDING_DECISION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function readPendingExpiryMs(manifestPath: string): number | undefined {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as { expiresAt?: unknown } | null;
+    if (typeof parsed?.expiresAt !== 'string') {
+      return undefined;
+    }
+    const expiresMs = Date.parse(parsed.expiresAt);
+    return Number.isNaN(expiresMs) ? undefined : expiresMs;
+  } catch {
+    return undefined;
+  }
+}
+
+function isDirectoryOlderThan(dir: string, nowMs: number, maxAgeMs: number): boolean {
+  const mtimeMs = fs.statSync(dir).mtimeMs;
+  return mtimeMs <= nowMs && nowMs - mtimeMs > maxAgeMs;
+}
+
+/**
+ * Подметает отложенные решения конфликтов по истечении TTL из манифеста;
+ * каталог без читаемого манифеста (недописанный хвост) или с неразборчивым/`NaN`
+ * `expiresAt` удаляется по возрасту mtime.
+ */
+export function prunePendingDecisions(
+  workspaceRoot: string,
+  now: Date,
+  maxAgeMs = PENDING_DECISION_TTL_MS
+): string[] {
+  const root = getRepositoryPendingRoot(workspaceRoot);
+  const nowMs = now.getTime();
+  const removed: string[] = [];
+  for (const entry of readDirOrEmpty(root)) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const dir = path.join(root, entry.name);
+    const expiresMs = readPendingExpiryMs(path.join(dir, 'manifest.json'));
+    if (expiresMs === undefined && isFullUpdateScopeDirectory(dir)) {
+      // #314 хранит сессии в pending/<scopeKey>/<id>/pending.json; их чистит pruneFullUpdatePending.
+      continue;
+    }
+    const expired = expiresMs !== undefined ? expiresMs <= nowMs : isDirectoryOlderThan(dir, nowMs, maxAgeMs);
+    if (expired) {
+      removePathWithRetries(dir);
+      removed.push(dir);
+    }
+  }
+  return removed;
+}
+
+function isFullUpdateScopeDirectory(dir: string): boolean {
+  return readDirOrEmpty(dir).some((entry) => entry.isDirectory());
 }
 
 /** Отсутствие каталога — нормальное состояние «чистить нечего»; прочие сбои — наружу. */

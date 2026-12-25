@@ -30,6 +30,18 @@ function buildOutcome(status: ConfigurationCommandStatus): ConfigurationCommandO
       return { status: 'busy', heldBy: 'Импорт конфигураций' };
     case 'failed':
       return { status: 'failed', completed: ['Основная конфигурация'], stoppedAt: 'EVOLC' };
+    case 'decision-required':
+      return {
+        status: 'decision-required',
+        completed: ['Основная конфигурация'],
+        decision: {
+          kind: 'full-sync-fallback',
+          reason: 'partial-load-refused',
+          message: 'Выполнить полную загрузку?',
+          options: ['confirm', 'cancel'],
+          required: true,
+        },
+      };
     case 'invalid-selection':
       return {
         status: 'invalid-selection',
@@ -42,12 +54,12 @@ function buildOutcome(status: ConfigurationCommandStatus): ConfigurationCommandO
 
 suite('configurationCommandOutcome', () => {
   suite('CONFIGURATION_COMMAND_STATUSES', () => {
-    test('ровно 7 уникальных статусов в задокументированном порядке', () => {
+    test('ровно 8 уникальных статусов в задокументированном порядке', () => {
       assert.deepStrictEqual(
         CONFIGURATION_COMMAND_STATUSES,
-        ['done', 'no-changes', 'no-targets', 'cancelled', 'busy', 'failed', 'invalid-selection']
+        ['done', 'no-changes', 'no-targets', 'cancelled', 'busy', 'failed', 'invalid-selection', 'decision-required']
       );
-      assert.strictEqual(new Set(CONFIGURATION_COMMAND_STATUSES).size, 7);
+      assert.strictEqual(new Set(CONFIGURATION_COMMAND_STATUSES).size, 8);
     });
   });
 
@@ -60,6 +72,7 @@ suite('configurationCommandOutcome', () => {
       busy: false,
       failed: false,
       'invalid-selection': false,
+      'decision-required': false,
     };
 
     CONFIGURATION_COMMAND_STATUSES.forEach((status: ConfigurationCommandStatus) => {

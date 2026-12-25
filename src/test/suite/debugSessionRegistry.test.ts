@@ -48,7 +48,10 @@ suite('Аренда сеанса отладки BSL', () => {
     await other.close();
   });
 
-  test('ошибка файловой системы при освобождении оставляет возможность повторить завершение', async () => {
+  test('ошибка файловой системы при освобождении оставляет возможность повторить завершение', async function () {
+    // Подмена каталога аренды файлом даёт ENOTDIR при rmdir только на POSIX:
+    // Windows для rmdir(file) отдаёт ENOENT, который removeEmptyLock считает успехом.
+    if (process.platform === 'win32') { this.skip(); }
     const lease = await registry.acquire('a', target, signal());
     const lock = path.dirname(lease.cwd);
     const backup = lock + '.backup';
@@ -142,7 +145,9 @@ suite('Аренда сеанса отладки BSL', () => {
     await lease.close();
   });
 
-  test('сбой очистки отменённого захвата сохраняет аренду до успешного closeAll', async () => {
+  test('сбой очистки отменённого захвата сохраняет аренду до успешного closeAll', async function () {
+    // Как и выше: ошибка освобождения через файл вместо каталога воспроизводится только на POSIX.
+    if (process.platform === 'win32') { this.skip(); }
     const controller = new AbortController();
     let lockPath: string | undefined;
     registry = new DebugSessionRegistry(store, 40, async (storage, key) => {

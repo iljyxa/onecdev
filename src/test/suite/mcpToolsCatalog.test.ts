@@ -624,11 +624,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
       + 'configurations — имена конфигураций из onecdev_workspace_overview или из поля available прошлого ответа, без учёта регистра; '
       + 'all: true — все конфигурации (для updateChangedConfigurations — все изменённые). '
       + 'configurations и all взаимоисключающие и недопустимы для refresh. '
+      + 'confirm: true подтверждает продолжение неинтерактивной операции (полная загрузка после отказа быстрой, ответ «Да» агенту Конфигуратора) '
+      + 'и недопустим для refresh; без подтверждения возвращается decision-required с decision и continueWith. '
       + 'Без них единственная конфигурация обрабатывается сразу, а при нескольких возвращается invalid-selection. '
-      + 'Ответ: command, outcome (done|no-changes|no-targets|cancelled|busy|failed|invalid-selection), result (true при done/no-changes), '
-      + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, '
+      + 'Ответ: command, outcome (done|no-changes|no-targets|cancelled|busy|failed|invalid-selection|decision-required), result (true при done/no-changes), '
+      + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, decision при decision-required, warnings и lockSync при наличии, '
       + 'reason (selection-required|unknown-names)/message/available/unknown при invalid-selection.',
-    schemaKeys: { command: false, configurations: true, all: true },
+    schemaKeys: { command: false, configurations: true, all: true, confirm: true },
   },
   {
     name: 'onecdev_repository_history',
@@ -639,14 +641,14 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_repository_lock',
     title: 'Захватить в хранилище',
-    description: 'Захватывает единицу хранилища по каноническому пути перед редактированием. Запуск Конфигуратора требует подтверждения в редакторе.',
-    schemaKeys: { path: false, configuration: true, recursive: true },
+    description: 'Захватывает единицу хранилища по каноническому пути перед редактированием. Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith. Повторный захват собственной единицы идемпотентен и не требует подтверждения.',
+    schemaKeys: { path: false, configuration: true, recursive: true, confirm: true, conflictDecisionId: true, conflictResolution: true },
   },
   {
     name: 'onecdev_repository_unlock',
     title: 'Освободить захват',
-    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки в базе. rollbackFiles: true разрешает откат файлов проекта. Оба флага по умолчанию false.',
-    schemaKeys: { path: false, configuration: true, recursive: true, force: true, rollbackFiles: true },
+    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки в базе. При расхождении файлов возвращает decision-required с конфликтами и безопасными действиями; rollbackFiles: true откатывает файлы проекта к версии хранилища. По умолчанию оба флага false.',
+    schemaKeys: { path: false, configuration: true, recursive: true, force: true, rollbackFiles: true, conflictDecisionId: true },
   },
   {
     name: 'onecdev_repository_status',
@@ -657,11 +659,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_repository_update',
     title: 'Получить из хранилища',
-    description: 'Получает актуальную или указанную версию единицы хранилища; обычный вызов требует подтверждения в редакторе. '
+    description: 'Получает актуальную или указанную версию единицы хранилища без подтверждения в редакторе. '
+      + 'При конфликтах синхронизирует чистые файлы, сохраняет конфликтные и возвращает decision-required с conflictDetails '
+      + 'и decision (compare, replace, keep-local), продолжение — conflictDecisionId и conflictResolution. '
       + 'full: true — полное обновление корня конфигурации или расширения без подтверждения и предпроверки: при конфликтах '
       + 'возвращает outcome conflict, conflictDetails и pending, продолжите вызов с full: true, pendingId и resolution '
       + '(compare/replace/keep-local).',
-    schemaKeys: { path: false, configuration: true, recursive: true, version: true, full: true, pendingId: true, resolution: true },
+    schemaKeys: { path: false, configuration: true, recursive: true, version: true, confirm: true, conflictDecisionId: true, conflictResolution: true, full: true, pendingId: true, resolution: true },
   },
 ];
 

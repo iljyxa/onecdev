@@ -10,7 +10,7 @@ import { CONFIGURATION_ROOT_LOCK_NAME } from '../../infra/repository/RepositoryO
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../ui/tree/TreeNode';
 import { WorkingSetFilterController, type WorkingSetFilterControllerDeps } from '../../ui/tree/WorkingSetFilterController';
-import { createLockWorkspace, lockFixturePath, must, type LockWorkspace } from './support/repositoryLockFixtures';
+import { createLockWorkspace, lockFixturePath, must, writeFileShiftingMtime, type LockWorkspace } from './support/repositoryLockFixtures';
 import { createUniversalPanelFixture } from './support/universalPanelHarness';
 import { createConfigurationChangeStateHarness } from './support/configurationChangeStateHarness';
 
@@ -518,7 +518,7 @@ suite('#189 фильтр дерева «изменённые и захвачен
     const { ws, controller, logs } = harness;
     saveBaseline(harness);
     edit(cfFile(harness, ...OBJECT_MODULE));
-    fs.writeFileSync(ws.service.getEnvJsonPath(), '{');
+    writeFileShiftingMtime(ws.service.getEnvJsonPath(), '{');
 
     await controller.toggle();
 

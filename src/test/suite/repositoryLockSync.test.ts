@@ -1,18 +1,24 @@
 import type { OperationProgress } from '../../domain/OperationProgress';
 import * as assert from 'assert';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { runRepositoryLockFlow, runRepositoryUpdateFlow } from '../../ui/commands/repository/RepositoryLockSync';
-import { resumeRepositoryLocks } from '../../ui/commands/repository/RepositoryExistingLocks';
-import { refreshRepositoryLockStatuses } from '../../ui/commands/repository/RepositoryLockStatusCommands';
+import { resumeRepositoryLocks, resumeRepositoryLocksWithSummary } from '../../ui/commands/repository/RepositoryExistingLocks';
+import {
+  createNonInteractiveLockStatusContinuation,
+  refreshRepositoryLockStatuses,
+} from '../../ui/commands/repository/RepositoryLockStatusCommands';
 import { runRepositoryUnlockFlow } from '../../ui/commands/repository/RepositoryUnlockSync';
 import {
+  DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  createNonInteractiveRepositoryDeps,
+  createRepositoryFeedbackCollector,
   ensureRepositoryGuardFree,
   type RepositoryFileSyncDeps,
   type RepositoryFileSyncServices,
 } from '../../ui/commands/repository/RepositoryFileSyncShared';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { RepositoryService, type RepositoryNodeRef, type RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
@@ -34,6 +40,7 @@ import { toLocalTimestamp } from '../../infra/repository/RepositoryLockState';
 import { buildCommandDesignerArgs, decodeLogFile } from '../../ui/commands/repository/RepositoryCommandRunner';
 import { lockFixturePath, PARTIAL_LOCKS_ROOT, PARTIAL_ROOT_ROOT, scenarioFixturePath } from './support/repositoryLockFixtures';
 import { createPartialDumpFixture, type PartialDumpFixture } from './support/partialDumpFixture';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 import {
   bumpAllConfigDumpInfoVersions,
   bumpConfigDumpInfoVersion,
@@ -127,7 +134,7 @@ const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
  * подчинённых единиц.
  */
 function createHarness(): Harness {
-  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-'));
+  const workspaceRoot = createTempDir('v8-lock-sync-');
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
   fs.cpSync(EXAMPLE_CF, configRoot, { recursive: true });
   return buildHarnessAround(workspaceRoot, configRoot, 'ТорговыйУчет');
@@ -144,7 +151,7 @@ function createHarness(): Harness {
  * реальные фикстуры» временно не соблюдается (см. отчёт test-writer).
  */
 function createSyntheticSubsystemHarness(): Harness {
-  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-synthetic-'));
+  const workspaceRoot = createTempDir('v8-lock-sync-synthetic-');
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
   fs.mkdirSync(configRoot, { recursive: true });
   // <Name> обязателен: resolveTargetByConfigRoot() читает реальное имя из
@@ -220,13 +227,13 @@ function catalogNode(harness: Harness, objectName: string): RepositoryNodeRef {
 }
 
 function makeTempDump(seedFiles: Record<string, string>): { dir: string; dispose: () => void } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-dump-'));
+  const dir = createTempDir('v8-lock-sync-dump-');
   for (const [rel, content] of Object.entries(seedFiles)) {
     const full = path.join(dir, rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.writeFileSync(full, content, 'utf-8');
   }
-  return { dir, dispose: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { dir, dispose: () => removeTempDir(dir) };
 }
 
 suite('RepositoryLockSync — ensureRepositoryGuardFree', () => {
@@ -396,7 +403,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
         assert.deepStrictEqual(fs.existsSync(dir) ? fs.readdirSync(dir) : [], []);
       } finally {
         dump.disposeAll();
-        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+        removeTempDir(harness.workspaceRoot);
       }
     });
   }
@@ -415,7 +422,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
       assert.strictEqual(state.getLockInfo(harness.target, owner).state, 'free');
       assert.strictEqual(state.getLockInfo(harness.target, form).state, 'own-elsewhere');
     } finally {
-      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(harness.workspaceRoot);
     }
   });
 
@@ -437,7 +444,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
       state.applyServerLocks(target, { ...sync, basedOnRevision: state.getRevision(), own: {}, free: [owner] });
       assert.deepStrictEqual(state.getUnmarkedLocks(target), []);
     } finally {
-      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(harness.workspaceRoot);
     }
   });
 
@@ -457,7 +464,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
       assert.strictEqual(harness.repositoryService.isLocked(harness.target, owner), false);
     } finally {
       dump.disposeAll();
-      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(harness.workspaceRoot);
     }
   });
 
@@ -477,7 +484,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
         assert.strictEqual(state.getLockInfo(harness.target, owner).state, 'own-elsewhere');
       } finally {
         partial.dispose();
-        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+        removeTempDir(harness.workspaceRoot);
       }
     });
   }
@@ -531,7 +538,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
       } finally {
         active.disposeAll();
         released.disposeAll();
-        fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+        removeTempDir(harness.workspaceRoot);
       }
     });
 
@@ -549,7 +556,7 @@ suite('RepositoryLockSync — существующий захват вне пр�
       assert.strictEqual(harness.repositoryService.isLocked(harness.target, owner), false);
       assert.match(errors.join(' '), /Проверьте владельца в Конфигураторе/);
     } finally {
-      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(harness.workspaceRoot);
     }
   });
 });
@@ -659,7 +666,11 @@ suite('RepositoryLockSync — runRepositoryLockFlow: конфликт × {compar
     // Issue #63: слева — локальные правки (резервная копия), справа — файл проекта с версией хранилища.
     assert.strictEqual(openedPairs.length, 1);
     const mergeRoot = getRepositoryMergeRoot(harness.workspaceRoot);
-    assert.ok(openedPairs[0].local.startsWith(mergeRoot + path.sep), `левая сторона не в каталоге резервных копий: ${openedPairs[0].local}`);
+    const normalize = (value: string): string => process.platform === 'win32' ? value.toLowerCase() : value;
+    assert.ok(
+      normalize(openedPairs[0].local).startsWith(normalize(mergeRoot + path.sep)),
+      `левая сторона не в каталоге резервных копий: ${openedPairs[0].local}`
+    );
     assert.strictEqual(openedPairs[0].repository, objectModulePath);
     assert.strictEqual(openedPairs[0].projectSide, 'repository');
     assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'версия хранилища');
@@ -689,6 +700,29 @@ suite('RepositoryLockSync — runRepositoryLockFlow: конфликт × {compar
     const scopeKey = buildScopeKey('cf', harness.configRoot, '');
     const cache = loadHashCache(harness.workspaceRoot, scopeKey);
     assert.strictEqual(cache.files['Catalogs/Валюты/Ext/ObjectModule.bsl'], repositoryHash);
+  });
+
+  test('choice="skip" — слияние не применяется, файл не изменён, guard освобождён', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const { objectModulePath, dump } = setupConflict(harness);
+    const dumpDir = dump.dir;
+    let openDiffsCalled = false;
+
+    const deps = baseDeps({
+      runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+      dumpToTemp: () => Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose }),
+      chooseConflictResolution: () => Promise.resolve('skip'),
+      openDiffs: () => { openDiffsCalled = true; },
+    });
+
+    const outcome = await runRepositoryLockFlow(node, false, harness.services, deps);
+
+    assert.strictEqual(outcome, 'done');
+    assert.strictEqual(openDiffsCalled, false);
+    assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'локальная правка');
+    assert.strictEqual(fs.existsSync(dumpDir), false, 'временная выгрузка должна быть удалена в finally');
+    assert.strictEqual(harness.guard.isBusy, false);
   });
 
   test('несохранённый редактор (getDirtyFilePaths) принудительно даёт конфликт даже при отсутствии расхождения по хешу', async () => {
@@ -1254,7 +1288,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
   });
 
   test('добавленный владелец → ChildObjects Configuration.xml пополняется', async () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-root-added-'));
+    const tempRoot = createTempDir('v8-lock-sync-root-added-');
     try {
       fs.cpSync(EXAMPLE_CF, tempRoot, { recursive: true });
       const guard = new ConfigurationOperationGuard();
@@ -1299,7 +1333,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
       // "Следующий" ConfigDumpInfo.xml — реальный НЕМОДИФИЦИРОВАННЫЙ файл фикстуры:
       // "Регионы" там присутствует, поэтому diff распознаёт владельца как "добавленный".
       const infoDump = makeTempDump({ 'ConfigDumpInfo.xml': fs.readFileSync(path.join(EXAMPLE_CF, 'ConfigDumpInfo.xml'), 'utf-8') });
-      const partialDumpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-added-partial-'));
+      const partialDumpDir = createTempDir('v8-lock-sync-added-partial-');
       fs.mkdirSync(path.join(partialDumpDir, 'Catalogs'), { recursive: true });
       fs.copyFileSync(path.join(EXAMPLE_CF, 'Catalogs', 'Регионы.xml'), path.join(partialDumpDir, 'Catalogs', 'Регионы.xml'));
 
@@ -1307,7 +1341,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
         runRepositoryCli: () => Promise.resolve({ status: 'done' }),
         dumpToTemp: (_t, request) => Promise.resolve(request.mode === 'update-info'
           ? { ok: true, dir: infoDump.dir, dispose: infoDump.dispose }
-          : { ok: true, dir: partialDumpDir, dispose: () => fs.rmSync(partialDumpDir, { recursive: true, force: true }) }),
+          : { ok: true, dir: partialDumpDir, dispose: () => removeTempDir(partialDumpDir) }),
       });
 
       const outcome = await runRepositoryLockFlow(
@@ -1323,7 +1357,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
       assert.ok(configXmlText.includes('<Catalog>Регионы</Catalog>'), 'новый владелец должен появиться в ChildObjects Configuration.xml.');
       assert.strictEqual(reloadCalls, 1, 'структурное изменение (новый ChildObjects) требует полного reloadEntries.');
     } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
+      removeTempDir(tempRoot);
     }
   });
 
@@ -1506,7 +1540,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
     // + весь Ext/) — единственный конфликт в сценарии обязан быть только из-за
     // "осиротевшего" локального файла ниже, а не из-за отсутствия других частей владельца
     // в выгрузке (без этого «неполная выгрузка» защитила бы вообще все файлы владельца).
-    const partialDumpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-orphan-partial-'));
+    const partialDumpDir = createTempDir('v8-lock-sync-orphan-partial-');
     fs.mkdirSync(path.join(partialDumpDir, 'Catalogs'), { recursive: true });
     fs.copyFileSync(path.join(EXAMPLE_CF, 'Catalogs', 'Валюты.xml'), path.join(partialDumpDir, 'Catalogs', 'Валюты.xml'));
     fs.cpSync(path.join(EXAMPLE_CF, 'Catalogs', 'Валюты'), path.join(partialDumpDir, 'Catalogs', 'Валюты'), { recursive: true });
@@ -1525,7 +1559,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
       },
       dumpToTemp: (_target, request) => Promise.resolve(request.mode === 'update-info'
         ? { ok: true, dir: infoDump.dir, dispose: infoDump.dispose }
-        : { ok: true, dir: partialDumpDir, dispose: () => fs.rmSync(partialDumpDir, { recursive: true, force: true }) }),
+        : { ok: true, dir: partialDumpDir, dispose: () => removeTempDir(partialDumpDir) }),
     });
 
     const outcome = await runRepositoryLockFlow(
@@ -1686,10 +1720,10 @@ suite('RepositoryLockSync — частичный отказ захвата (issu
 
   /** Источник выгрузки — копия эталона; `edit` меняет версию хранилища относительно проекта. */
   function createSource(edit: (sourceRoot: string) => void = () => undefined): { root: string; dispose: () => void } {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-partial-lock-source-'));
+    const root = createTempDir('v8-partial-lock-source-');
     fs.cpSync(EXAMPLE_CF, root, { recursive: true });
     edit(root);
-    return { root, dispose: () => fs.rmSync(root, { recursive: true, force: true }) };
+    return { root, dispose: () => removeTempDir(root) };
   }
 
   function recursiveCatalog(harness: Harness, name: string): RepositoryNodeRef {
@@ -2043,7 +2077,9 @@ suite('RepositoryLockSync — частичный отказ захвата (issu
 });
 
 suite('#281 — пакетное продолжение собственных захватов', function () {
-  this.timeout(15000);
+  // Сценарии копируют реальную фикстуру и гоняют полный обход файлов проекта; на Windows
+  // под нагрузкой параллельных шардов сценарий полного обновления не укладывается в дефолтные 2 с Mocha.
+  this.timeout(15_000);
   const owner = 'Справочник.Контрагенты';
   const form = `${owner}.Форма.ФормаСписка`;
   const currency = 'Справочник.Валюты';
@@ -2061,7 +2097,8 @@ suite('#281 — пакетное продолжение собственных �
       fs.appendFileSync(local, '\n// Проект');
       fs.appendFileSync(path.join(base, relative), '\n// База');
       const warnings: string[] = [];
-      let resumed: ReturnType<typeof resumeRepositoryLocks> | undefined;
+      let resumed: ReturnType<typeof resumeRepositoryLocksWithSummary> | undefined;
+      let summary: Awaited<ReturnType<typeof resumeRepositoryLocksWithSummary>> | undefined;
       const deps = baseDeps({
         dumpToTemp: fixture.dumpToTemp.bind(fixture),
         notifyWarning: (message) => { warnings.push(message); },
@@ -2074,11 +2111,22 @@ suite('#281 — пакетное продолжение собственных �
             assert.match(message, /вне проекта — 3/);
             action.run();
           },
-          resume: (target, members) => { resumed = resumeRepositoryLocks(target, h.services, deps, members); },
+          resume: (target, members) => {
+            resumed = resumeRepositoryLocksWithSummary(target, h.services, deps, members).then((value) => {
+              summary = value;
+              return value;
+            });
+          },
         }
       );
       assert.ok(resumed);
       await resumed;
+      assert.ok(summary);
+      assert.deepStrictEqual([...summary.adopted].sort(), [owner, form, currency].sort());
+      assert.deepStrictEqual(summary.failed, []);
+      assert.strictEqual(summary.keptLocal, 1);
+      assert.match(summary.warnings.join(' '), /синхронизировано захватов — 3/);
+      assert.deepStrictEqual(summary.messages, []);
       assert.deepStrictEqual(fixture.calls.map(({ names }) => [...names].sort()), [[owner, form, currency].sort()]);
       assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
       assert.match(fs.readFileSync(local, 'utf8'), /Проект$/);
@@ -2089,7 +2137,7 @@ suite('#281 — пакетное продолжение собственных �
       assert.match(warnings.join(' '), /синхронизировано захватов — 3.*Локальные правки сохранены/);
     } finally {
       fixture.disposeAll();
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2136,7 +2184,7 @@ suite('#281 — пакетное продолжение собственных �
       assert.strictEqual(h.repositoryService.lockState.getImportedLocks(h.target).length, 3);
     } finally {
       fixture.disposeAll();
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2184,7 +2232,7 @@ suite('#281 — пакетное продолжение собственных �
       } finally {
         subscription.dispose();
         fixture.disposeAll();
-        fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+        removeTempDir(h.workspaceRoot);
       }
     });
   }
@@ -2220,7 +2268,7 @@ suite('#281 — пакетное продолжение собственных �
       assert.strictEqual(loadHashCache(h.workspaceRoot, cacheKey).files['Catalogs/Валюты.xml'], computeFileHash(path.join(base, 'Catalogs/Валюты.xml')));
     } finally {
       fixture.disposeAll();
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2250,7 +2298,7 @@ suite('#281 — пакетное продолжение собственных �
       assert.ok(h.outputLines.some((line) => line.includes(owner) && line.includes('больше не подтверждён')));
     } finally {
       fixture.disposeAll();
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2282,7 +2330,7 @@ suite('#281 — пакетное продолжение собственных �
         assert.ok(h.outputLines.some((line) => line.includes(owner) && line.includes('больше не подтверждён')));
       } finally {
         fixture.disposeAll();
-        fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+        removeTempDir(h.workspaceRoot);
       }
     });
   }
@@ -2330,7 +2378,7 @@ suite('#281 — пакетное продолжение собственных �
     } finally {
       empty.dispose();
       fixture.disposeAll();
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2351,7 +2399,7 @@ suite('#281 — пакетное продолжение собственных �
       assert.match(warnings.join(' '), /Не удалось синхронизировать — 1/);
       assert.ok(h.outputLines.some((line) => line.includes(unknown) && line.includes('сервер не подтвердил')));
     } finally {
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2378,7 +2426,7 @@ suite('#281 — пакетное продолжение собственных �
         held?.release();
       }
     } finally {
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 
@@ -2425,13 +2473,15 @@ suite('#281 — пакетное продолжение собственных �
       assert.deepStrictEqual([...h.repositoryService.lockState.getImportedLocks(h.target)].sort(), [owner, form, currency].sort());
     } finally {
       fixture.disposeAll();
-      fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+      removeTempDir(h.workspaceRoot);
     }
   });
 });
 
 suite('Полное обновление из хранилища (#192)', function () {
-  this.timeout(15000);
+  // Сценарии копируют реальную фикстуру и несколько раз обходят файлы проекта; на Windows
+  // под нагрузкой параллельных шардов это дольше дефолтных 2 с Mocha (было до 1.8 с).
+  this.timeout(15_000);
   const unit = 'Справочник.Валюты';
   const xml = 'Catalogs/Валюты.xml';
   const scenarios = [
@@ -2557,6 +2607,7 @@ suite('Полное обновление из хранилища (#192)', functi
             }
             return Promise.resolve({ ok: true, dir: dump, dispose: () => {
               calls.push('dispose');
+              removeTempDir(dump);
             } });
           },
         }), { report: event => events.push(event) }, {
@@ -2678,8 +2729,251 @@ suite('Полное обновление из хранилища (#192)', functi
           }
         }
       } finally {
-        fs.rmSync(h.workspaceRoot, { recursive: true, force: true });
+        removeTempDir(h.workspaceRoot);
       }
     });
   }
+});
+
+suite('#315 — неинтерактивные депсы хранилища и регрессия UI-диалогов', () => {
+  test('UI-профиль по умолчанию показывает модальный диалог конфликта и уведомление', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const { objectModulePath, dump } = setupConflict(harness);
+    const ui = new UiInteractionGuard();
+    try {
+      const deps: RepositoryFileSyncDeps = {
+        ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        dumpToTemp: () => Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose }),
+        getDirtyFilePaths: () => [],
+      };
+
+      const outcome = await runRepositoryLockFlow(node, false, harness.services, deps);
+
+      assert.strictEqual(outcome, 'done');
+      assert.ok(ui.violations.some((item) => item.api === 'showWarningMessage'), JSON.stringify(ui.violations));
+      assert.ok(ui.violations.some((item) => item.api === 'showInformationMessage'), JSON.stringify(ui.violations));
+      // Esc/закрытие модального диалога = keep-local: локальная правка не потеряна.
+      assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'локальная правка');
+    } finally {
+      ui.dispose();
+      dump.dispose();
+      removeTempDir(harness.workspaceRoot);
+    }
+  });
+
+  test('UI-профиль отмены захвата показывает диалог отката и сохраняет локальные файлы при закрытии', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const { objectModulePath, dump } = setupConflict(harness);
+    const lock = await runRepositoryLockFlow(node, false, harness.services, baseDeps({
+      runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+      dumpToTemp: () => Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose }),
+      chooseConflictResolution: () => Promise.resolve('replace'),
+    }));
+    assert.strictEqual(lock, 'done');
+    assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'версия хранилища');
+    fs.writeFileSync(objectModulePath, 'правка после захвата', 'utf-8');
+    const ui = new UiInteractionGuard();
+    try {
+      const outcome = await runRepositoryUnlockFlow(node, { recursive: false, force: false }, harness.services, {
+        ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        getDirtyFilePaths: () => [],
+      });
+      assert.strictEqual(outcome, 'done');
+      assert.ok(ui.violations.some((item) => item.api === 'showWarningMessage'), JSON.stringify(ui.violations));
+      assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'правка после захвата');
+    } finally {
+      ui.dispose();
+      dump.dispose();
+      removeTempDir(harness.workspaceRoot);
+    }
+  });
+
+  test('MCP-профиль захвата не вызывает UI, отдаёт конфликты и решение, сохраняет копию хранилища', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const { objectModulePath, dump } = setupConflict(harness);
+    const ui = new UiInteractionGuard();
+    try {
+      const capture = createRepositoryFeedbackCollector();
+      const deps = createNonInteractiveRepositoryDeps(baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        dumpToTemp: () => Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose }),
+      }), capture);
+
+      const outcome = await runRepositoryLockFlow(node, false, harness.services, deps);
+
+      assert.strictEqual(outcome, 'decision-required');
+      ui.assertNoUi();
+      assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'локальная правка');
+      assert.strictEqual(capture.conflicts.length, 1);
+      const [info] = capture.conflicts;
+      assert.strictEqual(info.path, 'Catalogs/Валюты/Ext/ObjectModule.bsl');
+      assert.strictEqual(info.kind, 'conflict-write');
+      assert.ok(info.localPath);
+      assert.ok(info.repositoryPath);
+      assert.strictEqual(fs.readFileSync(info.repositoryPath, 'utf-8'), 'версия хранилища');
+      assert.ok(info.localHash);
+      assert.ok(info.repositoryHash);
+      assert.ok(info.baseHash);
+      assert.strictEqual(info.writable, true);
+      assert.deepStrictEqual(info.options, ['compare', 'replace', 'keep-local']);
+      assert.strictEqual(capture.decisions.length, 1);
+      assert.strictEqual(capture.decisions[0].kind, 'conflict-resolution');
+      assert.deepStrictEqual(capture.decisions[0].options, ['compare', 'replace', 'keep-local']);
+    } finally {
+      ui.dispose();
+      dump.dispose();
+      removeTempDir(harness.workspaceRoot);
+    }
+  });
+
+  test('MCP-профиль отмены захвата: решение с rollbackFiles без UI; rollbackFiles=true откатывает файлы', async () => {
+    for (const rollbackFiles of [undefined, true]) {
+      const harness = createHarness();
+      const node = catalogNode(harness, 'Валюты');
+      const objectModulePath = path.join(harness.configRoot, 'Catalogs', 'Валюты', 'Ext', 'ObjectModule.bsl');
+      const originalContent = fs.readFileSync(objectModulePath, 'utf-8');
+      const fixture = createPartialDumpFixture(EXAMPLE_CF, harness.target.displayName);
+      const ui = new UiInteractionGuard();
+      try {
+        assert.strictEqual(await runRepositoryLockFlow(node, false, harness.services, baseDeps({
+          runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+          dumpToTemp: fixture.dumpToTemp.bind(fixture),
+          chooseConflictResolution: () => Promise.resolve('replace'),
+        })), 'done');
+        fs.writeFileSync(objectModulePath, 'правка после захвата', 'utf-8');
+        const capture = createRepositoryFeedbackCollector();
+        const deps = createNonInteractiveRepositoryDeps(baseDeps({
+          runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        }), capture, { rollbackFiles });
+
+        const outcome = await runRepositoryUnlockFlow(node, { recursive: false, force: false }, harness.services, deps);
+
+        assert.strictEqual(outcome, rollbackFiles === true ? 'done' : 'decision-required');
+        ui.assertNoUi();
+        assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), rollbackFiles === true ? originalContent : 'правка после захвата');
+        assert.strictEqual(capture.conflicts.length, 1);
+        assert.strictEqual(capture.conflicts[0].kind, 'conflict-write');
+        assert.strictEqual(capture.conflicts[0].localPath, objectModulePath);
+        assert.strictEqual(capture.conflicts[0].repositoryPath, null);
+        assert.deepStrictEqual(capture.conflicts[0].options, ['replace', 'keep-local']);
+        if (rollbackFiles === true) {
+          assert.strictEqual(capture.decisions.length, 0);
+          assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, 'Справочник.Валюты'), undefined);
+        } else {
+          assert.strictEqual(capture.decisions.length, 1);
+          assert.strictEqual(capture.decisions[0].reason, 'rollback-conflicts');
+          assert.deepStrictEqual(capture.decisions[0].options, ['rollbackFiles', 'keep-local']);
+          assert.ok(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, 'Справочник.Валюты'));
+        }
+      } finally {
+        ui.dispose();
+        fixture.disposeAll();
+        removeTempDir(harness.workspaceRoot);
+      }
+    }
+  });
+
+  test('MCP-профиль не открывает сравнение при compare и собирает предупреждения об ошибке выгрузки', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const { dump } = setupConflict(harness);
+    const ui = new UiInteractionGuard();
+    try {
+      const capture = createRepositoryFeedbackCollector();
+      const deps = createNonInteractiveRepositoryDeps(baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        dumpToTemp: () => Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose }),
+      }), capture, { conflictResolution: 'compare' });
+
+      const outcome = await runRepositoryLockFlow(node, false, harness.services, deps);
+
+      assert.strictEqual(outcome, 'done');
+      ui.assertNoUi();
+      assert.strictEqual(capture.decisions.length, 0);
+    } finally {
+      ui.dispose();
+      dump.dispose();
+      removeTempDir(harness.workspaceRoot);
+    }
+
+    const failedHarness = createHarness();
+    const failedUi = new UiInteractionGuard();
+    try {
+      const capture = createRepositoryFeedbackCollector();
+      const deps = createNonInteractiveRepositoryDeps(baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        dumpToTemp: () => Promise.resolve({ ok: false, reason: 'диск переполнен' }),
+      }), capture);
+
+      const outcome = await runRepositoryLockFlow(catalogNode(failedHarness, 'Валюты'), false, failedHarness.services, deps);
+
+      assert.strictEqual(outcome, 'done');
+      failedUi.assertNoUi();
+      assert.match(capture.warnings.join('\n'), /Не удалось синхронизировать файлы.*диск переполнен/);
+    } finally {
+      failedUi.dispose();
+      removeTempDir(failedHarness.workspaceRoot);
+    }
+  });
+
+  test('MCP-профиль: сбой снимка попадает в warnings операции, а не в UI', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const fixture = createPartialDumpFixture(EXAMPLE_CF, harness.target.displayName);
+    const snapshots = harness.repositoryService.snapshots;
+    const originalCapture = snapshots.captureFromDirectory.bind(snapshots);
+    // Внешний сбой записи снимка (занятый файл на Windows) подменяем на исключение:
+    // проверяется best-effort обработка и передача предупреждения в результат MCP.
+    snapshots.captureFromDirectory = () => { throw new Error('снимок занят'); };
+    const ui = new UiInteractionGuard();
+    try {
+      const capture = createRepositoryFeedbackCollector();
+      const deps = createNonInteractiveRepositoryDeps(baseDeps({
+        runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+        dumpToTemp: fixture.dumpToTemp.bind(fixture),
+      }), capture);
+
+      const outcome = await runRepositoryLockFlow(node, false, harness.services, deps);
+
+      assert.strictEqual(outcome, 'done');
+      ui.assertNoUi();
+      assert.match(capture.warnings.join('\n'), /не сохранено снимков захвата/);
+    } finally {
+      snapshots.captureFromDirectory = originalCapture;
+      ui.dispose();
+      fixture.disposeAll();
+      removeTempDir(harness.workspaceRoot);
+    }
+  });
+
+  test('неинтерактивное продолжение статусов складывает предложение в предупреждения', () => {
+    const notices: string[] = [];
+    const continuation = createNonInteractiveLockStatusContinuation((message) => { notices.push(message); });
+    continuation.offer('«Цель»: собственных захватов вне проекта — 1.', {
+      label: 'Продолжить редактирование для всех',
+      run: () => { throw new Error('UI-действие не должно выполняться само'); },
+    });
+    continuation.resume({ configRoot: '/tmp/цель', configKind: 'cf', displayName: 'Цель' }, []);
+    assert.deepStrictEqual(notices, ['«Цель»: собственных захватов вне проекта — 1. Действие: «Продолжить редактирование для всех».']);
+  });
+
+  test('resumeRepositoryLocksWithSummary возвращает сводку с ошибкой сверки в warnings', async () => {
+    const h = createHarness();
+    try {
+      const summary = await resumeRepositoryLocksWithSummary(h.target, h.services, baseDeps({
+        notifyError: () => undefined,
+        notifyWarning: () => undefined,
+      }), ['Справочник.Валюты']);
+      assert.match(summary.warnings.join('\n'), /не удалось подтвердить актуальное состояние захватов/i);
+      assert.deepStrictEqual(summary.adopted, []);
+      assert.deepStrictEqual(summary.failed, []);
+    } finally {
+      removeTempDir(h.workspaceRoot);
+    }
+  });
 });

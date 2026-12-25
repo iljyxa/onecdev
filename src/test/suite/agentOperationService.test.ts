@@ -61,7 +61,12 @@ class ResettableFakeTransportFactory extends FakeTransportFactory {
   }
 }
 
-suite('AgentOperationService', () => {
+suite('AgentOperationService', function () {
+  // Сценарии выполняют несколько последовательных проходов хеширования и зеркалирования
+  // файлов на реальном диске; под нагрузкой параллельных шардов на Windows это дольше
+  // дефолтных 2 с Mocha, поэтому suite-level таймаут соответствует прочим fs-тестам.
+  this.timeout(15_000);
+
   test('#282 частичный импорт через агент при сбое кэша сохраняет причину', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-progress-'));
     try {

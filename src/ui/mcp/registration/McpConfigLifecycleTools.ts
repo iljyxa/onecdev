@@ -146,6 +146,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     },
     async ({ outputFile: requestedFile, extensionName, overwrite }) => gate.wrapAsync(async () => {
       const target = gate.resolveWorkspaceWriteTarget(requestedFile);
+      let failureReason = '';
       const dumped = await withConfigurationOperationLock(target.services.configurationOperationGuard, 'MCP: выгрузка конфигурации в файл', () => runDumpConfigurationToCf({
         workspaceFolder: target.services.workspaceFolder,
         outputChannel: target.services.outputChannel,
@@ -154,9 +155,10 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         extensionName,
         overwrite: overwrite ?? false,
         silent: true,
+        onFailureReason: reason => { failureReason = reason; },
       }));
       if (!dumped) {
-        throw new Error('Выгрузка в файл не выполнена. Подробности — в журнале «1С Редактор».');
+        throw new Error(`Выгрузка в файл не выполнена.${formatFailureReason(failureReason)} Подробности — в журнале «1С Редактор».`);
       }
       return { outputFile: target.path, extensionName: extensionName ?? '', overwrite: overwrite ?? false };
     })
@@ -195,6 +197,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         ));
       }
       return gate.wrapAsync(async () => withConfigurationOperationLock(services.configurationOperationGuard, 'MCP: загрузка конфигурации из файла', async () => {
+        let failureReason = '';
         const loaded = await runLoadConfigurationFromCf({
           workspaceFolder: services.workspaceFolder,
           outputChannel: services.outputChannel,
@@ -202,21 +205,40 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
           inputFile,
           extensionName,
           silent: true,
+          onFailureReason: reason => { failureReason = reason; },
         });
         if (!loaded) {
           throw new Error(
             'Загрузка из файла не выполнена. Часть изменений могла быть применена — проверьте состояние базы. '
+            + `loaded: false; applied: false; stateUncertain: true.${formatFailureReason(failureReason)} `
             + 'Подробности — в журнале «1С Редактор».'
           );
         }
-        const applied = applyToDatabase === true
-          ? await runApplyDatabaseConfiguration(
-              buildCfApplyTarget(services.workspaceFolder.uri.fsPath, extensionName ?? ''),
-              services.workspaceFolder,
-              services.outputChannel,
-              services.projectSecretStorage
-            )
-          : false;
+        let applied = false;
+        let applyReason = '';
+        if (applyToDatabase === true) {
+          applied = await runApplyDatabaseConfiguration(
+            buildCfApplyTarget(services.workspaceFolder.uri.fsPath, extensionName ?? ''),
+            services.workspaceFolder,
+            services.outputChannel,
+            services.projectSecretStorage,
+            false,
+            {
+              silent: true,
+              hooks: {
+                silent: true,
+                onFailureReason: reason => { applyReason = reason; },
+              },
+            }
+          );
+          if (!applied) {
+            throw new Error(
+              'Конфигурация загружена из файла, но применение к базе не выполнено. '
+              + `loaded: true; applied: false; stateUncertain: true.${formatFailureReason(applyReason)} `
+              + 'Подробности — в журнале «1С Редактор».'
+            );
+          }
+        }
         // Конфигурация проекта НЕ помечается изменённой: файлы проекта не
         // менялись, а пометка привела бы к тому, что «обновить изменённые
         // конфигурации» залило бы СТАРЫЕ файлы обратно в базу поверх
@@ -263,7 +285,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
           overwrite: overwrite ?? false,
           silent: true,
         });
-        const report = assertBatchReport(result.report, 'Пакетная выгрузка расширений не выполнена.');
+        const report = assertBatchReport(result.report, 'Пакетная выгрузка расширений не выполнена.', result.failureReason);
         // Частичный отказ — УСПЕХ со списком failed: выгрузка базу не меняет, а
         // готовые бэкапы ценны сами по себе и исключение их бы скрыло.
         return {
@@ -274,6 +296,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
           failed: report.items
             .filter((item) => item.status !== 'ok')
             .map((item) => ({ extensionName: item.extensionName, fileName: item.fileName, status: item.status, message: item.message })),
+          ...(result.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         };
       });
     })
@@ -320,32 +343,46 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
           createMissing: createMissing ?? false,
           silent: true,
         });
-        const report = assertBatchReport(result.report, 'Пакетная загрузка расширений не выполнена.');
+        const report = assertBatchReport(result.report, 'Пакетная загрузка расширений не выполнена.', result.failureReason);
+        const loaded = report.items.filter((item) => item.status === 'ok').map((item) => item.extensionName);
         if (report.failedAt) {
           // Частичный отказ загрузки — исключение, а не «успех со списком»:
           // база в промежуточном состоянии, и штатным итогом это не является.
           throw new Error(
             `Загрузка остановлена на расширении "${report.failedAt.extensionName}" (файл ${report.failedAt.fileName}): `
             + 'состояние этого расширения в базе НЕОПРЕДЕЛЕНО (неудачная загрузка всё равно регистрирует расширение в базе). '
+            + `stateUncertain: true; loaded: ${JSON.stringify(loaded)}; applied: []. `
             + 'Расширения после него не загружались, конфигурация базы не обновлялась.'
           );
         }
 
-        const loaded = report.items.filter((item) => item.status === 'ok').map((item) => item.extensionName);
         const applied: string[] = [];
         if (applyToDatabase === true) {
           // Применение — по расширению на вызов через ТОТ ЖЕ путь, что у
           // одиночной загрузки: `/UpdateDBCfg -AllExtensions` применил бы и
           // расширения, которых мы не грузили.
           for (const extensionName of loaded) {
+            let applyReason = '';
             const ok = await runApplyDatabaseConfiguration(
               buildCfApplyTarget(services.workspaceFolder.uri.fsPath, extensionName),
               services.workspaceFolder,
               services.outputChannel,
-              services.projectSecretStorage
+              services.projectSecretStorage,
+              false,
+              {
+                silent: true,
+                hooks: {
+                  silent: true,
+                  onFailureReason: reason => { applyReason = reason; },
+                },
+              }
             );
             if (!ok) {
-              throw new Error(`Расширения загружены, но применение к базе не выполнено на "${extensionName}". Подробности — в журнале «1С Редактор».`);
+              throw new Error(
+                `Расширения загружены, но применение к базе не выполнено на "${extensionName}". `
+                + `stateUncertain: true; loaded: ${JSON.stringify(loaded)}; applied: ${JSON.stringify(applied)}.`
+                + `${formatFailureReason(applyReason)} Подробности — в журнале «1С Редактор».`
+              );
             }
             applied.push(extensionName);
           }
@@ -459,29 +496,32 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         + 'configurations — имена конфигураций из onecdev_workspace_overview или из поля available прошлого ответа, без учёта регистра; '
         + 'all: true — все конфигурации (для updateChangedConfigurations — все изменённые). '
         + 'configurations и all взаимоисключающие и недопустимы для refresh. '
+        + 'confirm: true подтверждает продолжение неинтерактивной операции (полная загрузка после отказа быстрой, ответ «Да» агенту Конфигуратора) '
+        + 'и недопустим для refresh; без подтверждения возвращается decision-required с decision и continueWith. '
         + 'Без них единственная конфигурация обрабатывается сразу, а при нескольких возвращается invalid-selection. '
         + `Ответ: command, outcome (${CONFIGURATION_COMMAND_STATUSES.join('|')}), result (true при done/no-changes), `
-        + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, '
+        + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, decision при decision-required, warnings и lockSync при наличии, '
         + 'reason (selection-required|unknown-names)/message/available/unknown при invalid-selection.',
       inputSchema: z.object({
         command: z.enum(ALLOWED_COMMANDS),
         configurations: z.array(z.string()).optional(),
         all: z.boolean().optional(),
+        confirm: z.boolean().optional(),
       }),
       annotations: {
         destructiveHint: true,
       },
     },
-    async ({ command, configurations, all }) => {
+    async ({ command, configurations, all, confirm }) => {
       // Ошибки формы вызова отбиваются до команды: MCP никогда не должен
       // доходить до интерактивного выбора, а refresh целей не выбирает.
       if (command === 'onecdev.refresh') {
-        if (configurations !== undefined || all !== undefined) {
-          return gate.toolError(new Error('Аргументы configurations и all не применимы к команде onecdev.refresh.'));
+        if (configurations !== undefined || all !== undefined || confirm !== undefined) {
+          return gate.toolError(new Error('Аргументы configurations, all и confirm не применимы к команде onecdev.refresh.'));
         }
         return gate.wrapAsync(async () => toExecuteCommandResponse(command, await executeAllowedCommand(command)));
       }
-      const parsed = parseConfigurationSelectionArgs({ configurations, all });
+      const parsed = parseConfigurationSelectionArgs({ configurations, all, confirm });
       if (!parsed.ok) {
         return gate.toolError(new Error(parsed.error));
       }
@@ -499,15 +539,21 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
  * (обработаны не все расширения). «Успехом с пустым результатом» агент принял
  * бы любой из них за штатный итог.
  */
-function assertBatchReport(report: CfeBatchReport | undefined, failureMessage: string): CfeBatchReport {
+function assertBatchReport(report: CfeBatchReport | undefined, failureMessage: string, failureReason = ''): CfeBatchReport {
   if (!report) {
-    throw new Error(`${failureMessage} Подробности — в журнале «1С Редактор».`);
+    throw new Error(`${failureMessage}${formatFailureReason(failureReason)} Подробности — в журнале «1С Редактор».`);
   }
   const errors = report.errors ?? [];
   if (errors.length > 0 || report.interrupted) {
-    throw new Error([failureMessage, ...errors, 'Подробности — в журнале «1С Редактор».'].join(' '));
+    const reason = formatFailureReason(failureReason).trim();
+    throw new Error([failureMessage, ...errors, reason, 'Подробности — в журнале «1С Редактор».'].filter(Boolean).join(' '));
   }
   return report;
+}
+
+function formatFailureReason(reason: string): string {
+  const trimmed = reason.trim().replace(/[.\s]+$/, '');
+  return trimmed.replace(/^[\s\S]+$/, ' Причина: $&.');
 }
 
 /**

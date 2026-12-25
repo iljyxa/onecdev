@@ -3,6 +3,8 @@
  * может различить занятость, отмену и сбой. MCP-мост использует эти исходы
  * для импорта и обновления конфигураций.
  */
+import type { McpDecision } from '../../../domain/McpDecisions';
+import type { RepositoryResumeSummary } from '../repository/RepositoryExistingLocks';
 
 /**
  * Почему выбор целей без человека не состоялся: `selection-required` —
@@ -12,9 +14,14 @@
 export type InvalidSelectionReason = 'selection-required' | 'unknown-names';
 
 export type ConfigurationCommandOutcome =
-  | { readonly status: 'done'; readonly completed: readonly string[] }
-  | { readonly status: 'no-changes' }
-  | { readonly status: 'no-targets' }
+  | {
+    readonly status: 'done';
+    readonly completed: readonly string[];
+    readonly warnings?: readonly string[];
+    readonly lockSync?: readonly RepositoryResumeSummary[];
+  }
+  | { readonly status: 'no-changes'; readonly warnings?: readonly string[]; readonly lockSync?: readonly RepositoryResumeSummary[] }
+  | { readonly status: 'no-targets'; readonly warnings?: readonly string[]; readonly lockSync?: readonly RepositoryResumeSummary[] }
   | { readonly status: 'cancelled' }
   | { readonly status: 'busy'; readonly heldBy: string }
   | {
@@ -22,6 +29,15 @@ export type ConfigurationCommandOutcome =
     readonly completed: readonly string[];
     readonly stoppedAt?: string;
     readonly error?: string;
+    readonly warnings?: readonly string[];
+    readonly lockSync?: readonly RepositoryResumeSummary[];
+  }
+  | {
+    readonly status: 'decision-required';
+    readonly completed: readonly string[];
+    readonly decision: McpDecision;
+    readonly warnings?: readonly string[];
+    readonly lockSync?: readonly RepositoryResumeSummary[];
   }
   | {
     readonly status: 'invalid-selection';
@@ -42,6 +58,7 @@ export const CONFIGURATION_COMMAND_STATUSES = [
   'busy',
   'failed',
   'invalid-selection',
+  'decision-required',
 ] as const satisfies readonly ConfigurationCommandStatus[];
 
 /** `no-changes` — тоже успех: прежняя boolean-семантика обновления давала `true`. */

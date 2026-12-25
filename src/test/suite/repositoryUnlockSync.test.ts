@@ -237,6 +237,58 @@ suite('RepositoryUnlockSync — расхождение со снимком × {�
     assert.ok(harness.markChangedCalls.some((files) => files.some((f) => path.resolve(f) === path.resolve(objectModulePath))));
   });
 
+  test('одновременно changed/missing/extra — конфликты содержат write с repositoryHash из эталона и delete для лишнего', async () => {
+    const harness = createHarness();
+    const node = catalogNode(harness, 'Валюты');
+    const objectModulePath = path.join(harness.configRoot, 'Catalogs', 'Валюты', 'Ext', 'ObjectModule.bsl');
+    const missingRel = 'Catalogs/Валюты/Ext/Пропавший.bsl';
+    const missingPath = path.join(harness.configRoot, missingRel);
+    fs.mkdirSync(path.dirname(objectModulePath), { recursive: true });
+    fs.writeFileSync(objectModulePath, 'эталон модуля', 'utf-8');
+    fs.writeFileSync(missingPath, 'эталон пропавшего файла', 'utf-8');
+    const moduleHash = computeFileHash(objectModulePath);
+    const missingHash = computeFileHash(missingPath);
+    harness.repositoryService.lockState.applyLock(harness.target, {
+      anchor: 'Справочник.Валюты', members: ['Справочник.Валюты'],
+    });
+    const scope = resolveObjectScope(harness.configRoot, 'Справочник.Валюты', harness.target) as Extract<ObjectScope, { kind: 'object' }>;
+    harness.repositoryService.snapshots.captureFromProject(harness.target, 'Справочник.Валюты', scope, 'unit');
+
+    fs.rmSync(missingPath, { force: true });
+    fs.writeFileSync(objectModulePath, 'правка во время захвата', 'utf-8');
+    const extraRel = 'Catalogs/Валюты/Ext/Лишний.bsl';
+    const extraPath = path.join(harness.configRoot, extraRel);
+    fs.writeFileSync(extraPath, 'лишний файл', 'utf-8');
+
+    let reportConflicts: readonly { path: string; kind: string; localHash: string | null; repositoryHash: string | null }[] = [];
+    const deps = baseDeps({
+      runRepositoryCli: () => Promise.resolve({ status: 'done' }),
+      confirmRollback: () => Promise.resolve(true),
+      onConflictReport: (report) => { reportConflicts = report.conflicts; },
+    });
+
+    const outcome = await runRepositoryUnlockFlow(node, { recursive: false, force: false }, harness.services, deps);
+
+    assert.strictEqual(outcome, 'done');
+    assert.strictEqual(fs.readFileSync(objectModulePath, 'utf-8'), 'эталон модуля');
+    assert.strictEqual(fs.existsSync(missingPath), true, 'пропавший файл эталона должен быть восстановлен');
+    assert.strictEqual(fs.existsSync(extraPath), false, 'лишний файл должен быть удалён');
+
+    const byKind = (rel: string, kind: string) => reportConflicts.find((item) => item.path === rel && item.kind === kind);
+    const changedConflict = byKind('Catalogs/Валюты/Ext/ObjectModule.bsl', 'conflict-write');
+    assert.ok(changedConflict, JSON.stringify(reportConflicts));
+    assert.strictEqual(changedConflict.repositoryHash, moduleHash);
+    assert.ok(changedConflict.localHash);
+    const missingConflict = byKind(missingRel, 'conflict-write');
+    assert.ok(missingConflict, JSON.stringify(reportConflicts));
+    assert.strictEqual(missingConflict.localHash, null);
+    assert.strictEqual(missingConflict.repositoryHash, missingHash);
+    const extraConflict = byKind(extraRel, 'conflict-delete');
+    assert.ok(extraConflict, JSON.stringify(reportConflicts));
+    assert.ok(extraConflict.localHash);
+    assert.strictEqual(extraConflict.repositoryHash, null);
+  });
+
   test('Esc (диалог закрыт без выбора) трактуется как "оставить" — файл не трогается', async () => {
     const harness = createHarness();
     const node = catalogNode(harness, 'Валюты');

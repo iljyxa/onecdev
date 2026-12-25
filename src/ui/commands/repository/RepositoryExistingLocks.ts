@@ -97,6 +97,8 @@ async function mergeExistingLockDump(
       getRepositoryUnitAncestors(name).length === 0 && isObjectMissingInProject(target, name)), removed: [] },
     onChangedFiles: deps.onChangedFiles,
     batch,
+    onMergeReport: deps.onMergeReport,
+    report: { operation: 'lock', objectLabel: target.displayName },
   });
   if (merge.repositoryCopies.length > 0) {
     services.outputChannel.appendLine(`[repository][file-sync] Копии версий из базы: ${merge.repositoryCopies.map((copy) => copy.repositoryPath).join(', ')}.`);
@@ -119,24 +121,50 @@ interface BatchResult {
   keptLocal: number;
 }
 
+export interface RepositoryResumeSummary {
+  readonly adopted: readonly string[];
+  readonly failed: readonly { readonly unit: string; readonly reason: string }[];
+  readonly keptLocal: number;
+  readonly warnings: readonly string[];
+  readonly messages: readonly string[];
+}
+
 export type ResumeRepositoryLocksOutcome = 'done' | 'busy' | 'failed';
+
+interface RepositoryResumeResult {
+  readonly outcome: ResumeRepositoryLocksOutcome;
+  readonly summary: RepositoryResumeSummary;
+}
 
 /**
  * Пакетный запуск после импорта/полного обновления или по кнопке в уведомлении.
- * Возвращает `'done' | 'busy' | 'failed'`; `locksResumed` полного обновления истинен
- * только при `'done'`.
+ * `resumeRepositoryLocks` отдаёт исход `'done' | 'busy' | 'failed'` (#314),
+ * `resumeRepositoryLocksWithSummary` — подробную сводку для `lockSync` MCP (#315).
  */
-export async function resumeRepositoryLocks(
+async function resumeRepositoryLocksCore(
   target: RepositoryTarget,
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps = DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
   requested: readonly string[] = [],
   report?: ReportProgress
-): Promise<ResumeRepositoryLocksOutcome> {
+): Promise<RepositoryResumeResult> {
   const label = `Синхронизация собственных захватов «${target.displayName}»`;
+  const warnings: string[] = [];
+  const messages: string[] = [];
+  let adopted: string[] = [];
+  let failed: { unit: string; reason: string }[] = [];
+  let keptLocal = 0;
+  let outcome: ResumeRepositoryLocksOutcome = 'done';
+  const capturedDeps: RepositoryFileSyncDeps = {
+    ...deps,
+    notifyBusy: (message) => { messages.push(message); deps.notifyBusy(message); },
+    notifyInfo: (message, actions) => { messages.push(message); deps.notifyInfo(message, actions); },
+    notifyWarning: (message) => { warnings.push(message); deps.notifyWarning(message); },
+    notifyError: (message) => { warnings.push(message); deps.notifyError(message); },
+  };
   let progress: ReturnType<typeof repositoryProgress> | undefined;
   try {
-    const leased = await runRepositoryExclusive(services, deps, label, async () => {
+    const leased = await runRepositoryExclusive(services, capturedDeps, label, async () => {
       progress = repositoryProgress(services, report);
       progress.report({ operation: label, step: 1, steps: 3, phase: 'Проверка собственных захватов', target: target.displayName });
       const repository = services.repositoryService;
@@ -164,24 +192,50 @@ export async function resumeRepositoryLocks(
         return false;
       });
       if (eligible.length > 0) {
-        await syncEligibleLocks(target, eligible, result, services, deps, progress.report);
+        await syncEligibleLocks(target, eligible, result, services, capturedDeps, progress.report);
       }
       return result;
     });
 
     if (!leased.acquired) {
-      return 'busy';
+      outcome = 'busy';
+    } else if (leased.value) {
+      const result = leased.value;
+      adopted = [...result.adopted];
+      failed = [...result.failed].map(([unit, reason]) => ({ unit, reason }));
+      keptLocal = result.keptLocal;
+      reportBatch(target, result, services, capturedDeps);
     }
-    if (leased.value) {
-      reportBatch(target, leased.value, services, deps);
-    }
-    return 'done';
   } catch (error) {
-    reportFlowError(services, deps, label, error);
-    return 'failed';
+    reportFlowError(services, capturedDeps, label, error);
+    outcome = 'failed';
   } finally {
     progress?.dispose();
   }
+  return {
+    outcome,
+    summary: { adopted, failed, keptLocal, warnings, messages },
+  };
+}
+
+export async function resumeRepositoryLocks(
+  target: RepositoryTarget,
+  services: RepositoryFileSyncServices,
+  deps: RepositoryFileSyncDeps = DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  requested: readonly string[] = [],
+  report?: ReportProgress
+): Promise<ResumeRepositoryLocksOutcome> {
+  return (await resumeRepositoryLocksCore(target, services, deps, requested, report)).outcome;
+}
+
+export async function resumeRepositoryLocksWithSummary(
+  target: RepositoryTarget,
+  services: RepositoryFileSyncServices,
+  deps: RepositoryFileSyncDeps = DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  requested: readonly string[] = [],
+  report?: ReportProgress
+): Promise<RepositoryResumeSummary> {
+  return (await resumeRepositoryLocksCore(target, services, deps, requested, report)).summary;
 }
 
 async function syncEligibleLocks(

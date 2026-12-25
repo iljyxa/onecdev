@@ -1,6 +1,12 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 import { chooseConflictResolutionModal, confirmRollbackModal, showNotification } from '../../ui/commands/repository/RepositoryFileSyncDialogs';
+import {
+  DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+  createNonInteractiveRepositoryDeps,
+  createRepositoryFeedbackCollector,
+} from '../../ui/commands/repository/RepositoryFileSyncShared';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 /**
  * `RepositoryFileSyncDialogs.listFiles` — единственная функция файла вне
@@ -111,5 +117,95 @@ suite('RepositoryFileSyncDialogs — showNotification (внедрённый show
 
     assert.strictEqual(ranA, false);
     assert.strictEqual(ranB, true);
+  });
+});
+
+suite('RepositoryFileSyncDialogs — UI- и MCP-профили (#315)', () => {
+  test('MCP-профиль не вызывает окна/уведомления и не открывает сравнение', async () => {
+    const ui = new UiInteractionGuard();
+    try {
+      const capture = createRepositoryFeedbackCollector();
+      const changed: string[] = [];
+      const units: string[] = [];
+      const deps = createNonInteractiveRepositoryDeps({
+        ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+        onChangedFiles: (files) => { changed.push(...files); },
+        onAffectedUnits: (affected) => { units.push(...affected); },
+      }, capture);
+      deps.notifyInfo('info', [{ label: 'Сравнить', run: () => { throw new Error('действие UI не должно запускаться'); } }]);
+      deps.notifyWarning('warn');
+      deps.notifyError('err');
+      deps.notifyBusy('busy');
+      deps.onChangedFiles?.(['a', 'b']);
+      deps.onChangedFiles?.(['b']);
+      deps.onAffectedUnits?.(['u1', 'u2']);
+      deps.onAffectedUnits?.(['u2']);
+      await deps.openDiffs([{
+        title: 't', local: 'l', repository: 'r', projectSide: 'local', writable: true,
+      }], () => undefined);
+      const choice = await deps.chooseConflictResolution({
+        operationLabel: 'Захват', objectLabel: 'Тест', conflictCount: 1, files: ['a'],
+      });
+      const rollback = await deps.confirmRollback({
+        objectLabel: 'Тест', objectCount: 1, changedCount: 1, missingCount: 0, extraCount: 0, files: ['a'],
+      });
+      ui.assertNoUi();
+      assert.strictEqual(choice, 'keep-local');
+      assert.strictEqual(rollback, false);
+      assert.deepStrictEqual(capture.messages, ['info', 'busy']);
+      assert.deepStrictEqual(capture.warnings, ['warn', 'err']);
+      assert.deepStrictEqual(changed, ['a', 'b', 'b']);
+      assert.deepStrictEqual(units, ['u1', 'u2', 'u2']);
+      assert.deepStrictEqual(capture.changedFiles, ['a', 'b']);
+      assert.deepStrictEqual(capture.units, ['u1', 'u2']);
+    } finally {
+      ui.dispose();
+    }
+  });
+
+  test('MCP-профиль строит решение конфликта по данным onConflictReport, если merge-отчёт без конфликтов', async () => {
+    const capture = createRepositoryFeedbackCollector();
+    const decisions: unknown[] = [];
+    const deps = createNonInteractiveRepositoryDeps(DEFAULT_REPOSITORY_FILE_SYNC_DEPS, capture, {
+      onDecision: (decision) => { decisions.push(decision); },
+    });
+    const conflict = {
+      path: 'Catalogs/X.xml',
+      kind: 'conflict-write' as const,
+      localPath: '/ws/Catalogs/X.xml',
+      repositoryPath: null,
+      localHash: 'local',
+      repositoryHash: 'repo',
+      baseHash: 'base',
+      writable: true,
+      options: ['compare', 'replace', 'keep-local'] as const,
+    };
+    deps.onConflictReport?.({
+      operation: 'lock', objectLabel: 'X', conflicts: [conflict], choice: 'keep-local',
+    });
+    deps.onMergeReport?.({
+      operation: 'lock', objectLabel: 'X', conflicts: [],
+      changedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [],
+    });
+    await Promise.resolve();
+    assert.strictEqual(capture.decisions.length, 1);
+    assert.strictEqual(decisions.length, 1);
+    assert.strictEqual(capture.decisions[0].kind, 'conflict-resolution');
+    assert.deepStrictEqual(capture.decisions[0].data?.conflicts, [conflict]);
+  });
+
+  test('UI-профиль по умолчанию по-прежнему показывает модальные окна', async () => {
+    const ui = new UiInteractionGuard();
+    try {
+      await DEFAULT_REPOSITORY_FILE_SYNC_DEPS.chooseConflictResolution({
+        operationLabel: 'Захват', objectLabel: 'Тест', conflictCount: 1, files: ['a'],
+      });
+      await DEFAULT_REPOSITORY_FILE_SYNC_DEPS.confirmRollback({
+        objectLabel: 'Тест', objectCount: 1, changedCount: 1, missingCount: 0, extraCount: 0, files: ['a'],
+      });
+      assert.strictEqual(ui.violations.filter((item) => item.api === 'showWarningMessage').length, 2);
+    } finally {
+      ui.dispose();
+    }
   });
 });

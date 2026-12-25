@@ -85,7 +85,7 @@ const FAKE_DESIGNER_HANDLER = [
   'if (mode === "dump") {',
   '  if (listed("fail-dump.txt", ext)) { fs.writeFileSync(file, "0123456789abcdef"); process.exit(1); }',
   '  fs.writeFileSync(file, `cfe:${ext}`);',
-  '  if (listed("sigterm-dump.txt", ext)) { process.kill(process.ppid, "SIGTERM"); wait(500); }',
+  '  if (listed("sigterm-dump.txt", ext)) { if (process.platform === "win32") fs.writeFileSync(path.join(dir, "interrupt-requested"), "1"); else process.kill(process.ppid, "SIGTERM"); wait(500); }',
   '  process.exit(0);',
   '}',
   'if (mode === "update") {',
@@ -94,7 +94,7 @@ const FAKE_DESIGNER_HANDLER = [
   '}',
   'if (mode === "load") {',
   '  if (listed("fail-load.txt", ext)) process.exit(1);',
-  '  if (listed("sigterm-load.txt", ext)) { process.kill(process.ppid, "SIGTERM"); wait(500); }',
+  '  if (listed("sigterm-load.txt", ext)) { if (process.platform === "win32") fs.writeFileSync(path.join(dir, "interrupt-requested"), "1"); else process.kill(process.ppid, "SIGTERM"); wait(500); }',
   '  process.exit(0);',
   '}',
 ].join('\n');
@@ -125,10 +125,7 @@ export function createBatchWorkspace(): BatchWorkspace {
   const dataDir = path.join(root, 'data');
   fs.mkdirSync(binDir);
   fs.mkdirSync(dataDir);
-  const v8Path = path.join(binDir, '1cv8');
-  if (!IS_WINDOWS) {
-    createFakeOnecExecutable(binDir, FAKE_DESIGNER_HANDLER);
-  }
+  const v8Path = createFakeOnecExecutable(binDir, FAKE_DESIGNER_HANDLER);
   const infoBasePath = path.join(root, 'fake-infobase');
   fs.writeFileSync(
     path.join(root, 'env.json'),

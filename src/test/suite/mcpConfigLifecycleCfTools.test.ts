@@ -47,6 +47,7 @@ import { EXTENSION_MCP_TOOLS } from '../../infra/ai/AiMcpConfiguration';
 import { tryRequireProductionModule } from './support/tryRequireProductionModule';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createFakeOnecExecutable } from './support/onecParamStub';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 type CfFileOperation = 'dump' | 'load';
 
@@ -445,26 +446,57 @@ suite('McpConfigLifecycleTools — onecdev_dump_cf/onecdev_load_cf (успешн
     assert.ok(tool);
 
     const outputFile = path.join(tempDir, 'no-platform-dump.cf');
-    const result = await tool.handler({ outputFile });
-    assert.ok(isErrorResult(result), 'без платформы выгрузка обязана дать isError, а не тихо промолчать');
-    assert.strictEqual(
-      extractText(result),
-      'Выгрузка в файл не выполнена. Подробности — в журнале «1С Редактор».'
-    );
+    const ui = new UiInteractionGuard();
+    try {
+      const result = await tool.handler({ outputFile });
+      ui.assertNoUi();
+      assert.ok(isErrorResult(result), 'без платформы выгрузка обязана дать isError, а не тихо промолчать');
+      assert.match(
+        extractText(result),
+        /^Выгрузка в файл не выполнена\. Причина: .+ Подробности — в журнале «1С Редактор»\.$/
+      );
+    } finally {
+      ui.dispose();
+    }
+  });
+
+  test('onecdev_load_cf: ошибка загрузки содержит причину и сведения о частичном состоянии без UI', async function () {
+    this.timeout(15_000);
+    writeEnvJson(tempDir, absentV8Path(tempDir));
+    const tool = server.tools.get('onecdev_load_cf');
+    assert.ok(tool);
+    const inputFile = path.join(tempDir, 'no-platform-load-partial.cf');
+    fs.writeFileSync(inputFile, Buffer.from([1, 2, 3, 4]));
+    const ui = new UiInteractionGuard();
+    try {
+      const result = await tool.handler({ inputFile, confirm: true });
+      ui.assertNoUi();
+      assert.ok(isErrorResult(result));
+      const text = extractText(result);
+      assert.match(text, /^Загрузка из файла не выполнена\. Часть изменений могла быть применена — проверьте состояние базы\./);
+      assert.match(text, /loaded: false; applied: false; stateUncertain: true/);
+      assert.match(text, /Причина: /);
+    } finally {
+      ui.dispose();
+    }
   });
 
   test('onecdev_dump_cf: успешный путь (заглушка вместо 1cv8, exit 0) — файл создан, ответ содержит outputFile/extensionName/overwrite', async function () {
     this.timeout(15_000);
-    if (process.platform === 'win32') {
-      this.skip();
-    }
     const fakeV8 = createFakeDesignerExecutable(tempDir, 'dump');
     writeEnvJson(tempDir, fakeV8);
     const tool = server.tools.get('onecdev_dump_cf');
     assert.ok(tool);
 
     const outputFile = path.join(tempDir, 'success-dump.cf');
-    const result = await tool.handler({ outputFile });
+    const ui = new UiInteractionGuard();
+    let result: unknown;
+    try {
+      result = await tool.handler({ outputFile });
+      ui.assertNoUi();
+    } finally {
+      ui.dispose();
+    }
     const data = parseResult(result);
     assert.strictEqual(data.outputFile, outputFile);
     assert.strictEqual(data.extensionName, '');
@@ -491,9 +523,6 @@ suite('McpConfigLifecycleTools — onecdev_dump_cf/onecdev_load_cf (успешн
 
   test('onecdev_load_cf: успешный путь, applyToDatabase не передан → databaseConfigurationUpdated=false, в ответе есть предупреждение о рассинхроне выгрузки и базы (projectSourcesOutdated=true)', async function () {
     this.timeout(15_000);
-    if (process.platform === 'win32') {
-      this.skip();
-    }
     const fakeV8 = createFakeDesignerExecutable(tempDir, 'noop');
     writeEnvJson(tempDir, fakeV8);
     const tool = server.tools.get('onecdev_load_cf');
@@ -512,9 +541,6 @@ suite('McpConfigLifecycleTools — onecdev_dump_cf/onecdev_load_cf (успешн
 
   test('onecdev_load_cf: успешный путь, applyToDatabase=true, основная конфигурация → databaseConfigurationUpdated=true (buildApplyTarget: ветка cf)', async function () {
     this.timeout(15_000);
-    if (process.platform === 'win32') {
-      this.skip();
-    }
     const fakeV8 = createFakeDesignerExecutable(tempDir, 'noop');
     writeEnvJson(tempDir, fakeV8);
     const tool = server.tools.get('onecdev_load_cf');
@@ -531,9 +557,6 @@ suite('McpConfigLifecycleTools — onecdev_dump_cf/onecdev_load_cf (успешн
 
   test('onecdev_load_cf: успешный путь, applyToDatabase=true, расширение → databaseConfigurationUpdated=true (buildApplyTarget: ветка cfe, -Extension в update-configuration)', async function () {
     this.timeout(15_000);
-    if (process.platform === 'win32') {
-      this.skip();
-    }
     const fakeV8 = createFakeDesignerExecutable(tempDir, 'noop');
     writeEnvJson(tempDir, fakeV8);
     const tool = server.tools.get('onecdev_load_cf');
@@ -547,5 +570,31 @@ suite('McpConfigLifecycleTools — onecdev_dump_cf/onecdev_load_cf (успешн
     assert.strictEqual(data.databaseConfigurationUpdated, true,
       '/UpdateDBCfg -Extension EVOLC через заглушку обязан завершиться успешно и дать databaseConfigurationUpdated=true');
     assert.strictEqual(data.projectSourcesOutdated, true);
+  });
+
+  test('onecdev_load_cf: сбой применения к базе — isError с частичным состоянием и причиной, без UI', async function () {
+    this.timeout(15_000);
+    const fakeV8 = createFakeOnecExecutable(tempDir, [
+      'if (args.includes("/UpdateDBCfg")) { process.stderr.write("apply failed\\n"); process.exit(1); }',
+    ].join('\n'));
+    writeEnvJson(tempDir, fakeV8);
+    const tool = server.tools.get('onecdev_load_cf');
+    assert.ok(tool);
+    const inputFile = path.join(tempDir, 'apply-fail-load.cf');
+    fs.writeFileSync(inputFile, Buffer.from([1, 2, 3, 4]));
+    const ui = new UiInteractionGuard();
+    try {
+      const result = await tool.handler({ inputFile, confirm: true, applyToDatabase: true });
+      ui.assertNoUi();
+      assert.ok(isErrorResult(result));
+      const text = extractText(result);
+      assert.match(text, /загружена.*применение к базе не выполнено/i);
+      assert.match(text, /loaded: true/);
+      assert.match(text, /applied: false/);
+      assert.match(text, /stateUncertain: true/);
+      assert.match(text, /Причина: /);
+    } finally {
+      ui.dispose();
+    }
   });
 });

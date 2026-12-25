@@ -1,12 +1,12 @@
 import * as fs from 'fs';
 import * as http from 'http';
 import * as net from 'net';
-import * as os from 'os';
 import * as path from 'path';
 import type { SecretStore } from '../../../infra/ai/AiSecretStorage';
 import { ProjectSecretStorage } from '../../../infra/environment/ProjectSecretStorage';
 import { dumpInfoOwnerToRepositoryFullName } from '../../../infra/repository/RepositoryObjectNames';
 import { RepositoryService, type RepositoryBinding, type RepositoryServiceOptions, type RepositoryTarget } from '../../../infra/repository/RepositoryService';
+import { createTempDir, removeTempDir } from './tempDirectory';
 
 /**
  * Фикстура захватов хранилища (issue #6): `example/repository/2.21-locks`, собрана
@@ -280,7 +280,7 @@ export interface LockWorkspace {
  * тем же `saveBinding`, что и у команды «Подключить к хранилищу».
  */
 export async function createLockWorkspace(binding?: RepositoryBinding, options?: RepositoryServiceOptions): Promise<LockWorkspace> {
-  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-ws-'));
+  const workspaceRoot = createTempDir('v8-lock-ws-');
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
   fs.mkdirSync(path.dirname(configRoot), { recursive: true });
   fs.cpSync(EXAMPLE_CF_221, configRoot, { recursive: true });
@@ -297,7 +297,7 @@ export async function createLockWorkspace(binding?: RepositoryBinding, options?:
     configRoot,
     service,
     target,
-    dispose: () => fs.rmSync(workspaceRoot, { recursive: true, force: true }),
+    dispose: () => removeTempDir(workspaceRoot),
   };
 }
 
@@ -313,6 +313,16 @@ export function expectedScenarioLocks(target: RepositoryTarget): Map<string, str
     }
     return [fullName, lock.user];
   }));
+}
+
+/**
+ * Перезапись файла с явным сдвигом mtime: кэш привязки сверяет `env.json` по mtime,
+ * и перезапись в тот же тик ФС (Windows ~15 мс) дала бы ложное попадание в кэш.
+ */
+export function writeFileShiftingMtime(filePath: string, content: string): void {
+  fs.writeFileSync(filePath, content, 'utf-8');
+  const later = new Date(Date.now() + 10_000);
+  fs.utimesSync(filePath, later, later);
 }
 
 /** Значение обязано быть: иначе тест падает с понятной причиной (замена оператора `!`). */

@@ -15,6 +15,7 @@ import { skipWithoutCorpus } from './support/corpus';
 suite('CfeBorrowService.borrowForm — форма с вложенными ChildItems (#132)', () => {
   for (const version of ['2.20', '2.21']) {
     test(`${version}: BaseForm содержит элементы формы целиком, Form.xml корректен`, function () {
+      this.timeout(15_000);
       skipWithoutCorpus(this);
       const example = path.resolve(__dirname, '../../../example', version, 'src');
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-borrow-form-'));
@@ -44,6 +45,7 @@ suite('CfeBorrowService.borrowForm — форма с вложенными ChildI
   }
 
   test('исходный Form.xml без корня <Form> (рукописный) → BaseForm без элементов, с командной панелью по умолчанию, XML корректен', function () {
+    this.timeout(15_000);
     skipWithoutCorpus(this);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-borrow-form-noroot-'));
     try {

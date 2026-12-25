@@ -17,7 +17,8 @@ suite('DebugSources', () => {
     return {rootPath, kind};
   }
   setup(() => {
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'debug-sources-')));
+    // native-вариант даёт канонический длинный путь, совпадающий с fs.promises.realpath.
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'debug-sources-')));
     cf = copyEntry('2.21/src/cf', 'main', 'cf');
     other = copyEntry('2.20/src/cf', 'other', 'cf');
     cfe = copyEntry('2.21/src/cfe/EVOLC', 'extension', 'cfe');
@@ -120,7 +121,7 @@ suite('DebugSources', () => {
 suite('isDebugSourceFile', () => {
   test('проверяет каноническую принадлежность файла, открытого через симлинк', async function () {
     if (process.platform === 'win32') { this.skip(); return; }
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'debug-source-alias-')));
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'debug-source-alias-')));
     try {
       const cfRoot = path.join(directory, 'cf'); fs.mkdirSync(cfRoot);
       const real = path.join(cfRoot,'module.bsl'); fs.writeFileSync(real,'');

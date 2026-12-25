@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { EditorReadonlyController } from '../../ui/readonly/EditorReadonlyController';
 import { BslReadonlyGuard } from '../../ui/readonly/BslReadonlyGuard';
 import { createLockWorkspace, lockFixturePath } from './support/repositoryLockFixtures';
+import { removeTempDir } from './support/tempDirectory';
 import type { RepositoryService } from '../../infra/repository/RepositoryService';
 import type { SupportInfoService } from '../../infra/support/SupportInfoService';
 import {
@@ -57,7 +58,7 @@ suite('EditorReadonlyController — issue #1: readonly-переходы уже �
 
   teardown(async () => {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(tmpDir);
   });
 
   test('видимая вкладка захваченного объекта: reset-readonly + BslReadonlyGuard.forget вызваны', async function () {
@@ -203,7 +204,7 @@ suite('EditorReadonlyController — issue #1: readonly-переходы уже �
         (vscode.commands as { executeCommand: typeof vscode.commands.executeCommand }).executeCommand = originalExecuteCommand;
       }
     } finally {
-      fs.rmSync(outsideDir, { recursive: true, force: true });
+      removeTempDir(outsideDir);
     }
   });
 
@@ -249,7 +250,9 @@ suite('EditorReadonlyController — issue #1: readonly-переходы уже �
     } finally {
       disposable.dispose();
       (vscode.commands as { executeCommand: typeof vscode.commands.executeCommand }).executeCommand = originalExecuteCommand;
-      fs.rmSync(originalDir, { recursive: true, force: true });
+      // На Windows открытая вкладка diff держит файл, поэтому закрываем её до удаления каталога.
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      removeTempDir(originalDir);
     }
   });
 
@@ -454,7 +457,7 @@ suite('BslReadonlyGuard — forget(uri)', () => {
 
   teardown(async () => {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(tmpDir);
   });
 
   test('после forget(uri) applyReadonly повторно выполняет readonly-команду для того же документа', async function () {
@@ -526,7 +529,7 @@ suite('EditorReadonlyController — публичные onActiveEditorChanged/onD
 
   teardown(async () => {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(tmpDir);
   });
 
   test('скрытая вкладка: pending выставлен событием → прямой onActiveEditorChanged() применяет readonly-команду сразу, без ожидания реального события', async function () {
@@ -658,7 +661,7 @@ suite('EditorReadonlyController — цепочка единиц (issue #1, ра�
 
   teardown(async () => {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(tmpDir);
   });
 
   async function openBothVisible(): Promise<{ ownerUri: vscode.Uri; formUri: vscode.Uri }> {
@@ -782,8 +785,8 @@ suite('EditorReadonlyController — файл проекта слева в сра
     disposable?.dispose();
     disposable = undefined;
     await revertDirtyAndCloseAll();
-    fs.rmSync(configRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    fs.rmSync(copyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(configRoot);
+    removeTempDir(copyDir);
   });
 
   interface Started {
@@ -887,7 +890,9 @@ suite('EditorReadonlyController — файл проекта слева в сра
       assert.ok(activeInput instanceof vscode.TabInputText && activeInput.uri.toString() === otherUri.toString());
       assert.strictEqual(diffTabs().length, 1);
     } finally {
-      fs.rmSync(otherDir, { recursive: true, force: true });
+      // На Windows вкладка «Другой.bsl» ещё открыта и блокирует удаление каталога.
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      removeTempDir(otherDir);
     }
   });
 
@@ -1007,7 +1012,7 @@ suite('EditorReadonlyController — несохранённые правки пр
     disposable?.dispose();
     disposable = undefined;
     await revertDirtyAndCloseAll();
-    fs.rmSync(configRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(configRoot);
   });
 
   interface Started {

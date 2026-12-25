@@ -1,7 +1,6 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 // ВЕХА 1 «Изменения метаданных», компонент №5 плана: тонкий ридер
 // `git show HEAD:<rel>` / индекса `:<rel>`. Модуль ещё не реализован.
@@ -12,6 +11,7 @@ import * as path from 'path';
 // HEAD/индексе. `readBlobAtRef` ещё не реализован — импорт обязан провалиться.
 import { readBlobAtHead, readBlobAtIndex, readBlobAtRef } from '../../infra/git/GitBlobReader';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const FIXTURE_BSL = path.resolve(
   __dirname,
@@ -34,8 +34,7 @@ suite('GitBlobReader — чтение содержимого blob из HEAD и �
   let baselineContent: string;
 
   suiteSetup(() => {
-    // realpathSync: см. комментарий в gitPorcelainReader.test.ts.
-    repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-git-blob-reader-')));
+    repo = createTempDir('onecdev-git-blob-reader-');
     filePath = path.join(repo, 'CommandModule.bsl');
     baselineContent = fs.readFileSync(FIXTURE_BSL, 'utf-8');
     fs.writeFileSync(filePath, baselineContent, 'utf-8');
@@ -59,7 +58,7 @@ suite('GitBlobReader — чтение содержимого blob из HEAD и �
   });
 
   suiteTeardown(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    removeTempDir(repo);
   });
 
   test('readBlobAtHead возвращает содержимое baseline-коммита, не рабочей копии', () => {
@@ -92,12 +91,12 @@ suite('GitBlobReader — чтение содержимого blob из HEAD и �
   });
 
   test('отсутствие git-репозитория по указанному пути — мягкий null, без исключения', () => {
-    const outsideAnyRepo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-no-git-')));
+    const outsideAnyRepo = createTempDir('onecdev-no-git-');
     try {
       assert.strictEqual(readBlobAtHead(outsideAnyRepo, path.join(outsideAnyRepo, 'файл.bsl')), null);
       assert.strictEqual(readBlobAtIndex(outsideAnyRepo, path.join(outsideAnyRepo, 'файл.bsl')), null);
     } finally {
-      fs.rmSync(outsideAnyRepo, { recursive: true, force: true });
+      removeTempDir(outsideAnyRepo);
     }
   });
 });
@@ -116,7 +115,7 @@ suite('GitBlobReader — readBlobAtRef: чтение содержимого на
   let v1Hash: string;
 
   suiteSetup(() => {
-    repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-git-blob-ref-')));
+    repo = createTempDir('onecdev-git-blob-ref-');
     filePath = path.join(repo, 'файл.bsl');
     v1Content = 'Процедура Тест() КонецПроцедуры // V1\n';
     v2Content = 'Процедура Тест() КонецПроцедуры // V2\n';
@@ -137,7 +136,7 @@ suite('GitBlobReader — readBlobAtRef: чтение содержимого на
   });
 
   suiteTeardown(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    removeTempDir(repo);
   });
 
   test('по хешу первого коммита возвращает содержимое V1, не текущее HEAD', () => {

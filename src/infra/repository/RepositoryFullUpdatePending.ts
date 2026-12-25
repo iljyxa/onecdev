@@ -408,6 +408,10 @@ export function pruneFullUpdatePending(
       continue;
     }
     const scopeDir = path.join(root, scopeEntry.name);
+    // Отложенные решения #315 лежат напрямую в pending/<id>/manifest.json — не их область.
+    if (fs.existsSync(path.join(scopeDir, 'manifest.json'))) {
+      continue;
+    }
     for (const sessionEntry of readDirOrEmpty(scopeDir)) {
       if (!sessionEntry.isDirectory()) {
         continue;

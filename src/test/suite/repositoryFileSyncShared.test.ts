@@ -15,6 +15,7 @@ import {
   type PlannedMergeSource,
   type RepositoryFileSyncDeps,
   type RepositoryFileSyncServices,
+  type RepositoryMergeReport,
 } from '../../ui/commands/repository/RepositoryFileSyncShared';
 import { getRepositoryPendingDir } from '../../infra/repository/RepositoryTempCleanup';
 import { FULL_UPDATE_PENDING_TTL_MS } from '../../infra/repository/RepositoryFullUpdatePending';
@@ -435,6 +436,56 @@ suite('RepositoryFileSyncShared — applyMergeWithPostMutation: childObjects/con
 
       assert.strictEqual(result.merge.keptLocalFiles.length, 1);
       assert.strictEqual(harness.reloadCalls, 0, 'localHash:null + choice="keep-local" не должно считаться появлением нового файла (created=false) — reloadEntries не нужен.');
+    } finally {
+      fs.rmSync(dumpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('onMergeReport + report: машиночитаемые конфликты conflict-write (без локального файла) и conflict-delete', async () => {
+    const harness = createHarness();
+    const dumpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-filesync-report-'));
+    try {
+      const reports: RepositoryMergeReport[] = [];
+      const source: PlannedMergeSource = {
+        dir: dumpDir,
+        entries: [],
+        plan: {
+          entries: [],
+          conflicts: [
+            { rel: 'Catalogs/Новый.xml', repositoryHash: 'hash-repo', localHash: null, baseHash: 'hash-base', action: 'conflict-write' },
+            { rel: 'Catalogs/Лишний.txt', repositoryHash: null, localHash: 'hash-local', baseHash: null, action: 'conflict-delete' },
+          ],
+          silent: [],
+          skipped: [],
+          hasConflicts: true,
+        },
+      };
+      const backupDir = path.join(harness.workspaceRoot, 'backup');
+
+      await applyMergeWithPostMutation(harness.services, {
+        target: harness.target,
+        sources: [source],
+        choice: 'keep-local',
+        backupDir,
+        onMergeReport: (report) => { reports.push(report); },
+        report: { operation: 'update', objectLabel: 'Тест' },
+      });
+
+      assert.strictEqual(reports.length, 1);
+      assert.strictEqual(reports[0].operation, 'update');
+      assert.strictEqual(reports[0].objectLabel, 'Тест');
+      assert.strictEqual(reports[0].backupDir, backupDir);
+      assert.strictEqual(reports[0].conflicts.length, 2);
+      const write = reports[0].conflicts[0];
+      assert.strictEqual(write.kind, 'conflict-write');
+      assert.strictEqual(write.localPath, null);
+      assert.strictEqual(write.repositoryPath, null);
+      assert.strictEqual(write.localHash, null);
+      const remove = reports[0].conflicts[1];
+      assert.strictEqual(remove.kind, 'conflict-delete');
+      assert.ok(remove.localPath);
+      assert.strictEqual(remove.repositoryPath, null);
+      assert.strictEqual(remove.baseHash, null);
     } finally {
       fs.rmSync(dumpDir, { recursive: true, force: true });
     }

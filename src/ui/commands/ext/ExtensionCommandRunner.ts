@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { MetadataNode } from '../../tree/TreeNode';
 import type { AgentMessage } from '../../../domain/agent';
+import type { McpDecision } from '../../../domain/McpDecisions';
 import {
   AgentCommandError,
   AgentOperationService,
@@ -42,12 +43,28 @@ import { classifyPartialLoadRefusal, describeRepositoryLoadRefusal } from '../..
 import { collectSnapshotProjectFilesAsync, syncDirectorySnapshotAsync } from '../../../infra/agent/DirectorySnapshot';
 import { pathKey } from '../../../infra/fs/PathKey';
 import { parseJsonObjectText } from '../../../infra/fs/JsonTextFile';
+import {
+  AgentQuestionDecisionError,
+  buildAgentQuestionDecision,
+  buildFullSyncFallbackDecision,
+  createAgentQuestionResolver,
+  extractAgentQuestionText,
+} from './configurationInteraction';
+
+export { AgentQuestionDecisionError };
+export type { AgentQuestionResolver } from './configurationInteraction';
 
 type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
 
 export interface ConfigurationProgressHooks {
   readonly onProgress?: ReportProgress;
   readonly onProgressMessage?: (message: string) => void;
+  readonly silent?: boolean;
+  readonly onWarning?: (message: string) => void;
+  readonly onFailureReason?: (reason: string) => void;
+  readonly onDecisionRequired?: (decision: McpDecision) => void;
+  readonly confirmFullSyncFallback?: boolean;
+  readonly confirmAgentQuestions?: boolean;
 }
 
 export interface ConfigurationImportHooks extends ConfigurationProgressHooks {
@@ -123,6 +140,10 @@ export interface RunCliOptions {
   showErrorMessage?: boolean;
   /** Колбэк получает извлечённую причину при сбое. Вызывается до показа popup'а (если он включён). */
   onFailureReason?: (reason: string) => void;
+  /** Колбэк получает нейтральное описание штатного прерывания/отмены процесса. */
+  onInterruption?: (reason: string) => void;
+  /** Подавляет уведомления о прерывании, успехе и ошибке; прогресс остаётся пассивным. */
+  silent?: boolean;
   afterSuccess?: () => Promise<void>;
   onProgressMessage?: (message: string) => void;
 }
@@ -383,10 +404,16 @@ export async function runApplyDatabaseConfiguration(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   secrets: ProjectSecretStorage,
-  showSuccessMessage = false
+  showSuccessMessage = false,
+  options?: { readonly silent?: boolean; readonly hooks?: ConfigurationProgressHooks }
 ): Promise<boolean> {
+  const baseHooks = options?.hooks;
+  const silent = options?.silent === true || baseHooks?.silent === true;
+  const hooks = silent && baseHooks?.silent !== true
+    ? { ...baseHooks, silent: true }
+    : baseHooks;
   if (!isAgentConfigurationOperationMode(workspaceFolder)) {
-    return runBatchApplyDatabaseConfiguration(target, workspaceFolder, outputChannel, secrets, showSuccessMessage);
+    return runBatchApplyDatabaseConfiguration(target, workspaceFolder, outputChannel, secrets, showSuccessMessage, hooks);
   }
 
   const targetLabel = target.kind === 'cfe'
@@ -399,11 +426,12 @@ export async function runApplyDatabaseConfiguration(
       progressStartMessage: 'Применение изменений конфигурации через агент...',
       successMessage: `Обновление ${targetLabel} в БД успешно завершено.`,
       errorTitle: `Ошибка обновления ${targetLabel} в БД.`,
-      showSuccessMessage,
+      showSuccessMessage: silent ? false : showSuccessMessage,
       workspaceFolder,
       outputChannel,
       secrets,
       rootPath: target.rootPath,
+      hooks,
     },
     async (service, operationHooks) => {
       await service.updateDatabaseConfiguration(target, operationHooks);
@@ -572,7 +600,10 @@ async function runBatchDecompileExtension(
         errorTitle: `Ошибка импорта расширения "${extensionName}".`,
         failureOperation: 'импорте расширения',
         logPrefix: 'export-configuration',
-        showSuccessMessage: !hooks?.onProgress,
+        showSuccessMessage: hooks?.silent === true ? false : !hooks?.onProgress,
+        silent: hooks?.silent === true,
+        onFailureReason: hooks?.onFailureReason,
+        onInterruption: hooks?.onFailureReason,
         onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
         afterSuccess: async () => {
@@ -679,7 +710,10 @@ async function runBatchDecompileMainConfiguration(
         errorTitle: `Ошибка импорта основной конфигурации "${configName}".`,
         failureOperation: 'импорте основной конфигурации',
         logPrefix: 'export-configuration',
-        showSuccessMessage: !hooks?.onProgress,
+        showSuccessMessage: hooks?.silent === true ? false : !hooks?.onProgress,
+        silent: hooks?.silent === true,
+        onFailureReason: hooks?.onFailureReason,
+        onInterruption: hooks?.onFailureReason,
         onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
         afterSuccess: async () => {
@@ -713,7 +747,8 @@ async function runBatchApplyDatabaseConfiguration(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
   secrets: ProjectSecretStorage,
-  showSuccessMessage: boolean
+  showSuccessMessage: boolean,
+  hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
   const settingsPath = resolveSettingsPath(workspaceFolder.uri.fsPath, target.rootPath);
   const connection = await resolveConnectionFromSettings(settingsPath, secrets);
@@ -736,7 +771,10 @@ async function runBatchApplyDatabaseConfiguration(
       errorTitle: `Ошибка обновления ${targetLabel} в БД.`,
       failureOperation: `обновлении ${targetLabel} в базе`,
       logPrefix: 'update-configuration',
-      showSuccessMessage,
+      showSuccessMessage: hooks?.silent === true ? false : showSuccessMessage,
+      silent: hooks?.silent === true,
+      onFailureReason: hooks?.onFailureReason,
+      onInterruption: hooks?.onFailureReason,
     },
     workspaceFolder,
     outputChannel
@@ -746,19 +784,39 @@ async function runBatchApplyDatabaseConfiguration(
 const FULL_SYNC_CONFIRM_BUTTON = 'Выполнить полную загрузку';
 
 /**
- * Решает, переходить ли к полной загрузке после отказа частичной. Отказ хранилища (объект не
- * захвачен, конфигурация помещена в хранилище) полной загрузкой не обойти — платформа отклонит
- * и её: показывается истинная причина, без модального предложения (#113).
+ * Детальный текст отказа частичной загрузки: отказ хранилища (объект не захвачен,
+ * конфигурация помещена в хранилище) полной загрузкой не обойти (#113).
+ */
+function fullSyncFallbackDetail(targetLabel: string, failureReason: string): string {
+  const isMismatch = classifyPartialLoadRefusal(failureReason).kind === 'configuration-id-mismatch';
+  return isMismatch
+    ? `Идентификатор конфигурации в файлах не совпадает с идентификатором базы — частичная загрузка платформой запрещена. Это типично для первой синхронизации с базой или после её пересоздания.\n\nПолная загрузка перезапишет конфигурацию базы исходниками из ${targetLabel}.`
+    : `Причина:\n${failureReason}\n\nПолная загрузка перезапишет конфигурацию базы исходниками из ${targetLabel}.`;
+}
+
+/**
+ * Решает, переходить ли к полной загрузке после отказа частичной. В UI показывает
+ * модальное предложение; в неинтерактивном MCP-режиме отказ хранилища идёт в
+ * warning/error, а без `confirmFullSyncFallback === true` возвращает decision-required.
  */
 async function resolveFullSyncFallback(
   targetLabel: string,
   failureReason: string,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  hooks?: ConfigurationProgressHooks
 ): Promise<boolean> {
+  const nonInteractive = hooks?.silent === true
+    || hooks?.confirmFullSyncFallback !== undefined
+    || hooks?.confirmAgentQuestions !== undefined;
   const refusal = classifyPartialLoadRefusal(failureReason);
   const repositoryMessage = describeRepositoryLoadRefusal(refusal, targetLabel);
   if (repositoryMessage) {
     outputChannel.appendLine(`[update-configuration] ${repositoryMessage}`);
+    if (nonInteractive) {
+      hooks.onWarning?.(repositoryMessage);
+      hooks.onFailureReason?.(repositoryMessage);
+      return false;
+    }
     void vscode.window.showErrorMessage(repositoryMessage, 'Открыть журнал').then((action) => {
       if (action === 'Открыть журнал') {
         outputChannel.show(true);
@@ -769,6 +827,19 @@ async function resolveFullSyncFallback(
   outputChannel.appendLine(
     `[update-configuration] Частичная загрузка ${targetLabel} недоступна, запрашиваю подтверждение полной загрузки.`
   );
+  if (nonInteractive) {
+    if (hooks.confirmFullSyncFallback === true) {
+      outputChannel.appendLine('[update-configuration] Полная загрузка подтверждена параметром confirm.');
+      return true;
+    }
+    outputChannel.appendLine('[update-configuration] Требуется решение о полной загрузке.');
+    hooks.onDecisionRequired?.(buildFullSyncFallbackDecision(
+      targetLabel,
+      failureReason,
+      fullSyncFallbackDetail(targetLabel, failureReason)
+    ));
+    return false;
+  }
   const confirmed = await confirmFullSyncFallback(targetLabel, failureReason, outputChannel);
   if (!confirmed) {
     outputChannel.appendLine('[update-configuration] Полная загрузка отклонена пользователем.');
@@ -781,10 +852,7 @@ async function confirmFullSyncFallback(
   failureReason: string,
   outputChannel: vscode.OutputChannel
 ): Promise<boolean> {
-  const isMismatch = classifyPartialLoadRefusal(failureReason).kind === 'configuration-id-mismatch';
-  const detail = isMismatch
-    ? `Идентификатор конфигурации в файлах не совпадает с идентификатором базы — частичная загрузка платформой запрещена. Это типично для первой синхронизации с базой или после её пересоздания.\n\nПолная загрузка перезапишет конфигурацию базы исходниками из ${targetLabel}.`
-    : `Причина:\n${failureReason}\n\nПолная загрузка перезапишет конфигурацию базы исходниками из ${targetLabel}.`;
+  const detail = fullSyncFallbackDetail(targetLabel, failureReason);
 
   const choice = await vscode.window.showWarningMessage(
     `Не удалось выполнить быструю загрузку изменений ${targetLabel}. Выполнить полную загрузку?`,
@@ -836,7 +904,11 @@ async function runBatchCompileExtension(
       failureOperation: 'полном обновлении расширения',
       logPrefix: 'sync-configuration-full',
       onProgress: hooks?.onProgress,
-      showSuccessMessage,
+      onProgressMessage: hooks?.onProgressMessage,
+      silent: hooks?.silent === true,
+      onFailureReason: hooks?.onFailureReason,
+      onInterruption: hooks?.onFailureReason,
+      showSuccessMessage: hooks?.silent === true ? false : showSuccessMessage,
     },
     workspaceFolder,
     outputChannel
@@ -879,8 +951,13 @@ async function runBatchUpdateExtension(
       failureOperation: 'быстрой загрузке изменённых файлов',
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
-      showErrorMessage: Boolean(selection),
-      onFailureReason: (reason) => { importStatus.failureReason = reason; },
+      showErrorMessage: Boolean(selection) && hooks?.silent !== true,
+      silent: hooks?.silent === true,
+      onFailureReason: (reason) => {
+        importStatus.failureReason = reason;
+        hooks?.onFailureReason?.(reason);
+      },
+      onInterruption: hooks?.onFailureReason,
       onProgress: hooks?.onProgress,
       onProgressMessage: (message) => {
         if (message === SELECTIVE_LOAD_SKIPPED) { importStatus.selectionSkipped = true; }
@@ -892,7 +969,7 @@ async function runBatchUpdateExtension(
   );
   if (!imported) {
     if (selection || !importStatus.failureReason) { return false; }
-    if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importStatus.failureReason, outputChannel)) {
+    if (!await resolveFullSyncFallback(`расширения "${extensionName}"`, importStatus.failureReason, outputChannel, hooks)) {
       return false;
     }
     hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
@@ -917,7 +994,10 @@ async function runBatchUpdateExtension(
         errorTitle: `Ошибка полной загрузки расширения "${extensionName}".`,
         failureOperation: 'полной загрузке расширения',
         logPrefix: 'sync-configuration-full',
-        showSuccessMessage,
+        showSuccessMessage: hooks?.silent === true ? false : showSuccessMessage,
+        silent: hooks?.silent === true,
+        onFailureReason: hooks?.onFailureReason,
+        onInterruption: hooks?.onFailureReason,
         onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
       },
@@ -943,7 +1023,10 @@ async function runBatchUpdateExtension(
       errorTitle: `Ошибка обновления расширения "${extensionName}" в БД.`,
       failureOperation: 'обновлении расширения',
       logPrefix: 'update-configuration',
-      showSuccessMessage,
+      showSuccessMessage: hooks?.silent === true ? false : showSuccessMessage,
+      silent: hooks?.silent === true,
+      onFailureReason: hooks?.onFailureReason,
+      onInterruption: hooks?.onFailureReason,
       onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },
@@ -986,8 +1069,13 @@ async function runBatchUpdateMainConfiguration(
       failureOperation: 'быстрой загрузке изменённых файлов',
       logPrefix: 'import-git-changes',
       showSuccessMessage: false,
-      showErrorMessage: Boolean(selection),
-      onFailureReason: (reason) => { importStatus.failureReason = reason; },
+      showErrorMessage: Boolean(selection) && hooks?.silent !== true,
+      silent: hooks?.silent === true,
+      onFailureReason: (reason) => {
+        importStatus.failureReason = reason;
+        hooks?.onFailureReason?.(reason);
+      },
+      onInterruption: hooks?.onFailureReason,
       onProgress: hooks?.onProgress,
       onProgressMessage: (message) => {
         if (message === SELECTIVE_LOAD_SKIPPED) { importStatus.selectionSkipped = true; }
@@ -999,7 +1087,7 @@ async function runBatchUpdateMainConfiguration(
   );
   if (!imported) {
     if (selection || !importStatus.failureReason) { return false; }
-    if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importStatus.failureReason, outputChannel)) {
+    if (!await resolveFullSyncFallback(`конфигурации "${configName}"`, importStatus.failureReason, outputChannel, hooks)) {
       return false;
     }
     hooks?.onProgress?.(uploadPhase(2, 'переход к полной загрузке'));
@@ -1022,7 +1110,10 @@ async function runBatchUpdateMainConfiguration(
         errorTitle: `Ошибка полной загрузки конфигурации "${configName}".`,
         failureOperation: 'полной загрузке конфигурации',
         logPrefix: 'sync-configuration-full',
-        showSuccessMessage,
+        showSuccessMessage: hooks?.silent === true ? false : showSuccessMessage,
+        silent: hooks?.silent === true,
+        onFailureReason: hooks?.onFailureReason,
+        onInterruption: hooks?.onFailureReason,
         onProgress: hooks?.onProgress,
         onProgressMessage: hooks?.onProgressMessage,
       },
@@ -1046,7 +1137,10 @@ async function runBatchUpdateMainConfiguration(
       errorTitle: `Ошибка обновления конфигурации "${configName}" в БД.`,
       failureOperation: 'обновлении конфигурации',
       logPrefix: 'update-configuration',
-      showSuccessMessage,
+      showSuccessMessage: hooks?.silent === true ? false : showSuccessMessage,
+      silent: hooks?.silent === true,
+      onFailureReason: hooks?.onFailureReason,
+      onInterruption: hooks?.onFailureReason,
       onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },
@@ -1122,8 +1216,11 @@ export async function runInternalCliCommand(
     if (interruption) {
       outputChannel.appendLine(`[actions] ${interruption}`);
       if (!options.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'прервано'); }
+      options.onInterruption?.(interruption);
       options.onProgressMessage?.(interruption);
-      void vscode.window.showInformationMessage(`${options.progressTitle}: ${interruption}`);
+      if (options.silent !== true) {
+        void vscode.window.showInformationMessage(`${options.progressTitle}: ${interruption}`);
+      }
       return false;
     }
 
@@ -1141,7 +1238,7 @@ export async function runInternalCliCommand(
       await options.afterSuccess();
     }
     if (!options.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'завершено'); }
-    if (options.showSuccessMessage !== false) {
+    if (options.showSuccessMessage !== false && options.silent !== true) {
       void vscode.window.showInformationMessage(options.successMessage);
     }
     return true;
@@ -1150,7 +1247,7 @@ export async function runInternalCliCommand(
     outputChannel.appendLine(`[actions][error] ${message}`);
     if (!options.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'ошибка'); }
     options.onFailureReason?.(message);
-    if (options.showErrorMessage !== false) {
+    if (options.showErrorMessage !== false && options.silent !== true) {
       void vscode.window.showErrorMessage(
         `${options.errorTitle}\n${message}`,
         'Открыть журнал'
@@ -1183,6 +1280,14 @@ async function runAgentConfigurationOperation(
   options.onProgressMessage?.(options.progressStartMessage);
 
   const importHooks = isImportHooks(options.hooks) ? options.hooks : undefined;
+  const nonInteractiveQuestions = options.hooks?.silent === true;
+  const confirmAgentQuestions = options.hooks?.confirmAgentQuestions === true;
+  const questionResolver = nonInteractiveQuestions
+    ? createAgentQuestionResolver({
+        confirmAgentQuestions,
+        resolveSettingsPath,
+      })
+    : undefined;
   const buildOperationHooks = () => ({
     onImportIncomplete: options.hooks?.onImportIncomplete,
     onProgress: options.hooks?.onProgress,
@@ -1198,7 +1303,13 @@ async function runAgentConfigurationOperation(
     onProjectFilesWillChange: importHooks
       ? (filePaths: string[]) => importHooks.beforeProjectFilesChanged?.(filePaths)
       : undefined,
-    onQuestion: showAgentQuestion,
+    onQuestion: (message: AgentMessage) => questionResolver
+      ? questionResolver(message, {
+          secrets: options.secrets,
+          workspaceFolder: options.workspaceFolder,
+          rootPath: options.rootPath,
+        })
+      : showAgentQuestion(message),
   });
 
   try {
@@ -1212,11 +1323,27 @@ async function runAgentConfigurationOperation(
 
     if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'завершено'); }
     options.outputChannel.appendLine(`[agent] Завершено: ${options.progressTitle}`);
-    if (options.showSuccessMessage !== false) {
+    if (options.showSuccessMessage !== false && options.hooks?.silent !== true) {
       void vscode.window.showInformationMessage(options.successMessage);
     }
     return true;
   } catch (error) {
+    if (error instanceof AgentQuestionDecisionError) {
+      if (error.code === 'AGENT_QUESTION') {
+        options.outputChannel.appendLine(`[agent] Требуется решение по вопросу: ${error.question}`);
+        if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'требуется решение'); }
+        options.hooks?.onDecisionRequired?.(buildAgentQuestionDecision(error));
+        return false;
+      }
+      const message = error.message;
+      options.outputChannel.appendLine(`[agent][error] ${message}`);
+      if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'ошибка'); }
+      options.hooks?.onFailureReason?.(message);
+      if (options.hooks?.silent !== true) {
+        void vscode.window.showErrorMessage(`${options.errorTitle}\n${message}`, 'Открыть журнал');
+      }
+      return false;
+    }
     const message = error instanceof Error ? error.message : String(error);
     options.outputChannel.appendLine(`[agent][error] ${message}`);
     if (error instanceof AgentCommandError) {
@@ -1224,14 +1351,17 @@ async function runAgentConfigurationOperation(
     }
     logAgentDiagnostics(options.workspaceFolder, options.outputChannel);
     if (!options.hooks?.onProgress) { endConfigurationOperationStatus(options.progressTitle, 'ошибка'); }
-    void vscode.window.showErrorMessage(
-      `${options.errorTitle}\n${message}`,
-      'Открыть журнал'
-    ).then((action) => {
-      if (action === 'Открыть журнал') {
-        options.outputChannel.show(true);
-      }
-    });
+    options.hooks?.onFailureReason?.(message);
+    if (options.hooks?.silent !== true) {
+      void vscode.window.showErrorMessage(
+        `${options.errorTitle}\n${message}`,
+        'Открыть журнал'
+      ).then((action) => {
+        if (action === 'Открыть журнал') {
+          options.outputChannel.show(true);
+        }
+      });
+    }
     return false;
   }
 }
@@ -1535,11 +1665,7 @@ function appendAgentProcessOutput(outputChannel: vscode.OutputChannel, stream: '
 }
 
 async function showAgentQuestion(message: AgentMessage): Promise<string | undefined> {
-  const text = typeof message.message === 'string' && message.message.trim()
-    ? message.message.trim()
-    : typeof message.body === 'string'
-      ? message.body
-      : JSON.stringify(message.body ?? message);
+  const text = extractAgentQuestionText(message);
   if (/(парол|password)/i.test(text)) {
     return vscode.window.showInputBox({
       title: 'Пароль информационной базы',
@@ -1951,7 +2077,12 @@ async function refreshConfigurationHashCache(
       logPrefix: 'refresh-hash-cache',
       showSuccessMessage: false,
       showErrorMessage: false,
+      silent: hooks?.silent === true,
       onFailureReason: message => { reason = message; },
+      onInterruption: message => {
+        reason = message;
+        hooks?.onFailureReason?.(message);
+      },
       onProgress: hooks?.onProgress,
       onProgressMessage: hooks?.onProgressMessage,
     },

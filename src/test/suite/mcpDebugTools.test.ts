@@ -8,15 +8,22 @@ suite('MCP-инструменты отладки: SDK и схемы', () => {
   let server: McpServer;
   let client: Client;
   let received: unknown[];
+  let variablesAccess: boolean;
   function record(args: unknown): unknown { received.push(args); return { state: 'starting' }; }
   setup(async () => {
     received = [];
+    variablesAccess = false;
     server = new McpServer({ name: 'debug', version: '1' });
     const operations: DebugToolOperations = {
       capabilities: record, start: record, targets: record, select_target: record,
       status: () => { throw new McpDebugError('NOT_FOUND', 'Сеанс не найден'); },
       wait: record, set_breakpoints: record, threads: record, stack: record,
-      scopes: record, variables: record, step: record, continue: record,
+      scopes: record,
+      variables: (args) => {
+        if (!variablesAccess) { throw new McpDebugError('ACCESS_DENIED', 'Чтение переменных отключено настройкой onecdev.mcp.debugVariablesAccess', false); }
+        return record(args);
+      },
+      step: record, continue: record,
       stop: () => { throw new Error('Внутренний пароль=example'); },
     };
     registerDebugTools(server, operations);
@@ -43,6 +50,7 @@ suite('MCP-инструменты отладки: SDK и схемы', () => {
       ['start', { configuration: 'CF', requestId: '1', executable: '/tmp/adapter' }],
       ['step', { debugId: 's', stopId: 'p', threadId: 1, requestId: '1', kind: 'evaluate' }],
       ['variables', { debugId: 's', stopId: 'p', variablesRef: 'r', limit: 51 }],
+      ['variables', { debugId: 's', stopId: 'p', variablesRef: 'r', access: 'granted' }],
       ['set_breakpoints', { debugId: 's', requestId: '1', configuration: 'CF', path: 'ОбщиеМодули.А', lines: [0] }],
       ['wait', { debugId: 's', afterRevision: 0, timeoutMs: 20001 }],
       ['stop', { debugId: 's' }],
@@ -61,5 +69,25 @@ suite('MCP-инструменты отладки: SDK и схемы', () => {
     assert.strictEqual(failed.isError, true);
     assert.ok(JSON.stringify(failed).includes('ADAPTER_ERROR'));
     assert.ok(!JSON.stringify(failed).includes('example'));
+  });
+
+  test('описание variables указывает настройку, а ACCESS_DENIED возвращается через isError', async () => {
+    const tools = await client.listTools();
+    const variables = tools.tools.find(tool => tool.name === 'onecdev_debug_variables');
+    assert.ok(variables);
+    assert.match(variables.description ?? '', /onecdev\.mcp\.debugVariablesAccess/);
+    assert.match(variables.description ?? '', /ACCESS_DENIED/);
+    assert.ok(!(variables.description ?? '').includes('разрешения пользователя'));
+    const args = { debugId: 's', stopId: 'p', variablesRef: 'r' };
+    const denied = await client.callTool({ name: 'onecdev_debug_variables', arguments: args });
+    assert.strictEqual(denied.isError, true);
+    const text = JSON.stringify(denied);
+    assert.ok(text.includes('ACCESS_DENIED'));
+    assert.ok(text.includes('onecdev.mcp.debugVariablesAccess'));
+    assert.ok(!text.includes('control-secret'));
+    variablesAccess = true;
+    const allowed = await client.callTool({ name: 'onecdev_debug_variables', arguments: args });
+    assert.ok(!allowed.isError);
+    assert.deepStrictEqual(received, [args]);
   });
 });

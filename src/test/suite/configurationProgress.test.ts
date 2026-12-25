@@ -9,7 +9,7 @@ import { refreshHashCache } from '../../cli/commands/refreshHashCache';
 import { updateConfiguration } from '../../cli/commands/updateConfiguration';
 import {
   configurationProcessPort, disposeCachedAgentOperationServices,
-  runCompileExtension, runDecompileExtension, runDecompileMainConfiguration,
+  runApplyDatabaseConfiguration, runCompileExtension, runDecompileExtension, runDecompileMainConfiguration,
   runUpdateExtension, runUpdateMainConfiguration,
 } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { PassThrough } from 'stream';
@@ -20,6 +20,7 @@ import { consumeCliProgress, reportCliProgress } from '../../infra/process/CliPr
 import { withDelayedCancellation } from '../../ui/commands/cancellableProgress';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createFakeOnecExecutable } from './support/onecParamStub';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 suite('ConfigurationProgress #282', () => {
   test('CLI передаёт прогресс только по запросу и не поглощает строки журнала', () => {
@@ -73,7 +74,6 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
   const hooks = { onProgress: (event: OperationProgress) => events.push(event) };
 
   setup(function () {
-    if (process.platform === 'win32') { this.skip(); }
     project = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-configuration-progress-'));
     workspace = { uri: vscode.Uri.file(project), name: 'Проект', index: 0 };
     secrets = createTestProjectSecretStorage(project);
@@ -99,7 +99,6 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
   });
 
   teardown(async () => {
-    if (process.platform === 'win32') { return; }
     vscode.window.showWarningMessage = originalWarning;
     await disposeCachedAgentOperationServices();
     fs.rmSync(project, { recursive: true, force: true });
@@ -249,6 +248,8 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
       const original = vscode.window.withProgress;
       const cancel = new vscode.CancellationTokenSource();
       const reasons: string[] = [];
+      const failureReasons: string[] = [];
+      const ui = new UiInteractionGuard();
       try {
         vscode.window.withProgress = (options, run) => {
           if (options.title?.includes('хеш-кэша')) { cancel.cancel(); }
@@ -260,15 +261,22 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
         }
         const decompile = kind === 'cf' ? runDecompileMainConfiguration : runDecompileExtension;
         const ok = await decompile('EVOLC', root, workspace, output, secrets, {
+          silent: true,
           onProgress: kind === 'cf' ? undefined : hooks.onProgress,
+          onFailureReason: reason => failureReasons.push(reason),
           onImportIncomplete: reason => reasons.push(reason),
         });
+        ui.assertNoUi();
         assert.ok(!fs.existsSync(path.join(root, 'Old.xml')), lines.join('\n'));
         assert.strictEqual(ok, false, lines.join('\n'));
         assert.strictEqual(reasons.length, 1);
         assert.match(reasons[0], /файлы проекта заменены.*кэш/i);
-        if (kind === 'cf') { assert.match(reasons[0], /отмен/i); }
+        if (kind === 'cf') {
+          assert.match(reasons[0], /отмен/i);
+          assert.ok(failureReasons.some(reason => /отмен/i.test(reason)), failureReasons.join('\n'));
+        }
       } finally {
+        ui.dispose();
         vscode.window.withProgress = original;
         cancel.dispose();
       }
@@ -280,7 +288,11 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     const original = vscode.window.withProgress;
     const warning = vscode.window.showWarningMessage;
     vscode.window.showWarningMessage = () => assert.fail('После отмены нельзя предлагать полную загрузку');
-    fs.writeFileSync(designer, '#!/bin/sh\nsleep 2\n');
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(project, '1cv8.stub.js'), 'setTimeout(() => process.exit(0), 5000);\n', 'utf-8');
+    } else {
+      fs.writeFileSync(designer, '#!/bin/sh\nsleep 2\n');
+    }
     try {
       for (const kind of ['cf', 'cfe'] as const) {
         const cancel = new vscode.CancellationTokenSource();
@@ -301,6 +313,59 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     } finally {
       vscode.window.withProgress = original;
       vscode.window.showWarningMessage = warning;
+    }
+  });
+
+  test('MCP-профиль полной загрузки: без confirm — decision-required, с confirm — выполняется без модалки', async function () {
+    this.timeout(30000);
+    const originalWarning = vscode.window.showWarningMessage;
+    const modalCalls: string[] = [];
+    vscode.window.showWarningMessage = (...args: unknown[]) => {
+      modalCalls.push(String(args[0]));
+      return Promise.resolve(undefined);
+    };
+    try {
+      for (const kind of ['cf', 'cfe'] as const) {
+        const root = prepare(kind);
+        const decompile = kind === 'cf' ? runDecompileMainConfiguration : runDecompileExtension;
+        assert.ok(await decompile('EVOLC', root, workspace, output, secrets, { silent: true }), lines.join('\n'));
+        fs.appendFileSync(path.join(root, 'Configuration.xml'), '\n');
+        fs.writeFileSync(path.join(project, 'refuse'), '');
+        const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
+        const decisions: { kind: string; reason: string; message: string; options: readonly string[]; data?: Readonly<Record<string, unknown>> }[] = [];
+        events.length = 0;
+        lines.length = 0;
+        const refused = await update('EVOLC', root, workspace, output, secrets, false, {
+          onProgress: event => events.push(event),
+          silent: true,
+          confirmFullSyncFallback: false,
+          onDecisionRequired: decision => decisions.push(decision),
+        });
+        assert.strictEqual(refused, false, lines.join('\n'));
+        assert.strictEqual(decisions.length, 1);
+        assert.strictEqual(decisions[0].kind, 'full-sync-fallback');
+        assert.strictEqual(decisions[0].reason, 'partial-load-refused');
+        assert.ok(decisions[0].message.includes('Выполнить полную загрузку?'), decisions[0].message);
+        assert.deepStrictEqual(decisions[0].options, ['confirm', 'cancel']);
+        assert.ok(typeof decisions[0].data?.failureReason === 'string' && decisions[0].data.failureReason.length > 0);
+        assert.deepStrictEqual(modalCalls, [], 'в MCP модальное окно не показывается');
+        assert.ok(!lines.some(line => line.includes('sync-configuration-full')), 'полная загрузка не запускается без confirm');
+        assert.ok(!events.some(event => event.phase === 'переход к полной загрузке'));
+
+        events.length = 0;
+        lines.length = 0;
+        const confirmed = await update('EVOLC', root, workspace, output, secrets, false, {
+          onProgress: event => events.push(event),
+          silent: true,
+          confirmFullSyncFallback: true,
+        });
+        assert.strictEqual(confirmed, true, lines.join('\n'));
+        assert.ok(lines.some(line => line.includes('sync-configuration-full')), 'с confirm выполняется полная загрузка');
+        assert.ok(events.some(event => event.phase === 'переход к полной загрузке'));
+        assert.deepStrictEqual(modalCalls, []);
+      }
+    } finally {
+      vscode.window.showWarningMessage = originalWarning;
     }
   });
 
@@ -344,6 +409,58 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
       assert.strictEqual(events.at(-1)?.phase, 'подготовка полной загрузки');
     } finally {
       vscode.workspace.getConfiguration = getConfiguration;
+    }
+  });
+
+  test('silent-хуки подавляют уведомления в командах обновления и компиляции', async () => {
+    const originalInfo = vscode.window.showInformationMessage;
+    const info: string[] = [];
+    vscode.window.showInformationMessage = ((message: string) => {
+      info.push(message);
+      return Promise.resolve(undefined);
+    });
+    try {
+      for (const kind of ['cf', 'cfe'] as const) {
+        const root = prepare(kind);
+        refreshHashCache({ ProjectRoot: project, ConfigDir: root, Target: kind, Extension: kind === 'cf' ? '' : 'EVOLC' });
+        const update = kind === 'cf' ? runUpdateMainConfiguration : runUpdateExtension;
+        assert.ok(await update('EVOLC', root, workspace, output, secrets, true, { silent: true }), lines.join('\n'));
+      }
+      const extensionRoot = prepare('cfe');
+      assert.ok(await runCompileExtension('EVOLC', extensionRoot, workspace, output, secrets, true, { silent: true }), lines.join('\n'));
+      assert.deepStrictEqual(info, [], 'silent не показывает уведомления об успехе');
+    } finally {
+      vscode.window.showInformationMessage = originalInfo;
+    }
+  });
+
+  test('применение к базе: options.silent и hooks.silent управляют уведомлением об успехе', async () => {
+    const originalInfo = vscode.window.showInformationMessage;
+    const info: string[] = [];
+    vscode.window.showInformationMessage = ((message: string) => {
+      info.push(message);
+      return Promise.resolve(undefined);
+    });
+    const target = { kind: 'cf' as const, name: 'cf', rootPath: project };
+    try {
+      assert.strictEqual(await runApplyDatabaseConfiguration(target, workspace, output, secrets, true, {
+        silent: true,
+        hooks: { onFailureReason: () => undefined },
+      }), true, lines.join('\n'));
+      assert.deepStrictEqual(info, [], 'options.silent подавляет уведомление');
+
+      assert.strictEqual(await runApplyDatabaseConfiguration(target, workspace, output, secrets, true, {
+        hooks: { silent: true },
+      }), true, lines.join('\n'));
+      assert.deepStrictEqual(info, [], 'hooks.silent подавляет уведомление');
+
+      assert.strictEqual(await runApplyDatabaseConfiguration(target, workspace, output, secrets, true, {
+        silent: false,
+        hooks: { silent: false },
+      }), true, lines.join('\n'));
+      assert.strictEqual(info.length, 1, 'без silent успешное применение показывает уведомление');
+    } finally {
+      vscode.window.showInformationMessage = originalInfo;
     }
   });
 });

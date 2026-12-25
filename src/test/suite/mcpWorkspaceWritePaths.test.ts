@@ -8,7 +8,6 @@
  */
 import * as assert from 'assert';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -20,6 +19,8 @@ import { registerConfigLifecycleTools } from '../../ui/mcp/registration/McpConfi
 import { registerExternalObjectTools } from '../../ui/mcp/registration/McpExternalObjectTools';
 import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
 import type { McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
+import { pathKey } from '../../infra/fs/PathKey';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example');
 
@@ -86,7 +87,7 @@ suite('MCP-инструменты записи — только внутри wor
   let harness: Harness;
 
   setup(() => {
-    sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-write-')));
+    sandbox = createTempDir('onecdev-mcp-write-');
     workspace = path.join(sandbox, 'ws');
     outside = path.join(sandbox, 'outside');
     fs.mkdirSync(workspace);
@@ -95,7 +96,7 @@ suite('MCP-инструменты записи — только внутри wor
   });
 
   teardown(() => {
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeTempDir(sandbox);
   });
 
   const OUTPUT_DIR_TOOLS: readonly [string, Record<string, unknown>][] = [
@@ -117,8 +118,9 @@ suite('MCP-инструменты записи — только внутри wor
       const result = await call(harness, toolName, { ...args, outputDir: path.join('src', 'target') });
       assert.notStrictEqual(result.isError, true, text(result));
       assert.ok(harness.mutatedFiles.length > 0);
+      const targetRootKey = pathKey(path.join(workspace, 'src', 'target')) + path.sep;
       for (const file of harness.mutatedFiles) {
-        assert.ok(file.startsWith(path.join(workspace, 'src', 'target') + path.sep), file);
+        assert.ok(pathKey(file).startsWith(targetRootKey), file);
         assert.ok(fs.existsSync(file), file);
       }
     });
@@ -201,8 +203,9 @@ suite('MCP-инструменты записи — только внутри wor
     assert.notStrictEqual(result.isError, true, text(result));
     assert.ok(fs.existsSync(path.join(workspace, 'EVOLC', 'Catalogs', 'Банки.xml')));
     assert.ok(harness.mutatedFiles.length > 0);
+    const extensionRootKey = pathKey(path.join(workspace, 'EVOLC')) + path.sep;
     for (const file of harness.mutatedFiles) {
-      assert.ok(file.startsWith(path.join(workspace, 'EVOLC') + path.sep), file);
+      assert.ok(pathKey(file).startsWith(extensionRootKey), file);
     }
   });
 

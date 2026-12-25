@@ -75,6 +75,18 @@ suite('DebugSessionState', () => {
     assert.deepStrictEqual(calls,[1,3]);
     state.setAccess('granted'); assert.equal(state.snapshot().access,'granted');
   });
+  test('начальный доступ задаётся при создании и по умолчанию запрещён', () => {
+    const denied = new DebugSessionState('denied');
+    assert.equal(denied.snapshot().access, 'denied');
+    const granted = new DebugSessionState('granted', 'granted');
+    assert.equal(granted.snapshot().access, 'granted');
+    granted.setAccess('denied');
+    assert.equal(granted.snapshot().access, 'denied');
+    granted.setAccess('denied');
+    granted.finish();
+    granted.setAccess('granted');
+    assert.equal(granted.snapshot().access, 'denied');
+  });
 });
 
 suite('DebugSessionState: порядок DAP', () => {

@@ -1,7 +1,6 @@
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { findConfigurations, type ConfigEntry } from '../../infra/fs/ConfigLocator';
 import { canonicalRootPath } from '../../domain/CanonicalNames';
@@ -17,6 +16,7 @@ import {
   type RawChange,
 } from '../../infra/git/MetadataChangeAggregator';
 import { skipWithoutCorpus } from './support/corpus';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 /**
  * Реальный временный git-репозиторий со штатной структурой `src/cf`, собранной
@@ -47,9 +47,9 @@ interface Fixture {
 }
 
 function buildFixtureRepo(): Fixture {
-  // realpathSync: см. комментарий в gitPorcelainReader.test.ts — иначе абсолютные
-  // пути разойдутся с тем, что вернёт реальный git-процесс на macOS.
-  const workspaceRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-change-aggregator-')));
+  // Канонический длинный путь: на Windows os.tmpdir() может вернуть 8.3-короткую
+  // форму, и абсолютные пути разойдутся с тем, что вернёт реальный git-процесс.
+  const workspaceRoot = createTempDir('onecdev-change-aggregator-');
   const cfRoot = path.join(workspaceRoot, 'src', 'cf');
   const catalogsDir = path.join(cfRoot, 'Catalogs');
   fs.mkdirSync(catalogsDir, { recursive: true });
@@ -143,7 +143,7 @@ suite('MetadataChangeAggregator — агрегация изменений на �
   });
 
   suiteTeardown(() => {
-    fs.rmSync(fixture.workspaceRoot, { recursive: true, force: true });
+    removeTempDir(fixture.workspaceRoot);
   });
 
   function findGroup(list: readonly ObjectChangeGroup[], canonicalPath: string): ObjectChangeGroup {
@@ -230,7 +230,7 @@ suite('MetadataChangeAggregator — агрегация изменений на �
   test('удаление, застейдженное в индекс (index=D) — часть объекта получает статус D в staged', () => {
     // Отдельный маленький репозиторий: `git rm --cached` застейдживает удаление
     // без изменения рабочего дерева, чего не происходит в общем suiteSetup-фикстуре.
-    const workspaceRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-change-aggregator-staged-del-')));
+    const workspaceRoot = createTempDir('onecdev-change-aggregator-staged-del-');
     try {
       const cfRoot = path.join(workspaceRoot, 'src', 'cf');
       const catalogsDir = path.join(cfRoot, 'Catalogs');
@@ -268,7 +268,7 @@ suite('MetadataChangeAggregator — агрегация изменений на �
         'удаление полностью застейджено — в unstaged объект появляться не должен'
       );
     } finally {
-      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+      removeTempDir(workspaceRoot);
     }
   });
 

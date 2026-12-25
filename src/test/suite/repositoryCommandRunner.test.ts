@@ -51,6 +51,14 @@ function createFakeSecretStore(): SecretStore {
   };
 }
 
+/** Имя платформы должно проходить проверку `resolveV8ExecutablePath` на текущей ОС. */
+function createFakeV8Executable(workspaceRoot: string): string {
+  const fakeV8 = path.join(workspaceRoot, 'bin', process.platform === 'win32' ? '1cv8.exe' : '1cv8');
+  fs.mkdirSync(path.dirname(fakeV8), { recursive: true });
+  fs.writeFileSync(fakeV8, '', 'utf-8');
+  return fakeV8;
+}
+
 suite('RepositoryCommandRunner — buildLockExtraArgs (issue #1, критерий №3 — lock всегда с -Revised)', () => {
   test('всегда включает -Revised вне зависимости от настроек синхронизации', () => {
     assert.deepStrictEqual(buildLockExtraArgs('/tmp/objects.xml'), ['-ObjectsFile', '/tmp/objects.xml', '-Revised']);
@@ -289,9 +297,7 @@ suite('RepositoryCommandRunner — executeRepositoryCli: гарантирова�
     test(`подготовка успешна (${label}) → запуск получает DESIGNER, базу, хранилище, аргументы команды и -Extension только для cfe`, async () => {
       // Исполняемый файл с именем платформы: resolveV8ExecutablePath проверяет имя,
       // запуск подменён — настоящий Конфигуратор не нужен.
-      const fakeV8 = path.join(workspaceRoot, 'bin', '1cv8');
-      fs.mkdirSync(path.dirname(fakeV8), { recursive: true });
-      fs.writeFileSync(fakeV8, '', 'utf-8');
+      const fakeV8 = createFakeV8Executable(workspaceRoot);
       const defaults: Record<string, unknown> = { '--ibconnection': '/F/tmp/база', '--path': fakeV8 };
       if (extensionName) {
         defaults.extension = { [extensionName]: { 'repo-path': '/tmp/хранилище', 'repo-user': 'Admin' } };
@@ -411,9 +417,7 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
   }
 
   test('пароль базы из env.json передаётся запуску в списке секретов, а не только в аргументах', async () => {
-    const fakeV8 = path.join(workspaceRoot, 'bin', '1cv8');
-    fs.mkdirSync(path.dirname(fakeV8), { recursive: true });
-    fs.writeFileSync(fakeV8, '', 'utf-8');
+    const fakeV8 = createFakeV8Executable(workspaceRoot);
     fs.writeFileSync(
       path.join(workspaceRoot, 'env.json'),
       JSON.stringify({
@@ -453,9 +457,7 @@ suite('RepositoryCommandRunner — executeRepositoryCli: секреты для �
   });
 
   test('env.json с UTF-8 BOM читается: подключение к базе доходит до запуска (#137)', async () => {
-    const fakeV8 = path.join(workspaceRoot, 'bin', '1cv8');
-    fs.mkdirSync(path.dirname(fakeV8), { recursive: true });
-    fs.writeFileSync(fakeV8, '', 'utf-8');
+    const fakeV8 = createFakeV8Executable(workspaceRoot);
     fs.writeFileSync(
       path.join(workspaceRoot, 'env.json'),
       '\uFEFF' + JSON.stringify({

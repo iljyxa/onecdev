@@ -1,5 +1,6 @@
 import * as path from 'path';
-import { patchHashCacheEntries } from '../../../infra/cache/HashCache';
+import { computeFileHash, patchHashCacheEntries } from '../../../infra/cache/HashCache';
+import type { RepositoryConflictInfo } from '../../../infra/repository/RepositoryConflictContract';
 import { resolveXmlPathByFullName } from '../../../infra/repository/RepositoryDumpPlan';
 import { expandSubordinateUnits } from '../../../infra/repository/RepositoryDumpRounds';
 import { hashScopeFiles } from '../../../infra/repository/RepositoryLockSnapshotStore';
@@ -16,6 +17,7 @@ import type { RepositoryNodeRef, RepositoryTarget } from '../../../infra/reposit
 import { buildRepositoryCommitRequest, buildRepositoryUnlockRequest } from './RepositoryCommandRunner';
 import {
   buildOperationBackupDir,
+  createRepositoryConflictInfo,
   DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
   finishPostMutation,
   loadBaseHashes,
@@ -51,7 +53,8 @@ interface UnlockLeaseResult {
 /**
  * Отмена захвата: в аренде Конфигуратор, состояние захвата и (если эталона нет)
  * выгрузка версии хранилища; сравнение с эталоном и откат — после аренды.
- * Снимки удаляются при любом исходе: захвата больше нет.
+ * Снимки удаляются при любом исходе, кроме отложенного решения MCP (decision-required):
+ * там они хранятся до выбора агента.
  */
 export async function runRepositoryUnlockFlow(
   node: RepositoryNodeRef,
@@ -104,11 +107,12 @@ export async function runRepositoryUnlockFlow(
     return reportCliOutcome(cli, label, deps);
   }
   let snapshotFailures: SnapshotStepFailure[] = [];
+  let decisionRequired = false;
   if (subject && released) {
     deps.onAffectedUnits?.(released);
     try {
       if (etalons) {
-        await completeUnlockSync(subject, etalons, objectLabel, services, deps);
+        decisionRequired = await completeUnlockSync(subject, etalons, objectLabel, services, deps);
       }
     } catch (error) {
       reportFlowError(services, deps, `${label}: синхронизация файлов`, error);
@@ -116,14 +120,17 @@ export async function runRepositoryUnlockFlow(
       if (etalons?.status === 'ready') {
         etalons.dispose();
       }
-      snapshotFailures = discardSubjectSnapshots(services, subject, released, options.recursive);
+      // В MCP-решении снимки нужны для продолжения отката после выбора пользователя.
+      if (!decisionRequired) {
+        snapshotFailures = discardSubjectSnapshots(services, subject, released, options.recursive);
+      }
     }
   }
   reportSnapshotFailures(deps, objectLabel, snapshotFailures);
   deps.notifyInfo(options.force
     ? `Объекты «${objectLabel}» освобождены, непомещённые изменения в базе отменены.`
     : `Объекты «${objectLabel}» освобождены.`);
-  return 'done';
+  return decisionRequired ? 'decision-required' : 'done';
 }
 
 /**
@@ -255,11 +262,11 @@ async function completeUnlockSync(
   objectLabel: string,
   services: RepositoryFileSyncServices,
   deps: RepositoryFileSyncDeps
-): Promise<void> {
+): Promise<boolean> {
   if (etalons.status === 'failed') {
     services.outputChannel.appendLine(`[repository][file-sync][error] «${objectLabel}»: ${etalons.reason}`);
     deps.notifyWarning(`Не удалось сравнить файлы «${objectLabel}» с версией хранилища: ${etalons.reason}`);
-    return;
+    return false;
   }
   const { target } = subject;
   const comparisons: EtalonComparison[] = [];
@@ -272,7 +279,7 @@ async function completeUnlockSync(
     const snapshotHashes = prepareSnapshotEtalon(services, target, item, scope);
     comparisons.push(compareWithEtalon(target, item.fullName, scope, snapshotHashes));
   }
-  await rollbackToEtalons(services, deps, target, comparisons, objectLabel);
+  return rollbackToEtalons(services, deps, target, comparisons, objectLabel);
 }
 
 /**
@@ -317,7 +324,8 @@ function compareWithEtalon(
 }
 
 /**
- * Один модальный диалог на все расходящиеся объекты. При любом исходе хеш-кэш = эталон:
+ * В UI — один модальный диалог на все расходящиеся объекты; в MCP-профиле выбор приходит из
+ * `rollbackFiles`/`keep-local` без диалога. При любом исходе хеш-кэш = эталон:
  * база после отмены захвата содержит версию хранилища.
  */
 async function rollbackToEtalons(
@@ -326,14 +334,16 @@ async function rollbackToEtalons(
   target: RepositoryTarget,
   comparisons: readonly EtalonComparison[],
   objectLabel: string
-): Promise<void> {
+): Promise<boolean> {
   const divergent = comparisons.filter((item) => item.changed.length + item.missing.length + item.extra.length > 0);
   const toAbsolute = (rels: readonly string[]): string[] => rels.map((rel) => path.join(target.configRoot, rel));
   const changedFiles: string[] = [];
   let keptDivergentFiles: string[] = [];
   let structural = false;
+  let decisionRequired = false;
   if (divergent.length > 0) {
-    // Закрытие диалога без выбора = оставить изменения.
+    const conflicts = buildUnlockConflicts(services, target, divergent);
+    // В UI закрытие диалога без выбора = оставить изменения; в MCP без rollbackFiles: true выбор keep-local.
     const rollback = await deps.confirmRollback({
       objectLabel,
       objectCount: divergent.length,
@@ -342,8 +352,16 @@ async function rollbackToEtalons(
       extraCount: sum(divergent, (item) => item.extra.length),
       files: divergent.flatMap((item) => [...item.changed, ...item.missing, ...item.extra]),
     });
+    deps.onConflictReport?.({
+      operation: 'unlock',
+      objectLabel,
+      conflicts,
+      choice: rollback ? 'replace' : 'keep-local',
+    });
+    let backupDir: string | undefined;
+    const backups: string[] = [];
     if (rollback) {
-      const backupDir = buildOperationBackupDir(services, deps, target, 'unlock');
+      backupDir = buildOperationBackupDir(services, deps, target, 'unlock');
       // Откат мог успеть переписать часть файлов: при сбое пользователь должен узнать, где прежние версии.
       try {
         for (const item of divergent) {
@@ -351,6 +369,7 @@ async function rollbackToEtalons(
           const restored = services.repositoryService.snapshots.restoreToProject(target, item.fullName, item.scope, backupDir);
           changedFiles.push(...restored.restored, ...restored.deleted);
           deps.onChangedFiles?.([...restored.restored, ...restored.deleted]);
+          backups.push(...restored.backups.map((backup) => backup.backupPath));
           structural ||= restored.deleted.length > 0 || item.missing.length > 0;
           if (restored.backups.length > 0) {
             services.outputChannel.appendLine(
@@ -364,7 +383,18 @@ async function rollbackToEtalons(
       }
     } else {
       keptDivergentFiles = divergent.flatMap((item) => toAbsolute([...item.changed, ...item.missing, ...item.extra]));
+      decisionRequired = deps.onConflictReport !== undefined;
     }
+    deps.onMergeReport?.({
+      operation: 'unlock',
+      objectLabel,
+      conflicts,
+      ...(backupDir === undefined ? {} : { backupDir }),
+      changedFiles: [...changedFiles],
+      keptLocalFiles: [...keptDivergentFiles],
+      backups,
+      repositoryCopies: [],
+    });
   }
   const entries: Record<string, string> = {};
   comparisons.forEach((item) => Object.assign(entries, item.etalon));
@@ -385,6 +415,42 @@ async function rollbackToEtalons(
       structural: structural || changedFiles.some((filePath) => toPosixRel(path.relative(target.configRoot, filePath)) === 'Configuration.xml'),
     });
   }
+  return decisionRequired;
+}
+
+function buildUnlockConflicts(
+  services: Pick<RepositoryFileSyncServices, 'repositoryService' | 'supportService'>,
+  target: RepositoryTarget,
+  divergent: readonly EtalonComparison[]
+): RepositoryConflictInfo[] {
+  const localHash = (rel: string): string | null => computeFileHash(path.join(target.configRoot, rel));
+  const options: readonly ('replace' | 'keep-local')[] = ['replace', 'keep-local'];
+  return divergent.flatMap((item) => [
+    ...item.changed.map((rel): RepositoryConflictInfo => createRepositoryConflictInfo(services, target, {
+      rel,
+      kind: 'conflict-write',
+      localHash: localHash(rel),
+      repositoryHash: item.etalon[rel],
+      baseHash: null,
+      options,
+    })),
+    ...item.missing.map((rel): RepositoryConflictInfo => createRepositoryConflictInfo(services, target, {
+      rel,
+      kind: 'conflict-write',
+      localHash: null,
+      repositoryHash: item.etalon[rel],
+      baseHash: null,
+      options,
+    })),
+    ...item.extra.map((rel): RepositoryConflictInfo => createRepositoryConflictInfo(services, target, {
+      rel,
+      kind: 'conflict-delete',
+      localHash: localHash(rel),
+      repositoryHash: null,
+      baseHash: null,
+      options,
+    })),
+  ]);
 }
 
 function sum<T>(items: readonly T[], select: (item: T) => number): number {

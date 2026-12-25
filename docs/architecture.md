@@ -95,7 +95,8 @@ src/
   + `ui/mcp/registration/*` — регистрация MCP-инструментов по доменам
   (`McpNavigationTools`, `McpConfigInfoTools`, `McpTemplateTools`,
   `McpExternalObjectTools`, `McpFormTools`, `McpSubsystemTools`, `McpRoleTools`,
-  `McpConfigLifecycleTools`, `McpPropertyTools`) + `McpMutationGate` (общий
+  `McpConfigLifecycleTools`, `McpPropertyTools`, `McpRepositoryOperations`,
+  `McpDebugTools`) + `McpMutationGate` (общий
   post-mutation шлюз и формат-хелперы ответов) + `McpRegistrationDeps` (контракт
   зависимостей, разделяемых всеми доменными модулями).
 - `infra/xml/MetadataXmlCreator.ts` (фасад) + `infra/xml/creator/*`
@@ -551,6 +552,8 @@ XML, импорт/обновление конфигурации в базе). М
 При ошибке или отмене пересчёта кэшей после замены файлов `onImportIncomplete` сообщает о частичном
 результате. Команда дожидается обновления дерева и возвращает `failed`. Затронутый корень не попадает
 в `markConfigurationsClean`, а в `completed` пакета остаются только успешно обработанные цели.
+В неинтерактивном режиме MCP актуализация хеш-кэша (`refreshConfigurationHashCache`) идёт с `silent`
+и `onInterruption`: уведомлений нет, причина прерывания/сбоя возвращается в `error` исхода `failed`.
 
 `ConfigurationReloadQueue` сериализует вызовы `Container.reloadEntries()`. Несколько запросов за
 один проход объединяются. Следующий проход использует последний явно переданный обработчик
@@ -644,18 +647,26 @@ outputChannel) и в `bootstrap()` подписывается на `onDidChangeB
 
 Обе команды, доступные MCP-мосту (`importConfigurations`, `updateChangedConfigurations`), возвращают
 `ConfigurationCommandOutcome` (`ui/commands/ext/configurationCommandOutcome.ts`, без `vscode`) на каждом
-пути — `done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection` (7-й: выбор целей
-не удался по данным, несёт `reason`/`available`/`unknown`/`message`) — вместо прежних `boolean`/`undefined`,
-которые не различали «занято», «отменено» и «сбой». Мост `onecdev_execute_command`
+пути — `done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection` (выбор целей
+не удался по данным, несёт `reason`/`available`/`unknown`/`message`)/`decision-required` (операция требует
+решения: `decision` с `McpDecision`) — вместо прежних `boolean`/`undefined`,
+которые не различали «занято», «отменено» и «сбой». В `done`/`no-changes`/`no-targets`/`failed`/`decision-required`
+опционально идут `warnings` и `lockSync` (сводка синхронизации собственных захватов после импорта,
+`RepositoryResumeSummary[]`; при `decision-required` — если до решения уже завершились цели импорта).
+Мост `onecdev_execute_command`
 (`ui/mcp/registration/McpConfigLifecycleTools.ts`) сам guard заранее не опрашивает и не подменяет исход —
 он вызывает команду через `vscode.commands.executeCommand`, передавая ей запрос выбора
-`ConfigurationTargetRequest` (`configurations`/`all`), и транслирует её `ConfigurationCommandOutcome`
-в ответ как есть (`busy` + `heldBy` при занятости приходят от самой команды). При наличии запроса команда
-окно выбора не открывает, поэтому из MCP `cancelled` недостижим. Общий код выбора для UI и MCP —
-`ui/commands/ext/configurationTargetSelection.ts` (`selectConfigurationTargets`, без `vscode`).
+`ConfigurationTargetRequest` (`configurations`/`all`/`confirm`), и транслирует её
+`ConfigurationCommandOutcome` в ответ как есть (`busy` + `heldBy` при занятости приходят от самой команды).
+При наличии запроса команда окно выбора не открывает, не показывает уведомлений/`notifyConfigurationOperationBusy`
+и не вызывает модальных подтверждений: неинтерактивные ветки собирают ошибки/предупреждения в `outcome`
+через `silent`/`hooks` (`configurationInteraction.ts`), полная загрузка после отказа быстрой и вопрос
+агенту `Да/Нет/Отмена` возвращают `decision-required` с `continueWith` до `confirm: true`, а секреты
+берутся из `ProjectSecretStorage`/`env.json`. Поэтому из MCP `cancelled` недостижим. Общий код выбора для
+UI и MCP — `ui/commands/ext/configurationTargetSelection.ts` (`selectConfigurationTargets`, без `vscode`).
 Порядок `updateChangedConfigurations`: ранняя проверка `heldBy` → актуальный список изменённых по хеш-кэшу и файлам → `no-changes` без
 захвата аренды → выбор (picker только в UI при ≥ 2 кандидатах) → `tryAcquireOrHeldBy` → прогресс
-(«подготовка»). Выбор целей всегда вне аренды guard. Контракт аргументов — [mcp-paths.md](./mcp-paths.md#66-неинтерактивный-выбор-целей-в-onecdev_execute_command). Предпроверка guard'а в мосте
+(«подготовка»). Выбор целей всегда вне аренды guard. Контракт аргументов — [mcp-paths.md](./mcp-paths.md#66-неинтерактивный-выбор-целей-и-решения-в-onecdev_execute_command). Предпроверка guard'а в мосте
 была отвергнута при разработке (issue #39): это второй источник правды о занятости и разрыв TOCTOU — между
 проверкой в мосте и фактическим запуском команды есть `await`, за время которого guard мог освободиться
 или, наоборот, оказаться занятым другой операцией.
@@ -951,8 +962,12 @@ BSL Analyzer MCP. Папки-проекты живут отдельными ко
 обеспечивает DAP-обмен с выделенным процессом и завершает его при деактивации расширения.
 `ui/mcp/McpDebugService` пользуется тем же контроллером, получает владельца от конкретного MCP-транспорта,
 резолвит канонические имена через `McpDebugSources` и поддерживает приватные точки в `DebugBreakpoints`.
-В запросе DAP шага проверяется актуальность остановки непосредственно перед отправкой сообщения адаптеру.
-Подробнее — [bsl-debugging.md](./bsl-debugging.md).
+Доступ MCP-агента к значениям переменных задаётся machine-настройкой `onecdev.mcp.debugVariablesAccess`
+(по умолчанию `false`) и доверенной папкой, фиксируется при создании сеанса (`DebugAccess`: `granted`/
+`denied`) и не расширяется переключением настройки; при отказе `onecdev_debug_variables` возвращает
+`ACCESS_DENIED`. Неинтерактивный сеанс не показывает уведомлений (изменение исходника → `SOURCE_CHANGED`),
+а закрытие MCP-транспорта пишет диагностику в журнал. В запросе DAP шага проверяется актуальность остановки
+непосредственно перед отправкой сообщения адаптеру. Подробнее — [bsl-debugging.md](./bsl-debugging.md).
 
 ## Подробная документация
 

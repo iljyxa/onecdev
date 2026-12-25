@@ -17,6 +17,8 @@ import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStora
 import { pathKey } from '../../infra/fs/PathKey';
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
+import { getRootLockName } from '../../infra/repository/RepositoryObjectNames';
+import type { RepositoryConflictInfo } from '../../infra/repository/RepositoryConflictContract';
 import { RepositoryService } from '../../infra/repository/RepositoryService';
 import { buildPendingRepositoryDir, type FullUpdatePendingView } from '../../infra/repository/RepositoryFullUpdatePending';
 import type { FullUpdateMetrics } from '../../infra/repository/RepositoryFullUpdateMetrics';
@@ -32,6 +34,7 @@ import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { bumpConfigDumpInfoVersion } from './support/configDumpInfoFixture';
 import { createPartialDumpFixture } from './support/partialDumpFixture';
 import { createLockWorkspace, EXAMPLE_CF_221, lockFixturePath, PARTIAL_LOCKS_ROOT, scenarioFixturePath } from './support/repositoryLockFixtures';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 const CATALOG = 'Справочники.Контрагенты';
 const FORM = `${CATALOG}.Форма.ФормаЭлемента`;
@@ -39,17 +42,31 @@ const TEMPLATE = `${CATALOG}.Макет.ЗагрузкаИзФайла`;
 const OWNER_XML = 'Catalogs/Контрагенты.xml';
 const ROOT = 'Конфигурация';
 
+interface DecisionOutput {
+  kind: string;
+  reason: string;
+  message: string;
+  options: string[];
+  required: boolean;
+  data?: Record<string, unknown>;
+  continueWith?: { tool: string; arguments: Record<string, unknown> };
+}
+
 interface OperationOutput {
   outcome: string;
   recursive: boolean;
   units: string[];
   changedFiles: string[];
   conflicts: string[];
+  conflictDetails: RepositoryConflictInfo[];
   warnings: string[];
   messages: string[];
+  decision?: DecisionOutput;
+  completed?: string[];
+  replay?: boolean;
 }
 
-interface FullUpdateOutput extends OperationOutput {
+interface FullUpdateOutput extends Omit<OperationOutput, 'conflictDetails'> {
   fullUpdate?: true;
   deletedFiles?: string[];
   conflictDetails?: RepositoryFullUpdateConflict[];
@@ -62,21 +79,18 @@ interface FullUpdateOutput extends OperationOutput {
   metrics?: FullUpdateMetrics;
 }
 
-suite('MCP-операции хранилища (#191)', function () {
+suite('MCP-операции хранилища (#191, #315)', function () {
   this.timeout(30000);
   let workspace: Awaited<ReturnType<typeof createLockWorkspace>>;
   let tree: MetadataTreeProvider;
   let gate: McpMutationGate;
   let guard: ConfigurationOperationGuard;
+  let uiGuard: UiInteractionGuard;
   let sync: boolean;
-  let confirm: boolean | undefined;
   let request: AbortController;
-  let cancelWhileConfirming: boolean;
   let cliResult: RepositoryCliResult;
   let dump: ReturnType<typeof createPartialDumpFixture>;
-  let calls: { command: string; flags: string[]; objects: string }[];
-  let prompts: string[];
-  let notificationActions: NotificationAction[];
+  let calls: { command: string; flags: string[]; objects: string; externalProgress?: boolean }[];
   let openedDiffs: MergeDiffPair[];
   let chooseConflictCalls: unknown[];
   let markChangedCalls: string[][];
@@ -88,7 +102,8 @@ suite('MCP-операции хранилища (#191)', function () {
   let registration: McpRegistrationDeps;
   let repositoryDeps: NonNullable<Parameters<typeof registerRepositoryOperations>[2]>;
   let beforeCli: () => Promise<void>;
-  let beforeConfirmation: () => Promise<void>;
+  let prompts: string[];
+  let notificationActions: NotificationAction[];
   let onRefresh: () => void;
   let handlers: Map<string, (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<CallToolResult>>;
 
@@ -126,12 +141,9 @@ suite('MCP-операции хранилища (#191)', function () {
     openedDiffs = [];
     chooseConflictCalls = [];
     beforeCli = () => Promise.resolve();
-    beforeConfirmation = () => Promise.resolve();
     onRefresh = () => undefined;
     sync = false;
-    confirm = undefined;
     request = new AbortController();
-    cancelWhileConfirming = false;
     cliResult = { status: 'done' };
     dump = createPartialDumpFixture(EXAMPLE_CF_221, target.displayName);
     const server = {
@@ -145,11 +157,11 @@ suite('MCP-операции хранилища (#191)', function () {
     repositoryDeps = {
       flow: {
         ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
-        runRepositoryCli: async ({ command, extraArgs }) => {
+        runRepositoryCli: async ({ command, extraArgs, externalProgress }) => {
           assert.strictEqual(guard.isBusy, true);
           const objectsIndex = extraArgs.indexOf('-ObjectsFile');
           const objects = objectsIndex >= 0 ? fs.readFileSync(extraArgs[objectsIndex + 1], 'utf-8') : '';
-          calls.push({ command, flags: extraArgs, objects });
+          calls.push({ command, flags: extraArgs, objects, externalProgress });
           await beforeCli();
           return cliResult;
         },
@@ -176,25 +188,21 @@ suite('MCP-операции хранилища (#191)', function () {
         isFileSyncEnabled: () => sync,
         now: () => new Date(Date.now() + 3_600_000),
       },
-      confirmOperation: async (message, button) => {
-        assert.strictEqual(guard.isBusy, false);
-        assert.strictEqual(calls.length, 0);
-        prompts.push(message);
-        if (cancelWhileConfirming) {
-          request.abort();
-        }
-        await beforeConfirmation();
-        return confirm ?? button === 'Захватить';
-      },
     };
+    uiGuard = new UiInteractionGuard();
     registerRepositoryOperations(server as never, registration, repositoryDeps);
   });
 
   teardown(() => {
-    fullDumpDirs.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true }));
-    dump.disposeAll();
-    tree.dispose();
-    workspace.dispose();
+    try {
+      uiGuard.assertNoUi();
+    } finally {
+      uiGuard.dispose();
+      fullDumpDirs.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true }));
+      dump.disposeAll();
+      tree.dispose();
+      workspace.dispose();
+    }
   });
 
   function saveBaseline(): string {
@@ -350,18 +358,16 @@ suite('MCP-операции хранилища (#191)', function () {
   }
 
   test('Streamable HTTP возвращает результат захвата и освобождения в одной сессии (#284)', async () => {
-    beforeConfirmation = () => delay(150);
     beforeCli = () => delay(150);
     const args = { path: CATALOG };
     await withHttpClients(async (connect) => {
       const client = await connect();
-      for (const [tool, state] of [['lock', 'own'], ['unlock', 'free']]) {
-        const result = await invokeHttp(client, tool, args);
-        assert.strictEqual(result.outcome, 'done');
-        const status = await invokeHttp<{ items: { state: string }[] }>(client, 'status', args);
-        assert.strictEqual(status.items[0].state, state);
-      }
-      assert.strictEqual(prompts.length, 1);
+      const locked = await invokeHttp(client, 'lock', { ...args, confirm: true });
+      assert.strictEqual(locked.outcome, 'done');
+      const unlock = await invokeHttp(client, 'unlock', args);
+      assert.strictEqual(unlock.outcome, 'done');
+      const status = await invokeHttp<{ items: { state: string }[] }>(client, 'status', args);
+      assert.strictEqual(status.items[0].state, 'free');
       assert.strictEqual(calls.length, 2);
     });
   });
@@ -380,7 +386,8 @@ suite('MCP-операции хранилища (#191)', function () {
         reconnected, 'status', { ...args, refresh: true },
       );
       assert.strictEqual(status.items[0].state, 'free');
-      assert.deepStrictEqual(status.warnings, []);
+      assert.strictEqual(status.warnings.length, 1);
+      assert.match(status.warnings[0], /собственных захватов вне проекта/);
       assert.strictEqual(calls.length, 1);
     });
   });
@@ -397,19 +404,20 @@ suite('MCP-операции хранилища (#191)', function () {
     [TEMPLATE, 'Справочник.Контрагенты.Макет.ЗагрузкаИзФайла'],
     [ROOT, ROOT],
   ]) {
-    test(`захват, статус и освобождение: ${canonical}`, async () => {
+    test(`захват с confirm, статус и освобождение: ${canonical}`, async () => {
       const xml = path.join(workspace.configRoot, OWNER_XML);
       const args = { path: canonical, ...(canonical === FORM ? { recursive: true } : {}) };
       if (canonical === CATALOG) {
         assert.throws(() => { gate.assertMetadataEditable(xml); }, /не захвачен/);
       }
-      const locked = await ok('lock', args);
+      const locked = await ok('lock', { ...args, confirm: true });
       assert.strictEqual(locked.outcome, 'done');
       assert.strictEqual(locked.recursive, false);
       assert.deepStrictEqual(locked.units, [unit]);
       assert.ok(calls[0].flags.includes('-Revised'));
+      assert.strictEqual(calls[0].externalProgress, true);
       assert.deepStrictEqual(dump.calls, []);
-      assert.deepStrictEqual(notificationActions, []);
+      assert.deepStrictEqual(openedDiffs, []);
       if (canonical === CATALOG) {
         gate.assertMetadataEditable(xml);
       }
@@ -424,6 +432,43 @@ suite('MCP-операции хранилища (#191)', function () {
     });
   }
 
+  test('lock без confirm возвращает decision-required без запуска Конфигуратора и побочных эффектов', async () => {
+    const result = await ok('lock', { path: CATALOG });
+
+    assert.strictEqual(result.outcome, 'decision-required');
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(result.units, []);
+    const { decision } = result;
+    assert.ok(decision);
+    assert.strictEqual(decision.kind, 'confirmation');
+    assert.strictEqual(decision.reason, 'confirmation-required');
+    assert.deepStrictEqual(decision.options, ['confirm', 'cancel']);
+    assert.strictEqual(decision.required, true);
+    assert.deepStrictEqual(decision.continueWith, {
+      tool: 'onecdev_repository_lock',
+      arguments: { path: CATALOG, confirm: true },
+    });
+    assert.strictEqual(workspace.service.getLockInfo(workspace.target, 'Справочник.Контрагенты').state, 'free');
+  });
+
+  test('lock без confirm с configuration сохраняет выбор проекта в continueWith', async () => {
+    const result = await ok('lock', { path: CATALOG, configuration: 'ТорговыйУчет' });
+    assert.strictEqual(result.outcome, 'decision-required');
+    assert.ok(result.decision);
+    assert.deepStrictEqual(result.decision.continueWith, {
+      tool: 'onecdev_repository_lock',
+      arguments: { path: CATALOG, configuration: 'ТорговыйУчет', confirm: true },
+    });
+  });
+
+  test('lock с confirm запускает Конфигуратор и захватывает единицу', async () => {
+    const result = await ok('lock', { path: CATALOG, confirm: true });
+    assert.strictEqual(result.outcome, 'done');
+    assert.deepStrictEqual(result.units, ['Справочник.Контрагенты']);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(result.decision, undefined);
+  });
+
   test('явный force освобождения передаётся Конфигуратору, серверный отказ возвращается в ответе', async () => {
     cliResult = { status: 'failed', message: 'объект изменён в базе' };
     const response = await ok('unlock', { path: CATALOG, force: true });
@@ -433,120 +478,107 @@ suite('MCP-операции хранилища (#191)', function () {
   });
 
   test('неканонический путь, часть объекта и отключённое хранилище отклоняются', async () => {
-    await rejects('lock', { path: 'Catalog.Контрагенты' }, /Catalog/);
+    await rejects('lock', { path: 'Catalog.Контрагенты', confirm: true }, /Catalog/);
     await rejects('update', { path: `${CATALOG}.ИНН` }, /не является единицей/);
     workspace.service.setConnected(workspace.target, false);
     await rejects('status', { path: CATALOG }, /нет активного подключения/);
+    await rejects('lock', { path: CATALOG, confirm: true }, /нет активного подключения/);
     assert.deepStrictEqual(calls, []);
-    assert.deepStrictEqual(prompts, []);
   });
 
   test('запись не запускается, если XML из индекса исчез или больше не описывает единицу', async () => {
     await ok('status', { path: FORM });
     const file = path.join(workspace.configRoot, OWNER_XML);
     fs.writeFileSync(file, '<сломанный XML>');
-    await rejects('lock', { path: FORM }, /полное имя объекта хранилища/);
+    await rejects('lock', { path: FORM, confirm: true }, /полное имя объекта хранилища/);
     fs.unlinkSync(file);
-    await rejects('lock', { path: FORM }, /определить конфигурацию/);
+    await rejects('lock', { path: FORM, confirm: true }, /определить конфигурацию/);
     assert.deepStrictEqual(calls, []);
   });
 
-  test('занятый guard возвращает имя операции до вопроса пользователю', async () => {
+  test('занятый guard возвращает имя операции до принятия решения о подтверждении', async () => {
     const lease = guard.tryAcquire('Импорт конфигурации');
     assert.ok(lease);
     try {
-      for (const tool of ['update', 'lock']) {
-        const result = await ok(tool, { path: ROOT });
+      for (const [tool, args] of [['update', { path: ROOT }], ['lock', { path: ROOT }]] as const) {
+        const result = await ok(tool, args);
         assert.strictEqual(result.outcome, 'busy');
         assert.match(result.messages.join('\n'), /Импорт конфигурации/);
+        assert.strictEqual(result.decision, undefined);
       }
-      assert.deepStrictEqual(prompts, []);
       assert.deepStrictEqual(calls, []);
     } finally {
       lease.release();
     }
   });
 
-  test('отклонение подтверждения получения блокирует вызов Конфигуратора', async () => {
-    const result = await ok('update', { path: ROOT, recursive: true });
-    assert.strictEqual(result.outcome, 'cancelled');
-    assert.match(prompts[0], /с подчинёнными объектами.*актуальная версия/);
-    assert.deepStrictEqual(calls, []);
-  });
-
   for (const canonical of [CATALOG, ROOT]) {
-    test(`повторный одиночный захват ${canonical} не вызывает Конфигуратор с -Revised`, async () => {
-      await ok('lock', { path: canonical });
+    test(`повторный одиночный захват ${canonical} идемпотентен и не требует подтверждения и Конфигуратора`, async () => {
+      await ok('lock', { path: canonical, confirm: true });
       const repeated = await ok('lock', { path: canonical });
       assert.strictEqual(repeated.outcome, 'done');
       assert.match(repeated.messages.join('\n'), /уже захвачен/);
+      assert.strictEqual(repeated.decision, undefined);
       assert.strictEqual(calls.length, 1);
-      assert.strictEqual(prompts.length, 1);
     });
   }
 
-  test('рекурсивный захват требует подтверждения до вызова Конфигуратора', async () => {
-    confirm = false;
-    const cancelled = await ok('lock', { path: ROOT, recursive: true });
-    assert.strictEqual(cancelled.outcome, 'cancelled');
-    assert.match(prompts[0], /Захватить.*с подчинёнными объектами/);
+  test('рекурсивный захват требует confirm до вызова Конфигуратора', async () => {
+    const pending = await ok('lock', { path: ROOT, recursive: true });
+    assert.strictEqual(pending.outcome, 'decision-required');
+    assert.ok(pending.decision);
+    assert.strictEqual(pending.decision.kind, 'confirmation');
+    assert.match(pending.decision.message, /Захватить.*с подчинёнными объектами/);
     assert.strictEqual(calls.length, 0);
-    confirm = true;
-    const locked = await ok('lock', { path: ROOT, recursive: true });
+    const locked = await ok('lock', { path: ROOT, recursive: true, confirm: true });
     assert.strictEqual(locked.outcome, 'done');
     assert.match(calls[0].objects, /includeChildObjects="true"/);
   });
 
-  test('захват объекта своего пользователя вне проекта требует подтверждения', async () => {
-    confirm = false;
+  test('захват объекта своего пользователя вне проекта требует confirm', async () => {
     await ok('status', { path: CATALOG, refresh: true });
-    const cancelled = await ok('lock', { path: CATALOG });
-    assert.strictEqual(cancelled.outcome, 'cancelled');
-    assert.match(prompts[0], /Захватить.*может заменить/);
+    const pending = await ok('lock', { path: CATALOG });
+    assert.strictEqual(pending.outcome, 'decision-required');
+    assert.match(pending.decision?.message ?? '', /Захватить.*может заменить/);
     assert.deepStrictEqual(calls, []);
   });
 
-  test('после подтверждённого освобождения статус свободный, повторный захват требует подтверждения', async () => {
-    confirm = false;
+  test('после освобождения статус свободный, повторный захват снова требует confirm', async () => {
     const args = { path: 'Справочники.Товары' };
     workspace.service.setLocked(workspace.target, ['Справочник.Товары'], true);
     const status = await ok<{ items: { state: string }[] }>('status', { ...args, refresh: true });
     assert.strictEqual(status.items[0].state, 'free');
-    const cancelled = await ok('lock', args);
-    assert.strictEqual(cancelled.outcome, 'cancelled');
+    const pending = await ok('lock', args);
+    assert.strictEqual(pending.outcome, 'decision-required');
     assert.strictEqual(calls.length, 0);
   });
 
-  test('захват требует подтверждения даже при свободном статусе в локальном кэше', async () => {
-    confirm = false;
+  test('захват свободной единицы по локальному кэшу всё равно требует confirm', async () => {
     const args = { path: CATALOG };
     const cached = await ok<{ items: { state: string }[] }>('status', args);
     assert.strictEqual(cached.items[0].state, 'free');
     const result = await ok('lock', args);
-    assert.strictEqual(result.outcome, 'cancelled');
-    assert.match(prompts[0], /Захватить.*может заменить/);
+    assert.strictEqual(result.outcome, 'decision-required');
+    assert.match(result.decision?.message ?? '', /Захватить.*может заменить/);
     assert.strictEqual(calls.length, 0);
     const refreshed = await ok<{ items: { state: string }[] }>('status', { ...args, refresh: true });
     assert.strictEqual(refreshed.items[0].state, 'own-elsewhere');
   });
 
-  for (const tool of ['update', 'lock']) {
-    test(`отменённый MCP-запрос ${tool} не запускается после подтверждения в редакторе`, async () => {
-      confirm = true;
-      cancelWhileConfirming = true;
-      const result = await ok(tool, { path: ROOT, recursive: true });
-      assert.strictEqual(result.outcome, 'cancelled');
-      const lock = await ok('lock', { path: CATALOG });
-      assert.strictEqual(lock.outcome, 'cancelled');
-      assert.strictEqual(prompts.length, 1);
-      assert.deepStrictEqual(calls, []);
-    });
-  }
+  test('отменённый AbortSignal не запускает CLI и не возвращает решение', async () => {
+    request.abort();
+    const updated = await ok('update', { path: ROOT, recursive: true });
+    assert.strictEqual(updated.outcome, 'cancelled');
+    assert.match(updated.messages.join('\n'), /Операция отменена/);
+    assert.strictEqual(updated.decision, undefined);
+    const locked = await ok('lock', { path: CATALOG, confirm: true });
+    assert.strictEqual(locked.outcome, 'cancelled');
+    assert.deepStrictEqual(calls, []);
+  });
 
   for (const conflict of [false, true]) {
-    test(`получение указанной версии, конфликт файлов: ${String(conflict)}`, async () => {
+    test(`получение версии без подтверждения, конфликт файлов: ${String(conflict)}`, async () => {
       sync = true;
-      confirm = true;
       const file = path.join(workspace.configRoot, OWNER_XML);
       const original = fs.readFileSync(file, 'utf-8');
       fs.writeFileSync(file, original + '\n');
@@ -556,19 +588,41 @@ suite('MCP-операции хранилища (#191)', function () {
         files: { [OWNER_XML]: conflict ? 'хеш предыдущей версии' : computeFileHash(file) },
       });
       const result = await ok('update', { path: CATALOG, version: 9 });
-      assert.strictEqual(result.outcome, 'done');
-      assert.match(prompts[0], /версия 9/);
+      assert.strictEqual(result.outcome, conflict ? 'decision-required' : 'done');
       assert.deepStrictEqual(calls[0].flags.slice(-3), ['-Version', '9', '-Force']);
       assert.strictEqual(calls[0].command, 'repository-update');
       assert.ok(dump.calls.length > 0);
       assert.deepStrictEqual(result.conflicts, conflict ? [OWNER_XML] : []);
       assert.deepStrictEqual(result.changedFiles, conflict ? [] : [file]);
-      assert.deepStrictEqual(notificationActions, []);
-      assert.strictEqual(fs.readFileSync(file, 'utf-8'), conflict ? original + '\n' : original);
+      assert.deepStrictEqual(openedDiffs, []);
+      assert.strictEqual(fs.readFileSync(file, 'utf-8'), conflict ? `${original}\n` : original);
+      if (conflict) {
+        assert.strictEqual(result.conflictDetails.length, 1);
+        const [info] = result.conflictDetails;
+        assert.strictEqual(info.path, OWNER_XML);
+        assert.strictEqual(info.kind, 'conflict-write');
+        assert.strictEqual(info.localPath, file);
+        assert.ok(info.repositoryPath);
+        assert.strictEqual(fs.readFileSync(info.repositoryPath, 'utf-8'), original);
+        assert.strictEqual(info.localHash, computeFileHash(file));
+        assert.strictEqual(info.repositoryHash, computeFileHash(info.repositoryPath));
+        assert.strictEqual(info.baseHash, 'хеш предыдущей версии');
+        assert.strictEqual(info.writable, false, 'единица при получении не захвачена — файл проекта недоступен для записи.');
+        assert.deepStrictEqual(info.options, ['compare', 'replace', 'keep-local']);
+        assert.ok(result.decision);
+        assert.strictEqual(result.decision.kind, 'conflict-resolution');
+        assert.strictEqual(result.decision.reason, 'conflicts-detected');
+        assert.deepStrictEqual(result.decision.options, ['compare', 'replace', 'keep-local']);
+        assert.strictEqual(result.decision.required, true);
+        assert.strictEqual(result.decision.data?.operation, 'update');
+      } else {
+        assert.deepStrictEqual(result.conflictDetails, []);
+        assert.strictEqual(result.decision, undefined);
+      }
     });
   }
 
-  test('после захвата сравнивает конфликтующий файл с выгрузкой и синхронизирует чистые файлы', async () => {
+  test('после захвата с confirm конфликтующий файл остаётся локальным, чистые синхронизируются', async () => {
     sync = true;
     const file = path.join(workspace.configRoot, OWNER_XML);
     const moduleRel = 'Catalogs/Контрагенты/Ext/ObjectModule.bsl';
@@ -583,28 +637,25 @@ suite('MCP-операции хранилища (#191)', function () {
       files: { [OWNER_XML]: 'хеш предыдущей версии', [moduleRel]: computeFileHash(moduleFile) },
     });
 
-    const result = await ok('lock', { path: CATALOG });
+    const result = await ok('lock', { path: CATALOG, confirm: true });
 
-    assert.strictEqual(result.outcome, 'done');
+    assert.strictEqual(result.outcome, 'decision-required');
     assert.deepStrictEqual(result.units, ['Справочник.Контрагенты']);
     assert.deepStrictEqual(result.conflicts, [OWNER_XML]);
     assert.deepStrictEqual(result.changedFiles, [moduleFile]);
     assert.deepStrictEqual(fs.readFileSync(moduleFile), receivedModule);
-    assert.match(result.warnings.join('\n'), /получены в базу/);
-    assert.match(result.warnings.join('\n'), /Сравнить.*в уведомлении редактора/);
-    assert.deepStrictEqual(notificationActions.map(({ label }) => label), ['Сравнить']);
-    assert.strictEqual(openedDiffs.length, 0);
-    notificationActions[0].run();
-    assert.strictEqual(openedDiffs.length, 1);
-    const [pair] = openedDiffs;
-    assert.strictEqual(pair.local, file);
-    assert.strictEqual(pair.projectSide, 'local');
-    assert.deepStrictEqual(fs.readFileSync(pair.repository), receivedXml);
+    assert.deepStrictEqual(openedDiffs, []);
+    assert.ok(result.decision);
+    assert.strictEqual(result.decision.kind, 'conflict-resolution');
+    assert.deepStrictEqual(result.decision.options, ['compare', 'replace', 'keep-local']);
+    const [info] = result.conflictDetails;
+    assert.ok(info.repositoryPath);
+    assert.deepStrictEqual(fs.readFileSync(info.repositoryPath), receivedXml);
     assert.strictEqual(fs.readFileSync(file, 'utf-8'), localXml);
     assert.strictEqual(calls.length, 1);
   });
 
-  test('при частичном рекурсивном захвате сравнение исключает отказанную форму', async () => {
+  test('при частичном рекурсивном захвате конфликты и решение исключают отказанную форму', async () => {
     sync = true;
     const ownerRel = 'Catalogs/ПричиныВозврата.xml';
     const formRel = 'Catalogs/ПричиныВозврата/Forms/ФормаЭлемента/Ext/Form/Module.bsl';
@@ -614,19 +665,21 @@ suite('MCP-операции хранилища (#191)', function () {
     const log = scenarioFixturePath(PARTIAL_LOCKS_ROOT, '8.5.1', 'lock-recursive-subordinate-refused.out.txt');
     cliResult = { status: 'failed', message: 'Ошибка захвата объектов в хранилище', output: decodeLogFile(fs.readFileSync(log)) };
 
-    const result = await ok('lock', { path: 'Справочники.ПричиныВозврата', recursive: true });
+    const result = await ok('lock', { path: 'Справочники.ПричиныВозврата', recursive: true, confirm: true });
 
-    assert.strictEqual(result.outcome, 'done');
+    assert.strictEqual(result.outcome, 'decision-required');
     assert.deepStrictEqual(result.units, ['Справочник.ПричиныВозврата']);
     assert.deepStrictEqual(result.conflicts, [ownerRel]);
+    assert.strictEqual(result.conflictDetails[0].localPath, path.join(workspace.configRoot, ownerRel));
     assert.match(result.warnings.join('\n'), /захвачены частично/);
-    assert.deepStrictEqual(notificationActions.map(({ label }) => label), ['Сравнить']);
-    notificationActions[0].run();
-    assert.deepStrictEqual(openedDiffs.map(({ local }) => local), [path.join(workspace.configRoot, ownerRel)]);
+    assert.deepStrictEqual(openedDiffs, []);
+    assert.ok(result.decision);
+    assert.strictEqual(result.decision.kind, 'conflict-resolution');
+    assert.deepStrictEqual(result.decision.options, ['compare', 'replace', 'keep-local']);
   });
 
   for (const rollbackFiles of [undefined, true]) {
-    test(`захват сохраняет конфликтующую правку, откат при освобождении: ${String(rollbackFiles)}`, async () => {
+    test(`захват сохраняет конфликтующую правку, освобождение с rollbackFiles=${String(rollbackFiles)}`, async () => {
       sync = true;
       const file = path.join(workspace.configRoot, OWNER_XML);
       const original = fs.readFileSync(file, 'utf-8');
@@ -636,24 +689,58 @@ suite('MCP-операции хранилища (#191)', function () {
         schemaVersion: 1, scopeKey, generatedAt: '',
         files: { [OWNER_XML]: 'хеш предыдущей версии' },
       });
-      const locked = await ok('lock', { path: CATALOG });
+      const locked = await ok('lock', { path: CATALOG, confirm: true });
       assert.deepStrictEqual(locked.conflicts, [OWNER_XML]);
       assert.strictEqual(fs.readFileSync(file, 'utf-8'), original + '\n');
-      const [compare] = notificationActions;
-      assert.strictEqual(compare.label, 'Сравнить');
       const unlocked = await ok('unlock', { path: CATALOG, rollbackFiles });
-      assert.deepStrictEqual(unlocked.changedFiles, rollbackFiles ? [file] : []);
-      assert.strictEqual(fs.readFileSync(file, 'utf-8'), rollbackFiles ? original : original + '\n');
-      compare.run();
-      assert.deepStrictEqual(openedDiffs.map(({ writable }) => writable), [false]);
+      assert.strictEqual(unlocked.outcome, rollbackFiles === true ? 'done' : 'decision-required');
+      assert.deepStrictEqual(unlocked.conflicts, [OWNER_XML]);
+      assert.deepStrictEqual(unlocked.changedFiles, rollbackFiles === true ? [file] : []);
+      assert.strictEqual(fs.readFileSync(file, 'utf-8'), rollbackFiles === true ? original : `${original}\n`);
+      const [info] = unlocked.conflictDetails;
+      assert.strictEqual(info.kind, 'conflict-write');
+      assert.strictEqual(info.localPath, file);
+      assert.ok(info.localHash);
+      assert.ok(info.repositoryHash);
+      assert.strictEqual(info.repositoryPath, null);
+      assert.strictEqual(info.writable, false, 'после освобождения захвата файл проекта недоступен для записи.');
+      assert.deepStrictEqual(info.options, ['replace', 'keep-local']);
+      if (rollbackFiles === undefined) {
+        assert.ok(unlocked.decision);
+        assert.strictEqual(unlocked.decision.kind, 'conflict-resolution');
+        assert.strictEqual(unlocked.decision.reason, 'rollback-conflicts');
+        assert.deepStrictEqual(unlocked.decision.options, ['rollbackFiles', 'keep-local']);
+        assert.ok(workspace.service.snapshots.readSnapshotInfo(workspace.target, 'Справочник.Контрагенты'));
+      } else {
+        assert.strictEqual(unlocked.decision, undefined);
+        assert.strictEqual(workspace.service.snapshots.readSnapshotInfo(workspace.target, 'Справочник.Контрагенты'), undefined);
+      }
+      assert.strictEqual(calls.filter((call) => call.command === 'repository-unlock').length, 1);
     });
   }
 
   test('обновление статусов читает реальное файловое хранилище один раз для набора путей', async () => {
     const result = await ok<{ items: { state: string }[]; warnings: string[] }>('status', { path: [ROOT, CATALOG], refresh: true });
     assert.deepStrictEqual(result.items.map(({ state }) => state), ['foreign', 'own-elsewhere']);
-    assert.deepStrictEqual(result.warnings, []);
+    assert.strictEqual(result.warnings.length, 1);
+    assert.match(result.warnings[0], /собственных захватов вне проекта/);
     assert.deepStrictEqual(calls, []);
+  });
+
+  test('обновление статусов при потере локального захвата передаёт переходы в warnings без UI', async () => {
+    const rootName = getRootLockName(workspace.target);
+    workspace.service.lockState.applyLock(workspace.target, { anchor: rootName, members: [rootName] });
+    const result = await ok<{ items: { state: string }[]; warnings: string[] }>('status', { path: ROOT, refresh: true });
+    assert.strictEqual(result.items[0].state, 'foreign');
+    assert.match(result.warnings.join('\n'), /Потерян локальный захват/);
+  });
+
+  test('обновление статусов не показывает уведомление о собственных захватах вне проекта', async () => {
+    const result = await ok<{ items: { state: string }[]; warnings: string[] }>('status', {
+      path: 'Справочники.Валюты', refresh: true,
+    });
+    assert.strictEqual(result.items[0].state, 'own-elsewhere');
+    assert.match(result.warnings.join('\n'), /собственных захватов вне проекта/);
   });
 
   test('обновление статусов возвращает причину ошибки чтения', async () => {
@@ -668,8 +755,306 @@ suite('MCP-операции хранилища (#191)', function () {
       ok<{ items: { state: string }[]; warnings: string[] }>('status', args),
     ]);
     assert.deepStrictEqual(results[0], results[1]);
-    assert.deepStrictEqual(results[0].warnings, []);
+    assert.strictEqual(results[0].warnings.length, 1);
+    assert.match(results[0].warnings[0], /собственных захватов вне проекта/);
     assert.strictEqual(results[0].items[0].state, 'foreign');
+  });
+
+  test('неизвестный conflictDecisionId отклоняется без запуска Конфигуратора', async () => {
+    await rejects('update', { path: CATALOG, conflictDecisionId: 'missing' }, /не найдено/i);
+    assert.deepStrictEqual(calls, []);
+  });
+
+  test('conflictDecisionId с traversal и абсолютным путём отклоняется до чтения каталога и CLI', async () => {
+    for (const conflictDecisionId of ['../outside', '..', '/abs', 'C:\\abs', 'a/b']) {
+      await rejects('update', { path: CATALOG, conflictDecisionId }, /Недопустимый идентификатор/);
+    }
+    assert.deepStrictEqual(calls, []);
+  });
+
+  function conflictPendingId(output: OperationOutput): string {
+    const id = output.decision?.data?.conflictDecisionId;
+    if (typeof id !== 'string') {
+      assert.fail('в решении нет conflictDecisionId');
+    }
+    return id;
+  }
+
+  test('получение: отложенное решение replace без повторного CLI, повтор — replay, другой выбор — ошибка', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+
+    const pending = await ok('update', { path: CATALOG, version: 9 });
+    assert.strictEqual(pending.outcome, 'decision-required');
+    const id = conflictPendingId(pending);
+    const manifestPath = path.join(workspace.workspaceRoot, '.onecdev', 'repository', 'pending', id, 'manifest.json');
+    assert.ok(fs.existsSync(manifestPath));
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as { configRoot?: string; retryArguments?: Record<string, unknown> };
+    assert.strictEqual(manifest.configRoot, workspace.configRoot);
+    assert.deepStrictEqual(manifest.retryArguments, { path: CATALOG, version: 9 });
+    assert.strictEqual(calls.length, 1);
+
+    const resolved = await ok('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.strictEqual(resolved.replay, undefined);
+    assert.deepStrictEqual(resolved.changedFiles, [file]);
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
+    assert.strictEqual(calls.length, 1);
+
+    const replay = await ok('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' });
+    assert.strictEqual(replay.outcome, 'done');
+    assert.strictEqual(replay.replay, true);
+    assert.deepStrictEqual(replay.changedFiles, [file]);
+    assert.strictEqual(calls.length, 1);
+
+    await rejects('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'keep-local' }, /другим выбором/);
+  });
+
+  test('получение: изменение локального файла после решения — state-changed без перезаписи и CLI', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    const pending = await ok('update', { path: CATALOG });
+    const id = conflictPendingId(pending);
+    fs.writeFileSync(file, `${original}\n\n`);
+
+    const stale = await ok('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' });
+
+    assert.strictEqual(stale.outcome, 'decision-required');
+    const staleDecision = stale.decision;
+    assert.ok(staleDecision);
+    assert.strictEqual(staleDecision.kind, 'state-changed');
+    assert.strictEqual(staleDecision.data?.conflictDecisionId, undefined);
+    assert.ok(staleDecision.continueWith);
+    assert.deepStrictEqual(staleDecision.continueWith, {
+      tool: 'onecdev_repository_update',
+      arguments: { path: CATALOG },
+    });
+    assert.deepStrictEqual(stale.conflicts, [OWNER_XML]);
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), `${original}\n\n`);
+    assert.strictEqual(calls.length, 1);
+
+    const retryArguments = staleDecision.continueWith.arguments;
+    const refreshed = await ok('update', retryArguments);
+    assert.strictEqual(refreshed.outcome, 'decision-required');
+    const freshId = conflictPendingId(refreshed);
+    assert.notStrictEqual(freshId, id);
+    assert.strictEqual(calls.length, 2);
+    const resolved = await ok('update', { path: CATALOG, conflictDecisionId: freshId, conflictResolution: 'replace' });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
+    assert.strictEqual(calls.length, 2);
+  });
+
+  test('получение: удалённый, истёкший, чужой путь и другая операция отклоняются без CLI', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    const pending = await ok('update', { path: CATALOG });
+    const id = conflictPendingId(pending);
+    const manifestPath = path.join(workspace.workspaceRoot, '.onecdev', 'repository', 'pending', id, 'manifest.json');
+
+    await rejects('update', { path: FORM, conflictDecisionId: id, conflictResolution: 'replace' }, /другой цели/);
+    await rejects('lock', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' }, /другой операции/);
+
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as Record<string, unknown>;
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, expiresAt: new Date(0).toISOString() }), 'utf-8');
+    await rejects('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' }, /не найдено/i);
+
+    fs.rmSync(path.dirname(manifestPath), { recursive: true, force: true });
+    await rejects('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' }, /не найдено/i);
+    assert.strictEqual(calls.length, 1);
+  });
+
+  test('захват: конфликт продолжается по conflictDecisionId и replace не повторяет CLI', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+
+    const pending = await ok('lock', { path: CATALOG, confirm: true });
+    assert.strictEqual(pending.outcome, 'decision-required');
+    const id = conflictPendingId(pending);
+    assert.strictEqual(calls.length, 1);
+
+    const resolved = await ok('lock', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
+    assert.strictEqual(calls.length, 1);
+  });
+
+  test('освобождение: конфликт продолжается по conflictDecisionId, rollbackFiles откатывает файлы и удаляет снимки', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    await ok('lock', { path: CATALOG, confirm: true });
+    const pending = await ok('unlock', { path: CATALOG, force: true });
+    assert.strictEqual(pending.outcome, 'decision-required');
+    const id = conflictPendingId(pending);
+    assert.ok(workspace.service.snapshots.readSnapshotInfo(workspace.target, 'Справочник.Контрагенты'));
+    assert.strictEqual(calls.length, 2);
+
+    fs.writeFileSync(file, `${original}\n\n`);
+    const stale = await ok('unlock', { path: CATALOG, conflictDecisionId: id, rollbackFiles: true });
+    assert.strictEqual(stale.outcome, 'decision-required');
+    const staleDecision = stale.decision;
+    assert.ok(staleDecision);
+    assert.strictEqual(staleDecision.kind, 'state-changed');
+    assert.deepStrictEqual(staleDecision.continueWith, {
+      tool: 'onecdev_repository_unlock',
+      arguments: { path: CATALOG, force: true },
+    });
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), `${original}\n\n`);
+
+    fs.writeFileSync(file, `${original}\n`);
+    const resolved = await ok('unlock', { path: CATALOG, conflictDecisionId: id, rollbackFiles: true });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(workspace.service.snapshots.readSnapshotInfo(workspace.target, 'Справочник.Контрагенты'), undefined);
+
+    const replay = await ok('unlock', { path: CATALOG, conflictDecisionId: id, rollbackFiles: true });
+    assert.strictEqual(replay.outcome, 'done');
+    assert.strictEqual(replay.replay, true);
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
+    assert.strictEqual(calls.length, 2);
+  });
+
+  test('освобождение: keep-local закрывает решение, удаляет снимки и повторяется как replay', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    await ok('lock', { path: CATALOG, confirm: true });
+    const pending = await ok('unlock', { path: CATALOG });
+    const id = conflictPendingId(pending);
+    assert.strictEqual(calls.length, 2);
+
+    const resolved = await ok('unlock', { path: CATALOG, conflictDecisionId: id });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.deepStrictEqual(resolved.conflicts, [OWNER_XML]);
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), `${original}\n`);
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(workspace.service.snapshots.readSnapshotInfo(workspace.target, 'Справочник.Контрагенты'), undefined);
+
+    const replay = await ok('unlock', { path: CATALOG, conflictDecisionId: id });
+    assert.strictEqual(replay.outcome, 'done');
+    assert.strictEqual(replay.replay, true);
+    assert.strictEqual(calls.length, 2);
+  });
+
+  test('получение: continueWith сохраняет configuration, продолжение без conflictResolution — keep-local', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    const pending = await ok('update', { path: CATALOG, configuration: 'ТорговыйУчет' });
+    const id = conflictPendingId(pending);
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(workspace.workspaceRoot, '.onecdev', 'repository', 'pending', id, 'manifest.json'), 'utf-8')
+    ) as { retryArguments?: Record<string, unknown> };
+    assert.deepStrictEqual(manifest.retryArguments, { path: CATALOG, configuration: 'ТорговыйУчет' });
+    assert.deepStrictEqual(pending.decision?.continueWith, {
+      tool: 'onecdev_repository_update',
+      arguments: {
+        path: CATALOG,
+        configuration: 'ТорговыйУчет',
+        conflictDecisionId: id,
+        conflictResolution: 'keep-local',
+      },
+    });
+
+    const resolved = await ok('update', { path: CATALOG, configuration: 'ТорговыйУчет', conflictDecisionId: id });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.deepStrictEqual(resolved.conflicts, [OWNER_XML]);
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), `${original}\n`);
+    assert.strictEqual(calls.length, 1);
+  });
+
+  test('получение: merge-решение без snapshotsSubject продолжается, units пуст', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    const pending = await ok('update', { path: CATALOG });
+    const id = conflictPendingId(pending);
+    const manifestPath = path.join(workspace.workspaceRoot, '.onecdev', 'repository', 'pending', id, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as {
+      payload: { snapshotsSubject?: string };
+    };
+    delete manifest.payload.snapshotsSubject;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest), 'utf-8');
+
+    const resolved = await ok('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'keep-local' });
+    assert.strictEqual(resolved.outcome, 'done');
+    assert.deepStrictEqual(resolved.units, []);
+    assert.strictEqual(calls.length, 1);
+  });
+
+  test('pendingRoot переопределяет рабочую область хранения отложенных решений', async () => {
+    sync = true;
+    const file = path.join(workspace.configRoot, OWNER_XML);
+    const original = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, `${original}\n`);
+    saveHashCache(workspace.workspaceRoot, {
+      schemaVersion: 1, scopeKey: buildScopeKey('cf', workspace.configRoot, ''), generatedAt: '',
+      files: { [OWNER_XML]: 'хеш предыдущей версии' },
+    });
+    repositoryDeps.pendingRoot = path.join(workspace.workspaceRoot, 'pending-root');
+    try {
+      const pending = await ok('update', { path: CATALOG });
+      const id = conflictPendingId(pending);
+      assert.ok(fs.existsSync(path.join(
+        repositoryDeps.pendingRoot, '.onecdev', 'repository', 'pending', id, 'manifest.json'
+      )));
+      assert.strictEqual(
+        fs.existsSync(path.join(workspace.workspaceRoot, '.onecdev', 'repository', 'pending', id)),
+        false
+      );
+      const resolved = await ok('update', { path: CATALOG, conflictDecisionId: id, conflictResolution: 'replace' });
+      assert.strictEqual(resolved.outcome, 'done');
+      assert.strictEqual(fs.readFileSync(file, 'utf-8'), original);
+      assert.strictEqual(calls.length, 1);
+    } finally {
+      delete repositoryDeps.pendingRoot;
+    }
   });
 
   test('full: true на корне: без подтверждения и UI, применяет silent-файлы и обновляет кэши', async () => {
@@ -1085,6 +1470,16 @@ suite('MCP-операции хранилища (#191)', function () {
     await rejects('update', { path: ROOT, full: true, resolution: 'replace' }, /pendingId.*resolution|resolution/i);
     await rejects('update', { path: ROOT, pendingId: 'abc', resolution: 'replace' }, /full/i);
     await rejects('update', { path: ROOT, full: false, pendingId: 'abc', resolution: 'replace' }, /full/i);
+    await rejects(
+      'update',
+      { path: ROOT, full: true, conflictDecisionId: 'pending-id' },
+      /несовместимо.*conflictDecisionId.*conflictResolution/i
+    );
+    await rejects(
+      'update',
+      { path: ROOT, full: true, conflictResolution: 'replace' },
+      /несовместимо.*conflictDecisionId.*conflictResolution/i
+    );
     assertNoUi();
     assert.deepStrictEqual(calls, []);
   });
@@ -1178,7 +1573,6 @@ suite('MCP-операции хранилища (#191)', function () {
         reloadEntries: () => Promise.resolve(),
       } as unknown as McpCommandServices;
       const extensionGate = new McpMutationGate(extensionServices);
-      let confirmCalls = 0;
       let uiCalls = 0;
       let disposed = 0;
       const extensionHandlers = new Map<string, (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<CallToolResult>>();
@@ -1229,10 +1623,6 @@ suite('MCP-операции хранилища (#191)', function () {
           getDirtyFilePaths: () => [],
           now: () => new Date(Date.now() + 3_600_000),
         },
-        confirmOperation: () => {
-          confirmCalls += 1;
-          return Promise.resolve(false);
-        },
       };
       registerRepositoryOperations(localServer as never, extensionRegistration, extensionRepositoryDeps);
       const update = extensionHandlers.get('onecdev_repository_update');
@@ -1250,7 +1640,6 @@ suite('MCP-операции хранилища (#191)', function () {
       assert.strictEqual(parsed.fileSyncCompleted, true);
       assert.strictEqual(parsed.databaseUpdated, true);
       assert.deepStrictEqual(parsed.conflicts, []);
-      assert.strictEqual(confirmCalls, 0);
       assert.strictEqual(uiCalls, 0);
       assert.strictEqual(disposed, 1);
       assert.strictEqual(

@@ -34,6 +34,15 @@ function binPathOf(configRoot: string): string {
   return path.join(configRoot, 'Ext', 'ParentConfigurations.bin');
 }
 
+/**
+ * Корень в той же форме, которую отдаёт `vscode.Uri.fsPath` (на Windows буква
+ * диска в нижнем регистре). Иначе обработчики watcher'а и прямой `loadConfig`
+ * в тесте адресуют один каталог разными ключами кэша `SupportInfoService`.
+ */
+function uriPath(target: string): string {
+  return vscode.Uri.file(target).fsPath;
+}
+
 function installTestClock(): (elapsedMs: number) => void {
   const timers = new Map<number, { due: number; run: () => void }>();
   let now = 0;
@@ -76,7 +85,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     try {
       const logger = new TestLogger();
       const supportService = new SupportInfoService(logger);
-      supportService.loadConfig(fixture.configRoot);
+      supportService.loadConfig(uriPath(fixture.configRoot));
       logger.lines.length = 0;
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(fixture.tempDir, supportService, () => { refreshes++; });
@@ -118,7 +127,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
       const binContent = fs.readFileSync(binPath);
       fs.rmSync(binPath);
       const supportService = new SupportInfoService(new TestLogger());
-      supportService.loadConfig(fixture.configRoot);
+      supportService.loadConfig(uriPath(fixture.configRoot));
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(fixture.tempDir, supportService, () => { refreshes++; });
       assert.strictEqual(supportService.hasConfigData(fixture.kontragentyXmlPath), false);
@@ -139,7 +148,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     const fixture = buildSupportFixtureRoot('forbidden');
     try {
       const supportService = new SupportInfoService(new TestLogger());
-      supportService.loadConfig(fixture.configRoot);
+      supportService.loadConfig(uriPath(fixture.configRoot));
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(fixture.tempDir, supportService, () => { refreshes++; });
       assert.strictEqual(supportService.hasConfigData(fixture.kontragentyXmlPath), true);
@@ -162,7 +171,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     try {
       const logger = new TestLogger();
       const supportService = new SupportInfoService(logger);
-      supportService.loadConfig(fixture.configRoot);
+      supportService.loadConfig(uriPath(fixture.configRoot));
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(fixture.tempDir, supportService, () => { refreshes++; });
       const binPath = binPathOf(fixture.configRoot);
@@ -191,7 +200,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     const fixture = buildSupportFixtureRoot('forbidden');
     try {
       const supportService = new SupportInfoService(new TestLogger());
-      supportService.loadConfig(fixture.configRoot);
+      supportService.loadConfig(uriPath(fixture.configRoot));
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(fixture.tempDir, supportService, () => { refreshes++; });
 
@@ -210,7 +219,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     const fixture = buildSupportFixtureRoot('forbidden');
     try {
       const supportService = new SupportInfoService(new TestLogger());
-      supportService.loadConfig(fixture.configRoot);
+      supportService.loadConfig(uriPath(fixture.configRoot));
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(fixture.tempDir, supportService, () => { refreshes++; });
 
@@ -233,8 +242,8 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
     const second = buildSupportFixtureRoot('forbidden');
     try {
       const supportService = new SupportInfoService(new TestLogger());
-      supportService.loadConfig(first.configRoot);
-      supportService.loadConfig(second.configRoot);
+      supportService.loadConfig(uriPath(first.configRoot));
+      supportService.loadConfig(uriPath(second.configRoot));
       let refreshes = 0;
       const handlers = createParentConfigurationsHandlers(
         path.dirname(first.tempDir), supportService, () => { refreshes++; }

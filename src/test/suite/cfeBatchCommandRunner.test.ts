@@ -31,12 +31,13 @@ import { planCfeDumpFiles } from '../../infra/cfFile/CfeBatchNaming';
 import { maskSensitiveCliArgs } from '../../infra/process/SensitiveArgs';
 import { serializeCfeManifest } from '../../infra/cfFile/CfeBatchManifest';
 import {
+  collectBatchWarnings,
   runDumpAllExtensionsToCfe,
   runLoadAllExtensionsFromCfe,
 } from '../../ui/commands/ext/CfeBatchCommandRunner';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
+import { UiInteractionGuard } from './support/uiInteractionGuard';
 import {
-  IS_WINDOWS,
   TEST_PASSWORD,
   absentV8Path,
   createBatchWorkspace,
@@ -279,18 +280,48 @@ suite('CfeBatchCommandRunner — сборка cliArgs (по журналу ст�
       );
     }
   });
+
+  test('silent: причина возвращается в failureReason, UI не вызывается; без silent — ошибка показывается', async () => {
+    pointEnvToAbsentPlatform(ws);
+    const { channel } = createOutputChannel();
+    const ui = new UiInteractionGuard();
+    try {
+      const dump = await runDumpAllExtensionsToCfe({
+        workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, secrets, outputDir: ws.dataDir, silent: true,
+      });
+      const load = await runLoadAllExtensionsFromCfe({
+        workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, secrets, inputDir: ws.dataDir, silent: true,
+      });
+      ui.assertNoUi();
+      assert.strictEqual(dump.success, false);
+      assert.strictEqual(load.success, false);
+      assert.ok(typeof dump.failureReason === 'string' && dump.failureReason.length > 0);
+      assert.ok(typeof load.failureReason === 'string' && load.failureReason.length > 0);
+    } finally {
+      ui.dispose();
+    }
+
+    const originalError = vscode.window.showErrorMessage;
+    const errors: string[] = [];
+    vscode.window.showErrorMessage = (message: string) => {
+      errors.push(message);
+      return Promise.resolve(undefined);
+    };
+    try {
+      await runLoadAllExtensionsFromCfe({
+        workspaceFolder: fakeWorkspaceFolder(ws.root), outputChannel: channel, secrets, inputDir: ws.dataDir,
+      });
+      assert.strictEqual(errors.length, 1);
+    } finally {
+      vscode.window.showErrorMessage = originalError;
+    }
+  });
 });
 
 suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтение отчёта (заглушка Конфигуратора)', function () {
   this.timeout(60_000);
   let ws: BatchWorkspace;
   let secrets: ReturnType<typeof createTestProjectSecretStorage>;
-
-  suiteSetup(function () {
-    if (IS_WINDOWS) {
-      this.skip();
-    }
-  });
 
   setup(() => {
     ws = createBatchWorkspace();
@@ -360,6 +391,7 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
     assert.strictEqual(result.report.items.filter((item) => item.status === 'ok').length, 3);
     assert.strictEqual(result.report.interrupted, false);
     assert.ok(lines.some((line) => line.startsWith('[actions][error]')), 'сбой должен быть в журнале');
+    assert.ok((result.warnings ?? []).some(warning => warning.includes(names[2])), (result.warnings ?? []).join('\n'));
   });
 
   test('dump, код 1 (отказ до старта: конфликт без overwrite): success=false, отчёт с причиной прочитан', async () => {
@@ -428,6 +460,7 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
     assert.strictEqual(result.report.failedAt?.extensionName, names[1]);
     assert.strictEqual(result.report.failedAt.stateUncertain, true);
     assert.deepStrictEqual(result.report.items.filter((item) => item.status === 'ok').map((item) => item.extensionName), [names[0]]);
+    assert.ok((result.warnings ?? []).some(warning => warning.includes(names[1])), (result.warnings ?? []).join('\n'));
   });
 
   test('load, код 1 (расширения нет в базе, createMissing=false): success=false, отчёт с причиной прочитан', async () => {
@@ -467,5 +500,25 @@ suite('CfeBatchCommandRunner — коды возврата CLI 0/1/2 и чтен
     assert.ok(result.report);
     assert.strictEqual(result.report.interrupted, true);
     assert.deepStrictEqual(result.report.items.filter((item) => item.status === 'ok').map((item) => item.extensionName), [names[0], names[1]]);
+  });
+});
+
+suite('CfeBatchCommandRunner — collectBatchWarnings', () => {
+  test('отчёта нет — предупреждений нет; failed без message получает fallback, interrupted добавляет предупреждение', () => {
+    assert.deepStrictEqual(collectBatchWarnings(undefined), []);
+    assert.deepStrictEqual(collectBatchWarnings({
+      version: 1,
+      operation: 'dump',
+      interrupted: true,
+      items: [
+        { extensionName: 'Ext01', fileName: 'Ext01.cfe', status: 'ok' },
+        { extensionName: 'Ext02', fileName: 'Ext02.cfe', status: 'failed' },
+        { extensionName: 'Ext03', fileName: 'Ext03.cfe', status: 'failed', message: 'нет доступа' },
+      ],
+    }), [
+      'Ext02: ошибка операции',
+      'Ext03: нет доступа',
+      'Операция прервана: обработаны не все расширения.',
+    ]);
   });
 });

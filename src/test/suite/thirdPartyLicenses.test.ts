@@ -32,6 +32,11 @@ const ROOT = path.resolve(__dirname, '../../..');
 const MODULE_PATH = path.resolve(ROOT, 'scripts/third-party-licenses/thirdPartyLicenses.mjs');
 const NM = path.join(ROOT, 'node_modules');
 
+/** `packageRootOf` отдаёт корни с разделителями `/` на всех платформах. */
+function normalizedNodeModulesPath(...segments: string[]): string {
+  return path.join(NM, ...segments).replace(/\\/g, '/');
+}
+
 function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-3pl-'));
 }
@@ -44,23 +49,23 @@ suite('THIRD_PARTY_LICENSES — тексты лицензий вшитых npm-�
   });
 
   test('packageRootOf: обычный, scoped, вложенный пакет; виртуальные id и query Vite', () => {
-    assert.strictEqual(mod.packageRootOf(path.join(NM, 'zod/v4/core/core.js')), path.join(NM, 'zod'));
+    assert.strictEqual(mod.packageRootOf(path.join(NM, 'zod/v4/core/core.js')), normalizedNodeModulesPath('zod'));
     assert.strictEqual(
       mod.packageRootOf(path.join(NM, '@vue/shared/dist/shared.esm-bundler.js')),
-      path.join(NM, '@vue/shared')
+      normalizedNodeModulesPath('@vue/shared')
     );
     assert.strictEqual(
       mod.packageRootOf(path.join(NM, 'vscode-languageclient/node_modules/minimatch/dist/index.js')),
-      path.join(NM, 'vscode-languageclient/node_modules/minimatch')
+      normalizedNodeModulesPath('vscode-languageclient/node_modules/minimatch')
     );
     assert.strictEqual(
       mod.packageRootOf(`\0${path.join(NM, 'ssh2/lib/client.js')}?commonjs-proxy`),
-      path.join(NM, 'ssh2')
+      normalizedNodeModulesPath('ssh2')
     );
     assert.strictEqual(mod.packageRootOf('C:\\work\\node_modules\\@scope\\pkg\\index.js'), 'C:/work/node_modules/@scope/pkg');
     assert.strictEqual(mod.packageRootOf(path.join(ROOT, 'src/extension.ts')), null);
     assert.strictEqual(mod.packageRootOf('\0commonjsHelpers.js'), null);
-    assert.strictEqual(mod.packageRootOf(path.join(NM, 'zod')), path.join(NM, 'zod'));
+    assert.strictEqual(mod.packageRootOf(path.join(NM, 'zod')), normalizedNodeModulesPath('zod'));
   });
 
   test('readPackageNotice: лицензия из поля license и все файлы LICENSE* пакета', () => {
