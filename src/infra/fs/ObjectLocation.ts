@@ -99,3 +99,41 @@ export function findObjectXmlInFolder(configRoot: string, folderName: string, ob
   }
   return null;
 }
+
+function isUnsafeNestedName(name: string): boolean {
+  return (
+    name === '' ||
+    name.includes('\0') ||
+    /^[A-Za-z]:/u.test(name) ||
+    name.startsWith('/') ||
+    name.startsWith('\\')
+  );
+}
+
+/**
+ * Ищет XML вложенного объекта в папке `folderName` относительно `baseDir`,
+ * но проверяет, что кандидат остаётся внутри `rootPath`. Нужна для дочерних
+ * подсистем: в выгрузке циклическая ссылка может задавать имя с `..`
+ * (например, `../../Продажи`), которое нормализуется к существующему файлу
+ * внутри корня конфигурации, но не должно выводить чтение за его пределы.
+ */
+export function findRelativeObjectXmlInFolder(
+  rootPath: string,
+  baseDir: string,
+  folderName: string,
+  objectName: string
+): string | null {
+  if (isUnsafeNestedName(folderName) || isUnsafeNestedName(objectName)) {
+    return null;
+  }
+  const candidates = [
+    path.join(baseDir, folderName, objectName, `${objectName}.xml`),
+    path.join(baseDir, folderName, `${objectName}.xml`),
+  ];
+  for (const candidate of candidates) {
+    if (isPathInsideRoot(rootPath, candidate) && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}

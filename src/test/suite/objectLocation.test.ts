@@ -10,7 +10,11 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { findObjectXmlInFolder, getObjectXmlCandidates } from '../../infra/fs/ObjectLocation';
+import {
+  findObjectXmlInFolder,
+  findRelativeObjectXmlInFolder,
+  getObjectXmlCandidates,
+} from '../../infra/fs/ObjectLocation';
 import { findObjectXmlInFolder as findObjectXmlInFolderViaIndex } from '../../infra/fs';
 
 suite('findObjectXmlInFolder', () => {
@@ -103,5 +107,32 @@ suite('findObjectXmlInFolder', () => {
     }
     assert.deepStrictEqual(getObjectXmlCandidates(root, 'Catalogs/sub', 'Нормальный'), []);
     assert.deepStrictEqual(getObjectXmlCandidates(root, '../Catalogs', 'Нормальный'), []);
+  });
+
+  test('findRelativeObjectXmlInFolder разрешает ссылку с .. внутри корня и отклоняет выход за корень', () => {
+    const root = path.join(tempRoot, 'config-relative');
+    const subsystemXml = path.join(root, 'Subsystems', 'Продажи.xml');
+    const homeDir = path.join(root, 'Subsystems', 'Продажи');
+    const outsidePath = path.join(tempRoot, 'outside.xml');
+    fs.mkdirSync(path.join(homeDir, 'Subsystems'), { recursive: true });
+    fs.writeFileSync(subsystemXml, '<MetaDataObject/>', 'utf-8');
+    fs.writeFileSync(outsidePath, '<MetaDataObject/>', 'utf-8');
+
+    assert.strictEqual(
+      findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', '../../Продажи'),
+      subsystemXml
+    );
+    assert.strictEqual(
+      findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', '../../../../outside'),
+      null
+    );
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', '/abs'), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', '\\abs'), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', 'C:\\abs'), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', ''), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', 'a\0b'), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, '', 'Продажи'), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, '../Subsystems', 'Продажи'), null);
+    assert.strictEqual(findRelativeObjectXmlInFolder(root, homeDir, 'Subsystems', 'НетТакой'), null);
   });
 });
