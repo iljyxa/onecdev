@@ -20,12 +20,14 @@
     <template v-if="showIndexBy">
       <div class="row">
         <label class="grow">ИНДЕКСИРОВАТЬ ПО
-          <input
+          <textarea
+            class="list-text"
+            rows="2"
             :value="indexByText"
             placeholder="Т.Поле1, Т.Поле2"
             @focus="indexByFocused = true"
             @blur="indexByFocused = false"
-            @input="setIndexByText(($event.target as HTMLInputElement).value)"
+            @input="setIndexByText(($event.target as HTMLTextAreaElement).value)"
           />
         </label>
       </div>
@@ -129,6 +131,40 @@
       </template>
       <button v-else type="button" class="secondary" @click="addTotals">Добавить ИТОГИ</button>
     </div>
+
+    <div class="section">
+      <div class="section-title">ДЛЯ ИЗМЕНЕНИЯ</div>
+      <label class="check">
+        <input
+          type="checkbox"
+          :checked="statement.query.forUpdate !== undefined"
+          @change="setForUpdateEnabled(($event.target as HTMLInputElement).checked)"
+        >
+        Блокировать таблицы
+      </label>
+      <template v-if="statement.query.forUpdate">
+        <label class="comments-label">Комментарии ДЛЯ ИЗМЕНЕНИЯ
+          <textarea
+            rows="1"
+            :value="commentsToText(statement.query.forUpdate.comments)"
+            placeholder="// комментарий"
+            @change="setForUpdateComments(($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+        <label class="grow">Таблицы через запятую
+          <textarea
+            class="list-text"
+            rows="2"
+            :value="forUpdateText"
+            placeholder="Т1, Т2"
+            @focus="forUpdateFocused = true"
+            @blur="forUpdateFocused = false"
+            @input="setForUpdateText(($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+        <div v-if="forUpdateError" class="field-error">{{ forUpdateError }}</div>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -148,7 +184,9 @@ import {
 } from '../../../../src/domain/query/QueryBuilderRowKeys';
 import {
   formatQueryExpressionListText,
+  formatQueryForUpdateTablesText,
   parseQueryExpressionListText,
+  parseQueryForUpdateTablesText,
 } from '../../../../src/domain/query/QueryExpressionListText';
 import type {
   QueryExpression,
@@ -187,6 +225,12 @@ const indexByText = ref(formatQueryExpressionListText(statement.value.indexBy ??
 const indexByError = ref('');
 const indexByFocused = ref(false);
 const indexByErrorId = nextQueryExpressionInputId();
+const forUpdateText = ref(
+  formatQueryForUpdateTablesText(statement.value.query.forUpdate?.tables ?? [])
+);
+const forUpdateError = ref('');
+const forUpdateFocused = ref(false);
+const forUpdateErrorId = nextQueryExpressionInputId();
 const showIndexBy = computed(
   () =>
     props.allowInto &&
@@ -219,6 +263,18 @@ function setIndexByError(message: string): void {
   }
 }
 
+function setForUpdateError(message: string): void {
+  forUpdateError.value = message;
+  if (ui === null) {
+    return;
+  }
+  if (message === '') {
+    clearQueryBuilderExpressionError(ui, forUpdateErrorId);
+  } else {
+    setQueryBuilderExpressionError(ui, forUpdateErrorId, message);
+  }
+}
+
 function setIndexByText(value: string): void {
   indexByText.value = value;
   const parsed = parseQueryExpressionListText(value);
@@ -247,6 +303,19 @@ watch(
     }
     indexByText.value = formatQueryExpressionListText(value ?? []);
     setIndexByError('');
+  }
+);
+
+watch(
+  () => statement.value.query.forUpdate?.tables,
+  (value) => {
+    // Следим только за списком таблиц: правка комментариев раздела не должна
+    // затирать ошибочный черновик списка, пока пользователь не ушёл из поля.
+    if (forUpdateFocused.value) {
+      return;
+    }
+    forUpdateText.value = formatQueryForUpdateTablesText(value ?? []);
+    setForUpdateError('');
   }
 );
 
@@ -390,6 +459,54 @@ function removeOrder(index: number): void {
   }));
 }
 
+function setForUpdateEnabled(enabled: boolean): void {
+  if (!enabled) {
+    setForUpdateError('');
+  }
+  updateQuery((current) => {
+    if (enabled) {
+      return current.forUpdate === undefined
+        ? { ...current, forUpdate: { tables: [] } }
+        : current;
+    }
+    if (current.forUpdate === undefined) {
+      return current;
+    }
+    const rest = { ...current };
+    Reflect.deleteProperty(rest, 'forUpdate');
+    return rest;
+  });
+}
+
+function setForUpdateComments(value: string): void {
+  updateQuery((current) =>
+    current.forUpdate === undefined
+      ? current
+      : { ...current, forUpdate: withComments(current.forUpdate, value) }
+  );
+}
+
+function setForUpdateText(value: string): void {
+  forUpdateText.value = value;
+  const parsed = parseQueryForUpdateTablesText(
+    value,
+    statement.value.query.forUpdate?.tables
+  );
+  if (!parsed.ok) {
+    setForUpdateError(parsed.reason);
+    return;
+  }
+  setForUpdateError('');
+  updateQuery((current) =>
+    current.forUpdate === undefined
+      ? current
+      : {
+          ...current,
+          forUpdate: { ...current.forUpdate, tables: parsed.tables },
+        }
+  );
+}
+
 function setTotals(totals: QueryTotals): void {
   updateQuery((current) => ({ ...current, totals }));
 }
@@ -429,6 +546,7 @@ function requestTableFields(table: string): void {
 onUnmounted(() => {
   if (ui !== null) {
     clearQueryBuilderExpressionError(ui, indexByErrorId);
+    clearQueryBuilderExpressionError(ui, forUpdateErrorId);
   }
 });
 </script>

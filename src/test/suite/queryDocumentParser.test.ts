@@ -1522,4 +1522,241 @@ suite('Конструктор запросов 1С: парсер докумен�
     assert.strictEqual(statement.query.head.select[0].expression.comments, undefined);
     assertCommentsPreserved(source, document);
   });
+
+  test('секция ДЛЯ ИЗМЕНЕНИЯ/FOR UPDATE: список таблиц, комментарии, порядок и ошибки', () => {
+    const simple = parseOk('ВЫБРАТЬ Т.Ссылка ИЗ Справочник.Т КАК Т ДЛЯ ИЗМЕНЕНИЯ');
+    assert.deepStrictEqual(asSelect(simple).query.forUpdate, { tables: [] });
+
+    const english = parseOk(
+      'SELECT T.Ref FROM Catalog.T AS T FOR UPDATE T, Catalog.U'
+    );
+    assert.deepStrictEqual(asSelect(english).query.forUpdate, {
+      tables: [{ name: 'T' }, { name: 'Catalog.U' }],
+    });
+
+    const allSections = parseOk([
+      'ВЫБРАТЬ Т.Ссылка',
+      'ПОМЕСТИТЬ Вт',
+      'ИЗ Справочник.Т КАК Т',
+      'УПОРЯДОЧИТЬ ПО Т.Ссылка',
+      'ИНДЕКСИРОВАТЬ ПО Т.Ссылка',
+      'ДЛЯ ИЗМЕНЕНИЯ Т, Справочник.У',
+    ].join('\n'));
+    assert.deepStrictEqual(asSelect(allSections).query.forUpdate, {
+      tables: [{ name: 'Т' }, { name: 'Справочник.У' }],
+    });
+
+    const commentedSource = [
+      'ВЫБРАТЬ 1 //c1',
+      'ДЛЯ //c2',
+      'ИЗМЕНЕНИЯ //c3',
+      'Т1 //c4',
+      ', //c5',
+      'Т //c6',
+      '. //c7',
+      'Поле //c8',
+      '; //c9',
+    ].join('\n');
+    const commaAfterPlainTable = parseOk('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ Т1 //c1\n, //c2\nУ');
+    assert.deepStrictEqual(asSelect(commaAfterPlainTable).query.forUpdate, {
+      tables: [
+        { name: 'Т1', comments: [{ kind: 'line', raw: '//c1' }] },
+        { name: 'У', comments: [{ kind: 'line', raw: '//c2' }] },
+      ],
+    });
+    const commented = parseOk(commentedSource);
+    assertCommentsPreserved(commentedSource, commented);
+    assert.deepStrictEqual(asSelect(commented).query.forUpdate, {
+      comments: [
+        { kind: 'line', raw: '//c1' },
+        { kind: 'line', raw: '//c2' },
+      ],
+      tables: [
+        {
+          name: 'Т1',
+          comments: [
+            { kind: 'line', raw: '//c3' },
+            { kind: 'line', raw: '//c4' },
+          ],
+        },
+        {
+          name: 'Т.Поле',
+          comments: [
+            { kind: 'line', raw: '//c5' },
+            { kind: 'line', raw: '//c6' },
+            { kind: 'line', raw: '//c7' },
+            { kind: 'line', raw: '//c8' },
+          ],
+        },
+      ],
+    });
+
+    const trailingNoTables = 'ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ //c\n;';
+    assertCommentsPreserved(trailingNoTables, parseOk(trailingNoTables));
+
+    parseFail('ВЫБРАТЬ 1 ДЛЯ', 'invalid', 'ИЗМЕНЕНИЯ');
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ ,', 'invalid', 'имя таблицы');
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ Т1,', 'invalid', 'имя таблицы');
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ Т.', 'invalid', 'части таблицы');
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ ЕСТЬ', 'invalid', 'имя таблицы');
+    parseFail(
+      'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ДЛЯ ИЗМЕНЕНИЯ ИНДЕКСИРОВАТЬ ПО Поле',
+      'invalid',
+      'ИНДЕКСИРОВАТЬ ПО'
+    );
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ ДЛЯ ИЗМЕНЕНИЯ', 'invalid', 'повторно');
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ 2', 'invalid', 'Лишний токен');
+    parseFail('ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ ИТОГИ СУММА(1) ПО ОБЩИЕ', 'invalid', 'ИТОГИ');
+  });
+
+  test('ИТОГИ: ПЕРИОДАМИ/PERIODS с периодичностью, пропущенными границами, комментариями и ошибками', () => {
+    const simple = parseOk(
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(Количество) ПО Период ПЕРИОДАМИ(Неделя,,)'
+    );
+    const simpleGroup = asFieldGroup(totalsOf(asSelect(simple).query).groupBy[0]);
+    assert.strictEqual(simpleGroup.hierarchy, 'none');
+    assert.deepStrictEqual(simpleGroup.periods, {
+      periodicity: { kind: 'name', parts: ['Неделя'] },
+    });
+
+    const english = parseOk(
+      'SELECT 1 FROM T TOTALS SUM(Qty) BY Period PERIODS(WEEK,, &End)'
+    );
+    const englishGroup = asFieldGroup(totalsOf(asSelect(english).query).groupBy[0]);
+    assert.deepStrictEqual(englishGroup.periods, {
+      periodicity: { kind: 'name', parts: ['WEEK'] },
+      end: { kind: 'parameter', name: 'End' },
+    });
+
+    const filled = parseOk(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ИЕРАРХИЯ ПЕРИОДАМИ(Месяц, &Нач, &Кон), Т.Б ПЕРИОДАМИ(Квартал)'
+    );
+    const groups = totalsOf(asSelect(filled).query).groupBy;
+    assert.strictEqual(asFieldGroup(groups[0]).hierarchy, 'hierarchy');
+    assert.deepStrictEqual(asFieldGroup(groups[0]).periods, {
+      periodicity: { kind: 'name', parts: ['Месяц'] },
+      start: { kind: 'parameter', name: 'Нач' },
+      end: { kind: 'parameter', name: 'Кон' },
+    });
+    assert.strictEqual(asFieldGroup(groups[1]).hierarchy, 'none');
+    assert.deepStrictEqual(asFieldGroup(groups[1]).periods, {
+      periodicity: { kind: 'name', parts: ['Квартал'] },
+    });
+
+    const reverseOrder = parseOk(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя) ИЕРАРХИЯ'
+    );
+    assert.strictEqual(asFieldGroup(totalsOf(asSelect(reverseOrder).query).groupBy[0]).hierarchy, 'hierarchy');
+
+    const commentsSource = [
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А //c1',
+      'ПЕРИОДАМИ //c2',
+      '( //c3',
+      'Неделя //c4',
+      ', //c5',
+      '&Нач //c6',
+      ', //c7',
+      ') //c8',
+      ';',
+    ].join('\n');
+    const commented = parseOk(commentsSource);
+    assertCommentsPreserved(commentsSource, commented);
+    const commentedGroup = asFieldGroup(totalsOf(asSelect(commented).query).groupBy[0]);
+    assert.deepStrictEqual(commentedGroup.periods, {
+      comments: [
+        { kind: 'line', raw: '//c1' },
+        { kind: 'line', raw: '//c2' },
+      ],
+      periodicity: {
+        kind: 'name',
+        parts: ['Неделя'],
+        comments: [
+          { kind: 'line', raw: '//c3' },
+          { kind: 'line', raw: '//c4' },
+        ],
+      },
+      start: {
+        kind: 'parameter',
+        name: 'Нач',
+        comments: [
+          { kind: 'line', raw: '//c5' },
+          { kind: 'line', raw: '//c6' },
+          { kind: 'line', raw: '//c7' },
+          { kind: 'line', raw: '//c8' },
+        ],
+      },
+    });
+    for (const periods of [
+      'ПЕРИОДАМИ(Неделя)',
+      'ПЕРИОДАМИ(Неделя, &Нач)',
+      'ПЕРИОДАМИ(Неделя, &Нач, &Кон)',
+    ]) {
+      const laterSource = `ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ${periods} //c\n;`;
+      assertCommentsPreserved(laterSource, parseOk(laterSource));
+    }
+    const endCloseComment = [
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, &Нач, &Кон //c1',
+      ') //c2',
+      ';',
+    ].join('\n');
+    assertCommentsPreserved(endCloseComment, parseOk(endCloseComment));
+    const endBeforeComma = parseOk(
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, &Нач, &Кон //c1\n)'
+    );
+    assert.ok(asFieldGroup(totalsOf(asSelect(endBeforeComma).query).groupBy[0]).periods?.end);
+
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ', 'invalid', '«(»');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ()', 'invalid', 'периодичность');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(, &Н)', 'invalid', 'периодичность');
+    parseFail('ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя', 'invalid', 'скоб');
+    // Без предпроверки баланса скобок парсер сам сообщает о незакрытой ПЕРИОДАМИ.
+    const unclosedTokens = tokenizeQueryStream(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя'
+    ).tokens;
+    const unclosedParsed = new SelectQueryParser(unclosedTokens, new QuerySubqueryHost(), 0, {
+      allowInto: true,
+      captureHeadComments: false,
+    }).parse();
+    assert.ok(!unclosedParsed.ok);
+    assert.ok(unclosedParsed.reason.includes('Не закрыта скобка ПЕРИОДАМИ'), unclosedParsed.reason);
+    parseFail(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, 1, 2, 3)',
+      'invalid',
+      'не более трёх'
+    );
+    parseFail(
+      [
+        'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, &Н, &К //c1',
+        ', //c2',
+        ')',
+      ].join('\n'),
+      'invalid',
+      'не более трёх'
+    );
+    parseFail(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, ;)',
+      'invalid',
+      'Пустое выражение'
+    );
+    parseFail(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ИЕРАРХИЯ ИЕРАРХИЯ',
+      'invalid',
+      'повторно'
+    );
+    parseFail(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ТОЛЬКО ИЕРАРХИЯ ИЕРАРХИЯ',
+      'invalid',
+      'повторно'
+    );
+    parseFail(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ТОЛЬКО ИЕРАРХИЯ ТОЛЬКО ИЕРАРХИЯ',
+      'invalid',
+      'повторно'
+    );
+    parseFail(
+      'ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя) ПЕРИОДАМИ(Месяц)',
+      'invalid',
+      'повторно'
+    );
+  });
 });

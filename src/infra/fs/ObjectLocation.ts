@@ -45,9 +45,28 @@ export function getObjectLocationFromXml(xmlPath: string): ObjectLocation {
   };
 }
 
+// Имя объекта приходит из Configuration.xml (недоверенный ввод): запрещаем
+// разделители путей, абсолютные/дисковые имена, «..» и недопустимые в Windows
+// символы, чтобы имя не превратилось в путь вне корня выгрузки.
+const SAFE_OBJECT_PATH_SEGMENT = /^(?!\.{1,2}$)(?!.*\.\.)[^\\/:*?"<>|\0]+$/u;
+
+function isSafeObjectPathSegment(segment: string): boolean {
+  return SAFE_OBJECT_PATH_SEGMENT.test(segment);
+}
+
+function isPathInsideRoot(configRoot: string, candidate: string): boolean {
+  const relative = path.relative(path.resolve(configRoot), path.resolve(candidate));
+  // Пустая строка, «..», выход выше корня и абсолютный путь (в том числе
+  // другой диск Windows) означают, что кандидат остался за пределами корня.
+  return !/^(?:\.\.(?:[\\/]|$)|[\\/]|[A-Za-z]:|$)/u.test(relative);
+}
+
 /**
  * Ищет XML объекта метаданных в папке категории выгрузки: сначала глубокая форма
  * `<Root>/<Folder>/<Name>/<Name>.xml`, затем плоская `<Root>/<Folder>/<Name>.xml`.
+ * Имя объекта приходит из `Configuration.xml`, поэтому перед возвратом пути
+ * проверяются безопасность сегментов и то, что кандидат остался внутри корня
+ * конфигурации.
  *
  * Глубокая форма проверяется первой, чтобы сохранить порядок, в котором искали
  * прежние копии этой логики (`MetaPathResolver.resolveXml`,
@@ -59,10 +78,17 @@ export function getObjectLocationFromXml(xmlPath: string): ObjectLocation {
  * для папок, которых нет в реестре.
  */
 export function getObjectXmlCandidates(configRoot: string, folderName: string, objectName: string): string[] {
-  return [
+  const candidates = [
     path.join(configRoot, folderName, objectName, `${objectName}.xml`),
     path.join(configRoot, folderName, `${objectName}.xml`),
   ];
+  if (!candidates.every((candidate) => isPathInsideRoot(configRoot, candidate))) {
+    return [];
+  }
+  if (!isSafeObjectPathSegment(folderName) || !isSafeObjectPathSegment(objectName)) {
+    return [];
+  }
+  return candidates;
 }
 
 export function findObjectXmlInFolder(configRoot: string, folderName: string, objectName: string): string | null {

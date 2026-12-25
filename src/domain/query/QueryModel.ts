@@ -64,12 +64,25 @@ export interface QueryTotals {
   readonly comments?: readonly QueryComment[];
 }
 
+/**
+ * Дополнение группировки итогов `ПЕРИОДАМИ(периодичность, начало, конец)`:
+ * границы периода необязательны, поэтому пропущенный слот хранится как
+ * отсутствующее свойство, а не как пустое выражение.
+ */
+export interface QueryTotalsPeriods {
+  readonly periodicity: QueryExpression;
+  readonly start?: QueryExpression;
+  readonly end?: QueryExpression;
+  readonly comments?: readonly QueryComment[];
+}
+
 export type QueryTotalsGroup =
   | { readonly kind: 'overall'; readonly comments?: readonly QueryComment[] }
   | {
       readonly kind: 'field';
       readonly expression: QueryExpression;
       readonly hierarchy: 'none' | 'hierarchy' | 'onlyHierarchy';
+      readonly periods?: QueryTotalsPeriods;
       readonly comments?: readonly QueryComment[];
     };
 
@@ -131,12 +144,25 @@ export interface QueryUnionBranch {
   readonly comments?: readonly QueryComment[];
 }
 
+/** Таблица в секции `ДЛЯ ИЗМЕНЕНИЯ`/`FOR UPDATE`: имя или псевдоним источника. */
+export interface QueryForUpdateTable {
+  readonly name: string;
+  readonly comments?: readonly QueryComment[];
+}
+
+/** Секция `ДЛЯ ИЗМЕНЕНИЯ [Т1, Т2]`: пустой список означает блокировку всех таблиц запроса. */
+export interface QueryForUpdate {
+  readonly tables: readonly QueryForUpdateTable[];
+  readonly comments?: readonly QueryComment[];
+}
+
 export interface QuerySelectQuery {
   readonly head: QuerySelectBranch;
   readonly unions: readonly QueryUnionBranch[];
   readonly orderBy: readonly QueryOrderItem[];
   readonly autoOrder: boolean;
   readonly totals?: QueryTotals;
+  readonly forUpdate?: QueryForUpdate;
 }
 
 export interface QueryDocument {

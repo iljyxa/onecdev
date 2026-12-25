@@ -76,6 +76,8 @@ export const CLAUSE_KEYWORDS: ReadonlySet<string> = new Set([
   'ИТОГИ',
   'ОБЪЕДИНИТЬ',
   'УНИЧТОЖИТЬ',
+  'ДЛЯ',
+  'ИЗМЕНЕНИЯ',
   'СОЕДИНЕНИЕ',
   'ВНУТРЕННЕЕ',
   'ЛЕВОЕ',
@@ -102,6 +104,8 @@ export const SELECT_LIST_BOUNDARY_KEYWORDS: ReadonlySet<string> = new Set([
   'ОБЪЕДИНИТЬ',
   'ВЫБРАТЬ',
   'УНИЧТОЖИТЬ',
+  'ДЛЯ',
+  'ИЗМЕНЕНИЯ',
   'РАЗЛИЧНЫЕ',
   'ПЕРВЫЕ',
   'ПО',
@@ -132,6 +136,9 @@ export const TOTALS_GROUP_STOP: StopRules = {
     if (keyword === 'ИЕРАРХИЯ') {
       // В ИЕРАРХИИ — часть выражения, а не признак группировки ИТОГИ.
       return keywordOf(previous) !== 'В';
+    }
+    if (keyword === 'ПЕРИОДАМИ') {
+      return true;
     }
     return false;
   },

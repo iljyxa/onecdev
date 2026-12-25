@@ -6,6 +6,8 @@
 import type {
   QueryComment,
   QueryExpression,
+  QueryForUpdate,
+  QueryForUpdateTable,
   QueryFromClause,
   QueryJoin,
   QuerySelectBranch,
@@ -172,6 +174,10 @@ export class SelectQueryParser extends SelectQueryStructureParser {
       indexBy = this.parseIndexBy();
     }
 
+    if (this.isKeywordHere('ДЛЯ')) {
+      query = { ...query, forUpdate: this.parseForUpdate() };
+    }
+
     const leftover = this.currentKeyword();
     if (leftover === 'ОБЪЕДИНИТЬ') {
       throw fail('ОБЪЕДИНИТЬ должно идти до УПОРЯДОЧИТЬ ПО, АВТОУПОРЯДОЧИВАНИЕ и ИТОГИ.');
@@ -185,11 +191,94 @@ export class SelectQueryParser extends SelectQueryStructureParser {
     if (leftover === 'ИТОГИ') {
       throw fail('ИТОГИ указаны повторно или в неверном месте.');
     }
+    if (leftover === 'ИНДЕКСИРОВАТЬ') {
+      throw fail('ИНДЕКСИРОВАТЬ ПО должно идти до ДЛЯ ИЗМЕНЕНИЯ.');
+    }
+    if (leftover === 'ДЛЯ') {
+      throw fail('ДЛЯ ИЗМЕНЕНИЯ указано повторно или в неверном месте.');
+    }
 
     return {
       query,
       ...(headResult.into === undefined ? {} : { into: headResult.into }),
       ...(indexBy === undefined ? {} : { indexBy }),
+    };
+  }
+
+  private parseForUpdate(): QueryForUpdate {
+    const clauseComments = commentsOf(this.current());
+    this.index++;
+    if (!this.isKeywordHere('ИЗМЕНЕНИЯ')) {
+      throw fail('после ДЛЯ ожидается ИЗМЕНЕНИЯ.');
+    }
+    clauseComments.push(...commentsOf(this.current()));
+    this.index++;
+    const tables: QueryForUpdateTable[] = [];
+    if (this.currentRaw() === ',') {
+      throw fail('после ДЛЯ ИЗМЕНЕНИЯ ожидается имя таблицы.');
+    }
+    if (this.canStartForUpdateTable()) {
+      for (;;) {
+        tables.push(this.parseForUpdateTable());
+        const separator = this.current();
+        if (separator?.raw !== ',') {
+          break;
+        }
+        const commaComments = commentsOf(separator);
+        if (commaComments.length > 0) {
+          const last = tables[tables.length - 1];
+          tables[tables.length - 1] = {
+            ...last,
+            comments: [...(last.comments ?? []), ...commaComments],
+          };
+        }
+        this.index++;
+        if (!this.canStartForUpdateTable()) {
+          throw fail('после ДЛЯ ИЗМЕНЕНИЯ ожидается имя таблицы.');
+        }
+      }
+    }
+    return {
+      tables,
+      ...(clauseComments.length === 0 ? {} : { comments: clauseComments }),
+    };
+  }
+
+  private canStartForUpdateTable(): boolean {
+    const token = this.current();
+    if (token?.kind !== 'word') {
+      return false;
+    }
+    const keyword = keywordOf(token);
+    return keyword === undefined || !CLAUSE_STOP.keywords.has(keyword);
+  }
+
+  private parseForUpdateTable(): QueryForUpdateTable {
+    const first = this.current();
+    if (
+      first?.kind !== 'word' ||
+      isReservedAliasWord(first.raw)
+    ) {
+      throw fail('после ДЛЯ ИЗМЕНЕНИЯ ожидается имя таблицы.');
+    }
+    const comments = commentsOf(first);
+    const parts = [first.raw];
+    this.index++;
+    while (this.currentRaw() === '.') {
+      const dot = this.current();
+      comments.push(...commentsOf(dot));
+      this.index++;
+      const part = this.current();
+      if (part?.kind !== 'word') {
+        throw fail('ожидается имя части таблицы после точки.');
+      }
+      comments.push(...commentsOf(part));
+      parts.push(part.raw);
+      this.index++;
+    }
+    return {
+      name: parts.join('.'),
+      ...(comments.length === 0 ? {} : { comments }),
     };
   }
 

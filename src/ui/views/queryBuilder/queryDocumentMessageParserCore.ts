@@ -7,6 +7,8 @@ import type {
   QueryDocument,
   QueryDropStatement,
   QueryExpression,
+  QueryForUpdate,
+  QueryForUpdateTable,
   QueryFromClause,
   QueryJoin,
   QueryOrderItem,
@@ -22,6 +24,7 @@ import type {
   QueryTotalItem,
   QueryTotals,
   QueryTotalsGroup,
+  QueryTotalsPeriods,
   QueryUnionBranch,
 } from '../../../domain/query/QueryModel';
 import {
@@ -58,7 +61,7 @@ function parseSelectQuery(raw: unknown, depth: number): QuerySelectQuery | undef
   const obj = asRecord(raw);
   if (
     obj === undefined ||
-    !hasOnlyKeys(obj, ['head', 'unions', 'orderBy', 'autoOrder', 'totals'])
+    !hasOnlyKeys(obj, ['head', 'unions', 'orderBy', 'autoOrder', 'totals', 'forUpdate'])
   ) {
     return undefined;
   }
@@ -69,14 +72,54 @@ function parseSelectQuery(raw: unknown, depth: number): QuerySelectQuery | undef
   if (head === undefined || unions === undefined || orderBy === undefined || autoOrder === undefined) {
     return undefined;
   }
-  if (obj.totals === undefined) {
-    return { head, unions, orderBy, autoOrder };
+  let totals: QueryTotals | undefined;
+  if (obj.totals !== undefined) {
+    totals = parseTotals(obj.totals, depth + 1);
+    if (totals === undefined) {
+      return undefined;
+    }
   }
-  const totals = parseTotals(obj.totals, depth + 1);
-  if (totals === undefined) {
+  let forUpdate: QueryForUpdate | undefined;
+  if (obj.forUpdate !== undefined) {
+    forUpdate = parseForUpdate(obj.forUpdate, depth + 1);
+    if (forUpdate === undefined) {
+      return undefined;
+    }
+  }
+  return {
+    head,
+    unions,
+    orderBy,
+    autoOrder,
+    ...(totals === undefined ? {} : { totals }),
+    ...(forUpdate === undefined ? {} : { forUpdate }),
+  };
+}
+
+function parseForUpdate(raw: unknown, depth: number): QueryForUpdate | undefined {
+  const obj = asRecord(raw);
+  if (obj === undefined || !hasOnlyKeys(obj, ['tables', 'comments'])) {
     return undefined;
   }
-  return { head, unions, orderBy, autoOrder, totals };
+  const tables = parseList(obj.tables, depth, parseForUpdateTable);
+  const comments = parseOptionalComments(obj.comments, depth);
+  if (tables === undefined || comments === null) {
+    return undefined;
+  }
+  return withOptionalComments({ tables }, comments);
+}
+
+function parseForUpdateTable(raw: unknown, depth: number): QueryForUpdateTable | undefined {
+  const obj = asRecord(raw);
+  if (obj === undefined || !hasOnlyKeys(obj, ['name', 'comments'])) {
+    return undefined;
+  }
+  const name = parseRequiredString(obj, 'name');
+  const comments = parseOptionalComments(obj.comments, depth);
+  if (name === undefined || comments === null) {
+    return undefined;
+  }
+  return withOptionalComments({ name }, comments);
 }
 
 export function parseQueryDocumentDto(raw: unknown): QueryDocument | undefined {
@@ -466,7 +509,10 @@ function parseTotalsGroup(raw: unknown, depth: number): QueryTotalsGroup | undef
     }
     return withOptionalComments({ kind: 'overall' }, comments);
   }
-  if (kind !== 'field' || !hasOnlyKeys(obj, ['kind', 'expression', 'hierarchy', 'comments'])) {
+  if (
+    kind !== 'field' ||
+    !hasOnlyKeys(obj, ['kind', 'expression', 'hierarchy', 'periods', 'comments'])
+  ) {
     return undefined;
   }
   const expression = parseExpressionMessage(obj.expression, depth + 1, expressionHost);
@@ -475,8 +521,57 @@ function parseTotalsGroup(raw: unknown, depth: number): QueryTotalsGroup | undef
   if (expression === undefined || hierarchy === undefined || comments === null) {
     return undefined;
   }
+  let periods: QueryTotalsPeriods | undefined;
+  if (obj.periods !== undefined) {
+    periods = parseTotalsPeriods(obj.periods, depth + 1);
+    if (periods === undefined) {
+      return undefined;
+    }
+  }
   return withOptionalComments(
-    { kind: 'field', expression, hierarchy },
+    {
+      kind: 'field',
+      expression,
+      hierarchy,
+      ...(periods === undefined ? {} : { periods }),
+    },
+    comments
+  );
+}
+
+function parseTotalsPeriods(raw: unknown, depth: number): QueryTotalsPeriods | undefined {
+  const obj = asRecord(raw);
+  if (
+    obj === undefined ||
+    !hasOnlyKeys(obj, ['periodicity', 'start', 'end', 'comments'])
+  ) {
+    return undefined;
+  }
+  const periodicity = parseExpressionMessage(obj.periodicity, depth, expressionHost);
+  const comments = parseOptionalComments(obj.comments, depth);
+  if (periodicity === undefined || comments === null) {
+    return undefined;
+  }
+  let start: QueryExpression | undefined;
+  if (obj.start !== undefined) {
+    start = parseExpressionMessage(obj.start, depth, expressionHost);
+    if (start === undefined) {
+      return undefined;
+    }
+  }
+  let end: QueryExpression | undefined;
+  if (obj.end !== undefined) {
+    end = parseExpressionMessage(obj.end, depth, expressionHost);
+    if (end === undefined) {
+      return undefined;
+    }
+  }
+  return withOptionalComments(
+    {
+      periodicity,
+      ...(start === undefined ? {} : { start }),
+      ...(end === undefined ? {} : { end }),
+    },
     comments
   );
 }

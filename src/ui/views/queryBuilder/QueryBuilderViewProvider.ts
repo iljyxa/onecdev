@@ -100,6 +100,11 @@ function confirmBlockReason(session: QueryBuilderSession): string | undefined {
   return undefined;
 }
 
+interface QueryBuilderPanelStatus {
+  readonly kind: 'error' | 'success' | 'idle';
+  readonly message: string;
+}
+
 /**
  * Панель визуального конструктора запросов 1С: создание запроса в позиции курсора
  * и редактирование существующего статического литерала. Подтверждение применяет
@@ -107,6 +112,12 @@ function confirmBlockReason(session: QueryBuilderSession): string | undefined {
  */
 export class QueryBuilderViewProvider implements vscode.Disposable {
   private entry: QueryBuilderPanelEntry | undefined;
+  /**
+   * Последний статус, отправленный в конкретную панель: webview хранит его
+   * только у себя, а хосту нужно понимать, был ли показан статус блокировки
+   * черновика, чтобы сбросить его после успешного `update`.
+   */
+  private readonly panelStatuses = new WeakMap<vscode.WebviewPanel, QueryBuilderPanelStatus>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -320,15 +331,27 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
       case 'expressionErrors':
         sessionRef.current = { ...session, expressionErrors: message.errors };
         return;
-      case 'update':
+      case 'update': {
+        const hadBlockingDraft = session.lostDraft || session.pendingDocument;
         sessionRef.current = {
           ...session,
           documentModel: message.document,
           lostDraft: false,
           pendingDocument: false,
         };
+        if (hadBlockingDraft) {
+          const lastStatus = this.panelStatuses.get(panel);
+          if (
+            lastStatus !== undefined &&
+            (lastStatus.message === LOST_DRAFT_MESSAGE ||
+              lastStatus.message === PENDING_DOCUMENT_CONFIRM_MESSAGE)
+          ) {
+            this.postStatus(panel, 'idle', '');
+          }
+        }
         this.postPreview(panel, sessionRef.current);
         return;
+      }
       case 'confirm': {
         const blocked = confirmBlockReason(session);
         if (blocked !== undefined) {
@@ -477,6 +500,7 @@ export class QueryBuilderViewProvider implements vscode.Disposable {
   }
 
   private postStatus(panel: vscode.WebviewPanel, kind: 'error' | 'success' | 'idle', message: string): void {
+    this.panelStatuses.set(panel, { kind, message });
     this.postMessage(panel, { type: 'queryBuilderStatus', kind, message });
   }
 

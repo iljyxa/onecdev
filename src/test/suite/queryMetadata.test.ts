@@ -12,6 +12,7 @@ import {
   getQueryTableKindDef,
   type QueryVirtualTableParameter,
 } from '../../domain/query/QueryTableCatalog';
+import { resolveQueryDocumentFields } from '../../domain/query/QueryFieldResolver';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { validateQueryDocument } from '../../domain/query/QueryValidation';
@@ -395,12 +396,22 @@ suite('Конструктор запросов 1С: метаданные и вы
     const root = createAllKindsConfig();
     const service = new QueryMetadataService();
     try {
+      const catalogXml = path.join(root, 'Catalogs', 'Объект_Catalog.xml');
+      // parseObjectXml кэширует по mtimeMs: каждой версии файла назначаем
+      // гарантированно возрастающую метку, не полагаясь на скорость записи.
+      let mtime = Date.now() - 60_000;
+      const assignMtime = (): void => {
+        const time = new Date(mtime);
+        fs.utimesSync(catalogXml, time, time);
+        mtime += 2_000;
+      };
+      assignMtime();
       const valid = service.readTables(root);
       assert.strictEqual(valid.incomplete, undefined);
       assert.ok(valid.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
 
-      const catalogXml = path.join(root, 'Catalogs', 'Объект_Catalog.xml');
       fs.writeFileSync(catalogXml, 'not xml', 'utf-8');
+      assignMtime();
       const broken = service.readTables(root);
       assert.strictEqual(broken.incomplete, true);
       assert.ok(!broken.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
@@ -412,10 +423,7 @@ suite('Конструктор запросов 1С: метаданные и вы
       assert.ok(!missing.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
 
       fs.writeFileSync(catalogXml, xmlForKind('Catalog', 'Объект_Catalog', true), 'utf-8');
-      // parseObjectXml кэширует по mtimeMs: на быстрой перезаписи Windows
-      // может выдать ту же метку времени, поэтому сдвигаем её явно.
-      const restoredTime = new Date(Date.now() + 2000);
-      fs.utimesSync(catalogXml, restoredTime, restoredTime);
+      assignMtime();
       const restored = service.readTables(root);
       assert.strictEqual(restored.incomplete, undefined);
       assert.ok(restored.tables.some((table) => table.name === 'Справочник.Объект_Catalog'));
@@ -1443,6 +1451,156 @@ suite('Конструктор запросов 1С: метаданные и вы
     }
   });
 
+  test('ДанныеГрафика: поля ресурсов связанного графика, отсутствие графика и инвалидация кэша', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-graph-'));
+    try {
+      fs.mkdirSync(path.join(root, 'CalculationRegisters'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'InformationRegisters'), { recursive: true });
+      const calcXml = (name: string, schedule: string): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <CalculationRegister>
+    <Properties>
+      <Name>${name}</Name>
+      <Periodicity>Month</Periodicity>
+      <ActionPeriod>true</ActionPeriod>
+      ${schedule}
+    </Properties>
+    <ChildObjects>
+      <Dimension>${typedProperty('Организация', ['cfg:CatalogRef.Организации'])}</Dimension>
+      <Resource>${typedProperty('Сумма', ['xs:decimal'])}</Resource>
+    </ChildObjects>
+  </CalculationRegister>
+</MetaDataObject>`;
+      const graphXml = (resources: readonly string[]): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <InformationRegister>
+    <Properties>
+      <Name>График</Name>
+      <InformationRegisterPeriodicity>Day</InformationRegisterPeriodicity>
+    </Properties>
+    <ChildObjects>
+      ${resources.join('')}
+    </ChildObjects>
+  </InformationRegister>
+</MetaDataObject>`;
+      const graphPath = path.join(root, 'InformationRegisters', 'График.xml');
+      fs.writeFileSync(
+        graphPath,
+        graphXml([
+          `<Resource>${typedProperty('Значение', ['xs:decimal'], '<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Значение графика</v8:content></v8:item></Synonym>')}</Resource>`,
+          `<Resource>${typedProperty('Отметка', ['xs:string'])}</Resource>`,
+        ]),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(root, 'CalculationRegisters', 'СГрафиком.xml'),
+        calcXml('СГрафиком', '<Schedule>InformationRegister.График</Schedule>'),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(root, 'CalculationRegisters', 'БезГрафика.xml'),
+        calcXml('БезГрафика', '<Schedule/>'),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>
+      <CalculationRegister>СГрафиком</CalculationRegister>
+      <CalculationRegister>БезГрафика</CalculationRegister>
+      <InformationRegister>График</InformationRegister>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+
+      assert.strictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'СГрафиком.xml'))?.properties
+          ?.schedule,
+        'InformationRegister.График'
+      );
+      assert.strictEqual(
+        parseObjectXml(path.join(root, 'CalculationRegisters', 'БезГрафика.xml'))?.properties
+          ?.schedule,
+        undefined
+      );
+
+      const names = new Set(service.listTables(root).map((table) => table.name));
+      assert.ok(names.has('РегистрРасчета.СГрафиком.ДанныеГрафика'));
+      assert.ok(names.has('РегистрРасчета.БезГрафика.ДанныеГрафика'));
+
+      const tableName = 'РегистрРасчета.СГрафиком.ДанныеГрафика';
+      const schema = service.getTableSchema(root, tableName);
+      assert.ok(schema, tableName);
+      const byName = new Map(schema.fields.map((field) => [field.name, field]));
+      for (const suffix of ['БазовыйПериод', 'ПериодДействия', 'ПериодРегистрации', 'ФактическийПериодДействия']) {
+        assert.deepStrictEqual(byName.get(`Значение${suffix}`), {
+          name: `Значение${suffix}`,
+          synonym: `Значение графика${suffix}`,
+          type: 'Число',
+        });
+        assert.deepStrictEqual(byName.get(`Отметка${suffix}`), {
+          name: `Отметка${suffix}`,
+          synonym: `Отметка${suffix}`,
+          type: 'Строка',
+        });
+      }
+      assert.deepStrictEqual(service.getTableFields(root, tableName), schema.fields);
+      assert.deepStrictEqual(
+        service.getTableFields(root, 'CalculationRegister.СГрафиком.ScheduleData'),
+        schema.fields
+      );
+
+      const parsed = parseQueryDocument(
+        'ВЫБРАТЬ * ПОМЕСТИТЬ ВтГрафик ИЗ РегистрРасчета.СГрафиком.ДанныеГрафика КАК Г'
+      );
+      if (!parsed.ok) {
+        assert.fail(parsed.reason);
+      }
+      const resolved = resolveQueryDocumentFields(parsed.document, {
+        metadataFields: { [tableName]: schema.fields },
+      });
+      assert.deepStrictEqual(
+        resolved.tempTables['ВтГрафик'].map((field) => field.name),
+        schema.fields.map((field) => field.name)
+      );
+
+      const withoutGraph = service.getTableFields(
+        root,
+        'РегистрРасчета.БезГрафика.ДанныеГрафика'
+      );
+      const withoutNames = withoutGraph.map((field) => field.name);
+      assert.ok(withoutNames.includes('Сумма'));
+      assert.ok(withoutNames.includes('Период'));
+      assert.ok(!withoutNames.some((name) => name.startsWith('Значение')), withoutNames.join(', '));
+      assert.ok(!withoutNames.some((name) => name.startsWith('Отметка')), withoutNames.join(', '));
+
+      fs.writeFileSync(
+        graphPath,
+        graphXml([`<Resource>${typedProperty('Новое', ['xs:dateTime'])}</Resource>`]),
+        'utf-8'
+      );
+      const graphTime = new Date(Date.now() + 4000);
+      fs.utimesSync(graphPath, graphTime, graphTime);
+      const updated = service.getTableFields(root, tableName);
+      const updatedNames = updated.map((field) => field.name);
+      assert.ok(updatedNames.includes('НовоеБазовыйПериод'));
+      assert.ok(!updatedNames.includes('ЗначениеБазовыйПериод'));
+      assert.deepStrictEqual(
+        service.getTableSchema(root, tableName)?.fields,
+        updated
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('базовые регистры расчёта: таблицы Базовые<Имя>/Base<Имя>, параметры, валидация и roundtrip', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-base-regs-'));
     try {
@@ -1489,6 +1647,25 @@ suite('Конструктор запросов 1С: метаданные и вы
         'utf-8'
       );
       fs.writeFileSync(
+        path.join(root, 'CalculationRegisters', 'Базовый.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <CalculationRegister>
+    <Properties>
+      <Name>Базовый</Name>
+      <Periodicity>Month</Periodicity>
+      <ActionPeriod>true</ActionPeriod>
+    </Properties>
+    <ChildObjects>
+      <Dimension>${typedProperty('Сотрудник', ['cfg:CatalogRef.Сотрудники'])}</Dimension>
+      <Resource>${typedProperty('Оклад', ['xs:decimal'])}</Resource>
+      <Attribute>${typedProperty('Примечание', ['xs:string'])}</Attribute>
+    </ChildObjects>
+  </CalculationRegister>
+</MetaDataObject>`,
+        'utf-8'
+      );
+      fs.writeFileSync(
         path.join(root, 'Configuration.xml'),
         `<?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
@@ -1498,6 +1675,7 @@ suite('Конструктор запросов 1С: метаданные и вы
       <CalculationRegister>Начисления</CalculationRegister>
       <CalculationRegister>БезБазовых</CalculationRegister>
       <CalculationRegister>ПустыеБазовые</CalculationRegister>
+      <CalculationRegister>Базовый</CalculationRegister>
     </ChildObjects>
   </Configuration>
 </MetaDataObject>`,
@@ -1541,12 +1719,36 @@ suite('Конструктор запросов 1С: метаданные и вы
         assert.ok(schema, canonicalTable);
         assert.strictEqual(schema.table.name, canonicalTable);
         assert.strictEqual(schema.virtualTable?.name, canonical);
-        assert.ok(schema.fields.some((field) => field.name === 'Сумма' && field.type === 'Число'));
-        assert.ok(
-          schema.fields.some(
-            (field) => field.name === 'Организация' && field.type === 'Справочник.Организации'
-          )
-        );
+        const fieldNames = schema.fields.map((field) => field.name);
+        for (const derived of ['Период', 'Разрез', 'База', 'ВидРасчета', 'Регистратор', 'ПериодДействия']) {
+          assert.ok(fieldNames.includes(derived), `${canonicalTable}: ${derived}`);
+        }
+        if (baseName === 'Базовый') {
+          assert.ok(
+            schema.fields.some((field) => field.name === 'Оклад' && field.type === 'Число'),
+            `${canonicalTable}: поля базового регистра`
+          );
+          assert.ok(
+            schema.fields.some(
+              (field) => field.name === 'Сотрудник' && field.type === 'Справочник.Сотрудники'
+            ),
+            `${canonicalTable}: измерение базового регистра`
+          );
+          assert.ok(
+            schema.fields.some((field) => field.name === 'Примечание' && field.type === 'Строка'),
+            `${canonicalTable}: реквизит базового регистра`
+          );
+          assert.ok(!fieldNames.includes('Сумма'), `${canonicalTable}: не должно быть полей основного`);
+          assert.ok(!fieldNames.includes('Организация'), canonicalTable);
+        } else {
+          // Не найденный в выгрузке базовый регистр использует фолбэк на поля основного.
+          assert.ok(schema.fields.some((field) => field.name === 'Сумма' && field.type === 'Число'));
+          assert.ok(
+            schema.fields.some(
+              (field) => field.name === 'Организация' && field.type === 'Справочник.Организации'
+            )
+          );
+        }
         assert.deepStrictEqual(service.getTableFields(root, `CalculationRegister.Начисления.${alias}`), schema.fields);
         const aliasSchema = service.getTableSchema(
           root,
@@ -1635,6 +1837,57 @@ suite('Конструктор запросов 1С: метаданные и вы
       );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('имена объектов из Configuration.xml не читают XML за пределами корня конфигурации', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-traversal-'));
+    const root = path.join(parent, 'Конфигурация');
+    try {
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      const catalogXml = (name: string): string =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <Catalog>
+    <Properties><Name>${name}</Name></Properties>
+    <ChildObjects>
+      <Attribute>${typedProperty('Поле', ['xs:string'])}</Attribute>
+    </ChildObjects>
+  </Catalog>
+</MetaDataObject>`;
+      fs.writeFileSync(path.join(parent, 'outside.xml'), catalogXml('outside'), 'utf-8');
+      fs.writeFileSync(path.join(parent, 'outside'), catalogXml('outside'), 'utf-8');
+      fs.writeFileSync(path.join(root, 'Catalogs', 'Нормальный.xml'), catalogXml('Нормальный'), 'utf-8');
+      const names = ['Нормальный', '../../outside', '..\\outside', '/abs', 'C:\\abs', 'a/b'];
+      fs.writeFileSync(
+        path.join(root, 'Configuration.xml'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>${names
+      .map((name) => `<Catalog>${name}</Catalog>`)
+      .join('')}</ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+
+      const result = service.readTables(root);
+      assert.strictEqual(result.incomplete, true);
+      assert.deepStrictEqual(
+        result.tables.map((table) => table.name),
+        ['Справочник.Нормальный']
+      );
+      const normalFields = service.getTableFields(root, 'Справочник.Нормальный').map((field) => field.name);
+      assert.ok(normalFields.includes('Ссылка'));
+      assert.ok(normalFields.includes('Поле'));
+      for (const name of names.slice(1)) {
+        assert.deepStrictEqual(service.getTableFields(root, `Справочник.${name}`), []);
+        assert.strictEqual(service.getTableSchema(root, `Справочник.${name}`), undefined);
+      }
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
     }
   });
 });

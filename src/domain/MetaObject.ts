@@ -34,6 +34,8 @@ export interface MetaObjectProperties {
   readonly actionPeriod?: boolean;
   /** Имена базовых регистров расчёта из `<BaseCalculationRegisters>`. */
   readonly baseCalculationRegisters?: readonly string[];
+  /** Ссылка на регистр сведений-график из `<Schedule>` регистра расчёта. */
+  readonly schedule?: string;
 }
 
 /**

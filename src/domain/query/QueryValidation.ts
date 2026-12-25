@@ -312,6 +312,32 @@ function validateSelectQuery(ctx: ValidationContext, stmt: StatementContext, que
   if (query.totals !== undefined) {
     validateTotals(ctx, stmt, query.totals, depth, where);
   }
+  if (query.forUpdate !== undefined) {
+    validateForUpdate(ctx, query.forUpdate, where);
+  }
+}
+
+function validateForUpdate(ctx: ValidationContext, forUpdate: unknown, where: string): void {
+  if (!isRecord(forUpdate)) {
+    ctx.errors.push(`${where}: раздел ДЛЯ ИЗМЕНЕНИЯ имеет некорректную структуру.`);
+    return;
+  }
+  validateComments(ctx, forUpdate.comments, `${where}: ДЛЯ ИЗМЕНЕНИЯ`);
+  const tables = asArray(forUpdate.tables);
+  if (tables === undefined) {
+    ctx.errors.push(`${where}: список таблиц ДЛЯ ИЗМЕНЕНИЯ имеет некорректный вид.`);
+    return;
+  }
+  for (let index = 0; index < tables.length; index++) {
+    const table = tables[index];
+    const tableWhere = `${where}: таблица ДЛЯ ИЗМЕНЕНИЯ ${String(index + 1)}`;
+    if (!isRecord(table)) {
+      ctx.errors.push(`${tableWhere}: некорректная структура.`);
+      continue;
+    }
+    validateComments(ctx, table.comments, tableWhere);
+    validateTableName(ctx, table.name, tableWhere);
+  }
 }
 
 function validateSelectBranch(ctx: ValidationContext, stmt: StatementContext, branch: unknown, depth: number, where: string): void {
@@ -628,7 +654,35 @@ function validateTotals(ctx: ValidationContext, stmt: StatementContext, totals: 
       ) {
         ctx.errors.push(`${groupWhere}: некорректный признак ИЕРАРХИЯ.`);
       }
+      if (group.periods !== undefined) {
+        validateTotalsPeriods(ctx, stmt, group.periods, depth, groupWhere);
+      }
     }
+  }
+}
+
+function validateTotalsPeriods(
+  ctx: ValidationContext,
+  stmt: StatementContext,
+  periods: unknown,
+  depth: number,
+  where: string
+): void {
+  if (!isRecord(periods)) {
+    ctx.errors.push(`${where}: раздел ПЕРИОДАМИ имеет некорректную структуру.`);
+    return;
+  }
+  validateComments(ctx, periods.comments, `${where}: ПЕРИОДАМИ`);
+  if (periods.periodicity === undefined) {
+    ctx.errors.push(`${where}: в ПЕРИОДАМИ не указана периодичность.`);
+  } else {
+    validateExpression(ctx, stmt, periods.periodicity, depth, `${where}: ПЕРИОДАМИ`, false);
+  }
+  if (periods.start !== undefined) {
+    validateExpression(ctx, stmt, periods.start, depth, `${where}: ПЕРИОДАМИ`, false);
+  }
+  if (periods.end !== undefined) {
+    validateExpression(ctx, stmt, periods.end, depth, `${where}: ПЕРИОДАМИ`, false);
   }
 }
 

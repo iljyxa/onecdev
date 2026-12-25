@@ -1331,4 +1331,76 @@ suite('Конструктор запросов 1С: валидация доку�
       'комментарии'
     );
   });
+
+  test('ДЛЯ ИЗМЕНЕНИЯ и ПЕРИОДАМИ: структура, имена, комментарии и выражения', () => {
+    assertValid('ВЫБРАТЬ 1 ИЗ Т ДЛЯ ИЗМЕНЕНИЯ');
+    assertValid('SELECT 1 FROM T FOR UPDATE T, U');
+    assertValid('ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя,,)');
+    assertValid('ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ИЕРАРХИЯ ПЕРИОДАМИ(Неделя, &Н, &К)');
+
+    const base = parseOk(
+      'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя) ДЛЯ ИЗМЕНЕНИЯ Т'
+    );
+    const statement = base.statements[0];
+    if (statement.kind !== 'select') {
+      assert.fail('ожидалась инструкция ВЫБРАТЬ');
+    }
+    const withQuery = (patch: Record<string, unknown>): QueryDocument => ({
+      statements: [{ ...statement, query: { ...statement.query, ...patch } }],
+    });
+    const withPeriods = (periods: unknown): QueryDocument =>
+      withQuery({
+        totals: {
+          aggregates: [],
+          groupBy: [
+            {
+              kind: 'field',
+              expression: { kind: 'literal', literalKind: 'number', raw: '1' },
+              hierarchy: 'none',
+              periods,
+            },
+          ],
+        },
+      });
+
+    assertInvalid(withQuery({ forUpdate: 'нет' }), 'ДЛЯ ИЗМЕНЕНИЯ');
+    assertInvalid(withQuery({ forUpdate: { tables: 'нет' } }), 'список таблиц ДЛЯ ИЗМЕНЕНИЯ');
+    assertInvalid(withQuery({ forUpdate: { tables: [null] } }), 'некорректная структура');
+    assertInvalid(
+      withQuery({ forUpdate: { tables: [{ name: 'Плохое Имя' }] } }),
+      'некорректное имя таблицы'
+    );
+    assertInvalid(
+      withQuery({
+        forUpdate: {
+          tables: [{ name: 'Т', comments: [{ kind: 'line', raw: 'без слэшей' }] }],
+        },
+      }),
+      'комментарии'
+    );
+
+    assertInvalid(withPeriods(null), 'ПЕРИОДАМИ');
+    assertInvalid(withPeriods({}), 'периодичность');
+    assertInvalid(
+      withPeriods({
+        periodicity: { kind: 'name', parts: ['Неделя'] },
+        start: { kind: 'unknown' },
+      }),
+      'неизвестный вид выражения'
+    );
+    assertInvalid(
+      withPeriods({
+        periodicity: { kind: 'name', parts: ['Неделя'] },
+        end: { kind: 'literal', literalKind: 'number', raw: '' },
+      }),
+      'литерал'
+    );
+    assertInvalid(
+      withPeriods({
+        periodicity: { kind: 'name', parts: ['Неделя'] },
+        comments: [{ kind: 'line', raw: 'без слэшей' }],
+      }),
+      'комментарии'
+    );
+  });
 });

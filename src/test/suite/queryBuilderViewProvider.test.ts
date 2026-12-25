@@ -1144,8 +1144,18 @@ suite('Конструктор запросов 1С: панель и правки
     assert.strictEqual(panel.isDisposed(), false);
 
     const fixed = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
+    panel.posted.length = 0;
     panel.receive({ type: 'update', document: fixed });
     assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    assert.ok(
+      panel.posted.some(
+        (message) =>
+          (message as { type?: string }).type === 'queryBuilderStatus' &&
+          (message as { kind?: string }).kind === 'idle' &&
+          (message as { message?: string }).message === ''
+      ),
+      'статус блокировки черновика должен сброситься после update'
+    );
     panel.receive({ type: 'confirm', document: fixed });
     await waitFor(() => panel.isDisposed(), 'панель закрыта после исправления');
     assert.ok(editor.document.getText().includes('Справочник.Валюты'));
@@ -1187,11 +1197,72 @@ suite('Конструктор запросов 1С: панель и правки
     assert.strictEqual(editor.document.getText(), content);
 
     const fixed = parseOk('ВЫБРАТЬ А ИЗ Справочник.Валюты');
+    panel.posted.length = 0;
     panel.receive({ type: 'update', document: fixed });
     assert.deepStrictEqual(lastPreview(panel).validationErrors, []);
+    assert.ok(
+      panel.posted.some(
+        (message) =>
+          (message as { type?: string }).type === 'queryBuilderStatus' &&
+          (message as { kind?: string }).kind === 'idle' &&
+          (message as { message?: string }).message === ''
+      ),
+      'статус потерянного черновика должен сброситься после update'
+    );
     panel.receive({ type: 'confirm', document: fixed });
     await waitFor(() => panel.isDisposed(), 'панель закрыта после синхронизации');
     assert.ok(editor.document.getText().includes('Справочник.Валюты'));
+  });
+
+  test('статус блокировки сбрасывается только при снятии блокирующего черновика', async () => {
+    const content = 'Исходный;';
+    const editor = await openEditor(content);
+    editor.selection = new vscode.Selection(0, 0, 0, 0);
+    provider.create(editor, ENTRIES);
+    const panel = panels.panels[0];
+
+    panel.receive({ type: 'update', document: SIMPLE_DOCUMENT });
+    panel.receive({ type: 'documentPending' });
+    panel.posted.length = 0;
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    assert.ok(lastStatus(panel).message.includes('синхронизирован'));
+    panel.posted.length = 0;
+    panel.receive({ type: 'update', document: SIMPLE_DOCUMENT });
+    assert.ok(
+      panel.posted.some(
+        (message) =>
+          (message as { type?: string }).type === 'queryBuilderStatus' &&
+          (message as { kind?: string }).kind === 'idle' &&
+          (message as { message?: string }).message === ''
+      )
+    );
+
+    // Блокирующий черновик без ранее отправленного статуса: сбрасывать нечего.
+    panel.receive({ type: 'documentPending' });
+    panel.posted.length = 0;
+    panel.receive({ type: 'update', document: SIMPLE_DOCUMENT });
+    assert.ok(
+      !panel.posted.some(
+        (message) => (message as { type?: string }).type === 'queryBuilderStatus'
+      )
+    );
+
+    // Чужой статус после потерянного черновика не стирается.
+    panel.receive({ type: 'expressionErrors', errors: ['Ошибка выражения.'] });
+    panel.receive({ type: 'ready' });
+    panel.receive(null);
+    assert.ok(lastStatus(panel).message.includes('Некорректное сообщение'));
+    panel.posted.length = 0;
+    panel.receive({ type: 'update', document: SIMPLE_DOCUMENT });
+    assert.ok(
+      !panel.posted.some(
+        (message) =>
+          (message as { type?: string }).type === 'queryBuilderStatus' &&
+          (message as { kind?: string }).kind === 'idle'
+      )
+    );
+    panel.receive({ type: 'confirm', document: SIMPLE_DOCUMENT });
+    await waitFor(() => panel.isDisposed(), 'подтверждение работает после снятия флага');
   });
 
   test('объект, добавленный в XML после открытия панели, проходит актуальную проверку каталога', async () => {

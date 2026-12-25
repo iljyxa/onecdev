@@ -12,6 +12,7 @@ import type {
 } from './QueryModel';
 import {
   appendExpressionComments,
+  appendForUpdateComments,
   appendQueryTrailingComments,
 } from './QueryDocumentComments';
 import { mapComments } from './QueryExpressionComments';
@@ -190,7 +191,13 @@ export function parseQueryDocument(source: string): QueryDocumentParseResult {
       let terminated = false;
       if (index < tokens.length && tokens[index].raw === ';') {
         const semicolonComments = commentsOf(tokens[index]);
-        if (indexBy !== undefined) {
+        if (query.forUpdate !== undefined) {
+          // ДЛЯ ИЗМЕНЕНИЯ печатается после ИНДЕКСИРОВАТЬ ПО и всего запроса.
+          query = {
+            ...query,
+            forUpdate: appendForUpdateComments(query.forUpdate, semicolonComments),
+          };
+        } else if (indexBy !== undefined) {
           // Комментарий перед ; стоит после списка индексирования, а генератор
           // печатает его позже запроса: прикрепляем к последнему полю списка.
           const lastIndex = indexBy.length - 1;

@@ -125,5 +125,15 @@ suite('MetaPathResolver', () => {
 
       assert.strictEqual(result, null);
     });
+
+    test('не разрешает чтение XML за пределами корня по имени из Configuration.xml', () => {
+      const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-resolve-xml-'));
+      fs.writeFileSync(path.join(tempRoot, 'outside.xml'), '<MetaDataObject/>', 'utf-8');
+      const resolver = new MetaPathResolver();
+      const root = path.join(tempRoot, 'config');
+      fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
+      assert.strictEqual(resolver.resolveXml(root, 'Catalog', '../../outside'), null);
+      assert.deepStrictEqual(resolver.resolveXmlCandidates(root, 'Catalog', '../../outside'), []);
+    });
   });
 });

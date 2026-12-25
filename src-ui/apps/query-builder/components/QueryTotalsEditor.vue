@@ -58,6 +58,72 @@
           <option value="hierarchy">ИЕРАРХИЯ</option>
           <option value="onlyHierarchy">ТОЛЬКО ИЕРАРХИЯ</option>
         </select>
+        <template v-if="group.periods">
+          <div class="periods-editor">
+            <div class="section-title">ПЕРИОДАМИ</div>
+            <QueryExpressionInput
+              :model-value="group.periods.periodicity"
+              :available-fields="availableFields"
+              @update:modelValue="setGroupPeriodicity(index, $event)"
+            />
+            <label class="comments-label">Комментарии ПЕРИОДАМИ
+              <textarea
+                rows="1"
+                :value="commentsToText(group.periods.comments)"
+                @change="setGroupPeriodsComments(index, ($event.target as HTMLTextAreaElement).value)"
+              />
+            </label>
+            <div class="row">
+              <template v-if="group.periods.start">
+                <QueryExpressionInput
+                  :model-value="group.periods.start"
+                  :available-fields="availableFields"
+                  @update:modelValue="setGroupPeriodsStart(index, $event)"
+                />
+                <button
+                  type="button"
+                  class="secondary"
+                  @click="clearGroupPeriodsStart(index)"
+                >Убрать начало</button>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="secondary"
+                @click="setGroupPeriodsStart(index, { kind: 'parameter', name: 'Начало' })"
+              >Добавить начало</button>
+              <template v-if="group.periods.end">
+                <QueryExpressionInput
+                  :model-value="group.periods.end"
+                  :available-fields="availableFields"
+                  @update:modelValue="setGroupPeriodsEnd(index, $event)"
+                />
+                <button
+                  type="button"
+                  class="secondary"
+                  @click="clearGroupPeriodsEnd(index)"
+                >Убрать конец</button>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="secondary"
+                @click="setGroupPeriodsEnd(index, { kind: 'parameter', name: 'Конец' })"
+              >Добавить конец</button>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="secondary"
+            @click="removeGroupPeriods(index)"
+          >Убрать ПЕРИОДАМИ</button>
+        </template>
+        <button
+          v-else
+          type="button"
+          class="secondary"
+          @click="addGroupPeriods(index)"
+        >Добавить ПЕРИОДАМИ</button>
       </template>
       <label class="comments-label">Комментарии
         <textarea
@@ -89,6 +155,7 @@ import type {
   QueryTotalItem,
   QueryTotals,
   QueryTotalsGroup,
+  QueryTotalsPeriods,
 } from '../../../../src/domain/query/QueryModel';
 import { commentsToText, withComments } from '../comments';
 import QueryExpressionInput from './QueryExpressionInput.vue';
@@ -218,6 +285,69 @@ function setGroupHierarchy(index: number, event: Event): void {
 
 function setGroupComments(index: number, text: string): void {
   setGroupUpdate(index, (group) => withComments(group, text));
+}
+
+function setGroupPeriodsUpdate(
+  index: number,
+  update: (periods: QueryTotalsPeriods) => QueryTotalsPeriods
+): void {
+  setGroupUpdate(index, (group) => {
+    if (group.kind !== 'field' || group.periods === undefined) {
+      return group;
+    }
+    return { ...group, periods: update(group.periods) };
+  });
+}
+
+function addGroupPeriods(index: number): void {
+  setGroupUpdate(index, (group) =>
+    group.kind === 'field' && group.periods === undefined
+      ? { ...group, periods: { periodicity: { kind: 'name', parts: ['Месяц'] } } }
+      : group
+  );
+}
+
+function removeGroupPeriods(index: number): void {
+  setGroupUpdate(index, (group) => {
+    if (group.kind !== 'field' || group.periods === undefined) {
+      return group;
+    }
+    const rest = { ...group };
+    Reflect.deleteProperty(rest, 'periods');
+    return rest;
+  });
+}
+
+function setGroupPeriodicity(index: number, expression: QueryExpression): void {
+  setGroupPeriodsUpdate(index, (periods) => ({ ...periods, periodicity: expression }));
+}
+
+function setGroupPeriodsComments(index: number, text: string): void {
+  setGroupPeriodsUpdate(index, (periods) => withComments(periods, text));
+}
+
+function setGroupPeriodsStart(index: number, expression: QueryExpression): void {
+  setGroupPeriodsUpdate(index, (periods) => ({ ...periods, start: expression }));
+}
+
+function clearGroupPeriodsStart(index: number): void {
+  setGroupPeriodsUpdate(index, (periods) => {
+    const rest = { ...periods };
+    Reflect.deleteProperty(rest, 'start');
+    return rest;
+  });
+}
+
+function setGroupPeriodsEnd(index: number, expression: QueryExpression): void {
+  setGroupPeriodsUpdate(index, (periods) => ({ ...periods, end: expression }));
+}
+
+function clearGroupPeriodsEnd(index: number): void {
+  setGroupPeriodsUpdate(index, (periods) => {
+    const rest = { ...periods };
+    Reflect.deleteProperty(rest, 'end');
+    return rest;
+  });
 }
 
 function setGroupUpdate(

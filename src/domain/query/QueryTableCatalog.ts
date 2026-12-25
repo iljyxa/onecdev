@@ -19,10 +19,17 @@ export interface QueryVirtualFieldDef {
   readonly type?: string;
 }
 
-export type QueryVirtualFieldSource = 'dimensions' | 'resources' | 'attributes' | 'all';
+export type QueryVirtualFieldSource =
+  | 'dimensions'
+  | 'resources'
+  | 'attributes'
+  | 'standard'
+  | 'all';
 
 export type QueryVirtualFieldRule =
   | { readonly kind: 'objectField'; readonly source: QueryVirtualFieldSource; readonly suffix?: string; readonly type?: string }
+  /** Производное поле ресурса связанного графика (регистра сведений из `<Schedule>`). */
+  | { readonly kind: 'graphResource'; readonly suffix: string }
   | { readonly kind: 'static'; readonly field: QueryVirtualFieldDef };
 
 export interface QueryVirtualConditionalFieldRule {
@@ -77,10 +84,10 @@ function objectField(source: QueryVirtualFieldSource, suffix?: string): QueryVir
   };
 }
 
-function staticField(name: string, type: string): QueryVirtualFieldRule {
+function staticField(name: string, type?: string): QueryVirtualFieldRule {
   return {
     kind: 'static',
-    field: { name, synonym: name, type },
+    field: { name, synonym: name, ...(type === undefined ? {} : { type }) },
   };
 }
 
@@ -184,11 +191,36 @@ const GRAPH_PARAMETERS: readonly QueryVirtualTableParameter[] = [
   parameter('Условие', true, true, 'Условие отбора и параметры данных графика.'),
 ];
 
+// Ресурсы связанного с регистром расчёта графика попадают в «ДанныеГрафика»
+// производными полями для четырёх периодов. Суффиксы согласованы со стилем
+// имён каталога (без пробелов); их написание и состав требуют сверки с
+// официальной справкой целевой платформы.
+export const QUERY_GRAPH_PERIOD_SUFFIXES: readonly string[] = [
+  'БазовыйПериод',
+  'ПериодДействия',
+  'ПериодРегистрации',
+  'ФактическийПериодДействия',
+];
+
 const SUBCONTO_FIELDS: readonly QueryVirtualFieldRule[] = [1, 2, 3].map((index) =>
   staticField(`Субконто${String(index)}`, 'Составной')
 );
 
 const PERIOD_FIELD = staticField('Период', 'Дата');
+
+// Поля виртуальной таблицы базового регистра расчёта: собственные поля
+// базового регистра, стандартные реквизиты таблицы и производные «Разрез»/
+// «База». Типы и полный состав производных полей требуют сверки со справкой.
+const BASE_REGISTER_TABLE_FIELDS: readonly QueryVirtualFieldRule[] = [
+  objectField('dimensions'),
+  objectField('resources'),
+  objectField('attributes'),
+  objectField('standard'),
+  PERIOD_FIELD,
+  staticField('Разрез'),
+  staticField('База'),
+];
+
 const PERIOD_CONDITIONAL_FIELDS: readonly QueryVirtualConditionalFieldRule[] = [
   { requirePeriodicity: true, field: { name: 'Период', synonym: 'Период', type: 'Дата' } },
 ];
@@ -414,6 +446,9 @@ export const QUERY_TABLE_KIND_DEFS: Readonly<Partial<Record<MetaKind, QueryTable
           objectField('resources'),
           objectField('attributes'),
           PERIOD_FIELD,
+          ...QUERY_GRAPH_PERIOD_SUFFIXES.map(
+            (suffix): QueryVirtualFieldRule => ({ kind: 'graphResource', suffix })
+          ),
         ],
       },
       {
@@ -594,12 +629,7 @@ function baseRegisterVirtualTableDef(baseRegisterName: string): QueryVirtualTabl
     aliases: [latin ? russian : english],
     requiresPeriodicity: false,
     parameters: CALCULATION_PARAMETERS,
-    fields: [
-      objectField('dimensions'),
-      objectField('resources'),
-      objectField('attributes'),
-      PERIOD_FIELD,
-    ],
+    fields: BASE_REGISTER_TABLE_FIELDS,
   };
   BASE_REGISTER_TABLE_DEFS.set(name, def);
   return def;
@@ -633,6 +663,11 @@ export function isQueryBaseRegisterTableName(virtualTableName: string): boolean 
   return parseBaseRegisterTableSuffix(virtualTableName) !== undefined;
 }
 
+/** Имя базового регистра из имени виртуальной таблицы `Базовые<Имя>`/`Base<Имя>`. */
+export function getQueryBaseRegisterName(virtualTableName: string): string | undefined {
+  return parseBaseRegisterTableSuffix(virtualTableName);
+}
+
 export function findQueryVirtualTableDef(
   kind: MetaKind,
   virtualTableName: string,
@@ -664,7 +699,10 @@ export interface QueryObjectFieldGroups {
 export function buildVirtualTableFields(
   def: QueryVirtualTableDef,
   groups: QueryObjectFieldGroups,
-  options?: { readonly periodic?: boolean }
+  options?: {
+    readonly periodic?: boolean;
+    readonly scheduleResources?: readonly QueryMetadataFieldDto[];
+  }
 ): readonly QueryMetadataFieldDto[] {
   const result: QueryMetadataFieldDto[] = [];
   const seen = new Set<string>();
@@ -685,6 +723,18 @@ export function buildVirtualTableFields(
   for (const rule of def.fields) {
     if (rule.kind === 'static') {
       addStatic(rule.field);
+      continue;
+    }
+    if (rule.kind === 'graphResource') {
+      for (const field of options?.scheduleResources ?? []) {
+        const suffix = rule.suffix;
+        const synonym = field.synonym ?? field.name;
+        add({
+          name: `${field.name}${suffix}`,
+          synonym: `${synonym}${suffix}`,
+          ...(field.type === undefined ? {} : { type: field.type }),
+        });
+      }
       continue;
     }
     const sourceFields = selectVirtualSourceFields(rule.source, groups);
@@ -718,6 +768,8 @@ function selectVirtualSourceFields(
       return groups.resources;
     case 'attributes':
       return groups.attributes;
+    case 'standard':
+      return groups.standard;
     case 'all':
       return [...groups.dimensions, ...groups.resources, ...groups.attributes];
   }

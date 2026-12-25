@@ -9,6 +9,7 @@ import type {
   QueryDocument,
   QueryExpression,
   QueryExplicitJoin,
+  QueryForUpdate,
   QueryJoinKind,
   QueryOrderItem,
   QuerySelectBranch,
@@ -22,6 +23,7 @@ import type {
   QueryTotalItem,
   QueryTotals,
   QueryTotalsGroup,
+  QueryTotalsPeriods,
 } from './QueryModel';
 import { formatQueryExpression } from './QueryExpressionFormatter';
 
@@ -112,7 +114,8 @@ function formatStatement(statement: QueryStatement): string[] {
 }
 
 function formatSelectStatement(statement: QuerySelectStatement): string[] {
-  const lines = formatQuery(statement.query, 0, statement.into);
+  // ДЛЯ ИЗМЕНЕНИЯ идёт в конце инструкции, после списка ИНДЕКСИРОВАТЬ ПО.
+  const lines = formatQuery(statement.query, 0, statement.into, false);
   if (statement.indexBy !== undefined && statement.indexBy.length > 0) {
     lines.push('ИНДЕКСИРОВАТЬ ПО');
     for (let index = 0; index < statement.indexBy.length; index++) {
@@ -121,10 +124,18 @@ function formatSelectStatement(statement: QuerySelectStatement): string[] {
       lines.push(`\t${formatExpressionAt(item, 1)}${comma}`);
     }
   }
+  if (statement.query.forUpdate !== undefined) {
+    lines.push(...formatForUpdate(statement.query.forUpdate, 0));
+  }
   return lines;
 }
 
-function formatQuery(query: QuerySelectQuery, level: number, into?: string): string[] {
+function formatQuery(
+  query: QuerySelectQuery,
+  level: number,
+  into?: string,
+  includeForUpdate = true
+): string[] {
   const lines: string[] = [];
   lines.push(...formatBranch(query.head, level, into));
   for (const union of query.unions) {
@@ -146,6 +157,19 @@ function formatQuery(query: QuerySelectQuery, level: number, into?: string): str
   if (query.totals !== undefined) {
     lines.push(...formatTotals(query.totals, level));
   }
+  if (includeForUpdate && query.forUpdate !== undefined) {
+    lines.push(...formatForUpdate(query.forUpdate, level));
+  }
+  return lines;
+}
+
+function formatForUpdate(forUpdate: QueryForUpdate, level: number): string[] {
+  const lines: string[] = [];
+  pushCommentLines(lines, forUpdate.comments, level);
+  const tables = forUpdate.tables
+    .map((table) => `${formatInlineComments(table.comments, level)}${table.name}`)
+    .join(', ');
+  lines.push(`${indent(level)}ДЛЯ ИЗМЕНЕНИЯ${tables === '' ? '' : ` ${tables}`}`);
   return lines;
 }
 
@@ -330,8 +354,21 @@ function formatTotalsGroup(
       : group.hierarchy === 'hierarchy'
         ? ' ИЕРАРХИЯ'
         : '';
+  const periods =
+    group.periods === undefined
+      ? ''
+      : ` ${formatInlineComments(group.periods.comments, level)}${formatPeriodsGroup(group.periods, level)}`;
   lines.push(
-    `${indent(level)}${formatExpressionAt(group.expression, level)}${hierarchy}${comma}`
+    `${indent(level)}${formatExpressionAt(group.expression, level)}${hierarchy}${periods}${comma}`
   );
   return lines;
+}
+
+function formatPeriodsGroup(periods: QueryTotalsPeriods, level: number): string {
+  const args = [
+    formatExpressionAt(periods.periodicity, level),
+    periods.start === undefined ? '' : formatExpressionAt(periods.start, level),
+    periods.end === undefined ? '' : formatExpressionAt(periods.end, level),
+  ];
+  return `ПЕРИОДАМИ(${args.join(', ')})`;
 }

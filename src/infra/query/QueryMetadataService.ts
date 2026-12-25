@@ -17,6 +17,7 @@ import {
   buildVirtualTableFields,
   findQueryVirtualTableDef,
   formatQueryFieldType,
+  getQueryBaseRegisterName,
   getQueryTableKindDef,
   getQueryVirtualTableDefs,
   type QueryObjectFieldGroups,
@@ -288,12 +289,48 @@ export class QueryMetadataService {
           virtualTable: virtualDef.name,
           parameters: virtualDef.parameters,
         };
-        const fields = this.cachedFields(resolved, table.name, () => {
-          const groups = this.loadFieldGroups(resolved);
-          return buildVirtualTableFields(virtualDef, groups, {
-            periodic: isPeriodicRegister(objectInfo.properties),
-          });
-        });
+        let fieldGroups = this.loadFieldGroups(resolved);
+        let scheduleResources: readonly QueryMetadataField[] | undefined;
+        const dependencyFingerprints: string[] = [];
+        if (virtualDef.name === 'ДанныеГрафика') {
+          const schedule = this.resolveScheduleRegister(resolved);
+          if (schedule === undefined) {
+            dependencyFingerprints.push('schedule:missing');
+          } else {
+            scheduleResources = this.loadFieldGroups(schedule).resources;
+            dependencyFingerprints.push(`${schedule.xmlPath}|${schedule.objectFingerprint}`);
+          }
+        } else if (entry.kind === 'CalculationRegister') {
+          const baseName = getQueryBaseRegisterName(virtualDef.name);
+          if (baseName !== undefined) {
+            const baseRegister = this.resolveObject(
+              resolved.configRoot,
+              'CalculationRegister',
+              baseName
+            );
+            if (baseRegister === undefined) {
+              // Базовый регистр отсутствует в выгрузке: сохраняем прежний
+              // фолбэк на поля основного регистра, но отпечаток зависимости
+              // меняется, когда XML базового регистра появится.
+              dependencyFingerprints.push('base:missing');
+            } else {
+              fieldGroups = this.loadFieldGroups(baseRegister);
+              dependencyFingerprints.push(
+                `${baseRegister.xmlPath}|${baseRegister.objectFingerprint}`
+              );
+            }
+          }
+        }
+        const fields = this.cachedFields(
+          resolved,
+          table.name,
+          () =>
+            buildVirtualTableFields(virtualDef, fieldGroups, {
+              periodic: isPeriodicRegister(objectInfo.properties),
+              ...(scheduleResources === undefined ? {} : { scheduleResources }),
+            }),
+          dependencyFingerprints.join(';')
+        );
         return { table, fields, virtualTable: virtualDef };
       }
       if (!entry.def.supportsTabularSections) {
@@ -462,13 +499,23 @@ export class QueryMetadataService {
     return groups;
   }
 
+  private resolveScheduleRegister(resolved: ResolvedObject): ResolvedObject | undefined {
+    const reference = resolved.objectInfo.properties?.schedule;
+    if (reference === undefined) {
+      return undefined;
+    }
+    const name = reference.slice(reference.lastIndexOf('.') + 1).trim();
+    return this.resolveObject(resolved.configRoot, 'InformationRegister', name);
+  }
+
   private cachedFields(
     resolved: ResolvedObject,
     tableKey: string,
-    build: () => readonly QueryMetadataField[]
+    build: () => readonly QueryMetadataField[],
+    dependencyFingerprint?: string
   ): readonly QueryMetadataField[] {
     const key = `${resolved.configRoot.toLowerCase()}\0${tableKey.toLowerCase()}`;
-    const fingerprint = `${resolved.config.fingerprint}|${resolved.xmlPath}|${resolved.objectFingerprint}`;
+    const fingerprint = `${resolved.config.fingerprint}|${resolved.xmlPath}|${resolved.objectFingerprint}|${dependencyFingerprint ?? ''}`;
     const cached = this.fieldsCache.get(key);
     if (cached?.fingerprint === fingerprint) {
       return cached.fields;

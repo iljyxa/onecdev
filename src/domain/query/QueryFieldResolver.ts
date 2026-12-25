@@ -9,7 +9,6 @@ import type {
   QueryExpression,
   QuerySelectBranch,
   QuerySelectItem,
-  QuerySelectNestedField,
   QuerySelectQuery,
   QuerySource,
   QueryStatement,
@@ -451,25 +450,18 @@ function expandStar(
   return true;
 }
 
-function appendNestedSelectFields(
-  fields: readonly QuerySelectNestedField[],
-  result: QueryMetadataFieldDto[],
-  budget: FieldResolutionBudget
-): boolean {
-  for (const field of fields) {
-    const name = field.name.trim();
-    if (name === '*') {
-      result.push(unknownField());
-      continue;
-    }
-    if (!reserveFields(budget, 1)) {
-      result.push(unknownField());
-      return false;
-    }
-    const alias = field.alias?.trim() ?? '';
-    result.push({ name: alias === '' ? name : alias });
+/**
+ * Имя единственной колонки вложенной выборки `Т.Товары.(...)` без псевдонима:
+ * платформа отдаёт одну колонку по последней части пути (`Товары`), а не
+ * отдельные колонки вложенных полей.
+ */
+function nestedSelectionName(item: QuerySelectItem): string | undefined {
+  const expression = item.expression;
+  if (expression.kind !== 'name' || expression.parts.length === 0) {
+    return undefined;
   }
-  return true;
+  const last = expression.parts[expression.parts.length - 1].trim();
+  return last === '' || last === '*' ? undefined : last;
 }
 
 function computeSelectFields(
@@ -494,9 +486,12 @@ function computeSelectFields(
       continue;
     }
     if (item.nestedFields !== undefined) {
-      if (!appendNestedSelectFields(item.nestedFields, result, budget)) {
-        break;
+      const name = nestedSelectionName(item);
+      if (name === undefined) {
+        continue;
       }
+      reserveFields(budget, 1);
+      result.push({ name });
       continue;
     }
     const expression = item.expression;

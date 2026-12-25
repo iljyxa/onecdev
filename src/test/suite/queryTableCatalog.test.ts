@@ -1,8 +1,10 @@
 import * as assert from 'assert';
 import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
 import {
+  QUERY_GRAPH_PERIOD_SUFFIXES,
   QUERY_TABLE_KIND_DEFS,
   buildVirtualTableFields,
+  getQueryBaseRegisterName,
   findQueryVirtualTableDef,
   formatQueryFieldType,
   getQueryTableKindDef,
@@ -383,8 +385,18 @@ suite('Конструктор запросов 1С: каталог таблиц 
       ]
     );
     assert.deepStrictEqual(
-      russianBase.fields.map((rule) => (rule.kind === 'static' ? rule.field.name : rule.source)),
-      ['dimensions', 'resources', 'attributes', 'Период']
+      russianBase.fields.map((rule) =>
+        rule.kind === 'static' ? rule.field.name : rule.kind === 'graphResource' ? rule.suffix : rule.source
+      ),
+      ['dimensions', 'resources', 'attributes', 'standard', 'Период', 'Разрез', 'База']
+    );
+    assert.deepStrictEqual(
+      russianBase.fields.filter((rule) => rule.kind === 'static').map((rule) => rule.field),
+      [
+        { name: 'Период', synonym: 'Период', type: 'Дата' },
+        { name: 'Разрез', synonym: 'Разрез' },
+        { name: 'База', synonym: 'База' },
+      ]
     );
 
     const latinBase = findQueryVirtualTableDef('CalculationRegister', 'BaseAccruals', ['Accruals']);
@@ -444,6 +456,9 @@ suite('Конструктор запросов 1С: каталог таблиц 
     assert.strictEqual(isQueryBaseRegisterTableName('Базовые'), false);
     assert.strictEqual(isQueryBaseRegisterTableName('Base'), false);
     assert.strictEqual(isQueryBaseRegisterTableName('Остатки'), false);
+    assert.strictEqual(getQueryBaseRegisterName('БазовыеБазовый'), 'Базовый');
+    assert.strictEqual(getQueryBaseRegisterName('BaseAccruals'), 'Accruals');
+    assert.strictEqual(getQueryBaseRegisterName('Остатки'), undefined);
   });
 
   test('buildVirtualTableFields применяет правила полей, суффиксы, типы и периодичность', () => {
@@ -534,6 +549,57 @@ suite('Конструктор запросов 1С: каталог таблиц 
       assert.ok(names.includes('КоличествоРасход'));
       assert.ok(names.includes('КоличествоКонечныйОстаток'));
     }
+
+    const graph = findQueryVirtualTableDef('CalculationRegister', 'ДанныеГрафика');
+    assert.ok(graph);
+    assert.deepStrictEqual(
+      buildVirtualTableFields(graph, groups).map((field) => field.name),
+      ['Номенклатура', 'Количество', 'Комментарий', 'Период']
+    );
+    const graphFields = buildVirtualTableFields(graph, groups, {
+      scheduleResources: [
+        { name: 'Значение', synonym: 'Значение графика', type: 'Число' },
+        { name: 'Отметка' },
+      ],
+    });
+    const graphByName = new Map(graphFields.map((field) => [field.name, field]));
+    for (const suffix of QUERY_GRAPH_PERIOD_SUFFIXES) {
+      assert.deepStrictEqual(graphByName.get(`Значение${suffix}`), {
+        name: `Значение${suffix}`,
+        synonym: `Значение графика${suffix}`,
+        type: 'Число',
+      });
+      assert.deepStrictEqual(graphByName.get(`Отметка${suffix}`), {
+        name: `Отметка${suffix}`,
+        synonym: `Отметка${suffix}`,
+      });
+    }
+    assert.strictEqual(
+      buildVirtualTableFields(graph, groups, { scheduleResources: [] }).length,
+      4
+    );
+
+    const baseDef = findQueryVirtualTableDef('CalculationRegister', 'БазовыеБазовый', ['Базовый']);
+    assert.ok(baseDef);
+    const baseFields = buildVirtualTableFields(baseDef, {
+      dimensions: [{ name: 'Организация' }],
+      resources: [{ name: 'Сумма', type: 'Число' }],
+      attributes: [{ name: 'Комментарий' }],
+      standard: [
+        { name: 'ВидРасчета', synonym: 'Вид расчета' },
+        { name: 'Регистратор', synonym: 'Регистратор' },
+      ],
+    });
+    assert.deepStrictEqual(baseFields, [
+      { name: 'Организация' },
+      { name: 'Сумма', type: 'Число' },
+      { name: 'Комментарий' },
+      { name: 'ВидРасчета', synonym: 'Вид расчета' },
+      { name: 'Регистратор', synonym: 'Регистратор' },
+      { name: 'Период', synonym: 'Период', type: 'Дата' },
+      { name: 'Разрез', synonym: 'Разрез' },
+      { name: 'База', synonym: 'База' },
+    ]);
   });
 
   test('formatQueryFieldType переводит типы XML в имена типов запроса', () => {

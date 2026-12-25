@@ -17,6 +17,7 @@ import type {
   QueryTotalItem,
   QueryTotals,
   QueryTotalsGroup,
+  QueryTotalsPeriods,
 } from './QueryModel';
 import {
   appendExpressionComments,
@@ -38,6 +39,7 @@ import type { QueryToken } from './QueryTokenizer';
 import {
   CLAUSE_STOP_COMMA,
   JOIN_KEYWORDS,
+  NO_KEYWORD_STOP_COMMA,
   TOTALS_GROUP_STOP,
   TOTALS_ITEM_STOP,
   applyPrepend,
@@ -548,26 +550,48 @@ export abstract class SelectQueryStructureParser {
         this.index = end;
         expression = applyPrepend(expression, pending);
         let hierarchy: 'none' | 'hierarchy' | 'onlyHierarchy' = 'none';
-        if (this.isKeywordHere('ТОЛЬКО')) {
-          const hierarchyComments = commentsOf(this.current());
-          this.index++;
-          if (!this.isKeywordHere('ИЕРАРХИЯ')) {
-            throw fail('после ТОЛЬКО в ИТОГИ ожидается ИЕРАРХИЯ.');
+        let hierarchySeen = false;
+        let periods: QueryTotalsPeriods | undefined;
+        // Модификаторы группировки могут дополнять друг друга; генератор печатает
+        // их в каноническом порядке ИЕРАРХИЯ → ПЕРИОДАМИ.
+        for (;;) {
+          if (this.isKeywordHere('ТОЛЬКО')) {
+            if (hierarchySeen) {
+              throw fail('модификатор ИЕРАРХИЯ указан повторно.');
+            }
+            const hierarchyComments = commentsOf(this.current());
+            this.index++;
+            if (!this.isKeywordHere('ИЕРАРХИЯ')) {
+              throw fail('после ТОЛЬКО в ИТОГИ ожидается ИЕРАРХИЯ.');
+            }
+            hierarchyComments.push(...commentsOf(this.current()));
+            this.index++;
+            expression = appendExpressionComments(expression, hierarchyComments);
+            hierarchy = 'onlyHierarchy';
+            hierarchySeen = true;
+          } else if (this.isKeywordHere('ИЕРАРХИЯ')) {
+            if (hierarchySeen) {
+              throw fail('модификатор ИЕРАРХИЯ указан повторно.');
+            }
+            const hierarchyComments = commentsOf(this.current());
+            this.index++;
+            expression = appendExpressionComments(expression, hierarchyComments);
+            hierarchy = 'hierarchy';
+            hierarchySeen = true;
+          } else if (this.isKeywordHere('ПЕРИОДАМИ')) {
+            if (periods !== undefined) {
+              throw fail('модификатор ПЕРИОДАМИ указан повторно.');
+            }
+            periods = this.parseTotalsPeriods();
+          } else {
+            break;
           }
-          hierarchyComments.push(...commentsOf(this.current()));
-          this.index++;
-          expression = appendExpressionComments(expression, hierarchyComments);
-          hierarchy = 'onlyHierarchy';
-        } else if (this.isKeywordHere('ИЕРАРХИЯ')) {
-          const hierarchyComments = commentsOf(this.current());
-          this.index++;
-          expression = appendExpressionComments(expression, hierarchyComments);
-          hierarchy = 'hierarchy';
         }
         groups.push({
           kind: 'field',
           expression,
           hierarchy,
+          ...(periods === undefined ? {} : { periods }),
         });
       }
       if (this.currentRaw() !== ',') {
@@ -577,5 +601,87 @@ export abstract class SelectQueryStructureParser {
       this.index++;
     }
     return groups;
+  }
+
+  /**
+   * `ПЕРИОДАМИ(периодичность, начало, конец)`: обязательна только
+   * периодичность, пропущенные границы остаются отсутствующими слотами.
+   * Комментарии у запятых и закрывающей скобки привязываются к ближайшему
+   * выражению слева, чтобы не потерять их при генерации.
+   */
+  protected parseTotalsPeriods(): QueryTotalsPeriods {
+    const clauseComments = commentsOf(this.current());
+    this.index++;
+    const openToken = this.current();
+    if (openToken?.raw !== '(') {
+      throw fail('после ПЕРИОДАМИ ожидается «(».');
+    }
+    clauseComments.push(...commentsOf(openToken));
+    this.index++;
+    if (this.currentRaw() === ',' || this.currentRaw() === ')') {
+      throw fail('в ПЕРИОДАМИ ожидается периодичность.');
+    }
+    let periodicity = this.parseTotalsPeriodArgument('периодичность');
+    let start: QueryExpression | undefined;
+    let end: QueryExpression | undefined;
+    // Комментарии у запятых и закрывающей скобки относятся к последнему
+    // реально присутствующему аргументу, поэтому «прилипают» к нему.
+    const appendLastComments = (extra: readonly QueryComment[]): void => {
+      if (end !== undefined) {
+        end = appendExpressionComments(end, extra);
+      } else if (start !== undefined) {
+        start = appendExpressionComments(start, extra);
+      } else {
+        periodicity = appendExpressionComments(periodicity, extra);
+      }
+    };
+    let argCount = 1;
+    while (this.currentRaw() === ',') {
+      const commaComments = commentsOf(this.current());
+      if (commaComments.length > 0) {
+        appendLastComments(commaComments);
+      }
+      this.index++;
+      argCount++;
+      if (argCount > 3) {
+        throw fail('в ПЕРИОДАМИ допускается не более трёх аргументов.');
+      }
+      const value =
+        this.currentRaw() === ',' || this.currentRaw() === ')'
+          ? undefined
+          : this.parseTotalsPeriodArgument(
+              argCount === 2 ? 'начало периода' : 'конец периода'
+            );
+      if (argCount === 2) {
+        start = value;
+      } else {
+        end = value;
+      }
+    }
+    if (this.currentRaw() !== ')') {
+      throw fail('Не закрыта скобка ПЕРИОДАМИ.');
+    }
+    const closeComments = commentsOf(this.current());
+    if (closeComments.length > 0) {
+      appendLastComments(closeComments);
+    }
+    this.index++;
+    return {
+      periodicity,
+      ...(start === undefined ? {} : { start }),
+      ...(end === undefined ? {} : { end }),
+      ...(clauseComments.length === 0 ? {} : { comments: clauseComments }),
+    };
+  }
+
+  private parseTotalsPeriodArgument(label: string): QueryExpression {
+    const start = this.index;
+    const end = this.scanExpressionEnd(start, NO_KEYWORD_STOP_COMMA);
+    if (end === start) {
+      throw fail(`Пустое выражение (${label}) в ПЕРИОДАМИ.`);
+    }
+    const expression = this.parseExpressionRangeWithContext(start, end, `ПЕРИОДАМИ (${label})`);
+    this.index = end;
+    return expression;
   }
 }

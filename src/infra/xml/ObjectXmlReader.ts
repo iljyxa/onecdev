@@ -172,6 +172,7 @@ export class ObjectXmlReader {
       registerType?: string;
       actionPeriod?: boolean;
       baseCalculationRegisters?: readonly string[];
+      schedule?: string;
     } = {};
     const hierarchicalNode = findDirectChildren(nodes, 'Hierarchical').at(0);
     if (hierarchicalNode) {
@@ -216,6 +217,13 @@ export class ObjectXmlReader {
       const names = collectBaseCalculationRegisterNames(baseRegistersNode);
       if (names.length > 0) {
         result.baseCalculationRegisters = names;
+      }
+    }
+    const scheduleNode = findDirectChildren(nodes, 'Schedule').at(0);
+    if (scheduleNode) {
+      const value = collectDirectText(getElementChildren(scheduleNode));
+      if (value !== '') {
+        result.schedule = value;
       }
     }
     return Object.keys(result).length > 0 ? result : undefined;

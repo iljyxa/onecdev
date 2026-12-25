@@ -10,7 +10,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { findObjectXmlInFolder } from '../../infra/fs/ObjectLocation';
+import { findObjectXmlInFolder, getObjectXmlCandidates } from '../../infra/fs/ObjectLocation';
 import { findObjectXmlInFolder as findObjectXmlInFolderViaIndex } from '../../infra/fs';
 
 suite('findObjectXmlInFolder', () => {
@@ -77,5 +77,31 @@ suite('findObjectXmlInFolder', () => {
     fs.writeFileSync(deepPath, '<MetaDataObject/>', 'utf-8');
 
     assert.strictEqual(findObjectXmlInFolderViaIndex(tempRoot, 'Catalogs', 'Спр'), deepPath);
+  });
+
+  test('отклоняет имена объектов с выходом за корень и небезопасные сегменты пути', () => {
+    const root = path.join(tempRoot, 'config');
+    const outsidePath = path.join(tempRoot, 'outside.xml');
+    fs.mkdirSync(path.join(root, 'Catalogs', 'a'), { recursive: true });
+    fs.writeFileSync(outsidePath, '<MetaDataObject/>', 'utf-8');
+    fs.writeFileSync(path.join(root, 'Catalogs', 'a', 'b.xml'), '<MetaDataObject/>', 'utf-8');
+
+    const unsafeNames = [
+      '../../outside',
+      '..\\..\\outside',
+      '/abs',
+      'C:\\abs',
+      'a/b',
+      '..',
+      '.',
+      '',
+      'name..part',
+    ];
+    for (const name of unsafeNames) {
+      assert.deepStrictEqual(getObjectXmlCandidates(root, 'Catalogs', name), [], name);
+      assert.strictEqual(findObjectXmlInFolder(root, 'Catalogs', name), null, name);
+    }
+    assert.deepStrictEqual(getObjectXmlCandidates(root, 'Catalogs/sub', 'Нормальный'), []);
+    assert.deepStrictEqual(getObjectXmlCandidates(root, '../Catalogs', 'Нормальный'), []);
   });
 });

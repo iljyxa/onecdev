@@ -142,6 +142,9 @@ const parameterKeys = ref(
   )
 );
 let lastLocalSource: QuerySource | null = null;
+let observedKind: QuerySource['kind'] = source.value.kind;
+let observedParameters =
+  source.value.kind === 'table' ? source.value.parameters : undefined;
 
 function emitSource(next: QuerySource): void {
   lastLocalSource = next;
@@ -151,14 +154,23 @@ function emitSource(next: QuerySource): void {
 watch(
   () => props.source,
   (value) => {
+    const nextParameters = value.kind === 'table' ? value.parameters : undefined;
     // props.source — reactive-прокси, lastLocalSource — сырой объект
-    // собственного emit: нормализуем обе ссылки, чтобы не сбрасывать ключи.
-    if (toRaw(value) === toRaw(lastLocalSource)) {
+    // собственного emit: нормализуем ссылки, чтобы не сбрасывать ключи.
+    const isLocal = toRaw(value) === toRaw(lastLocalSource);
+    const kindChanged = value.kind !== observedKind;
+    const parametersChanged =
+      toRaw(nextParameters) !== toRaw(observedParameters);
+    observedKind = value.kind;
+    observedParameters = nextParameters;
+    // Смена имени таблицы не меняет список параметров и не должна
+    // размонтировать редакторы с черновиками выражений.
+    if (isLocal || (!kindChanged && !parametersChanged)) {
       return;
     }
     parameterKeys.value = resetQueryBuilderRowKeys(
       parameterKeys.value,
-      value.kind === 'table' ? value.parameters?.length ?? 0 : 0
+      nextParameters?.length ?? 0
     );
   },
   { flush: 'sync' }
@@ -191,12 +203,6 @@ function updateSubquery(update: (current: QuerySubquerySource) => QuerySubqueryS
 function setTable(value: string): void {
   if (source.value.kind !== 'table') {
     return;
-  }
-  if (value !== source.value.table) {
-    parameterKeys.value = resetQueryBuilderRowKeys(
-      parameterKeys.value,
-      source.value.parameters?.length ?? 0
-    );
   }
   emitSource({ ...source.value, table: value });
   const trimmed = value.trim();

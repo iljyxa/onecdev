@@ -1091,15 +1091,37 @@ suite('Конструктор запросов 1С: резолвер полей 
     assert.strictEqual(Object.keys(resolved.tempTables).length, count);
   });
 
-  test('выборка вложенной таблицы: поля ВТ, псевдонимы полей, * и бюджет раскрытия', () => {
+  test('выборка вложенной таблицы: одна колонка по имени таблицы и поля подзапроса', () => {
     const document = parseOk(
       'ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол, *) ПОМЕСТИТЬ ВтВложенная ИЗ Документ.Заказ КАК Т'
     );
     const resolved = resolveQueryDocumentFields(document, { metadataFields });
-    assert.deepStrictEqual(resolved.tempTables['ВтВложенная'], [
-      { name: 'Номенклатура' },
-      { name: 'Кол' },
-      { name: '*' },
+    assert.deepStrictEqual(resolved.tempTables['ВтВложенная'], [{ name: 'Товары' }]);
+
+    const aliased = resolveQueryDocumentFields(
+      parseOk(
+        'ВЫБРАТЬ Т.Товары.(Номенклатура, Количество КАК Кол) КАК Строки ПОМЕСТИТЬ ВтСтроки ИЗ Документ.Заказ КАК Т'
+      ),
+      { metadataFields }
+    );
+    assert.deepStrictEqual(aliased.tempTables['ВтСтроки'], [{ name: 'Строки' }]);
+
+    const subquery = parseOk(
+      'ВЫБРАТЬ Q.Товары ИЗ (ВЫБРАТЬ Т.Товары.(Номенклатура, Количество) ИЗ Документ.Заказ КАК Т) КАК Q'
+    );
+    const subqueryResolved = resolveQueryDocumentFields(subquery, { metadataFields });
+    assert.deepStrictEqual(subqueryResolved.statementSources[0].head, [
+      {
+        alias: 'Q',
+        table: '',
+        fields: [
+          {
+            name: 'Товары',
+            qualifiedName: 'Q.Товары',
+            origin: 'subquery',
+          },
+        ],
+      },
     ]);
 
     const nestedName = (nestedFields: QuerySelectItem['nestedFields']): QuerySelectItem => ({
@@ -1115,27 +1137,30 @@ suite('Конструктор запросов 1С: резолвер полей 
     assert.strictEqual(inferQuerySelectItemName(nestedName([{ name: 'А' }, { name: 'Б' }])), undefined);
     assert.strictEqual(inferQuerySelectItemName(nestedName([{ name: '  ' }])), undefined);
 
-    const tooMany = Array.from(
-      { length: MAX_QUERY_RESOLVED_FIELDS + 2 },
-      (_, index) => ({ name: `П${String(index + 1)}` })
-    );
-    const budgetDocument: QueryDocument = {
+    const malformed: QueryDocument = {
       statements: [
         {
           kind: 'select',
-          into: 'ВтБюджет',
+          into: 'ВтСтраннаяВложенная',
           terminated: false,
           query: {
             head: {
               distinct: false,
               select: [
                 {
-                  expression: { kind: 'name', parts: ['Т', 'Товары'] },
-                  nestedFields: tooMany,
+                  expression: { kind: 'literal', literalKind: 'number', raw: '1' },
+                  nestedFields: [{ name: 'Поле' }],
                 },
-                { expression: { kind: 'literal', literalKind: 'number', raw: '1' } },
+                {
+                  expression: { kind: 'name', parts: ['Т', '  '] },
+                  nestedFields: [{ name: 'Поле' }],
+                },
+                {
+                  expression: { kind: 'name', parts: ['Т', '*'] },
+                  nestedFields: [{ name: 'Поле' }],
+                },
               ],
-              from: { source: tableSource('Документ.Заказ', 'Т'), joins: [] },
+              from: null,
               groupBy: [],
             },
             unions: [],
@@ -1145,10 +1170,10 @@ suite('Конструктор запросов 1С: резолвер полей 
         },
       ],
     };
-    const budgetResolved = resolveQueryDocumentFields(budgetDocument, { metadataFields });
-    const budgetFields = budgetResolved.tempTables['ВтБюджет'];
-    assert.strictEqual(budgetFields.length, MAX_QUERY_RESOLVED_FIELDS + 1);
-    assert.deepStrictEqual(budgetFields[budgetFields.length - 1], { name: '*' });
+    assert.deepStrictEqual(
+      resolveQueryDocumentFields(malformed, { metadataFields }).tempTables['ВтСтраннаяВложенная'],
+      []
+    );
   });
 
   test('ОстаткиИОбороты: поле КоличествоОборот раскрывается через * и переносится в ВТ', () => {

@@ -71,6 +71,18 @@
   resize: vertical;
 }
 
+.query-builder textarea.list-text {
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.query-builder .periods-editor {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
 .query-builder button {
   background: var(--vscode-button-background, #0e639c);
   color: var(--vscode-button-foreground, #fff);
@@ -98,6 +110,7 @@
 
 .query-builder button.statement-tab.active {
   background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #fff);
   outline: 1px solid var(--vscode-focusBorder, #007fd4);
 }
 

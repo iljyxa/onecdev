@@ -10,6 +10,7 @@ import type {
   QueryComment,
   QueryExpression,
   QueryFieldAccessExpression,
+  QueryForUpdate,
   QueryFromClause,
   QueryInExpression,
   QueryIsNullExpression,
@@ -375,11 +376,43 @@ function appendTotalsComments(totals: QueryTotals, extra: readonly QueryComment[
     return { ...totals, comments: appendComments(totals.comments, extra) };
   }
   const last = groups[groups.length - 1];
-  const updated: QueryTotalsGroup =
-    last.kind === 'overall'
-      ? { ...last, comments: appendComments(last.comments, extra) }
-      : { ...last, expression: appendExpressionComments(last.expression, extra) };
+  let updated: QueryTotalsGroup;
+  if (last.kind === 'overall') {
+    updated = { ...last, comments: appendComments(last.comments, extra) };
+  } else if (last.periods !== undefined) {
+    const periods = last.periods;
+    const updatedPeriods =
+      periods.end !== undefined
+        ? { ...periods, end: appendExpressionComments(periods.end, extra) }
+        : periods.start !== undefined
+          ? { ...periods, start: appendExpressionComments(periods.start, extra) }
+          : { ...periods, periodicity: appendExpressionComments(periods.periodicity, extra) };
+    updated = { ...last, periods: updatedPeriods };
+  } else {
+    updated = { ...last, expression: appendExpressionComments(last.expression, extra) };
+  }
   return { ...totals, groupBy: [...groups.slice(0, -1), updated] };
+}
+
+export function appendForUpdateComments(
+  forUpdate: QueryForUpdate,
+  extra: readonly QueryComment[]
+): QueryForUpdate {
+  if (extra.length === 0) {
+    return forUpdate;
+  }
+  const tables = forUpdate.tables;
+  if (tables.length === 0) {
+    return { ...forUpdate, comments: appendComments(forUpdate.comments, extra) };
+  }
+  const last = tables[tables.length - 1];
+  return {
+    ...forUpdate,
+    tables: [
+      ...tables.slice(0, -1),
+      { ...last, comments: appendComments(last.comments, extra) },
+    ],
+  };
 }
 
 /**
@@ -405,6 +438,9 @@ export function appendQueryTrailingComments(
 ): QuerySelectQuery {
   if (extra.length === 0) {
     return query;
+  }
+  if (query.forUpdate !== undefined) {
+    return { ...query, forUpdate: appendForUpdateComments(query.forUpdate, extra) };
   }
   if (query.totals !== undefined) {
     return { ...query, totals: appendTotalsComments(query.totals, extra) };

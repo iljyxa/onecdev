@@ -10,6 +10,7 @@ import type {
   QueryExpression,
   QueryExpressionList,
   QueryFieldAccessExpression,
+  QueryForUpdate,
   QueryJoinKind,
   QueryOrderItem,
   QuerySelectBranch,
@@ -20,6 +21,7 @@ import type {
   QueryTotalItem,
   QueryTotals,
   QueryTotalsGroup,
+  QueryTotalsPeriods,
   QueryTypeReference,
   QueryUnaryExpression,
 } from './QueryModel';
@@ -362,7 +364,20 @@ function formatQuerySelectQuery(
   if (query.totals !== undefined) {
     parts.push(formatTotals(query.totals, options));
   }
+  if (query.forUpdate !== undefined) {
+    parts.push(formatForUpdate(query.forUpdate, options));
+  }
   return parts.join(' ');
+}
+
+function formatForUpdate(
+  forUpdate: QueryForUpdate,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const tables = forUpdate.tables
+    .map((table) => `${formatComments(table.comments, options)}${table.name}`)
+    .join(', ');
+  return `${formatComments(forUpdate.comments, options)}ДЛЯ ИЗМЕНЕНИЯ${tables === '' ? '' : ` ${tables}`}`;
 }
 
 function formatSelectBranch(
@@ -481,5 +496,21 @@ function formatTotalsGroup(
       : group.hierarchy === 'hierarchy'
         ? ' ИЕРАРХИЯ'
         : '';
-  return `${formatComments(group.comments, options)}${formatExpression(group.expression, options)}${hierarchy}`;
+  const periods =
+    group.periods === undefined
+      ? ''
+      : ` ${formatComments(group.periods.comments, options)}${formatPeriodsGroup(group.periods, options)}`;
+  return `${formatComments(group.comments, options)}${formatExpression(group.expression, options)}${hierarchy}${periods}`;
+}
+
+function formatPeriodsGroup(
+  periods: QueryTotalsPeriods,
+  options: QueryExpressionFormatterOptions | undefined
+): string {
+  const args = [
+    formatExpression(periods.periodicity, options),
+    periods.start === undefined ? '' : formatExpression(periods.start, options),
+    periods.end === undefined ? '' : formatExpression(periods.end, options),
+  ];
+  return `ПЕРИОДАМИ(${args.join(', ')})`;
 }

@@ -1,16 +1,23 @@
 /**
  * Разбор и форматирование текстовых списков конструктора запросов:
- * `ИНДЕКСИРОВАТЬ ПО` (выражения через запятую) и `nestedFields`
- * (`Поле1, Поле2 КАК П, *`). Чистый домен: без vscode/fs/path.
+ * `ИНДЕКСИРОВАТЬ ПО` (выражения через запятую), `nestedFields`
+ * (`Поле1, Поле2 КАК П, *`) и список таблиц `ДЛЯ ИЗМЕНЕНИЯ`
+ * (`parseQueryForUpdateTablesText`/`formatQueryForUpdateTablesText`).
+ * Чистый домен: без vscode/fs/path.
  */
 import type {
+  QueryComment,
   QueryExpression,
+  QueryForUpdateTable,
   QuerySelectNestedField,
 } from './QueryModel';
 import { formatQueryExpression } from './QueryExpressionFormatter';
 import { canonicalQueryKeyword, isReservedAliasWord } from './QueryKeywords';
 import { parseQueryExpression } from './QueryParser';
-import { tokenizeQueryStream } from './QueryTokenizer';
+import {
+  tokenizeQueryStream,
+  type QueryCommentTrivia,
+} from './QueryTokenizer';
 
 export type QueryExpressionListTextParseResult =
   | { readonly ok: true; readonly expressions: readonly QueryExpression[] }
@@ -18,6 +25,10 @@ export type QueryExpressionListTextParseResult =
 
 export type QueryNestedFieldsTextParseResult =
   | { readonly ok: true; readonly fields: readonly QuerySelectNestedField[] }
+  | { readonly ok: false; readonly reason: string };
+
+export type QueryForUpdateTablesTextParseResult =
+  | { readonly ok: true; readonly tables: readonly QueryForUpdateTable[] }
   | { readonly ok: false; readonly reason: string };
 
 type TextListSplitResult =
@@ -115,14 +126,42 @@ export function parseQueryExpressionListText(
   return { ok: true, expressions };
 }
 
+function formatFieldComments(comments: readonly QueryComment[] | undefined): string {
+  if (comments === undefined) {
+    return '';
+  }
+  return comments.map((comment) => `${comment.raw}\n`).join('');
+}
+
 export function formatQueryNestedFieldsText(
   fields: readonly QuerySelectNestedField[]
 ): string {
   return fields
-    .map((field) =>
-      field.alias === undefined ? field.name : `${field.name} КАК ${field.alias}`
-    )
+    .map((field) => {
+      const alias = field.alias === undefined ? '' : ` КАК ${field.alias}`;
+      return `${formatFieldComments(field.comments)}${field.name}${alias}`;
+    })
     .join(', ');
+}
+
+function collectFieldComments(
+  tokens: readonly { readonly leadingComments?: readonly QueryCommentTrivia[] }[],
+  trailingComments: readonly QueryCommentTrivia[]
+): QueryComment[] {
+  const comments: QueryComment[] = [];
+  const push = (trivia: readonly QueryCommentTrivia[] | undefined): void => {
+    if (trivia === undefined) {
+      return;
+    }
+    for (const item of trivia) {
+      comments.push({ kind: item.kind, raw: item.raw });
+    }
+  };
+  for (const token of tokens) {
+    push(token.leadingComments);
+  }
+  push(trailingComments);
+  return comments;
 }
 
 export function parseQueryNestedFieldsText(
@@ -137,18 +176,51 @@ export function parseQueryNestedFieldsText(
     return split;
   }
   const fields: QuerySelectNestedField[] = [];
+  const usedPrevious = new Set<number>();
   for (const item of split.items) {
     const parsed = parseNestedFieldItem(item);
     if (!parsed.ok) {
       return parsed;
     }
-    fields.push(mergeNestedFieldMetadata(parsed.field, previous));
+    fields.push(mergeCommentsFromPrevious(parsed.field, previous, usedPrevious));
   }
   return { ok: true, fields };
 }
 
+export function formatQueryForUpdateTablesText(
+  tables: readonly QueryForUpdateTable[]
+): string {
+  return tables
+    .map((table) => `${formatFieldComments(table.comments)}${table.name}`)
+    .join(', ');
+}
+
+export function parseQueryForUpdateTablesText(
+  text: string,
+  previous?: readonly QueryForUpdateTable[]
+): QueryForUpdateTablesTextParseResult {
+  if (text.trim() === '') {
+    return { ok: true, tables: [] };
+  }
+  const split = splitQueryTextList(text);
+  if (!split.ok) {
+    return split;
+  }
+  const tables: QueryForUpdateTable[] = [];
+  const usedPrevious = new Set<number>();
+  for (const item of split.items) {
+    const parsed = parseForUpdateTableItem(item);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    tables.push(mergeCommentsFromPrevious(parsed.table, previous, usedPrevious));
+  }
+  return { ok: true, tables };
+}
+
 function parseNestedFieldItem(item: string): NestedFieldItemParseResult {
-  const tokens = tokenizeQueryStream(item).tokens;
+  const stream = tokenizeQueryStream(item);
+  const tokens = stream.tokens;
   if (tokens.length === 0) {
     return { ok: false, reason: 'Пустое поле вложенной таблицы.' };
   }
@@ -191,27 +263,91 @@ function parseNestedFieldItem(item: string): NestedFieldItemParseResult {
   if (cursor < tokens.length) {
     return { ok: false, reason: 'Лишние токены после поля вложенной таблицы.' };
   }
-  return { ok: true, field: { name, ...(alias === undefined ? {} : { alias }) } };
+  const comments = collectFieldComments(tokens, stream.trailingComments);
+  return {
+    ok: true,
+    field: {
+      name,
+      ...(alias === undefined ? {} : { alias }),
+      ...(comments.length === 0 ? {} : { comments }),
+    },
+  };
+}
+
+type ForUpdateTableItemParseResult =
+  | { readonly ok: true; readonly table: QueryForUpdateTable }
+  | { readonly ok: false; readonly reason: string };
+
+function parseForUpdateTableItem(item: string): ForUpdateTableItemParseResult {
+  const stream = tokenizeQueryStream(item);
+  const tokens = stream.tokens;
+  if (tokens.length === 0) {
+    return { ok: false, reason: 'Пустое имя таблицы ДЛЯ ИЗМЕНЕНИЯ.' };
+  }
+  const first = tokens[0];
+  if (first.kind !== 'word' || isReservedAliasWord(first.raw)) {
+    return { ok: false, reason: 'Ожидается имя таблицы ДЛЯ ИЗМЕНЕНИЯ.' };
+  }
+  const parts = [first.raw];
+  let cursor = 1;
+  while (cursor < tokens.length) {
+    const separator = tokens[cursor];
+    if (separator.kind !== 'symbol' || separator.raw !== '.') {
+      return { ok: false, reason: 'Лишние токены после имени таблицы ДЛЯ ИЗМЕНЕНИЯ.' };
+    }
+    cursor++;
+    if (cursor >= tokens.length) {
+      return { ok: false, reason: 'Ожидается имя части таблицы после точки.' };
+    }
+    const part = tokens[cursor];
+    if (part.kind !== 'word') {
+      return { ok: false, reason: 'Ожидается имя части таблицы после точки.' };
+    }
+    parts.push(part.raw);
+    cursor++;
+  }
+  const comments = collectFieldComments(tokens, stream.trailingComments);
+  return {
+    ok: true,
+    table: {
+      name: parts.join('.'),
+      ...(comments.length === 0 ? {} : { comments }),
+    },
+  };
 }
 
 /**
- * Комментарии в текстовом списке не редактируются явно — сохраняем их от
- * прежнего поля с тем же именем. Псевдоним берём только из разобранного
+ * Комментарии, введённые в новом тексте, сохраняются как есть; от прежнего
+ * элемента комментарии наследуются только при их отсутствии, причём
+ * повторения имени сопоставляются по порядку вхождений и одна запись не
+ * переиспользуется. Псевдоним вложенного поля берём только из разобранного
  * текста: его отсутствие означает явное удаление, и старый возвращать нельзя.
  */
-function mergeNestedFieldMetadata(
-  field: QuerySelectNestedField,
-  previous: readonly QuerySelectNestedField[] | undefined
-): QuerySelectNestedField {
+function mergeCommentsFromPrevious<T extends {
+  readonly name: string;
+  readonly comments?: readonly QueryComment[];
+}>(
+  item: T,
+  previous: readonly T[] | undefined,
+  usedPrevious: Set<number>
+): T {
   if (previous === undefined) {
-    return field;
+    return item;
   }
-  const match = previous.find((item) => item.name === field.name);
-  if (match === undefined) {
-    return field;
+  let matchIndex = -1;
+  for (let index = 0; index < previous.length; index++) {
+    if (!usedPrevious.has(index) && previous[index].name === item.name) {
+      matchIndex = index;
+      break;
+    }
   }
-  return {
-    ...field,
-    ...(match.comments === undefined ? {} : { comments: match.comments }),
-  };
+  if (matchIndex === -1) {
+    return item;
+  }
+  usedPrevious.add(matchIndex);
+  if (item.comments !== undefined) {
+    return item;
+  }
+  const match = previous[matchIndex];
+  return match.comments === undefined ? item : { ...item, comments: match.comments };
 }

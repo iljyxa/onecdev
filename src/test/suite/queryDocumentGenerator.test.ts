@@ -289,6 +289,18 @@ const ROUNDTRIP_CORPUS: readonly string[] = [
   'ВЫБРАТЬ Т.Товары.(А //a\n) //b\nПОМЕСТИТЬ //c\nВт ИЗ Документ.Заказ КАК Т',
   'ВЫБРАТЬ Т.Товары.(А //a\n) //b\n;',
   'ВЫБРАТЬ 1 КАК Поле ПОМЕСТИТЬ Вт ИНДЕКСИРОВАТЬ ПО //a\nПоле //b\n;',
+  'ВЫБРАТЬ 1 ИЗ Т ДЛЯ ИЗМЕНЕНИЯ',
+  'SELECT 1 FROM T FOR UPDATE T, Catalog.U',
+  'ВЫБРАТЬ 1 ПОМЕСТИТЬ Вт ИЗ Т ИНДЕКСИРОВАТЬ ПО Поле ДЛЯ ИЗМЕНЕНИЯ Т, У',
+  'ВЫБРАТЬ 1 ИЗ Т ДЛЯ ИЗМЕНЕНИЯ //c\n;',
+  'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 2 ИЗ Т ДЛЯ ИЗМЕНЕНИЯ Т) КАК П',
+  'ВЫБРАТЬ 1 ИЗ (ВЫБРАТЬ 2 ДЛЯ ИЗМЕНЕНИЯ //c\n) КАК П',
+  'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(Количество) ПО Период ПЕРИОДАМИ(Неделя,,)',
+  'SELECT 1 FROM T TOTALS SUM(Qty) BY Period PERIODS(WEEK,, &End)',
+  'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ИЕРАРХИЯ ПЕРИОДАМИ(Месяц, &Нач, &Кон), Т.Б ПЕРИОДАМИ(Квартал)',
+  'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя) //c\n;',
+  'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, &Нач) //c\n;',
+  'ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, &Нач, &Кон) //c\n;',
 ];
 
 suite('Конструктор запросов 1С: генератор документа (#328, этап 3)', () => {
@@ -530,7 +542,7 @@ suite('Конструктор запросов 1С: генератор доку�
     );
   });
 
-  test('formatQueryExpression форматирует подзапрос с вложенной таблицей и комментариями полей', () => {
+  test('formatQueryExpression форматирует подзапрос с вложенной таблицей, ДЛЯ ИЗМЕНЕНИЯ и ПЕРИОДАМИ', () => {
     const result = parseQueryExpression(
       '(ВЫБРАТЬ Т.Товары.(Номенклатура КАК Н, //c\nКоличество) ИЗ Документ.Заказ КАК Т)'
     );
@@ -539,5 +551,87 @@ suite('Конструктор запросов 1С: генератор доку�
     }
     const text = formatQueryExpression(result.expression);
     assert.ok(text.includes('Т.Товары.(Номенклатура КАК Н, //c\nКоличество)'), text);
+
+    const withClauses = parseQueryExpression(
+      '(ВЫБРАТЬ 1 ИЗ Т ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, , &К) ДЛЯ ИЗМЕНЕНИЯ Т, У)'
+    );
+    if (!withClauses.ok) {
+      assert.fail(withClauses.reason);
+    }
+    const clausesText = formatQueryExpression(withClauses.expression);
+    assert.ok(clausesText.includes('ПЕРИОДАМИ(Неделя, , &К)'), clausesText);
+    assert.ok(clausesText.includes('ДЛЯ ИЗМЕНЕНИЯ Т, У'), clausesText);
+    const reparsed = parseQueryExpression(clausesText);
+    if (!reparsed.ok) {
+      assert.fail(reparsed.reason);
+    }
+    assert.deepStrictEqual(reparsed.expression, withClauses.expression);
+
+    for (const source of [
+      '(ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ)',
+      '(ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя))',
+      '(ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, &Н))',
+      '(ВЫБРАТЬ 1 ИТОГИ СУММА(1) ПО Т.А ПЕРИОДАМИ(Неделя, , &К))',
+    ]) {
+      const parsedExpression = parseQueryExpression(source);
+      if (!parsedExpression.ok) {
+        assert.fail(parsedExpression.reason);
+      }
+      const formattedExpression = formatQueryExpression(parsedExpression.expression);
+      const roundtrip = parseQueryExpression(formattedExpression);
+      if (!roundtrip.ok) {
+        assert.fail(`${source}\n${formattedExpression}\n${roundtrip.reason}`);
+      }
+      assert.deepStrictEqual(roundtrip.expression, parsedExpression.expression, source);
+    }
+  });
+
+  test('golden: ДЛЯ ИЗМЕНЕНИЯ и ПЕРИОДАМИ печатаются в каноническом порядке', () => {
+    assert.strictEqual(
+      generateQueryDocument(
+        parseOk('SELECT T.Code FROM Catalog.T AS T WHERE T.Code > 0 FOR UPDATE T')
+      ),
+      [
+        'ВЫБРАТЬ',
+        '\tT.Code',
+        'ИЗ',
+        '\tCatalog.T КАК T',
+        'ГДЕ',
+        '\tT.Code > 0',
+        'ДЛЯ ИЗМЕНЕНИЯ T',
+      ].join('\n')
+    );
+    assert.strictEqual(
+      generateQueryDocument(
+        parseOk(
+          'SELECT 1 INTO Temp INDEX BY Field FOR UPDATE T'
+        )
+      ),
+      [
+        'ВЫБРАТЬ',
+        '\t1',
+        'ПОМЕСТИТЬ Temp',
+        'ИНДЕКСИРОВАТЬ ПО',
+        '\tField',
+        'ДЛЯ ИЗМЕНЕНИЯ T',
+      ].join('\n')
+    );
+    assert.strictEqual(
+      generateQueryDocument(
+        parseOk(
+          'SELECT SUM(Qty) AS Qty FROM T TOTALS SUM(Qty) BY Period HIERARCHY PERIODS(WEEK, , &End)'
+        )
+      ),
+      [
+        'ВЫБРАТЬ',
+        '\tСУММА(Qty) КАК Qty',
+        'ИЗ',
+        '\tT',
+        'ИТОГИ',
+        '\tСУММА(Qty)',
+        'ПО',
+        '\tPeriod ИЕРАРХИЯ ПЕРИОДАМИ(WEEK, , &End)',
+      ].join('\n')
+    );
   });
 });

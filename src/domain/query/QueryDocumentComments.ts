@@ -7,6 +7,7 @@
 export {
   appendBranchComments,
   appendExpressionComments,
+  appendForUpdateComments,
   appendQueryPreTotalsComments,
   appendQueryTrailingComments,
   appendSelectItemTrailingComments,
