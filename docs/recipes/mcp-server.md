@@ -56,4 +56,4 @@
     Документация — [mcp-paths.md](../mcp-paths.md) (§6, §6.5–§6.7),
     [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp),
     [bsl-debugging.md](../bsl-debugging.md), [mcp-server-lifecycle.md](../mcp-server-lifecycle.md).
-    Полное обновление из хранилища (#314) использует тот же контракт решений и отдельную раскладку pending-сессий (`pending/<scopeKey>/<id>/pending.json`), не смешивая её с отложенными решениями обычных MCP-операций (#315, `pending/<id>/manifest.json`).
+    Полное обновление из хранилища (#314) использует собственные контракт конфликтов/результата и раскладку pending-сессий (`RepositoryFullUpdatePending.ts`, `pending/<scopeKey>/<id>/pending.json`); с неинтерактивными решениями обычных MCP-операций (#315, `pending/<id>/manifest.json`) общи только корневая директория `.onecdev/repository/pending/` и её очистка (`prunePendingDecisions`/`pruneFullUpdatePending`), форматы не смешиваются.

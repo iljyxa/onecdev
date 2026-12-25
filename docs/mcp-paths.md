@@ -845,7 +845,7 @@ MCP-инструменты принимают только канон. Люба�
 - **Отложенные решения и идемпотентность.** `decision.data.conflictDecisionId` сохраняется в
   `.onecdev/repository/pending/<id>/` (манифест, сохранённые версии хранилища/снимки; TTL 24 часа, чистится
   штатным `sweepRepositoryTempArtifacts`). Манифест хранит `configRoot` и аргументы повторной операции
-  (`retryArguments`); оба поля опциональны для обратной совместимости с манифестами #314. Продолжение —
+  (`retryArguments`); оба поля опциональны (защита от манифестов, записанных без них). Продолжение —
   следующий вызов того же инструмента с `conflictDecisionId` и выбором: для `lock`/`update` —
   `conflictResolution`, для `unlock` — `rollbackFiles: true` (откат) либо `rollbackFiles` не `true` /
   не задан (выбор `keep-local`: закрыть решение и удалить снимки). Для `lock`/`update`
@@ -877,13 +877,15 @@ MCP-инструменты принимают только канон. Люба�
 Подробности синхронизации и решений описаны в
 [«Синхронизация файлов с хранилищем»](./repository-file-sync.md#операции-хранилища-через-mcp).
 
-**Общий контракт с полным обновлением (#314).** Неинтерактивные решения обычных MCP-операций и
-полное обновление используют общие типы `McpDecision`/`RepositoryConflictInfo` и общий механизм
-`RepositoryPendingDecisions`/`resolveRepositoryPendingDecision` (`ui/commands/repository/RepositoryResolution.ts`).
-Раскладки pending раздельные: обычные решения хранятся в `.onecdev/repository/pending/<id>/manifest.json`,
-полное обновление — в `.onecdev/repository/pending/<scopeKey>/<id>/pending.json`; очистка
-(`prunePendingDecisions` и `pruneFullUpdatePending` в `sweepRepositoryTempArtifacts`) не удаляет чужие
-pending-артефакты. Контракт полного обновления через `update` (`full: true`) описан ниже.
+**Связь с полным обновлением (#314).** У неинтерактивных решений обычных MCP-операций и полного обновления
+раздельные контракты и механизмы: обычные операции используют `McpDecision`/`RepositoryConflictInfo` и
+`RepositoryPendingDecisions`/`resolveRepositoryPendingDecision` (`ui/commands/repository/RepositoryResolution.ts`),
+а полное обновление — собственные `RepositoryFullUpdateConflict`/`FullUpdatePendingView` и
+`infra/repository/RepositoryFullUpdatePending.ts`. Общи только корневая директория `.onecdev/repository/pending/`
+и очистка: обычные решения хранятся в `.onecdev/repository/pending/<id>/manifest.json`, полное обновление —
+в `.onecdev/repository/pending/<scopeKey>/<id>/pending.json`; `prunePendingDecisions` и
+`pruneFullUpdatePending` в `sweepRepositoryTempArtifacts` не удаляют чужие pending-артефакты. Контракт
+полного обновления через `update` (`full: true`) описан ниже.
 
 #### Полное обновление через `update` (`full: true`)
 

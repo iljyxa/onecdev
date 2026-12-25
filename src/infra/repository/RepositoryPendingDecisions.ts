@@ -21,7 +21,7 @@ export interface PendingRepositoryDecision {
   readonly recursive: boolean;
   readonly conflicts: readonly RepositoryConflictInfo[];
   readonly payload: PendingDecisionPayload;
-  /** Корень конфигурации на момент создания решения (опционально для манифестов #314). */
+  /** Корень конфигурации на момент создания решения (опционально для манифестов без поля). */
   readonly configRoot?: string;
   /** Аргументы повторной операции без `conflictDecisionId` для `state-changed`. */
   readonly retryArguments?: Readonly<Record<string, unknown>>;
@@ -40,7 +40,7 @@ export type PendingDecisionPayload =
     readonly changedFiles: readonly string[];
   };
 
-/** Общий контракт результата продолжения — используется и MCP, и будущим #314. */
+/** Контракт результата продолжения отложенного MCP-решения. */
 export interface RepositoryResolutionResult {
   readonly outcome: 'done' | 'failed' | 'busy' | 'state-changed';
   readonly changedFiles: readonly string[];

@@ -57,10 +57,12 @@
   `ui/commands/repository/RepositoryResolution.ts` (`resolveRepositoryPendingDecision`, проверка хешей,
   replay, общий post-mutation); MCP-вход — `ui/mcp/registration/McpRepositoryOperations.ts` (без UI и без
   `openDiffs`, `conflictDecisionId`/`conflictResolution`/`confirm`/`rollbackFiles`). Полное обновление из
-  хранилища (#314) использует тот же контракт решений, но хранит свои pending-сессии отдельно
-  (`pending/<scopeKey>/<pendingId>/pending.json`), не смешивая их с решениями `pending/<id>/manifest.json`.
-  Очистка `.onecdev/repository/pending/` (`prunePendingDecisions` и `pruneFullUpdatePending` в
-  `sweepRepositoryTempArtifacts`) различает эти форматы и не удаляет чужие pending-артефакты. Тесты
+  хранилища (#314) использует собственные контракт конфликтов/результата и pending-сессии
+  (`RepositoryFullUpdateConflict`/`FullUpdatePendingView` в `RepositoryFullUpdate.ts`,
+  `RepositoryFullUpdatePending.ts`; `pending/<scopeKey>/<pendingId>/pending.json`); с #315 общи только
+  корневая директория `.onecdev/repository/pending/` и очистка. Очистка (`prunePendingDecisions` и
+  `pruneFullUpdatePending` в `sweepRepositoryTempArtifacts`) различает форматы и не удаляет чужие
+  pending-артефакты. Тесты
   `mcpRepositoryOperations.test.ts`, `repositoryPendingDecisions.test.ts`, `repositoryResolution.test.ts`,
   `repositoryFileSyncDialogs.test.ts`, `mcpNoUiAudit.test.ts`, `repositoryFullUpdatePending.test.ts`;
   документация — [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp)

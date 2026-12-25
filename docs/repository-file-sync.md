@@ -120,8 +120,10 @@ root-incremental.
 Команда **Хранилище → Обновить конфигурацию из хранилища** (`onecdev.repository.fullUpdate`) и MCP-вызов
 `onecdev_repository_update` с `full: true` на корне конфигурации или расширения обновляют выгрузку без
 предварительной «Проверки локальных изменений» и без общего диалога подтверждения (issue #314). Поток
-общий для UI и MCP; неинтерактивный контракт решений для обычных MCP-операций хранилища использует те же
-типы `McpDecision`/`RepositoryConflictInfo`, но отдельные отложенные решения (#315):
+общий для UI и MCP; у него собственные контракт конфликтов и pending-сессии (`RepositoryFullUpdateConflict`/
+`RepositoryFullUpdatePending.ts`), неинтерактивный контракт решений обычных MCP-операций хранилища (#315)
+использует отдельные `McpDecision`/`RepositoryConflictInfo` и `RepositoryPendingDecisions`; общи только
+корневая директория `.onecdev/repository/pending/` и очистка:
 
 - `ui/commands/repository/RepositoryFullUpdate.ts` — оркестрация, две аренды, диалог/возврат конфликтов,
   post-mutation, продолжение собственных захватов;
@@ -959,8 +961,8 @@ JSON правится с сохранением формата: отступ, BO
   решения в `.onecdev/repository/pending/<id>/` (`infra/repository/RepositoryPendingDecisions.ts`:
   `manifest.json` с TTL `PENDING_DECISION_TTL_MS` = 24 часа, `repositoryPath`/снимки, `result.json`,
   `application.json`; каталог подметает `prunePendingDecisions` в общем `sweepRepositoryTempArtifacts`).
-  Манифест хранит `configRoot` и `retryArguments` исходной операции; оба поля опциональны для
-  совместимости с манифестами #314.
+  Манифест хранит `configRoot` и `retryArguments` исходной операции; оба поля опциональны (защита
+  от манифестов, записанных без них).
   Продолжение — вызов того же инструмента с `conflictDecisionId` и выбором: `conflictResolution` для
   `lock`/`update`, `rollbackFiles` для `unlock`. Для `lock`/`update` `compare` и `replace` применяют
   версию хранилища к конфликтным файлам (локальные версии в бэкап, окна сравнения не открываются),
@@ -986,9 +988,11 @@ JSON правится с сохранением формата: отступ, BO
   неинтерактивное продолжение опроса (`createNonInteractiveLockStatusContinuation`) пишет предложения и
   переходы в `warnings`, а отказы опроса — ошибка инструмента.
 
-Общий контракт решений (`src/domain/McpDecisions.ts`: `McpDecision`, `continueWith`, `isMcpDecision`) и
-`RepositoryPendingDecisions`/`resolveRepositoryPendingDecision` (`ui/commands/repository/RepositoryResolution.ts`)
-не зависят от `vscode` в чистых частях и используются также полным обновлением из хранилища (#314).
+Контракт решений обычных MCP-операций (`src/domain/McpDecisions.ts`: `McpDecision`, `continueWith`,
+`isMcpDecision`) и `RepositoryPendingDecisions`/`resolveRepositoryPendingDecision`
+(`ui/commands/repository/RepositoryResolution.ts`) не зависят от `vscode` в чистых частях; полное
+обновление из хранилища (#314) использует собственные контракт и pending-формат, общи только корневая
+директория `.onecdev/repository/pending/` и очистка.
 - **Полное обновление корня (`full: true`)** выполняется общим потоком `runRepositoryFullUpdate` в режиме
   `mode: 'mcp'`: без подтверждения запуска, предпроверки и UI-адаптеров. `confirmOperation`,
   `chooseConflictResolution`, `openDiffs`, уведомления с кнопками и окна сравнения не вызываются;
