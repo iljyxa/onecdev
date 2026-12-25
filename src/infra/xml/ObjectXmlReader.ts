@@ -51,6 +51,11 @@ export type PropertyWriteOutcome =
   | StandardAttributeWriteOutcome
   | { readonly status: 'refused'; readonly reason: 'target-not-found' | 'no-properties'; readonly message: string };
 
+/** Итог записи типа объекта или дочернего элемента (#360). */
+export type TypeWriteOutcome =
+  | { readonly status: 'changed' | 'unchanged' }
+  | { readonly status: 'refused'; readonly reason: 'read-failed' | 'target-not-found' | 'no-properties'; readonly message: string };
+
 interface XmlTextNode { '#text': string }
 type XmlElementNode = Record<string, XmlNodeList>;
 type XmlNode = XmlTextNode | XmlElementNode;
@@ -362,7 +367,16 @@ export class ObjectXmlReader {
     return mergeStandardAttributes(possible, collectStandardAttributeNamesFromFieldRefs(properties), explicit);
   }
 
+  /** Булев фасад над {@link writeTypeInObject}. */
   updateTypeInObject(
+    xmlPath: string,
+    options: Parameters<ObjectXmlReader['writeTypeInObject']>[1]
+  ): boolean {
+    return this.writeTypeInObject(xmlPath, options).status === 'changed';
+  }
+
+  /** Правка типа; «тип уже такой» — `unchanged`, а не отказ: иначе повтор выглядел ошибкой (#360). */
+  writeTypeInObject(
     xmlPath: string,
     options: {
       targetKind:
@@ -383,12 +397,12 @@ export class ObjectXmlReader {
       propertyName?: 'Type' | 'Source' | 'CommandParameterType';
       typeInnerXml: string;
     }
-  ): boolean {
+  ): TypeWriteOutcome {
     let xml: string;
     try {
       xml = fs.readFileSync(xmlPath, 'utf-8');
     } catch {
-      return false;
+      return { status: 'refused', reason: 'read-failed', message: 'Не удалось прочитать файл объекта.' };
     }
 
     // Локатор целевого блока: для корневых типов — весь XML, иначе — диапазон
@@ -407,7 +421,7 @@ export class ObjectXmlReader {
     })();
 
     if (!targetRange) {
-      return false;
+      return { status: 'refused', reason: 'target-not-found', message: `Элемент "${options.targetName}" не найден в XML объекта.` };
     }
 
     const targetXml = xml.slice(targetRange.start, targetRange.end);
@@ -428,8 +442,11 @@ export class ObjectXmlReader {
       detectRootObjectKind(xml, true),
       isRootTypeTargetKind(options.targetKind)
     );
+    if (updatedTarget === null) {
+      return { status: 'refused', reason: 'no-properties', message: 'У выбранного элемента нет блока свойств <Properties>.' };
+    }
     if (updatedTarget === targetXml) {
-      return false;
+      return { status: 'unchanged' };
     }
 
     const updatedXml = xml.slice(0, targetRange.start) + updatedTarget + xml.slice(targetRange.end);
@@ -437,11 +454,11 @@ export class ObjectXmlReader {
     // может быть в CRLF — побайтовое `=== xml` тогда ложно считает файл изменившимся
     // на каждом идемпотентном вызове (см. hasRealChange).
     if (!hasRealChange(xml, updatedXml)) {
-      return false;
+      return { status: 'unchanged' };
     }
 
     writeTextFilePreservingBomAndEol(xmlPath, xml, updatedXml);
-    return true;
+    return { status: 'changed' };
   }
 
   /**
@@ -758,7 +775,7 @@ function updateTypeInElement(
   role?: TypeAwarePropertyOwnerKind,
   ownerKind?: string,
   isRootTarget = false
-): string {
+): string | null {
   // Отступ берётся у заменяемого блока (или у соседнего свойства), а не
   // захардкожен: у колонки ТЧ он на два уровня глубже, чем у реквизита
   // верхнего уровня, и фиксированные табы ломали бы файл на каждой смене типа.
@@ -771,11 +788,14 @@ function updateTypeInElement(
     ownerKind,
     isRootTarget
   );
+  if (updated === null) {
+    return null;
+  }
   // Состав свойств перестраивается только у типизированного поля и только при
   // смене <Type>: у Source подписки на событие и CommandParameterType команды
   // ни роли поля, ни владельца нет.
-  if (updated === null || propertyName !== 'Type' || !role) {
-    return updated ?? elementXml;
+  if (propertyName !== 'Type' || !role) {
+    return updated;
   }
   return normalizeTypedFieldPropertiesAfterTypeChange(updated, role, innerXml, ownerKind);
 }

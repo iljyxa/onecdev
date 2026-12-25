@@ -116,3 +116,109 @@ suite('Писатель свойств: повтор того же значен�
     assert.deepStrictEqual(second.changedFiles, []);
   });
 });
+
+suite('Писатель типа: идемпотентный повтор и отказ с причиной (#360)', () => {
+  const roots: string[] = [];
+  teardown(() => {
+    for (const root of roots.splice(0)) {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function copyFixture(relative: string): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-type-outcome-'));
+    roots.push(root);
+    const target = path.join(root, path.basename(relative));
+    fs.copyFileSync(path.join(CF, relative), target);
+    return target;
+  }
+
+  function writeTempXml(content: string): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-type-outcome-'));
+    roots.push(root);
+    const target = path.join(root, 'Объект.xml');
+    fs.writeFileSync(target, content, 'utf-8');
+    return target;
+  }
+
+  const STRING_TYPE = '<v8:Type>xs:string</v8:Type>\n<v8:Length>10</v8:Length>';
+
+  test('modifyObjectType: первая смена changed, повтор того же типа — success без записи', function () {
+    skipWithoutCorpus(this);
+    const xmlPath = copyFixture('InformationRegisters/КурсыВалют.xml');
+    const editor = new ConfigurationXmlEditor();
+    const options = { targetKind: 'Dimension' as const, targetName: 'Валюта', typeInnerXml: STRING_TYPE };
+
+    const first = editor.modifyObjectType(xmlPath, options);
+    assert.deepStrictEqual(first, { success: true, changed: true, changedFiles: [xmlPath], warnings: [], errors: [] });
+    const afterFirst = fs.readFileSync(xmlPath);
+
+    const second = editor.modifyObjectType(xmlPath, options);
+    assert.deepStrictEqual(second, {
+      success: true, changed: false, changedFiles: [], warnings: ['Тип уже установлен.'], errors: [],
+    });
+    assert.ok(fs.readFileSync(xmlPath).equals(afterFirst), 'повтор переписал файл');
+  });
+
+  test('writeTypeInObject: changed/unchanged и булев фасад updateTypeInObject', function () {
+    skipWithoutCorpus(this);
+    const xmlPath = copyFixture('InformationRegisters/КурсыВалют.xml');
+    const reader = new ObjectXmlReader();
+    const options = { targetKind: 'Dimension' as const, targetName: 'Валюта', typeInnerXml: STRING_TYPE };
+
+    assert.deepStrictEqual(reader.writeTypeInObject(xmlPath, options), { status: 'changed' });
+    assert.deepStrictEqual(reader.writeTypeInObject(xmlPath, options), { status: 'unchanged' });
+    assert.strictEqual(reader.updateTypeInObject(xmlPath, options), false);
+  });
+
+  test('writeTypeInObject: цель не найдена и Column без tabularSectionName — отказ target-not-found', function () {
+    skipWithoutCorpus(this);
+    const xmlPath = copyFixture('InformationRegisters/КурсыВалют.xml');
+    const reader = new ObjectXmlReader();
+
+    assert.deepStrictEqual(
+      reader.writeTypeInObject(xmlPath, { targetKind: 'Dimension', targetName: 'НетТакого', typeInnerXml: STRING_TYPE }),
+      { status: 'refused', reason: 'target-not-found', message: 'Элемент "НетТакого" не найден в XML объекта.' }
+    );
+    assert.deepStrictEqual(
+      reader.writeTypeInObject(xmlPath, { targetKind: 'Column', targetName: 'Кол', typeInnerXml: STRING_TYPE }),
+      { status: 'refused', reason: 'target-not-found', message: 'Элемент "Кол" не найден в XML объекта.' }
+    );
+  });
+
+  test('writeTypeInObject: корневой элемент без <Properties> — отказ no-properties, файл не тронут', () => {
+    const xmlPath = writeTempXml([
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<MetaDataObject>',
+      '  <SessionParameter>',
+      '    <Name>Параметр</Name>',
+      '  </SessionParameter>',
+      '</MetaDataObject>',
+    ].join('\n'));
+    const before = fs.readFileSync(xmlPath, 'utf-8');
+    const outcome = new ObjectXmlReader().writeTypeInObject(xmlPath, {
+      targetKind: 'SessionParameter',
+      targetName: 'Параметр',
+      typeInnerXml: STRING_TYPE,
+    });
+
+    assert.deepStrictEqual(outcome, {
+      status: 'refused', reason: 'no-properties', message: 'У выбранного элемента нет блока свойств <Properties>.',
+    });
+    assert.strictEqual(fs.readFileSync(xmlPath, 'utf-8'), before);
+  });
+
+  test('writeTypeInObject: файл не читается — read-failed, modifyObjectType возвращает причину отказа', () => {
+    const missing = path.join(os.tmpdir(), 'onecdev-нет-такого-файла-360.xml');
+    const options = { targetKind: 'Dimension' as const, targetName: 'X', typeInnerXml: STRING_TYPE };
+    const reader = new ObjectXmlReader();
+
+    assert.deepStrictEqual(reader.writeTypeInObject(missing, options), {
+      status: 'refused', reason: 'read-failed', message: 'Не удалось прочитать файл объекта.',
+    });
+    assert.strictEqual(reader.updateTypeInObject(missing, options), false);
+    assert.deepStrictEqual(new ConfigurationXmlEditor().modifyObjectType(missing, options), {
+      success: false, changed: false, changedFiles: [], warnings: [], errors: ['Не удалось прочитать файл объекта.'],
+    });
+  });
+});

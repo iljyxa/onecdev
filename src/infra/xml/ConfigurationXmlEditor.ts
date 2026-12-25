@@ -71,8 +71,13 @@ export class ConfigurationXmlEditor {
       typeInnerXml: string;
     }
   ): EditResult {
-    const changed = this.objectReader.updateTypeInObject(xmlPath, options);
-    return changed ? this.ok([xmlPath]) : this.fail('Не удалось изменить тип выбранного элемента.');
+    // Отказ — с причиной писателя, повтор того же типа — успех без изменений (#360):
+    // иначе MCP-агент не отличал идемпотентный вызов от реальной ошибки.
+    const outcome = this.objectReader.writeTypeInObject(xmlPath, options);
+    if (outcome.status === 'refused') {
+      return this.fail(outcome.message);
+    }
+    return outcome.status === 'changed' ? this.ok([xmlPath]) : this.warn('Тип уже установлен.');
   }
 
   modifyConfigurationProperty(

@@ -388,7 +388,7 @@ ruleset.
 сам генератор их по-прежнему не пишет.
 
 MCP-инструменты, использующие этот конвейер, отдельной поддержки владельца не содержат — она уже в
-`infra/xml/`: `onecdev_set_type` (запись, через `ObjectXmlReader.updateTypeInObject`) и
+`infra/xml/`: `onecdev_set_type` (запись, через `ObjectXmlReader.writeTypeInObject`) и
 `onecdev_validate_metadata` (чтение, через `MetadataValidationService`) учитывают вид владельца
 автоматически. Канон путей этих инструментов — [mcp-paths.md](./mcp-paths.md).
 
