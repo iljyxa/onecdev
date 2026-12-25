@@ -203,8 +203,14 @@ function validateSelectStatement(ctx: ValidationContext, state: PackageState, st
   // ВТ из ПОМЕСТИТЬ становится доступной только последующим инструкциям.
   if (intoName !== undefined) {
     const normalized = normalizeQueryTempTableName(intoName);
-    state.activeTempTables.add(normalized);
-    state.destroyedTempTables.delete(normalized);
+    if (state.activeTempTables.has(normalized)) {
+      ctx.errors.push(
+        `${where}: временная таблица «${intoName}» уже создана (сначала выполните УНИЧТОЖИТЬ).`
+      );
+    } else {
+      state.activeTempTables.add(normalized);
+      state.destroyedTempTables.delete(normalized);
+    }
   }
 }
 

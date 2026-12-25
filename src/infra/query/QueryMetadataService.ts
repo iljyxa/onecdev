@@ -535,7 +535,7 @@ export class QueryMetadataService {
     const configPath = path.join(configRoot, 'Configuration.xml');
     try {
       const stat = fs.statSync(configPath);
-      const fingerprint = `${stat.mtimeMs.toString()}:${stat.size.toString()}`;
+      const fingerprint = `${stat.mtimeMs.toString()}:${stat.size.toString()}:${stat.ctimeMs.toString()}`;
       const cached = this.configCache.get(configPath);
       if (cached?.fingerprint === fingerprint) {
         return cached;
@@ -570,7 +570,9 @@ function splitTableName(tableName: string): ParsedTableName | undefined {
 function fileFingerprint(filePath: string): string | undefined {
   try {
     const stat = fs.statSync(filePath);
-    return `${stat.mtimeMs.toString()}:${stat.size.toString()}`;
+    // ctime меняется при перезаписи/смене метаданных, даже если mtime и размер
+    // совпали (например, правка на ту же длину с восстановлением mtime).
+    return `${stat.mtimeMs.toString()}:${stat.size.toString()}:${stat.ctimeMs.toString()}`;
   /* c8 ignore start -- гонка TOCTOU: путь уже прошёл existsSync в resolveXml, statSync падает только при внешнем удалении/сбое ФС */
   } catch {
     return undefined;

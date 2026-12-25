@@ -946,7 +946,7 @@ suite('Конструктор запросов 1С: метаданные и вы
     }
   });
 
-  test('повторный getTableFields использует кэш при неизменном отпечатке XML', () => {
+  test('повторный getTableFields использует кэш и замечает правку той же длины с тем же mtime', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-query-meta-hit-'));
     try {
       fs.mkdirSync(path.join(root, 'Catalogs'), { recursive: true });
@@ -981,17 +981,20 @@ suite('Конструктор запросов 1С: метаданные и вы
       writeWithTime(catalogXml('Первое'), fixedTime);
       const first = service.getTableFields(root, 'Справочник.Объект');
       assert.ok(first.some((field) => field.name === 'Первое'));
+      const repeated = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(repeated.some((field) => field.name === 'Первое'));
 
-      // Меняем содержимое на ту же длину и ту же mtime: отпечаток не изменился,
-      // поэтому сервис обязан вернуть поля из кэша без повторного разбора XML.
+      // Меняем содержимое на ту же длину и тот же mtime: ctime меняется,
+      // поэтому оба уровня кэша обязаны перечитать XML.
+      await new Promise((resolve) => setTimeout(resolve, 25));
       writeWithTime(catalogXml('Старое'), fixedTime);
-      const cached = service.getTableFields(root, 'Справочник.Объект');
-      assert.ok(cached.some((field) => field.name === 'Первое'));
-      assert.ok(!cached.some((field) => field.name === 'Старое'));
-
-      writeWithTime(catalogXml('Старое'), new Date('2030-01-01T00:00:01.000Z'));
       const refreshed = service.getTableFields(root, 'Справочник.Объект');
       assert.ok(refreshed.some((field) => field.name === 'Старое'));
+      assert.ok(!refreshed.some((field) => field.name === 'Первое'));
+
+      writeWithTime(catalogXml('Старое'), new Date('2030-01-01T00:00:01.000Z'));
+      const moved = service.getTableFields(root, 'Справочник.Объект');
+      assert.ok(moved.some((field) => field.name === 'Старое'));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

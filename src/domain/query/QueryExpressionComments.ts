@@ -120,77 +120,169 @@ function appendToNode<T extends QueryExpression>(expression: T, extra: readonly 
   return { ...expression, comments: [...(expression.comments ?? []), ...extra] };
 }
 
+type TrailingFrame =
+  | { readonly kind: 'binary'; readonly node: QueryBinaryExpression }
+  | { readonly kind: 'between'; readonly node: QueryBetweenExpression }
+  | { readonly kind: 'inValues'; readonly node: QueryInExpression; readonly items: readonly QueryExpression[] }
+  | { readonly kind: 'likePattern'; readonly node: QueryLikeExpression }
+  | { readonly kind: 'likeEscape'; readonly node: QueryLikeExpression }
+  | { readonly kind: 'isNull'; readonly node: QueryIsNullExpression }
+  | { readonly kind: 'unary'; readonly node: QueryExpression & { readonly kind: 'unary' } }
+  | { readonly kind: 'paren'; readonly node: QueryExpression & { readonly kind: 'paren' } }
+  | { readonly kind: 'caseOtherwise'; readonly node: QueryExpression & { readonly kind: 'case' } }
+  | { readonly kind: 'caseThen'; readonly node: QueryExpression & { readonly kind: 'case' } }
+  | { readonly kind: 'call'; readonly node: QueryExpression & { readonly kind: 'call' } };
+
+function rebuildTrailingFrames(
+  frames: readonly TrailingFrame[],
+  base: QueryExpression
+): QueryExpression {
+  let result = base;
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const frame = frames[index];
+    switch (frame.kind) {
+      case 'binary':
+        result = { ...frame.node, right: result };
+        break;
+      case 'between':
+        result = { ...frame.node, high: result };
+        break;
+      case 'inValues':
+        result = { ...frame.node, target: { items: [...frame.items.slice(0, -1), result] } };
+        break;
+      case 'likePattern':
+        result = { ...frame.node, pattern: result };
+        break;
+      case 'likeEscape':
+        result = { ...frame.node, escape: result };
+        break;
+      case 'isNull':
+        result = { ...frame.node, value: result };
+        break;
+      case 'unary':
+        result = { ...frame.node, operand: result };
+        break;
+      case 'paren':
+        result = { ...frame.node, expression: result };
+        break;
+      case 'caseOtherwise':
+        result = { ...frame.node, otherwise: result };
+        break;
+      case 'caseThen': {
+        const branches = frame.node.branches;
+        const last = branches[branches.length - 1];
+        result = {
+          ...frame.node,
+          branches: [...branches.slice(0, -1), { ...last, then: result }],
+        };
+        break;
+      }
+      case 'call': {
+        const args = frame.node.arguments;
+        result = {
+          ...frame.node,
+          arguments: [...args.slice(0, -1), result],
+        };
+        break;
+      }
+    }
+  }
+  return result;
+}
+
 /**
  * Комментарий перед закрывающей скобкой/концом конструкции цепляется
  * к правому крайнему первичному узлу, чтобы при печати не переставить
- * комментарии относительно вложенных выражений.
+ * комментарии относительно вложенных выражений. Спуск и сборка идут
+ * итеративно: глубокое выражение (вложенные скобки/унарные/ВЫБОР)
+ * не должно переполнять стек при добавлении комментария.
  */
 export function appendTrailingComments(expression: QueryExpression, extra: readonly QueryComment[]): QueryExpression {
   if (extra.length === 0) {
     return expression;
   }
-  switch (expression.kind) {
-    case 'binary':
-      return { ...expression, right: appendTrailingComments(expression.right, extra) };
-    case 'between':
-      return { ...expression, high: appendTrailingComments(expression.high, extra) };
-    case 'in': {
-      const target = expression.target;
-      if (!('head' in target)) {
-        const items = target.items;
-        const last = items[items.length - 1];
-        return {
-          ...expression,
-          target: { items: [...items.slice(0, -1), appendTrailingComments(last, extra)] },
-        };
+  const frames: TrailingFrame[] = [];
+  let current = expression;
+  for (;;) {
+    switch (current.kind) {
+      case 'binary':
+        frames.push({ kind: 'binary', node: current });
+        current = current.right;
+        continue;
+      case 'between':
+        frames.push({ kind: 'between', node: current });
+        current = current.high;
+        continue;
+      case 'in': {
+        const target = current.target;
+        if (!('head' in target)) {
+          frames.push({ kind: 'inValues', node: current, items: target.items });
+          current = target.items[target.items.length - 1];
+          continue;
+        }
+        return rebuildTrailingFrames(frames, {
+          ...current,
+          target: appendQueryTrailingComments(target, extra),
+        });
       }
-      return { ...expression, target: appendQueryTrailingComments(target, extra) };
-    }
-    case 'like':
-      return expression.escape === undefined
-        ? { ...expression, pattern: appendTrailingComments(expression.pattern, extra) }
-        : { ...expression, escape: appendTrailingComments(expression.escape, extra) };
-    case 'isNull':
-      return { ...expression, value: appendTrailingComments(expression.value, extra) };
-    case 'refs':
-    case 'cast': {
-      const type = expression.type;
-      return {
-        ...expression,
-        type: { ...type, comments: [...(type.comments ?? []), ...extra] },
-      };
-    }
-    case 'case': {
-      if (expression.otherwise !== undefined) {
-        return {
-          ...expression,
-          otherwise: appendTrailingComments(expression.otherwise, extra),
-        };
+      case 'like':
+        if (current.escape === undefined) {
+          frames.push({ kind: 'likePattern', node: current });
+          current = current.pattern;
+        } else {
+          frames.push({ kind: 'likeEscape', node: current });
+          current = current.escape;
+        }
+        continue;
+      case 'isNull':
+        frames.push({ kind: 'isNull', node: current });
+        current = current.value;
+        continue;
+      case 'refs':
+      case 'cast': {
+        const type = current.type;
+        return rebuildTrailingFrames(frames, {
+          ...current,
+          type: { ...type, comments: [...(type.comments ?? []), ...extra] },
+        });
       }
-      const branches = expression.branches;
-      const last = branches[branches.length - 1];
-      const updated = { ...last, then: appendTrailingComments(last.then, extra) };
-      return { ...expression, branches: [...branches.slice(0, -1), updated] };
-    }
-    case 'call': {
-      const args = expression.arguments;
-      if (args.length > 0) {
-        const last = args[args.length - 1];
-        return {
-          ...expression,
-          arguments: [...args.slice(0, -1), appendTrailingComments(last, extra)],
-        };
+      case 'case': {
+        if (current.otherwise !== undefined) {
+          frames.push({ kind: 'caseOtherwise', node: current });
+          current = current.otherwise;
+          continue;
+        }
+        const branches = current.branches;
+        const last = branches[branches.length - 1];
+        frames.push({ kind: 'caseThen', node: current });
+        current = last.then;
+        continue;
       }
-      return appendToNode(expression, extra);
+      case 'call': {
+        const args = current.arguments;
+        if (args.length === 0) {
+          return rebuildTrailingFrames(frames, appendToNode(current, extra));
+        }
+        frames.push({ kind: 'call', node: current });
+        current = args[args.length - 1];
+        continue;
+      }
+      case 'subquery':
+        return rebuildTrailingFrames(frames, {
+          ...current,
+          query: appendQueryTrailingComments(current.query, extra),
+        });
+      case 'unary':
+        frames.push({ kind: 'unary', node: current });
+        current = current.operand;
+        continue;
+      case 'paren':
+        frames.push({ kind: 'paren', node: current });
+        current = current.expression;
+        continue;
+      default:
+        return rebuildTrailingFrames(frames, appendToNode(current, extra));
     }
-    case 'subquery':
-      return { ...expression, query: appendQueryTrailingComments(expression.query, extra) };
-    case 'unary':
-      return { ...expression, operand: appendTrailingComments(expression.operand, extra) };
-    case 'paren':
-      return { ...expression, expression: appendTrailingComments(expression.expression, extra) };
-    default:
-      return appendToNode(expression, extra);
   }
 }
 

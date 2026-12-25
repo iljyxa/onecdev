@@ -20,6 +20,7 @@ import {
   parseExpressionRange,
   type QueryExpressionParserHost,
 } from '../../domain/query/QueryExpressionParser';
+import { appendExpressionComments } from '../../domain/query/QueryExpressionComments';
 import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import { parseQueryDocument, parseQueryExpression } from '../../domain/query/QueryParser';
 import { MAX_QUERY_DEPTH, MAX_QUERY_FLAT_CHAIN } from '../../domain/query/QuerySelectParserShared';
@@ -1630,6 +1631,46 @@ suite('Конструктор запросов 1С: AST и разбор выра
       assert.deepStrictEqual(expression, expected, source);
       assertRoundtrip(expression);
     }
+  });
+
+  test('appendTrailingComments итеративен на глубоком выражении', () => {
+    // Глубокая цепочка разных узлов: рекурсивный спуск переполнил бы стек.
+    let deep: QueryExpression = nameExpr('А');
+    for (let index = 0; index < 3000; index++) {
+      const variant = index % 4;
+      if (variant === 0) {
+        deep = binaryExpr('+', literalExpr('number', '1'), deep);
+      } else if (variant === 1) {
+        deep = unaryExpr('NOT', deep);
+      } else if (variant === 2) {
+        deep = { kind: 'paren', expression: deep };
+      } else {
+        deep = {
+          kind: 'case',
+          branches: [{ when: literalExpr('number', '1'), then: deep }],
+        };
+      }
+    }
+    const updated = appendExpressionComments(deep, [comment('line', '//c')]);
+    let cursor: QueryExpression = updated;
+    let steps = 0;
+    for (;;) {
+      if (cursor.kind === 'binary') {
+        cursor = cursor.right;
+      } else if (cursor.kind === 'unary') {
+        cursor = cursor.operand;
+      } else if (cursor.kind === 'paren') {
+        cursor = cursor.expression;
+      } else if (cursor.kind === 'case') {
+        cursor = cursor.branches[cursor.branches.length - 1].then;
+      } else {
+        break;
+      }
+      steps++;
+    }
+    assert.strictEqual(steps, 3000);
+    assert.deepStrictEqual(cursor.comments, [comment('line', '//c')]);
+    assert.strictEqual(appendExpressionComments(updated, []), updated);
   });
 
   test('подзапросы разбираются через хост, комментарии и ошибки хоста обрабатываются', () => {

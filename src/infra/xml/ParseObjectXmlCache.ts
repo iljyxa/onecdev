@@ -2,15 +2,15 @@ import * as fs from 'fs';
 import type { MetaObject } from '../../domain/MetaObject';
 
 /**
- * LRU-кэш результата `parseObjectXml` по ключу `(xmlPath, mtimeMs:size)`.
+ * LRU-кэш результата `parseObjectXml` по ключу `(xmlPath, mtimeMs:size:ctimeMs)`.
  *
  * Зачем: в одной MCP-транзакции один и тот же XML может парситься 2–3 раза
  * (path-resolver → metadataInfoService → updateProperty), а парсер
  * `fast-xml-parser` на больших объектах метаданных стоит десятки миллисекунд.
- * Отпечаток включает размер, чтобы совпадать с верхним кэшем
+ * Отпечаток включает размер и ctime, чтобы совпадать с верхним кэшем
  * `QueryMetadataService`: при изменении содержимого с тем же mtime
- * (перезапись с сохранением времени) размер обычно меняется, и старая запись
- * отбрасывается автоматически (fallthrough на повторный parse).
+ * (перезапись с сохранением времени) меняется ctime (или размер), и старая
+ * запись отбрасывается автоматически (fallthrough на повторный parse).
  *
  * Размер: 500 объектов — компромисс между типичной средней конфигурацией
  * (~1000 объектов в дереве, из них горячих под MCP-сессию — десятки) и
@@ -74,7 +74,7 @@ export class ParseObjectXmlCache {
   private safeFingerprint(xmlPath: string): string {
     try {
       const stat = fs.statSync(xmlPath);
-      return `${stat.mtimeMs.toString()}:${stat.size.toString()}`;
+      return `${stat.mtimeMs.toString()}:${stat.size.toString()}:${stat.ctimeMs.toString()}`;
     } catch {
       return MISSING_FINGERPRINT;
     }

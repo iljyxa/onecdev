@@ -104,6 +104,29 @@ suite('ParseObjectXmlCache — мемоизация parseObjectXml по mtime и
     assert.strictEqual(second?.name, `${xmlPath}:2`);
   });
 
+  test('При изменении содержимого той же длины с тем же mtime кэш перечитывает результат', async () => {
+    const cache = new ParseObjectXmlCache();
+    let parses = 0;
+    const parser = (input: string): MetaObject | null => {
+      parses++;
+      return { tag: 'Catalog', name: `${input}:${String(parses)}`, synonym: '', children: [] };
+    };
+    const fixedTime = new Date('2030-01-01T00:00:00.000Z');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    cache.getOrParse(xmlPath, parser);
+
+    // Ждём смены ctime на ФС с грубой точностью меток времени.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const sameLength = SAMPLE_XML.replace('Тестовый', 'Второй12');
+    assert.strictEqual(sameLength.length, SAMPLE_XML.length);
+    fs.writeFileSync(xmlPath, sameLength, 'utf-8');
+    fs.utimesSync(xmlPath, fixedTime, fixedTime);
+    const second = cache.getOrParse(xmlPath, parser);
+
+    assert.strictEqual(parses, 2, 'изменение содержимого при том же mtime и размере должно сбросить кэш');
+    assert.strictEqual(second?.name, `${xmlPath}:2`);
+  });
+
   test('Несуществующий файл кэшируется как null без повторного вызова парсера', () => {
     const cache = new ParseObjectXmlCache();
     let parses = 0;
