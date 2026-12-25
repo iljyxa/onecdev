@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { computeFileHash, patchHashCacheEntries } from '../cache/HashCache';
-import type { MergePlan, MergePlanEntry } from './RepositoryMergePlanner';
+import { inspectMergeEntryLocalChange, type MergePlan, type MergePlanEntry } from './RepositoryMergePlanner';
 import { removeEmptyParentDirs, type ObjectScope } from './RepositoryObjectScope';
 import type { RepositoryTarget } from './RepositoryService';
 import { getRepositoryMergeRoot } from './RepositoryTempCleanup';
@@ -16,6 +16,8 @@ export type MergeChoice = 'compare' | 'replace' | 'keep-local';
 
 export type MergeHashCachePatch = (entries: Readonly<Record<string, string>>, deletedFiles: readonly string[]) => void;
 
+export type MergeConcurrentPolicy = 'backup-and-write' | 'skip';
+
 export interface ApplyRepositoryMergeOptions {
   /** Корень рабочей области — там живёт хеш-кэш `.onecdev/cache`. */
   projectRoot: string;
@@ -27,6 +29,12 @@ export interface ApplyRepositoryMergeOptions {
   patchHashes?: MergeHashCachePatch;
   /** Вызывается до записи с абсолютными путями — для подавления реакции watcher'а. */
   beforeWrite: (filePaths: string[]) => void;
+  /** Поведение при изменении локального файла между планом и применением; по умолчанию — прежнее. */
+  concurrentChange?: MergeConcurrentPolicy;
+  /** Файлы, не перезаписанные/не удалённые из-за новой локальной правки. */
+  onConcurrentChange?: (entry: MergePlanEntry, currentHash: string | null) => void;
+  /** Писать в кэш хеш из плана (repositoryHash) вместо повторного чтения записанного файла. */
+  usePlannedRepositoryHash?: boolean;
 }
 
 export interface MergeBackupEntry {
@@ -48,6 +56,8 @@ export interface MergeApplyResult {
   keptLocalFiles: string[];
   backups: MergeBackupEntry[];
   repositoryCopies: MergeRepositoryCopy[];
+  /** Новые локальные правки, обнаруженные при применении. */
+  skippedConcurrentFiles: MergePlanEntry[];
 }
 
 /** Подкаталог бэкапа, куда при `keep-local` кладётся версия хранилища. */
@@ -70,7 +80,7 @@ export function buildMergeBackupDir(workspaceRoot: string, scopeKey: string, lab
  * хранилища, удалённые из кэша убираются.
  */
 export function applyRepositoryMerge(options: ApplyRepositoryMergeOptions): MergeApplyResult {
-  const result: MergeApplyResult = { writtenFiles: [], deletedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [] };
+  const result: MergeApplyResult = { writtenFiles: [], deletedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [], skippedConcurrentFiles: [] };
   const configRoot = options.target.configRoot;
   const keepLocal = options.choice === 'keep-local';
   const cacheEntries: Record<string, string> = {};
@@ -91,21 +101,41 @@ export function applyRepositoryMerge(options: ApplyRepositoryMergeOptions): Merg
     }
   }
 
-  const touched = [...toWrite, ...toDelete].map((entry) => path.join(configRoot, entry.rel));
+  const concurrentNowMs = Date.now();
+  const skipIfConcurrent = (entry: MergePlanEntry): boolean => {
+    if (options.concurrentChange !== 'skip') {
+      return false;
+    }
+    const state = inspectMergeEntryLocalChange(entry, configRoot, concurrentNowMs);
+    if (!state.changed) {
+      return false;
+    }
+    result.skippedConcurrentFiles.push(entry);
+    options.onConcurrentChange?.(entry, state.currentHash);
+    return true;
+  };
+  const writeEntries = toWrite.filter((entry) => !skipIfConcurrent(entry));
+  const deleteEntries = toDelete.filter((entry) => !skipIfConcurrent(entry));
+
+  const touched = [...writeEntries, ...deleteEntries].map((entry) => path.join(configRoot, entry.rel));
   if (touched.length > 0) {
     options.beforeWrite(touched);
   }
 
-  for (const entry of toWrite) {
+  for (const entry of writeEntries) {
     const projectPath = path.join(configRoot, entry.rel);
     backupIfNeeded(entry, projectPath, options.backupDir, result);
     fs.mkdirSync(path.dirname(projectPath), { recursive: true });
     fs.copyFileSync(path.join(options.dumpDir, entry.dumpRel ?? entry.rel), projectPath);
     result.writtenFiles.push(projectPath);
-    cacheEntries[entry.rel] = computeFileHash(projectPath);
+    if (options.usePlannedRepositoryHash === true && entry.repositoryHash !== null) {
+      cacheEntries[entry.rel] = entry.repositoryHash;
+    } else {
+      cacheEntries[entry.rel] = computeFileHash(projectPath);
+    }
   }
 
-  for (const entry of toDelete) {
+  for (const entry of deleteEntries) {
     const projectPath = path.join(configRoot, entry.rel);
     backupIfNeeded(entry, projectPath, options.backupDir, result);
     fs.rmSync(projectPath, { force: true });

@@ -648,7 +648,7 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_repository_lock` | Захват перед редактированием. См. §6.5. | Канон единицы хранилища |
 | `onecdev_repository_unlock` | Освобождение захвата. См. §6.5. | Канон единицы хранилища |
 | `onecdev_repository_status` | Статусы захватов, опционально с обновлением из хранилища. См. §6.5. | Канон единицы хранилища или массив путей |
-| `onecdev_repository_update` | Получение версии из хранилища с подтверждением в редакторе. См. §6.5. | Канон единицы хранилища |
+| `onecdev_repository_update` | Получение версии из хранилища: обычное — с подтверждением в редакторе; `full: true` — полное обновление корня без подтверждения, конфликты через `pending`/`resolution`. См. §6.5. | Канон единицы хранилища (для `full: true` — только корень) |
 | `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`busy`/`failed`/`invalid-selection`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
@@ -782,7 +782,7 @@ MCP-инструменты принимают только канон. Люба�
 | `lock` | `recursive` включает подчинённые единицы, если применимо. Если для захвата нужен запуск Конфигуратора, пользователь подтверждает операцию в редакторе |
 | `unlock` | `recursive`, `force` отменяет непомещённые изменения в базе, `rollbackFiles` разрешает откат файлов проекта |
 | `status` | `path` принимает и массив путей. `refresh` обновляет статусы выбранной конфигурации перед чтением |
-| `update` | `recursive`, `version` — положительный целый номер. Без номера получается актуальная версия |
+| `update` | `recursive`, `version` — положительный целый номер. Без номера получается актуальная версия. `full: true` — полное обновление корня; `pendingId` + `resolution` (`compare`/`replace`/`keep-local`) — продолжение конфликтной полной операции |
 
 Все флаги по умолчанию выключены. Перед изменением объекта в подключённом хранилище проверьте `status` и
 при необходимости захватите его через `lock`. `status` возвращает `items` с состоянием `free`, `own`,
@@ -795,6 +795,103 @@ MCP-инструменты принимают только канон. Люба�
 в `warnings` будет подсказка о кнопке «Сравнить» в уведомлении редактора.
 При `busy` название занятой операции указано в `messages`. Подробности синхронизации и подтверждения
 получения описаны в [«Синхронизация файлов с хранилищем»](./repository-file-sync.md#операции-хранилища-через-mcp).
+
+#### Полное обновление через `update` (`full: true`)
+
+`full: true` выполняет полное обновление корня конфигурации или расширения без подтверждения в редакторе и
+без предварительной проверки локальных изменений; общий поток и фазы —
+[repository-file-sync.md](./repository-file-sync.md#полное-обновление-из-хранилища). В MCP-режиме не
+вызываются модальные диалоги, уведомления с кнопками и окна сравнения VS Code; `warnings`/`messages`
+собирают тексты для агента. После успешного завершения (`done`) дерево редактора обновляется без диалогов.
+
+Аргументы и валидация (ошибка инструмента `isError`):
+
+- `full: true` допустим только для канонического пути корня `Конфигурация` или `Расширение`
+  (`nodeKind === 'configuration' | 'extension'`); для объекта, формы, макета и т.п. — понятная ошибка с
+  подсказкой канона. `recursive` для полного обновления не требуется (игнорируется, в ответе `false`).
+- `full: true` несовместим с `version` — ошибка.
+- `pendingId` (непустая строка) и `resolution` (`compare` | `replace` | `keep-local`) передаются только
+  вместе; оба допустимы только при `full: true`. Без `full` поля запрещены.
+- Обычный вызов без `full: true` по-прежнему требует подтверждения запуска в редакторе и ведёт себя как
+  раньше.
+
+Ответ при `full: true` (аддитивно к полям `update`):
+
+```json
+{
+  "path": "Конфигурация",
+  "target": "Бухгалтерия",
+  "outcome": "conflict",
+  "fullUpdate": true,
+  "recursive": false,
+  "units": [],
+  "changedFiles": ["…"],
+  "deletedFiles": ["…"],
+  "conflicts": ["Catalogs/Контрагенты/ObjectModule.bsl"],
+  "conflictDetails": [{
+    "path": "Catalogs/Контрагенты/ObjectModule.bsl",
+    "kind": "modified",
+    "binary": false,
+    "dirty": false,
+    "hasBaseline": true,
+    "localHash": "…",
+    "repositoryHash": "…",
+    "baseHash": "…",
+    "comparison": {
+      "local": { "path": "…/src/cf/Catalogs/Контрагенты/ObjectModule.bsl", "exists": true, "hash": "…" },
+      "repository": { "path": "…/.onecdev/repository/pending/<scope>/<id>/repository/Catalogs/Контрагенты/ObjectModule.bsl", "exists": true, "hash": "…" }
+    },
+    "options": ["compare", "replace", "keep-local"]
+  }],
+  "pending": {
+    "id": "<id>",
+    "createdAt": "2026-12-25T10:00:00.000Z",
+    "conflictCount": 1,
+    "options": ["compare", "replace", "keep-local"],
+    "nextCall": {
+      "tool": "onecdev_repository_update",
+      "arguments": {
+        "path": "Конфигурация",
+        "full": true,
+        "pendingId": "<id>",
+        "resolution": "replace"
+      }
+    }
+  },
+  "databaseUpdated": true,
+  "fileSyncCompleted": false,
+  "locksResumed": false,
+  "warnings": [],
+  "messages": [],
+  "metrics": { "phases": {}, "totalDurationMs": 0 }
+}
+```
+
+- `outcome`: `done` | `conflict` | `stale` | `failed` | `interrupted` | `busy` | `cancelled`.
+- `changedFiles`/`deletedFiles` — абсолютные пути уже записанных/удалённых файлов (включая `ConfigDumpInfo.xml`);
+  `conflicts` — относительные пути конфликтов; `conflictDetails` присутствует при непустых конфликтах и
+  содержит вид (`modified`/`added`/`deleted`), хеши L/R/B, `binary`, `dirty`, `hasBaseline`,
+  `comparison.local/repository` (`path`, `exists`, `hash`) и `options`.
+- `databaseUpdated` — база из хранилища получена; `fileSyncCompleted` — файловая часть завершена (при
+  `conflict` silent-часть и кэши уже применены, но конфликты ждут решения, поэтому `false`); `locksResumed`
+  истинен только при фактическом продолжении собственных захватов (`'done'`).
+- `pending` возвращается при `outcome: 'conflict'`: `id`, `options`, `nextCall` с тем же `path`/
+  `configuration`. Pending-сессия хранится в `.onecdev/repository/pending/<scopeKey>/<id>/`
+  (`pending.json` + `repository/<rel>`), TTL 24 ч; новый запуск полного обновления той же цели
+  инвалидирует старую сессию, успешное продолжение её удаляет, просроченные подметаются в
+  `sweepRepositoryTempArtifacts`.
+- Продолжение: вызов с `full: true`, `pendingId` и `resolution` (`compare`/`replace`/`keep-local`).
+  Свежесть проверяется до и внутри аренды: существование и валидность записи (id/scope/target/пути),
+  TTL, совпадение отпечатков конфликтных файлов, `Configuration.xml` и `ConfigDumpInfo.xml`, целостность
+  копий выгрузки; для `replace`/`compare` конфликтные файлы не должны быть открыты с несохранёнными
+  правками (`keep-local` при dirty допустим). При устаревании — `outcome: 'stale'`, `staleReasons`, файлы
+  не меняются; при занятости guard'а — `outcome: 'busy'`. В MCP `compare` и `replace` заменяют файл
+  версией выгрузки после бэкапа без окон сравнения (`backupDir` возвращается), `keep-local` оставляет
+  локальный файл, а копию выгрузки кладёт в бэкап и помечает расхождение как незагруженное. Успешное
+  продолжение возвращает `done` без `pending`.
+- `staleReasons` присутствует при `outcome: 'stale'`; `backupDir` — путь резервных копий, если каталог
+  создан. `metrics` — те же счётчики фаз/файлов, что и строка
+  `[repository][file-sync][perf] full-update …` в журнале.
 
 #### История хранилища
 

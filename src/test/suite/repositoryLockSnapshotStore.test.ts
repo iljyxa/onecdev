@@ -804,3 +804,83 @@ suite('RepositoryLockSnapshotStore — удаление через RemoveTree, m
     assert.strictEqual(fs.existsSync(extra), false);
   });
 });
+
+suite('RepositoryLockSnapshotStore — известные хеши снимков (issue #314)', () => {
+  function readHashOf(configRoot: string): string {
+    return computeFileHash(path.join(configRoot, 'Configuration.xml'));
+  }
+
+  test('captureFromDirectory с knownHashes берёт готовый хеш и пересчитывает отсутствующий', () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-snap-known-'));
+    const dumpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-snap-known-dump-'));
+    try {
+      const store = new RepositoryLockSnapshotStore(workspaceRoot);
+      const target: RepositoryTarget = { configRoot: path.join(workspaceRoot, 'src', 'cf'), configKind: 'cf', displayName: 'Тест' };
+      writeConfigurationXml(dumpDir, fixtureUuid('snap-known-config'));
+      const xmlPath = writeObjectXml(dumpDir, 'Catalogs', 'Объект', 'Catalog', fixtureUuid('snap-known-object'), 'flat');
+      const modulePath = path.join(dumpDir, 'Catalogs', 'Объект', 'Ext', 'ObjectModule.bsl');
+      fs.mkdirSync(path.dirname(modulePath), { recursive: true });
+      fs.writeFileSync(modulePath, 'Процедура Тест() КонецПроцедуры', 'utf-8');
+
+      const scope = resolveObjectScope(dumpDir, 'Справочник.Объект', target) as Extract<ObjectScope, { kind: 'object' }>;
+      const hashes = store.captureFromDirectory(
+        target,
+        'Справочник.Объект',
+        dumpDir,
+        scope,
+        [],
+        'unit',
+        undefined,
+        { 'Catalogs/Объект.xml': 'готовый-хеш' }
+      );
+
+      assert.strictEqual(hashes['Catalogs/Объект.xml'], 'готовый-хеш', 'Известный хеш не должен пересчитываться.');
+      assert.strictEqual(hashes['Catalogs/Объект/Ext/ObjectModule.bsl'], computeFileHash(modulePath), 'Отсутствующий в карте хеш пересчитывается.');
+      assert.strictEqual(computeFileHash(xmlPath) === 'готовый-хеш', false);
+
+      const snapshotDir = store.resolveSnapshotDir(target, 'Справочник.Объект');
+      assert.deepStrictEqual(
+        fs.readFileSync(path.join(snapshotDir, 'files', 'Catalogs', 'Объект.xml')),
+        fs.readFileSync(xmlPath),
+        'Копия файла в снимке всё равно создаётся.'
+      );
+      assert.deepStrictEqual(
+        fs.readFileSync(path.join(snapshotDir, 'files', 'Catalogs', 'Объект', 'Ext', 'ObjectModule.bsl')),
+        fs.readFileSync(modulePath)
+      );
+      assert.deepStrictEqual(store.readSnapshotHashes(target, 'Справочник.Объект'), hashes);
+    } finally {
+      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+      fs.rmSync(dumpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('captureRootManifestFromHashes пишет переданную карту (копию) и заменяет прежний манифест', () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-snap-root-from-hashes-'));
+    try {
+      const store = new RepositoryLockSnapshotStore(workspaceRoot);
+      const configRoot = path.join(workspaceRoot, 'src', 'cf');
+      writeConfigurationXml(configRoot, fixtureUuid('snap-root-from-hashes-config'));
+      const target: RepositoryTarget = { configRoot, configKind: 'cf', displayName: 'Тест' };
+
+      store.captureRootManifest(target);
+      assert.ok(store.readRootManifestHashes(target)?.['Configuration.xml']);
+
+      const configHash = readHashOf(configRoot);
+      const hashes: Record<string, string> = {
+        'Configuration.xml': configHash,
+        'Catalogs/Объект.xml': 'готовый-объект',
+      };
+      store.captureRootManifestFromHashes(target, hashes);
+      hashes['Catalogs/Объект.xml'] = 'мутация-после-вызова';
+
+      assert.deepStrictEqual(store.readRootManifestHashes(target), {
+        'Configuration.xml': configHash,
+        'Catalogs/Объект.xml': 'готовый-объект',
+      });
+      assert.deepStrictEqual(store.diffRootManifest(target).owners, ['Справочник.Объект']);
+    } finally {
+      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+});

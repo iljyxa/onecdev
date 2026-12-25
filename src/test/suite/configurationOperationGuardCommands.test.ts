@@ -37,7 +37,6 @@
  * зарегистрированные на `servicesBox`/`depsProxy` команды.
  */
 import * as assert from 'assert';
-import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { buildHashSnapshot, buildScopeKey, saveHashCache } from '../../infra/cache/HashCache';
 import { createConfigurationChangeStateHarness } from './support/configurationChangeStateHarness';
 import * as fs from 'fs';
@@ -72,7 +71,12 @@ import {
 } from '../../ui/commands/repository/RepositoryFileSyncShared';
 import { createLockWorkspace, lockFixturePath } from './support/repositoryLockFixtures';
 import { createPartialDumpFixture } from './support/partialDumpFixture';
-import type { RepositoryCliRequest, RepositoryCliResult } from '../../ui/commands/repository/RepositoryCommandRunner';
+import {
+  buildCommandDesignerArgs,
+  type RepositoryCliRequest,
+  type RepositoryCliResult,
+} from '../../ui/commands/repository/RepositoryCommandRunner';
+import type { RepositoryFullUpdateResult } from '../../ui/commands/repository/RepositoryFullUpdate';
 
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
@@ -1456,7 +1460,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     lease?.release();
   });
 
-  test('repository.fullUpdate (#192): у подключённого расширения запрашивает подтверждение до аренды', async () => {
+  test('repository.fullUpdate (#192): команда стартует без подтверждения, guard проверяется до CLI и выгрузки', async () => {
     const guard = new ConfigurationOperationGuard();
     const target: RepositoryTarget = {
       configRoot: EXAMPLE_CFE_EVOLC, configKind: 'cfe', displayName: CFE_NAME, extensionName: CFE_NAME,
@@ -1471,25 +1475,71 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       listOwnLockedFullNames: () => [],
       lockState: { isRootRecursiveLocked: () => false },
     } as unknown as RepositoryService;
-    const scanner = new UnloadedChangesScanner(EXAMPLE_CF);
+    let request: RepositoryCliRequest | undefined;
     servicesBox.current = createServices({
       configurationOperationGuard: guard, repositoryService,
-      scanUnloadedChanges: (entry) => scanner.scan(entry),
+      markConfigurationsClean: () => undefined,
+      // Поток показывает прогресс операции; на медленном раннере таймер успевает его опубликовать.
+      setTreeProcessingState: () => undefined,
     });
     repositoryDepsBox.current = {
       ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
-      runRepositoryCli: notCalled('repository.fullUpdate: CLI'),
+      runRepositoryCli: (cliRequest) => {
+        assert.ok(guard.heldBy, 'CLI должен запускаться под арендой guard');
+        request = cliRequest;
+        return Promise.resolve({ status: 'failed', message: 'Сбой получения' });
+      },
+      dumpToTemp: notCalled('repository.fullUpdate: dump'),
+      notifyError: () => undefined,
     };
+    let warningCalls = 0;
     bridgeWarningMessageResolver = () => {
-      assert.strictEqual(guard.isBusy, false);
+      warningCalls += 1;
       return Promise.resolve(undefined);
     };
 
     try {
-      await vscode.commands.executeCommand('onecdev.repository.fullUpdate', CFE_NODE);
-      assert.deepStrictEqual(bridgeWarningMessages, ['Обновить конфигурацию из хранилища']);
-      assert.deepStrictEqual(bridgeErrorMessages, []);
+      const result = await vscode.commands.executeCommand<RepositoryFullUpdateResult>('onecdev.repository.fullUpdate', CFE_NODE);
+      assert.strictEqual(result.outcome, 'failed');
+      assert.strictEqual(warningCalls, 0, 'подтверждение до аренды не запрашивается');
+      assert.ok(request);
+      assert.strictEqual(request.target.extensionName, CFE_NAME);
+      assert.deepStrictEqual(buildCommandDesignerArgs(request.command, request.extraArgs), [
+        '/ConfigurationRepositoryUpdateCfg', '-force',
+      ]);
+      assert.strictEqual(guard.isBusy, false);
     } finally {
+      repositoryDepsBox.current = DEFAULT_REPOSITORY_FILE_SYNC_DEPS;
+    }
+  });
+
+  test('repository.fullUpdate (#192): guard занят — CLI и выгрузка не вызываются, чужая аренда цела', async () => {
+    const guard = new ConfigurationOperationGuard();
+    const lease = guard.tryAcquire('Загрузка');
+    const target: RepositoryTarget = {
+      configRoot: EXAMPLE_CFE_EVOLC, configKind: 'cfe', displayName: CFE_NAME, extensionName: CFE_NAME,
+    };
+    const repositoryService = {
+      resolveTargetByXmlPath: () => target,
+      hasBinding: () => true,
+      isConnected: () => true,
+    } as unknown as RepositoryService;
+    const busy: string[] = [];
+    servicesBox.current = createServices({ configurationOperationGuard: guard, repositoryService });
+    repositoryDepsBox.current = {
+      ...DEFAULT_REPOSITORY_FILE_SYNC_DEPS,
+      runRepositoryCli: notCalled('repository.fullUpdate: CLI'),
+      dumpToTemp: notCalled('repository.fullUpdate: dump'),
+      notifyBusy: (message) => { busy.push(message); },
+    };
+    try {
+      const result = await vscode.commands.executeCommand<RepositoryFullUpdateResult>('onecdev.repository.fullUpdate', CFE_NODE);
+      assert.strictEqual(result.outcome, 'busy');
+      assert.strictEqual(result.databaseUpdated, false);
+      assert.ok(busy.length > 0);
+      assert.strictEqual(guard.heldBy, 'Загрузка');
+    } finally {
+      lease?.release();
       repositoryDepsBox.current = DEFAULT_REPOSITORY_FILE_SYNC_DEPS;
     }
   });

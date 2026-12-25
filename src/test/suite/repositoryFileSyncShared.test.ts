@@ -10,11 +10,14 @@ import {
   reportMergeOutcome,
   resolveMergeScope,
   resolveSubjectTarget,
+  sweepRepositoryTempArtifacts,
   type MergeApplicationResult,
   type PlannedMergeSource,
   type RepositoryFileSyncDeps,
   type RepositoryFileSyncServices,
 } from '../../ui/commands/repository/RepositoryFileSyncShared';
+import { getRepositoryPendingDir } from '../../infra/repository/RepositoryTempCleanup';
+import { FULL_UPDATE_PENDING_TTL_MS } from '../../infra/repository/RepositoryFullUpdatePending';
 import {
   formatMergeDiffTitle,
   mergeDiffProjectPath,
@@ -130,7 +133,7 @@ function baseDeps(overrides: Partial<RepositoryFileSyncDeps> = {}): RepositoryFi
 }
 
 function emptyMerge(): MergeApplicationResult['merge'] {
-  return { writtenFiles: [], deletedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [] };
+  return { writtenFiles: [], deletedFiles: [], keptLocalFiles: [], backups: [], repositoryCopies: [], skippedConcurrentFiles: [] };
 }
 
 suite('RepositoryFileSyncShared — reportFlowError', () => {
@@ -790,5 +793,47 @@ suite('RepositoryFileSyncShared — стороны окна сравнения (
   test('mergeDiffProjectPath: возвращает сторону, указанную projectSide', () => {
     assert.strictEqual(mergeDiffProjectPath({ local: '/л', repository: '/х', projectSide: 'local' }), '/л');
     assert.strictEqual(mergeDiffProjectPath({ local: '/л', repository: '/х', projectSide: 'repository' }), '/х');
+  });
+});
+
+suite('RepositoryFileSyncShared — очистка pending-сессий при подметании', () => {
+  const NOW = new Date('2030-01-01T00:00:00.000Z');
+
+  test('просроченная pending-сессия удаляется, свежая остаётся, в журнале — число удалённых', () => {
+    const harness = createHarness();
+    try {
+      const root = getRepositoryPendingDir(harness.workspaceRoot);
+      const oldDir = path.join(root, 'scope', 'old');
+      const freshDir = path.join(root, 'scope', 'fresh');
+      fs.mkdirSync(oldDir, { recursive: true });
+      fs.mkdirSync(freshDir, { recursive: true });
+      fs.writeFileSync(path.join(oldDir, 'pending.json'), JSON.stringify({ createdAt: new Date(NOW.getTime() - FULL_UPDATE_PENDING_TTL_MS - 1).toISOString() }), 'utf-8');
+      fs.writeFileSync(path.join(freshDir, 'pending.json'), JSON.stringify({ createdAt: NOW.toISOString() }), 'utf-8');
+
+      sweepRepositoryTempArtifacts(harness.services, NOW);
+
+      assert.strictEqual(fs.existsSync(oldDir), false);
+      assert.ok(fs.existsSync(freshDir));
+      assert.ok(harness.outputLines.includes('[repository][file-sync] очистка временных файлов: удалено 1'), harness.outputLines.join('\n'));
+    } finally {
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('ошибка чтения pending-каталога не срывает подметание остальных артефактов', () => {
+    const harness = createHarness();
+    try {
+      const root = getRepositoryPendingDir(harness.workspaceRoot);
+      fs.mkdirSync(path.dirname(root), { recursive: true });
+      fs.writeFileSync(root, 'не каталог', 'utf-8');
+
+      assert.doesNotThrow(() => sweepRepositoryTempArtifacts(harness.services, NOW));
+      assert.ok(
+        harness.outputLines.some((line) => line.startsWith('[repository][file-sync][warn] очистка временных файлов не удалась:')),
+        harness.outputLines.join('\n')
+      );
+    } finally {
+      fs.rmSync(harness.workspaceRoot, { recursive: true, force: true });
+    }
   });
 });

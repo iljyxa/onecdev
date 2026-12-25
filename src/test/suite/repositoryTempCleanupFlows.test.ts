@@ -11,7 +11,8 @@ import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOp
 import { buildRepositoryScopeKey } from '../../infra/repository/RepositoryLockState';
 import { getRootLockName } from '../../infra/repository/RepositoryObjectNames';
 import { RepositoryService, type RepositoryNodeRef, type RepositoryTarget } from '../../infra/repository/RepositoryService';
-import { getRepositoryMergeRoot, getRepositoryObjectsDir } from '../../infra/repository/RepositoryTempCleanup';
+import { getRepositoryMergeRoot, getRepositoryObjectsDir, getRepositoryPendingDir } from '../../infra/repository/RepositoryTempCleanup';
+import { FULL_UPDATE_PENDING_TTL_MS } from '../../infra/repository/RepositoryFullUpdatePending';
 import type { RepositoryCliRequest, RepositoryCliResult } from '../../ui/commands/repository/RepositoryCommandRunner';
 import type {
   RepositoryDumpToTempResult,
@@ -300,6 +301,58 @@ suite('Временные файлы хранилища — подметание
 
     assert.strictEqual(outcome, 'done');
     assert.ok(!harness.outputLines.some((line) => line.includes('очистка временных файлов')), harness.outputLines.join('\n'));
+  });
+
+  test('просроченные pending-сессии удаляются подметанием, свежие остаются', async () => {
+    const harness = createHarness();
+    const root = getRepositoryPendingDir(harness.workspaceRoot);
+    const oldDir = path.join(root, 'scope', 'old');
+    const freshDir = path.join(root, 'scope', 'fresh');
+    for (const dir of [oldDir, freshDir]) {
+      fs.mkdirSync(path.join(dir, 'repository'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'repository', 'x.txt'), 'копия', 'utf-8');
+    }
+    fs.writeFileSync(
+      path.join(oldDir, 'pending.json'),
+      JSON.stringify({ createdAt: new Date(NOW.getTime() - FULL_UPDATE_PENDING_TTL_MS - 1).toISOString() }),
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(freshDir, 'pending.json'),
+      JSON.stringify({ createdAt: new Date(NOW.getTime() - 1000).toISOString() }),
+      'utf-8'
+    );
+
+    const outcome = await runRepositoryLockFlow(
+      catalogNode(harness, 'Валюты'), false, harness.services, baseDeps({ runRepositoryCli: cliStub('done', []) })
+    );
+
+    assert.strictEqual(outcome, 'done');
+    assert.strictEqual(fs.existsSync(oldDir), false);
+    assert.ok(fs.existsSync(freshDir));
+    assert.ok(harness.outputLines.includes('[repository][file-sync] очистка временных файлов: удалено 1'), harness.outputLines.join('\n'));
+  });
+
+  test('сбой очистки pending не срывает операцию и не мешает очистить остальные хвосты', async () => {
+    const harness = createHarness();
+    const staleObjects = path.join(getRepositoryObjectsDir(harness.workspaceRoot), `${'c'.repeat(40)}-1.xml`);
+    fs.mkdirSync(path.dirname(staleObjects), { recursive: true });
+    fs.writeFileSync(staleObjects, '<Objects/>', 'utf-8');
+    const pendingRoot = getRepositoryPendingDir(harness.workspaceRoot);
+    fs.mkdirSync(path.dirname(pendingRoot), { recursive: true });
+    fs.writeFileSync(pendingRoot, 'не каталог', 'utf-8');
+
+    const outcome = await runRepositoryLockFlow(
+      catalogNode(harness, 'Валюты'), false, harness.services, baseDeps({ runRepositoryCli: cliStub('done', []) })
+    );
+
+    assert.strictEqual(outcome, 'done');
+    assert.ok(!fs.existsSync(staleObjects));
+    assert.ok(
+      harness.outputLines.some((line) => line.startsWith('[repository][file-sync][warn] очистка временных файлов не удалась:')),
+      harness.outputLines.join('\n')
+    );
+    assert.ok(harness.outputLines.includes('[repository][file-sync] очистка временных файлов: удалено 1'), harness.outputLines.join('\n'));
   });
 });
 

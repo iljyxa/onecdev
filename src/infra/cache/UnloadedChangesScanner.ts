@@ -55,7 +55,8 @@ export class UnloadedChangesScanner {
       try {
         saveFileStatIndex(this.projectRoot, built.index);
       } catch {
-        // Индекс — только ускоритель: без него следующий проход перехеширует файлы.
+        // Индекс — ускоритель (а для неподдерживаемых путей ещё и хранилище baseline):
+        // без него следующий проход перехеширует файлы и потеряет baseline неподдерживаемых путей.
       }
     }
     const diff = diffHashSnapshots(previous, built.snapshot);

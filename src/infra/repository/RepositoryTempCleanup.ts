@@ -4,8 +4,9 @@ import { removePathWithRetries } from '../fs/PathRemoval';
 
 /**
  * Временные артефакты операций хранилища в `.onecdev/repository`: файлы `Objects.xml`
- * для `-ObjectsFile` и каталоги резервных копий слияния. Единственное место, знающее их
- * раскладку, — и запись, и очистка опираются на функции этого модуля.
+ * для `-ObjectsFile`, каталоги резервных копий слияния и pending-сессии MCP полного
+ * обновления. Единственное место, знающее их раскладку, — и запись, и очистка
+ * опираются на функции этого модуля.
  */
 
 export interface MergeBackupRetention {
@@ -36,6 +37,11 @@ export function getRepositoryObjectsDir(workspaceRoot: string): string {
 
 export function getRepositoryMergeRoot(workspaceRoot: string): string {
   return path.join(getRepositoryTempRoot(workspaceRoot), 'merge');
+}
+
+/** Ожидающие разрешения конфликтов MCP-сессии полного обновления. */
+export function getRepositoryPendingDir(workspaceRoot: string): string {
+  return path.join(getRepositoryTempRoot(workspaceRoot), 'pending');
 }
 
 /** Отсутствие каталога — нормальное состояние «чистить нечего»; прочие сбои — наружу. */
