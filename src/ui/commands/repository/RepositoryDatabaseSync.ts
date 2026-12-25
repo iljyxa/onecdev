@@ -78,6 +78,11 @@ export const DEFAULT_REPOSITORY_DATABASE_SYNC_DEPS: RepositoryDatabaseSyncDeps =
 
 export type PostRepositorySyncOutcome = 'done' | 'busy' | 'apply-failed' | 'import-failed' | 'error';
 
+export type UpdateBeforeCommitOutcome =
+  | { readonly status: 'done' }
+  | { readonly status: 'busy'; readonly message: string }
+  | { readonly status: 'failed'; readonly message: string };
+
 export function refreshRepositoryUi(services: Pick<CommandServices, 'treeProvider' | 'refreshActionsView'>): void {
   services.treeProvider.refresh();
   services.refreshActionsView();
@@ -226,4 +231,72 @@ export async function ensureTargetUpdatedBeforeCommit(
 
   refreshRepositoryUi(services);
   return true;
+}
+
+/** Есть ли у целевого корня локальные изменения, ещё не загруженные в базу. */
+export function hasTargetChangesBeforeCommit(
+  target: RepositoryTarget,
+  services: Pick<RepositoryDatabaseSyncServices, 'getChangedConfigurations'>
+): boolean {
+  return services.getChangedConfigurations().some(
+    (item) => pathKey(item.rootPath) === pathKey(target.configRoot)
+  );
+}
+
+/**
+ * Неинтерактивный аналог `ensureTargetUpdatedBeforeCommit` для MCP: без QuickPick и
+ * уведомлений. Подтверждение и `decision-required` остаются вызывающему слою.
+ */
+export async function updateTargetBeforeCommitNonInteractive(
+  target: RepositoryTarget,
+  services: RepositoryDatabaseSyncServices,
+  deps: RepositoryDatabaseSyncDeps = DEFAULT_REPOSITORY_DATABASE_SYNC_DEPS
+): Promise<UpdateBeforeCommitOutcome> {
+  if (!hasTargetChangesBeforeCommit(target, services)) {
+    return { status: 'done' };
+  }
+
+  const guard = services.configurationOperationGuard;
+  let failureReason: string | undefined;
+  const hooks = { silent: true, onFailureReason: (reason: string) => { failureReason = reason; } };
+  try {
+    const result = await guard.runExclusive(`Обновление ${target.displayName} перед помещением`, async () => {
+      const updated = target.configKind === 'cfe'
+        ? await deps.updateExtension(
+          target.extensionName ?? target.displayName,
+          target.configRoot,
+          services.workspaceFolder,
+          services.outputChannel,
+          services.projectSecretStorage,
+          false,
+          hooks
+        )
+        : await deps.updateMainConfiguration(
+          target.displayName,
+          target.configRoot,
+          services.workspaceFolder,
+          services.outputChannel,
+          services.projectSecretStorage,
+          false,
+          hooks
+        );
+      if (updated) {
+        services.markConfigurationsClean([target.configRoot]);
+      }
+      return updated;
+    });
+
+    if (!result.acquired) {
+      return { status: 'busy', message: CONFIGURATION_OPERATION_BUSY_MESSAGE };
+    }
+    if (!result.value) {
+      return { status: 'failed', message: failureReason ?? `Не удалось обновить ${target.displayName} перед помещением.` };
+    }
+    refreshRepositoryUi(services);
+    return { status: 'done' };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    services.outputChannel.appendLine(`[repository][update-before-commit][error] ${message}`);
+    return { status: 'failed', message };
+  }
 }

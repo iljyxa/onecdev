@@ -192,7 +192,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 66 прямых + 56 add-tools.
+ * вызываются. Без debug-контроллера возвращает 67 прямых + 56 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -1168,7 +1168,7 @@ if (catalogAddAudit) {
   });
 }
 
-// Явный перечень 66 прямых инструментов registerTools.
+// Явный перечень 67 прямых инструментов registerTools.
 export const DIRECT_TOOL_NAMES = [
   'onecdev_workspace_overview',
   'onecdev_search_metadata',
@@ -1236,6 +1236,7 @@ export const DIRECT_TOOL_NAMES = [
   'onecdev_repository_unlock',
   'onecdev_repository_status',
   'onecdev_repository_update',
+  'onecdev_repository_commit',
 ] as const;
 
 export const DEBUG_TOOL_NAMES = [
@@ -2031,6 +2032,23 @@ directAudit('onecdev_repository_unlock', 'repository', [
   }),
   error('repository_unlock: неканонический путь', async (ctx) => {
     await callError(ctx, 'onecdev_repository_unlock', { path: 'Catalog.Контрагенты' });
+  }),
+]);
+directAudit('onecdev_repository_commit', 'repository', [
+  decision('repository_commit: без confirm возвращает decision-required', async (ctx) => {
+    const data = expectDecision((await ctx.call('onecdev_repository_commit', { path: CATALOG, comment: 'Комментарий' })).result, 'repository_commit');
+    assert.strictEqual((data.decision as { kind?: string }).kind, 'confirmation');
+    assert.deepStrictEqual(ctx.repositoryControls?.calls, []);
+  }),
+  success('repository_commit: confirm=true помещает объект', async (ctx) => {
+    const data = await callOk(ctx, 'onecdev_repository_commit', {
+      path: CATALOG, comment: 'Комментарий', keepLocked: true, confirm: true,
+    }) as { outcome?: string };
+    assert.strictEqual(data.outcome, 'done');
+    assert.ok((ctx.repositoryControls?.calls.length ?? 0) > 0);
+  }),
+  error('repository_commit: пустой комментарий отклоняется', async (ctx) => {
+    await callError(ctx, 'onecdev_repository_commit', { path: CATALOG, comment: '   ', confirm: true });
   }),
 ]);
 
