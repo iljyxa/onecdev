@@ -51,9 +51,26 @@ export interface AiMcpToolInfo {
   readonly requirement: string;
 }
 
+export interface ExtensionMcpConflictStatus {
+  readonly kind: 'conflict-foreign' | 'conflict-unknown';
+  readonly port: number;
+  readonly occupant?: {
+    readonly product: string;
+    readonly protocol: number;
+    readonly pid: number;
+    readonly projectRoot: string;
+    readonly version: string;
+    readonly endpoint: string;
+  };
+  readonly message: string;
+  readonly instruction: string;
+  readonly suggestedAction: 'change-port';
+}
+
 export interface ExtensionMcpStatus {
   readonly running: boolean;
   readonly endpoint?: string;
+  readonly conflict?: ExtensionMcpConflictStatus;
 }
 
 export interface BslAnalyzerMcpProfileStatus {

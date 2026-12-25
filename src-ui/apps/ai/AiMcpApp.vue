@@ -6,10 +6,13 @@
           <h3 class="section-title">MCP расширения</h3>
           <div class="card-header">
             <span class="state" :class="state.extensionStatus.running ? 'running' : 'stopped'">
-              {{ state.extensionStatus.running ? 'Запущен' : 'Остановлен' }}
+              {{ state.extensionStatus.running ? 'Запущен' : state.extensionStatus.conflict ? 'Конфликт порта' : 'Остановлен' }}
             </span>
           </div>
           <div class="endpoint">{{ state.extensionStatus.endpoint || 'Endpoint не активен' }}</div>
+          <div v-if="state.extensionStatus.conflict" class="error">
+            {{ state.extensionStatus.conflict.message }} {{ state.extensionStatus.conflict.instruction }}
+          </div>
           <div class="pinned-project">
             <strong>Закреплённый проект:</strong>
             <code>{{ state.extensionProjectPath }}</code>

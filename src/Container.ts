@@ -457,6 +457,7 @@ export class Container {
       openSettings: async () => {
         await vscode.commands.executeCommand('workbench.action.openSettings', 'onecdev.mcp.port');
       },
+      isInteractive: () => this.context.extensionMode !== vscode.ExtensionMode.Test,
       log: (line) => this.outputChannel.appendLine(line),
       onStateChanged: () => this.aiMcpViewProviderValue?.refresh(),
     });

@@ -33,6 +33,11 @@ import {
   serializeIdentity,
   type McpServerIdentity,
 } from '../../infra/mcp/McpServerIdentity';
+import {
+  buildMcpConflictStatus,
+  formatMcpConflictLog,
+  type McpConflictStatus,
+} from '../../infra/mcp/McpConflictPrompt';
 
 export interface V8McpServerOptions {
   readonly host: string;
@@ -42,6 +47,7 @@ export interface V8McpServerOptions {
 export interface V8McpServerStatus {
   readonly running: boolean;
   readonly endpoint?: string;
+  readonly conflict?: McpConflictStatus;
 }
 
 /**
@@ -75,6 +81,7 @@ export class V8McpServer implements vscode.Disposable {
   private readonly sessions = new Map<string, McpSession>();
   private httpServer: http.Server | undefined;
   private endpoint: string | undefined;
+  private conflict: McpConflictStatus | undefined;
   // Набор разрешённых значений Host/Origin для защиты от DNS-rebinding.
   // Заполняется реальным портом при старте; пустой набор = сервер ещё не слушает.
   private allowedHosts = new Set<string>();
@@ -93,8 +100,11 @@ export class V8McpServer implements vscode.Disposable {
   ) {}
 
   getStatus(): V8McpServerStatus {
-    return this.endpoint
-      ? { running: true, endpoint: this.endpoint }
+    if (this.endpoint) {
+      return { running: true, endpoint: this.endpoint };
+    }
+    return this.conflict
+      ? { running: false, conflict: this.conflict }
       : { running: false };
   }
 
@@ -107,6 +117,7 @@ export class V8McpServer implements vscode.Disposable {
         ? { kind: 'reuse', endpoint: this.endpoint }
         : { kind: 'started', endpoint: this.endpoint };
     }
+    this.conflict = undefined;
 
     const httpServer = http.createServer((req, res) => {
       void this.handleRequest(req, res);
@@ -123,6 +134,7 @@ export class V8McpServer implements vscode.Disposable {
       this.endpoint = `http://${formatHostForUrl(options.host)}:${String(boundPort)}/mcp`;
       this.allowedHosts = buildAllowedHosts(boundPort);
       this.adopted = false;
+      this.conflict = undefined;
       this.services.outputChannel.appendLine(`[mcp] Сервер запущен: ${this.endpoint}`);
       return { kind: 'started', endpoint: this.endpoint };
     }
@@ -136,13 +148,24 @@ export class V8McpServer implements vscode.Disposable {
     if (decision.kind === 'reuse') {
       this.endpoint = decision.endpoint;
       this.adopted = true;
+      this.conflict = undefined;
       this.services.outputChannel.appendLine(`[mcp] Переиспользован сервер того же проекта: ${decision.endpoint}`);
       return { kind: 'reuse', endpoint: decision.endpoint };
     }
     if (decision.kind === 'conflict-foreign') {
+      this.recordConflict({ kind: 'conflict-foreign', occupant: decision.occupant }, options.port);
       return { kind: 'conflict-foreign', occupant: decision.occupant };
     }
+    this.recordConflict({ kind: 'conflict-unknown' }, options.port);
     return { kind: 'conflict-unknown' };
+  }
+
+  private recordConflict(
+    input: Parameters<typeof formatMcpConflictLog>[0],
+    port: number
+  ): void {
+    this.conflict = buildMcpConflictStatus(input, port);
+    this.services.outputChannel.appendLine(formatMcpConflictLog(input, port));
   }
 
   /** Гасит занявший порт наш сервер (`/shutdown` + ожидание release) и стартует заново. */
@@ -172,6 +195,7 @@ export class V8McpServer implements vscode.Disposable {
     const adopted = this.adopted;
     this.httpServer = undefined;
     this.endpoint = undefined;
+    this.conflict = undefined;
     this.allowedHosts = new Set();
     this.adopted = false;
     // adopter не владеет http.Server на порту — его stop() не трогает владельца.
