@@ -34,6 +34,14 @@
   матрица `mcpNoUiAudit.test.ts`. Сквозная проверка `mcpDebug.integration.test.ts`
   использует отдельную стендовую ИБ и проверенный архив через `ONEC_DEBUG_UI_ARCHIVE`.
 
+- **Изменение MCP-инструментов окружения проекта** (`ui/mcp/registration/McpEnvironmentTools.ts`): схемы и
+  ответы `onecdev_get_environment`, `onecdev_set_environment`, `onecdev_set_db_password` → запись `env.json` и
+  миграция legacy-пароля в `ProjectEnvironmentService` (`getLaunchSettings`/`updateLaunchSettings`) →
+  `ProjectSecretStorage` для пароля (возвращается только `dbPasswordSet`, ошибки хранилища санитизируются) →
+  проверка границ workspace через `resolveWorkspaceWriteTarget` для `env.json` (симлинк наружу отклоняется).
+  Тесты `mcpEnvironmentTools.test.ts`, `mcpToolsCatalog.test.ts`, `mcpNoUiAudit.test.ts`; контракт —
+  [mcp-paths.md](../mcp-paths.md#68-настройка-окружения-проекта).
+
 - **Изменение неинтерактивного контракта MCP (решения, конфликты, отказы без UI)**:
   - чистые типы решений — `src/domain/McpDecisions.ts` (`McpDecision`, `continueWith`, `isMcpDecision`)
     → контракт конфликтов — `src/infra/repository/RepositoryConflictContract.ts`

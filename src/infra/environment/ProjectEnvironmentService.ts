@@ -41,6 +41,15 @@ export interface SaveProjectEnvironmentInput {
   readonly dbPassword: string;
 }
 
+export interface UpdateProjectEnvironmentInput {
+  readonly ibConnection?: string;
+  readonly dbUser?: string;
+  readonly platformPath?: string;
+  readonly v8Version?: string;
+}
+
+const DB_PASSWORD_STORAGE_ERROR = 'Не удалось сохранить пароль информационной базы в защищённом хранилище.';
+
 const DEFAULT_ENV = {
   $schema: 'https://raw.githubusercontent.com/vanessa-opensource/vanessa-runner/develop/vanessa-runner-schema.json',
   default: {
@@ -113,6 +122,57 @@ export class ProjectEnvironmentService {
     };
   }
 
+  async getLaunchSettings(): Promise<ProjectLaunchSettings> {
+    return this.readSettings();
+  }
+
+  /**
+   * Сохраняет пароль базы в SecretStorage и возвращает признак наличия.
+   * Исходная ошибка хранилища может содержать значение секрета, поэтому
+   * наружу уходит только безопасный текст.
+   */
+  async setDbPassword(value: string): Promise<boolean> {
+    try {
+      await this.secrets.setDbPassword(value);
+      return await this.secrets.hasDbPassword();
+    } catch {
+      throw new Error(DB_PASSWORD_STORAGE_ERROR);
+    }
+  }
+
+  /**
+   * Частично обновляет несекретные настройки подключения в `env.json` без
+   * переформатирования файла (BOM/EOL/отступ). Пароль в файл не пишется:
+   * legacy-значение `--db-pwd` уходит в SecretStorage, а в файле остаётся пустая
+   * строка. Возвращает снимок без секрета — только флаг `dbPasswordSet`.
+   */
+  async updateLaunchSettings(input: UpdateProjectEnvironmentInput): Promise<ProjectLaunchSettings> {
+    const envFile = this.readEnv();
+    const env = envFile.value;
+    const defaults = getDefaultSection(env);
+    if (input.ibConnection !== undefined) {
+      defaults['--ibconnection'] = input.ibConnection;
+    }
+    if (input.dbUser !== undefined) {
+      defaults['--db-user'] = input.dbUser;
+    }
+    if (input.platformPath !== undefined) {
+      defaults['--path'] = input.platformPath;
+    }
+    if (input.v8Version !== undefined) {
+      defaults['--v8version'] = input.v8Version;
+    }
+
+    const legacy = asString(defaults['--db-pwd']).trim();
+    if (legacy) {
+      await this.setDbPassword(legacy);
+    }
+    defaults['--db-pwd'] = '';
+    env.default = defaults;
+    this.writeEnv(envFile, env);
+    return this.readSettings();
+  }
+
   async save(input: SaveProjectEnvironmentInput): Promise<ProjectEnvironmentSnapshot> {
     let registry = this.getRegistry(false);
     let selectedBase = registry.bases.find((base) => base.id === input.baseId);
@@ -145,7 +205,7 @@ export class ProjectEnvironmentService {
     // Пустой ввод пароля означает «не менять» — существующий секрет сохраняем,
     // поэтому setDbPassword вызываем только при непустом значении.
     if (input.dbPassword.trim()) {
-      await this.secrets.setDbPassword(input.dbPassword);
+      await this.setDbPassword(input.dbPassword);
     }
 
     return {
@@ -206,7 +266,7 @@ export class ProjectEnvironmentService {
       return;
     }
 
-    await this.secrets.setDbPassword(legacy);
+    await this.setDbPassword(legacy);
     defaults['--db-pwd'] = '';
     env.default = defaults;
     this.writeEnv(envFile, env);

@@ -678,6 +678,9 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_repository_update` | Получение версии из хранилища без подтверждения в редакторе; при конфликтах — `decision-required` с `conflictDetails` и `decision`, продолжение по `conflictDecisionId` + `conflictResolution`. `full: true` — полное обновление корня без подтверждения, конфликты через `pending`/`resolution`. См. §6.5. | Канон единицы хранилища (для `full: true` — только корень) |
 | `onecdev_repository_commit` | Помещение изменений в хранилище с непустым комментарием. Требует `confirm: true`; без него — `decision-required` без побочных эффектов. Не загруженные в базу локальные изменения при `confirm: true` сначала тихо загружаются в базу. См. §6.5. | Канон единицы хранилища |
 | `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, `confirm: boolean` подтверждает полную загрузку/ответ агента `Да`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
+| `onecdev_get_environment` | Настройки подключения проекта из `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version` и признак сохранённого пароля `dbPasswordSet`; пароль не возвращается. См. §6.8. | — (env.json проекта) |
+| `onecdev_set_environment` | Записывает несекретные поля `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version`; переданные поля заменяются, остальные и формат файла сохраняются. Пароль не пишется — только `onecdev_set_db_password`. См. §6.8. | — (env.json проекта) |
+| `onecdev_set_db_password` | Сохраняет пароль подключения к базе в `SecretStorage` проекта; пустая строка очищает; в ответе только `dbPasswordSet`, значение не возвращается и не логируется. См. §6.8. | — (SecretStorage проекта) |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
 `epf_bsp_*`/`cfe_borrow`/`cfe_diff`) работают с EPF/ERF/CFE по обычному
@@ -1177,6 +1180,22 @@ MCP-отладка не показывает диалогов и уведомл�
 `onecdev_debug_continue` с этими же полями, новым `requestId` и `"scope":"all"` вместо `kind`. Завершите
 сессию через `onecdev_debug_stop` с `{"debugId":"<debugId>","requestId":"stop-1"}` и дождитесь `terminated`.
 Восстановление после потери MCP-подключения описано в [mcp-server-lifecycle.md](./mcp-server-lifecycle.md#сеанс-отладки-bsl-и-владелец-mcp).
+
+### 6.8. Настройка окружения проекта
+
+Инструменты `ui/mcp/registration/McpEnvironmentTools.ts` позволяют агенту подготовить подключение к базе без ручной
+правки `env.json` и UI-панели настроек. Действуют на проект текущего MCP-сервера (корень его workspace-папки);
+путь `env.json` проходит `resolveWorkspaceWriteTarget`, поэтому симлинк `env.json` наружу workspace отклоняется.
+
+| Инструмент | Вход | Результат |
+| --- | --- | --- |
+| `onecdev_get_environment` | — | `{ envPath, settings }`, где `settings` — `ibConnection`, `dbUser`, `platformPath`, `v8Version`, `dbPasswordSet`. Пароль не возвращается. При наличии legacy `--db-pwd` значение переносится в `SecretStorage` и стирается из файла. |
+| `onecdev_set_environment` | одно и более из `ibConnection`, `dbUser`, `platformPath`, `v8Version` | `{ envPath, settings }`. Меняет только переданные поля (`--ibconnection`, `--db-user`, `--path`, `--v8version`), сохраняет прочие ключи и формат `env.json` (BOM/EOL/отступ). `--db-pwd` всегда пустой; legacy-пароль переносится в `SecretStorage`. Без полей — ошибка. |
+| `onecdev_set_db_password` | `password: string` | `{ dbPasswordSet: boolean }`. Пустая строка/пробелы удаляют пароль. Значение не попадает в ответ, журнал и текст ошибки (ошибка хранилища санитизируется). В `env.json` пароль не записывается. |
+
+Порядок для агента: `onecdev_set_environment` (строка подключения, пользователь, при необходимости платформа) →
+`onecdev_set_db_password` (если база требует пароль) → `onecdev_get_environment` для проверки `dbPasswordSet: true`.
+При `AGENT_SECRET_MISSING` в `onecdev_execute_command` сообщение ошибки указывает на эти инструменты.
 
 ## 7. Дополнительные замечания
 

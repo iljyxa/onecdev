@@ -695,6 +695,7 @@ export class ProjectContextRuntime implements ProjectContext {
       supportService: this.supportService,
       repositoryService: this.repositoryService,
       projectSecretStorage: this.projectSecretStorage,
+      projectEnvironmentService: this.projectEnvironmentService,
       repositoryHistoryService: this.repositoryHistoryService,
       bslAnalyzerConfigService: this.bslAnalyzerConfigService,
       bslBaselineService: this.bslBaselineService,

@@ -99,6 +99,7 @@ suite('configurationInteraction', () => {
           assert.strictEqual(error.code, 'AGENT_SECRET_MISSING');
           assert.strictEqual(error.question, 'Password?');
           assert.match(error.message, /Пароль информационной базы не найден/);
+          assert.match(error.message, /onecdev_set_db_password/);
           return true;
         }
       );
@@ -125,6 +126,7 @@ suite('configurationInteraction', () => {
           assert.ok(error instanceof AgentQuestionDecisionError);
           assert.strictEqual(error.code, 'AGENT_SECRET_MISSING');
           assert.match(error.message, /не указан в настройках подключения/);
+          assert.match(error.message, /onecdev_set_environment/);
           return true;
         }
       );

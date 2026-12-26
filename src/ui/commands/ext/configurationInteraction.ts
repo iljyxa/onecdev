@@ -68,7 +68,8 @@ export function createAgentQuestionResolver(options: {
           text,
           'AGENT_SECRET_MISSING',
           'Пароль информационной базы не найден в защищённом хранилище секретов. '
-            + 'Сохраните пароль в настройках подключения проекта и повторите операцию.'
+            + 'Сохраните пароль через MCP-инструмент onecdev_set_db_password '
+            + '(или в настройках подключения проекта) и повторите операцию.'
         );
       }
       return stored;
@@ -81,7 +82,7 @@ export function createAgentQuestionResolver(options: {
           text,
           'AGENT_SECRET_MISSING',
           'Пользователь информационной базы не указан в настройках подключения (env.json). '
-            + 'Укажите --db-user и повторите операцию.'
+            + 'Укажите --db-user через MCP-инструмент onecdev_set_environment (dbUser) и повторите операцию.'
         );
       }
       return userName;
