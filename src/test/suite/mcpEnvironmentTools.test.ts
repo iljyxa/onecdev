@@ -351,6 +351,55 @@ suite('MCP-инструменты окружения проекта (#356)', () 
     assert.strictEqual((cleared.settings as Record<string, unknown>).platformPath, '');
   });
 
+  test('onecdev_set_environment: v8Version вне установленных платформ отклоняется, допустимая принимается', async () => {
+    const result = await harness.call('onecdev_set_environment', { v8Version: '../../tmp/evil' });
+
+    assert.strictEqual(result.isError, true);
+    assert.match(text(result), /не входит в список установленных платформ/);
+    assert.match(text(result), /8\.3\.20\.1000/);
+    assert.ok(!fs.existsSync(harness.envPath));
+
+    const noPlatforms = createHarness(root, createMapSecretStore(), []);
+    const noPlatformsResult = await noPlatforms.call('onecdev_set_environment', { v8Version: '8.3.20.1000' });
+    assert.strictEqual(noPlatformsResult.isError, true);
+    assert.match(text(noPlatformsResult), /Установленные платформы 1С не найдены/);
+
+    const versionless = createHarness(root, createMapSecretStore(), [
+      { executablePath: '/opt/1C/1cv8', version: '', label: '/opt/1C/1cv8' },
+    ]);
+    const versionlessResult = await versionless.call('onecdev_set_environment', { v8Version: '8.3.20.1000' });
+    assert.strictEqual(versionlessResult.isError, true);
+    assert.match(text(versionlessResult), /Допустимые версии: нет/);
+
+    const accepted = parseOk(await harness.call('onecdev_set_environment', { v8Version: '8.3.20.1000' }));
+    assert.strictEqual((accepted.settings as Record<string, unknown>).v8Version, '8.3.20.1000');
+
+    const cleared = parseOk(await harness.call('onecdev_set_environment', { v8Version: '' }));
+    assert.strictEqual((cleared.settings as Record<string, unknown>).v8Version, '');
+  });
+
+  test('onecdev_set_environment: создание корневого env.json не перекрывает резервный example/env.json без ibConnection', async () => {
+    const exampleDir = path.join(root, 'example');
+    fs.mkdirSync(exampleDir, { recursive: true });
+    const exampleEnv = path.join(exampleDir, 'env.json');
+    const exampleBefore = JSON.stringify({
+      default: { '--ibconnection': 'File="/Fexample";', '--db-user': 'Пример', '--db-pwd': '' },
+    }, null, 2);
+    fs.writeFileSync(exampleEnv, exampleBefore, 'utf-8');
+
+    const rejected = await harness.call('onecdev_set_environment', { platformPath: '/opt/1C/1cv8' });
+    assert.strictEqual(rejected.isError, true);
+    assert.match(text(rejected), /резервный example\/env\.json/);
+    assert.ok(!fs.existsSync(harness.envPath));
+
+    const accepted = parseOk(await harness.call('onecdev_set_environment', {
+      ibConnection: 'File="/Fexample";',
+      platformPath: '/opt/1C/1cv8',
+    }));
+    assert.strictEqual((accepted.settings as Record<string, unknown>).ibConnection, 'File="/Fexample";');
+    assert.strictEqual(fs.readFileSync(exampleEnv, 'utf-8'), exampleBefore);
+  });
+
   test('onecdev_set_environment: смена ibConnection или dbUser сбрасывает пароль, смена платформы сохраняет', async () => {
     await harness.call('onecdev_set_environment', {
       ibConnection: 'File="/tmp/ib";',
@@ -504,6 +553,86 @@ suite('MCP-инструменты окружения проекта (#356)', () 
     assert.match(text(result), /Не удалось сохранить пароль/);
     assert.notStrictEqual(text(result).includes('legacy-migrate-356'), true);
     assert.notStrictEqual(readFailHarness.logs.join('\n').includes('legacy-migrate-356'), true);
+  });
+
+  test('ошибка чтения SecretStorage без legacy-пароля санитизируется', async () => {
+    const readFailStore: SecretStore = {
+      get: () => { throw new Error('сбой чтения с plain-356'); },
+      store: () => Promise.resolve(),
+      delete: () => Promise.resolve(),
+    };
+    const readFailHarness = createHarness(root, readFailStore);
+    fs.writeFileSync(readFailHarness.envPath, JSON.stringify({
+      default: { '--ibconnection': '/Fold', '--db-user': 'Старый', '--db-pwd': '' },
+    }, null, 2), 'utf-8');
+
+    const result = await readFailHarness.call('onecdev_get_environment');
+
+    assert.strictEqual(result.isError, true);
+    assert.match(text(result), /Не удалось сохранить пароль/);
+    assert.notStrictEqual(text(result).includes('plain-356'), true);
+    assert.notStrictEqual(readFailHarness.logs.join('\n').includes('plain-356'), true);
+  });
+
+  test('параллельные смена подключения и установка пароля сериализуются общей очередью', async () => {
+    const map = new Map<string, string>();
+    let signalDeleteStarted!: () => void;
+    const deleteStarted = new Promise<void>((resolve) => { signalDeleteStarted = resolve; });
+    let releaseDelete!: () => void;
+    const deleteGate = new Promise<void>((resolve) => { releaseDelete = resolve; });
+    const slowStore: SecretStore = {
+      get: (key) => Promise.resolve(map.get(key)),
+      store: (key, value) => {
+        map.set(key, value);
+        return Promise.resolve();
+      },
+      delete: async (key) => {
+        signalDeleteStarted();
+        await deleteGate;
+        map.delete(key);
+      },
+    };
+    const slowHarness = createHarness(root, slowStore);
+    fs.writeFileSync(slowHarness.envPath, JSON.stringify({
+      default: { '--ibconnection': 'File="/tmp/a";', '--db-user': 'A', '--db-pwd': '' },
+    }, null, 2), 'utf-8');
+    await slowHarness.call('onecdev_set_db_password', { password: 'password-a-356' });
+
+    const changing = slowHarness.call('onecdev_set_environment', { ibConnection: 'File="/tmp/b";' });
+    await deleteStarted;
+    const setting = slowHarness.call('onecdev_set_db_password', { password: 'password-b-356' });
+    // Второй вызов стоит в очереди и не успевает записать пароль, пока идёт сброс старого.
+    assert.strictEqual(await slowHarness.storage.getDbPassword(), 'password-a-356');
+    releaseDelete();
+
+    const changed = parseOk(await changing);
+    assert.strictEqual((changed.settings as Record<string, unknown>).ibConnection, 'File="/tmp/b";');
+    assert.strictEqual((changed.settings as Record<string, unknown>).dbPasswordSet, false);
+    assert.deepStrictEqual(parseOk(await setting), { dbPasswordSet: true });
+    assert.strictEqual(await slowHarness.storage.getDbPassword(), 'password-b-356');
+  });
+
+  test('env.json, перенаправленный на внешний каталог после проверки MCP, отклоняется сервисом до чтения', async () => {
+    const outside = createTempDir('onecdev-mcp-env-swap-');
+    try {
+      const outsideEnv = path.join(outside, 'env.json');
+      fs.writeFileSync(outsideEnv, JSON.stringify({
+        default: { '--ibconnection': '/Foutside', '--db-user': 'Снаружи', '--db-pwd': 'swap-secret-356' },
+      }, null, 2), 'utf-8');
+      const before = fs.readFileSync(outsideEnv, 'utf-8');
+
+      const pending = harness.call('onecdev_get_environment');
+      fs.symlinkSync(outside, harness.envPath, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = await pending;
+
+      assert.strictEqual(result.isError, true);
+      assert.match(text(result), /указывает за пределы проекта/);
+      assert.notStrictEqual(text(result).includes('swap-secret-356'), true);
+      assert.strictEqual(fs.readFileSync(outsideEnv, 'utf-8'), before);
+      fs.unlinkSync(harness.envPath);
+    } finally {
+      removeTempDir(outside);
+    }
   });
 
   test('повреждённый env.json с legacy-паролем: ошибка безопасна и не раскрывает секрет', async () => {

@@ -679,7 +679,7 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_repository_commit` | Помещение изменений в хранилище с непустым комментарием. Требует `confirm: true`; без него — `decision-required` без побочных эффектов. Не загруженные в базу локальные изменения при `confirm: true` сначала тихо загружаются в базу. См. §6.5. | Канон единицы хранилища |
 | `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, `confirm: boolean` подтверждает полную загрузку/ответ агента `Да`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
 | `onecdev_get_environment` | Настройки подключения проекта из `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version` и признак сохранённого пароля `dbPasswordSet`; пароль не возвращается. См. §6.8. | — (env.json проекта) |
-| `onecdev_set_environment` | Записывает несекретные поля `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version`; переданные поля заменяются, остальные и формат файла сохраняются. Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль; `platformPath` — только среди установленных платформ 1С. Пароль не пишется — только `onecdev_set_db_password`. См. §6.8. | — (env.json проекта) |
+| `onecdev_set_environment` | Записывает несекретные поля `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version`; переданные поля заменяются, остальные и формат файла сохраняются. Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль; `platformPath` и `v8Version` — только из установленных платформ 1С. Пароль не пишется — только `onecdev_set_db_password`. См. §6.8. | — (env.json проекта) |
 | `onecdev_set_db_password` | Сохраняет пароль подключения к базе в `SecretStorage` проекта; пустая строка очищает; явная смена/очистка затирает legacy `--db-pwd`. В ответе только `dbPasswordSet`, значение не возвращается и не логируется. См. §6.8. | — (SecretStorage проекта) |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
@@ -1189,14 +1189,23 @@ MCP-отладка не показывает диалогов и уведомл�
 
 | Инструмент | Вход | Результат |
 | --- | --- | --- |
-| `onecdev_get_environment` | — | `{ envPath, settings }`, где `settings` — `ibConnection`, `dbUser`, `platformPath`, `v8Version`, `dbPasswordSet`. Пароль не возвращается; ошибка разбора `env.json` санитизируется без исходного текста файла. При наличии legacy `--db-pwd` значение переносится в `SecretStorage` (если секрет ещё не задан) и стирается из файла. |
-| `onecdev_set_environment` | одно и более из `ibConnection`, `dbUser`, `platformPath`, `v8Version` | `{ envPath, settings }`. Меняет только переданные поля (`--ibconnection`, `--db-user`, `--path`, `--v8version`), сохраняет прочие ключи и формат `env.json` (BOM/EOL/отступ). Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль (`dbPasswordSet: false`). `platformPath` принимается только из списка установленных платформ 1С (пустая строка очищает); `--db-pwd` всегда пустой. Без полей — ошибка. |
+| `onecdev_get_environment` | — | `{ envPath, settings }`, где `settings` — `ibConnection`, `dbUser`, `platformPath`, `v8Version`, `dbPasswordSet`. Пароль не возвращается; ошибки разбора `env.json` и хранилища секретов санитизируются без исходного текста. При наличии legacy `--db-pwd` значение переносится в `SecretStorage` (если секрет ещё не задан) и стирается из файла. |
+| `onecdev_set_environment` | одно и более из `ibConnection`, `dbUser`, `platformPath`, `v8Version` | `{ envPath, settings }`. Меняет только переданные поля (`--ibconnection`, `--db-user`, `--path`, `--v8version`), сохраняет прочие ключи и формат `env.json` (BOM/EOL/отступ). Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль (`dbPasswordSet: false`). `platformPath` и `v8Version` принимаются только из списка установленных платформ 1С (пустая строка очищает); `--db-pwd` всегда пустой. Без полей — ошибка. |
 | `onecdev_set_db_password` | `password: string` | `{ dbPasswordSet: boolean }`. Пустая строка/пробелы удаляют пароль. Явная смена/очистка затирает legacy `--db-pwd`, поэтому последующая миграция не вернёт старое значение. Значение не попадает в ответ, журнал и текст ошибки (ошибка хранилища санитизируется). В `env.json` пароль не записывается. |
 
-Смена адреса базы или пользователя через `onecdev_set_environment` сбрасывает сохранённый пароль: задавайте пароль
-после настройки подключения. Путь платформы (`platformPath`) ограничен установленными платформами 1С из системного
-сканирования. Путь `env.json` проверяется в контексте проекта-владельца MCP-сервера: если он разрешается в другой
-проект workspace, операция отклоняется до чтения или записи чужих настроек и секретов.
+Операции с `env.json` и паролем (`getLaunchSettings`, `updateLaunchSettings`, `setDbPassword`, `save`,
+legacy-миграция) выполняются последовательно общей очередью сервиса: параллельные MCP-вызовы не могут оставить
+пароль одной базы у другой. Наружу имена инструментов и ответы не меняются.
+
+Смена адреса базы или пользователя через `onecdev_set_environment` (и через UI-сохранение настроек с пустым полем
+пароля) сбрасывает сохранённый пароль: задавайте пароль после настройки подключения. Значения `platformPath` и
+`v8Version` ограничены установленными платформами 1С из системного сканирования. Путь `env.json` проверяется в
+контексте проекта-владельца MCP-сервера и повторно на физическую принадлежность проекту при каждом чтении/записи:
+симлинк или junction, разрешающийся в другой проект или наружу (в том числе подменённый во время ожидания
+SecretStorage), отклоняется до доступа к чужим настройкам и секретам. Инструменты работают с корневым `env.json`
+проекта; резервный `example/env.json` они не читают и не изменяют. Если корневого `env.json` нет, но есть
+`example/env.json`, создание корневого профиля без `ibConnection` отклоняется — иначе он перекрыл бы рабочее
+резервное подключение.
 
 Порядок для агента: `onecdev_set_environment` (строка подключения, пользователь, при необходимости платформа) →
 `onecdev_set_db_password` (если база требует пароль) → `onecdev_get_environment` для проверки `dbPasswordSet: true`.

@@ -54,7 +54,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
         'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection),',
         'dbUser (--db-user), platformPath (--path), v8Version (--v8version).',
         'Переданные поля заменяются, остальные и формат файла сохраняются.',
-        'Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath допустим только среди установленных платформ 1С.',
+        'Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath и v8Version допустимы только из установленных платформ 1С.',
         'Пароль в env.json не пишется — используйте onecdev_set_db_password.',
       ].join(' '),
       inputSchema: z.object({

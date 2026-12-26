@@ -610,7 +610,7 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   {
     profile: 'extension',
     name: 'onecdev_set_environment',
-    description: 'Запись несекретных настроек подключения в env.json проекта: ibConnection, dbUser, platformPath, v8Version; чужие ключи и формат файла сохраняются, пароль сюда не пишется. Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath — только из установленных платформ 1С.',
+    description: 'Запись несекретных настроек подключения в env.json проекта: ibConnection, dbUser, platformPath, v8Version; чужие ключи и формат файла сохраняются, пароль сюда не пишется. Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath и v8Version — только из установленных платформ 1С.',
     requirement: 'Хотя бы одно из полей ibConnection, dbUser, platformPath, v8Version',
   },
   {
