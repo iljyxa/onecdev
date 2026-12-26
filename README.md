@@ -372,8 +372,8 @@ http://127.0.0.1:38481/mcp
 - `onecdev_remove_metadata` — удаление объекта или дочернего элемента по предметному пути.
 - `onecdev_execute_command` — ограниченный запуск разрешённых команд расширения: `onecdev.refresh`, `onecdev.importConfigurations`, `onecdev.updateChangedConfigurations`. Ответ содержит явный исход `outcome` (`done`/`no-changes`/`no-targets`/`busy`/`failed`/`invalid-selection`) и `result` (успех при `done`/`no-changes`); при `busy` — `heldBy` с именем занявшей guard операции. Выбор целей неинтерактивный, окно выбора из MCP не открывается: `importConfigurations` и `updateChangedConfigurations` принимают `configurations` (массив имён из `onecdev_workspace_overview`) или `all: true` (все кандидаты; для обновления — изменённые). Без них единственный кандидат выполняется сразу, а при нескольких возвращается `invalid-selection` со списком `available`.
 - `onecdev_get_environment` — настройки подключения проекта из `env.json` (`--ibconnection`, `--db-user`, `--path`, `--v8version`) и признак сохранённого пароля `dbPasswordSet`; сам пароль не возвращается.
-- `onecdev_set_environment` — запись несекретных настроек подключения в `env.json` (`ibConnection`, `dbUser`, `platformPath`, `v8Version`); чужие ключи и формат файла сохраняются, пароль сюда не пишется.
-- `onecdev_set_db_password` — сохранение пароля подключения к базе в `SecretStorage` проекта; пустая строка очищает пароль, значение не возвращается и не попадает в журнал.
+- `onecdev_set_environment` — запись несекретных настроек подключения в `env.json` (`ibConnection`, `dbUser`, `platformPath`, `v8Version`); чужие ключи и формат файла сохраняются, пароль сюда не пишется. Смена `ibConnection`/`dbUser` сбрасывает сохранённый пароль, `platformPath` допустим только из установленных платформ 1С.
+- `onecdev_set_db_password` — сохранение пароля подключения к базе в `SecretStorage` проекта; пустая строка очищает пароль (и legacy `--db-pwd`), значение не возвращается и не попадает в журнал.
 
 Предметные пути принимают русские группы и технические имена типов. Примеры:
 

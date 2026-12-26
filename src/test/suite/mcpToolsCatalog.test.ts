@@ -643,13 +643,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_set_environment',
     title: 'Настроить окружение проекта',
-    description: 'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection), dbUser (--db-user), platformPath (--path), v8Version (--v8version). Переданные поля заменяются, остальные и формат файла сохраняются. Пароль в env.json не пишется — используйте onecdev_set_db_password.',
+    description: 'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection), dbUser (--db-user), platformPath (--path), v8Version (--v8version). Переданные поля заменяются, остальные и формат файла сохраняются. Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath допустим только среди установленных платформ 1С. Пароль в env.json не пишется — используйте onecdev_set_db_password.',
     schemaKeys: { ibConnection: true, dbUser: true, platformPath: true, v8Version: true },
   },
   {
     name: 'onecdev_set_db_password',
     title: 'Сохранить пароль базы в SecretStorage',
-    description: 'Сохраняет пароль подключения к информационной базе в защищённом хранилище SecretStorage для проекта. Пустая строка или пробелы удаляют сохранённый пароль. Значение пароля не возвращается и не пишется в журнал: в ответе только dbPasswordSet; в env.json пароль не записывается.',
+    description: 'Сохраняет пароль подключения к информационной базе в защищённом хранилище SecretStorage для проекта. Пустая строка или пробелы удаляют сохранённый пароль. Явная смена или очистка затирает legacy-поле --db-pwd в env.json. Значение пароля не возвращается и не пишется в журнал: в ответе только dbPasswordSet; в env.json пароль не записывается.',
     schemaKeys: { password: false },
   },
   {

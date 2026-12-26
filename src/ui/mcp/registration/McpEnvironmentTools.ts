@@ -7,13 +7,20 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as path from 'path';
 import * as z from 'zod/v4';
+import { pathKey } from '../../../infra/fs/PathKey';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 export function registerEnvironmentTools(server: McpServer, deps: McpRegistrationDeps): void {
   const { services, gate } = deps;
   const resolveProjectEnvFile = () => {
-    const envPath = path.join(services.workspaceFolder.uri.fsPath, 'env.json');
-    return gate.resolveWorkspaceWriteTarget(envPath);
+    const projectRoot = services.workspaceFolder.uri.fsPath;
+    const target = gate.resolveWorkspaceWriteTarget(path.join(projectRoot, 'env.json'));
+    if (pathKey(target.rootPath) !== pathKey(projectRoot)) {
+      throw new Error(
+        `Файл env.json проекта «${projectRoot}» указывает на другой проект рабочей области (${target.rootPath}): операция отклонена.`
+      );
+    }
+    return target;
   };
 
   server.registerTool(
@@ -47,6 +54,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
         'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection),',
         'dbUser (--db-user), platformPath (--path), v8Version (--v8version).',
         'Переданные поля заменяются, остальные и формат файла сохраняются.',
+        'Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath допустим только среди установленных платформ 1С.',
         'Пароль в env.json не пишется — используйте onecdev_set_db_password.',
       ].join(' '),
       inputSchema: z.object({
@@ -80,8 +88,8 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
       title: 'Сохранить пароль базы в SecretStorage',
       description: [
         'Сохраняет пароль подключения к информационной базе в защищённом хранилище SecretStorage для проекта.',
-        'Пустая строка или пробелы удаляют сохранённый пароль. Значение пароля не возвращается и не пишется в журнал:',
-        'в ответе только dbPasswordSet; в env.json пароль не записывается.',
+        'Пустая строка или пробелы удаляют сохранённый пароль. Явная смена или очистка затирает legacy-поле --db-pwd в env.json.',
+        'Значение пароля не возвращается и не пишется в журнал: в ответе только dbPasswordSet; в env.json пароль не записывается.',
       ].join(' '),
       inputSchema: z.object({
         password: z.string(),

@@ -12,6 +12,7 @@ import {
 } from './InfoBaseRegistryService';
 import type { ProjectSecretStorage } from './ProjectSecretStorage';
 import { parseJsonObjectText, writeJsonPreservingStyle } from '../fs/JsonTextFile';
+import { pathKey } from '../fs/PathKey';
 
 export interface ProjectLaunchSettings {
   readonly ibConnection: string;
@@ -129,43 +130,69 @@ export class ProjectEnvironmentService {
   /**
    * Сохраняет пароль базы в SecretStorage и возвращает признак наличия.
    * Исходная ошибка хранилища может содержать значение секрета, поэтому
-   * наружу уходит только безопасный текст.
+   * наружу уходит только безопасный текст. Явная смена или очистка пароля
+   * также затирает legacy-поле `--db-pwd`, чтобы последующая миграция не
+   * вернула старое открытое значение.
    */
   async setDbPassword(value: string): Promise<boolean> {
-    try {
-      await this.secrets.setDbPassword(value);
-      return await this.secrets.hasDbPassword();
-    } catch {
-      throw new Error(DB_PASSWORD_STORAGE_ERROR);
+    const existingEnv = this.readEnvIfExists();
+    if (!value.trim()) {
+      // Сначала чистим legacy-поле, потом удаляем секрет: при сбое удаления
+      // старый пароль остаётся в SecretStorage и очистку можно повторить.
+      if (existingEnv) {
+        this.clearLegacyPasswordInEnv(existingEnv);
+      }
+      return this.storeDbPasswordSecret(value);
     }
+
+    const stored = await this.storeDbPasswordSecret(value);
+    // Перечитываем файл после await, чтобы не перезаписать параллельное
+    // изменение профиля: чистим только устаревшее legacy-поле.
+    const freshEnv = this.readEnvIfExists();
+    if (freshEnv) {
+      this.clearLegacyPasswordInEnv(freshEnv);
+    }
+    return stored;
   }
 
   /**
    * Частично обновляет несекретные настройки подключения в `env.json` без
    * переформатирования файла (BOM/EOL/отступ). Пароль в файл не пишется:
    * legacy-значение `--db-pwd` уходит в SecretStorage, а в файле остаётся пустая
-   * строка. Возвращает снимок без секрета — только флаг `dbPasswordSet`.
+   * строка. Смена адреса базы или пользователя сбрасывает сохранённый пароль,
+   * чтобы он не ушёл другому подключению. Возвращает снимок без секрета — только
+   * флаг `dbPasswordSet`.
    */
   async updateLaunchSettings(input: UpdateProjectEnvironmentInput): Promise<ProjectLaunchSettings> {
+    await this.migrateLegacyDbPassword();
+    if (input.platformPath !== undefined) {
+      this.assertInstalledPlatformPath(input.platformPath);
+    }
+
+    const currentDefaults = getDefaultSection(this.readEnv().value);
+    const nextConnection = input.ibConnection === undefined ? undefined : input.ibConnection.trim();
+    const nextUser = input.dbUser === undefined ? undefined : input.dbUser.trim();
+    const connectionChanged = (nextConnection !== undefined
+      && nextConnection !== asString(currentDefaults['--ibconnection']).trim())
+      || (nextUser !== undefined && nextUser !== asString(currentDefaults['--db-user']).trim());
+    if (connectionChanged) {
+      await this.storeDbPasswordSecret('');
+    }
+
     const envFile = this.readEnv();
     const env = envFile.value;
     const defaults = getDefaultSection(env);
-    if (input.ibConnection !== undefined) {
-      defaults['--ibconnection'] = input.ibConnection;
+    if (nextConnection !== undefined) {
+      defaults['--ibconnection'] = nextConnection;
     }
-    if (input.dbUser !== undefined) {
-      defaults['--db-user'] = input.dbUser;
+    if (nextUser !== undefined) {
+      defaults['--db-user'] = nextUser;
     }
     if (input.platformPath !== undefined) {
-      defaults['--path'] = input.platformPath;
+      defaults['--path'] = input.platformPath.trim();
     }
     if (input.v8Version !== undefined) {
-      defaults['--v8version'] = input.v8Version;
-    }
-
-    const legacy = asString(defaults['--db-pwd']).trim();
-    if (legacy) {
-      await this.setDbPassword(legacy);
+      defaults['--v8version'] = input.v8Version.trim();
     }
     defaults['--db-pwd'] = '';
     env.default = defaults;
@@ -259,17 +286,76 @@ export class ProjectEnvironmentService {
    */
   private async migrateLegacyDbPassword(): Promise<void> {
     const envFile = this.readEnv();
-    const env = envFile.value;
-    const defaults = getDefaultSection(env);
+    const defaults = getDefaultSection(envFile.value);
     const legacy = asString(defaults['--db-pwd']).trim();
     if (!legacy) {
       return;
     }
 
-    await this.setDbPassword(legacy);
+    let hasStored: boolean;
+    try {
+      hasStored = await this.secrets.hasDbPassword();
+    } catch {
+      throw new Error(DB_PASSWORD_STORAGE_ERROR);
+    }
+    if (!hasStored) {
+      await this.storeDbPasswordSecret(legacy);
+    }
+
+    // Перечитываем файл после await: если пользователь или MCP параллельно
+    // обновил профиль, не затираем его снимком до ожидания.
+    const fresh = this.readEnv();
+    const freshDefaults = getDefaultSection(fresh.value);
+    if (asString(freshDefaults['--db-pwd']).trim() !== legacy) {
+      return;
+    }
+    freshDefaults['--db-pwd'] = '';
+    fresh.value.default = freshDefaults;
+    this.writeEnv(fresh, fresh.value);
+  }
+
+  private async storeDbPasswordSecret(value: string): Promise<boolean> {
+    try {
+      await this.secrets.setDbPassword(value);
+      return await this.secrets.hasDbPassword();
+    } catch {
+      throw new Error(DB_PASSWORD_STORAGE_ERROR);
+    }
+  }
+
+  private readEnvIfExists(): EnvFile | undefined {
+    return fs.existsSync(this.getEnvPath()) ? this.readEnv() : undefined;
+  }
+
+  private clearLegacyPasswordInEnv(envFile: EnvFile): void {
+    const env = envFile.value;
+    const defaults = getDefaultSection(env);
+    const legacy = defaults['--db-pwd'];
+    if (legacy === undefined || legacy === '') {
+      return;
+    }
     defaults['--db-pwd'] = '';
     env.default = defaults;
     this.writeEnv(envFile, env);
+  }
+
+  /** Путь платформы из MCP допустим только среди реально установленных платформ 1С. */
+  private assertInstalledPlatformPath(platformPath: string): void {
+    const normalized = platformPath.trim();
+    if (!normalized) {
+      return;
+    }
+    const platforms = this.getPlatforms(true);
+    const normalizedKey = pathKey(normalized);
+    if (platforms.some((platform) => pathKey(platform.executablePath) === normalizedKey)) {
+      return;
+    }
+    if (platforms.length === 0) {
+      throw new Error('Установленные платформы 1С не найдены: путь платформы через MCP задать нельзя.');
+    }
+    throw new Error(
+      `Путь платформы не входит в список установленных платформ 1С. Допустимые: ${platforms.map((platform) => platform.executablePath).join(', ')}.`
+    );
   }
 
   /** `text` — исходный текст файла (эталон формата для перезаписи); undefined — файла нет или он не объект. */
@@ -286,7 +372,13 @@ export class ProjectEnvironmentService {
       return { text, value: structuredClone(DEFAULT_ENV) };
     }
 
-    const parsed = JSON.parse(raw) as unknown;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // Сообщение JSON.parse может содержать фрагмент файла с legacy-паролем — наружу только безопасный текст.
+      throw new Error(`env.json повреждён (${envPath}): некорректный JSON.`);
+    }
     if (isRecord(parsed)) {
       return { text, value: parsed };
     }
