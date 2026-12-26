@@ -619,6 +619,8 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_validate_configuration` | Валидирует Configuration.xml и ChildObjects. | `Конфигурация` / `Расширение` |
 | `onecdev_metadata_info` | Структура объекта: реквизиты, ТЧ, формы, команды, макеты. | `Справочники.X`, `Документы.X`, … |
 | `onecdev_validate_metadata` | Валидирует XML объекта (поддерживает массив `paths`). | `Справочники.X` или массив |
+| `onecdev_list_metadata_files` | Реально существующие файлы исходных метаданных узла: относительные пути, `fileKind`, `format`, размер, читаемость; пагинация. `.bsl` не попадает. См. §6.8. | любой канон узла |
+| `onecdev_read_metadata_file` | Сырой текст файла исходных метаданных по `fileKind` или `relativePath` из `list`: строки с `offset`/`limit`, BOM/EOL/размер, лимит 256 KiB. Бинарные файлы и BSL — ошибка. См. §6.8. | любой канон узла |
 | `onecdev_subsystem_info` | Свойства подсистемы, состав, дерево, CommandInterface. | `Подсистема.X.Y` |
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
@@ -1177,6 +1179,188 @@ MCP-отладка не показывает диалогов и уведомл�
 `onecdev_debug_continue` с этими же полями, новым `requestId` и `"scope":"all"` вместо `kind`. Завершите
 сессию через `onecdev_debug_stop` с `{"debugId":"<debugId>","requestId":"stop-1"}` и дождитесь `terminated`.
 Восстановление после потери MCP-подключения описано в [mcp-server-lifecycle.md](./mcp-server-lifecycle.md#сеанс-отладки-bsl-и-владелец-mcp).
+
+---
+
+### 6.8. Файлы исходных метаданных
+
+Read-only инструменты v1 для **файлов исходных метаданных** XML-выгрузки CF/CFE: XML объектов,
+дескрипторы и тела форм, дескрипторы и содержимое макетов, `Rights.xml`, `CommandInterface.xml`,
+вспомогательные XML/HTML/TXT (`Help.xml`, `Help/<lang>.html`, `Flowchart.xml`, `Content.xml`,
+`Predefined.xml`, вложенные файлы `ExternalDataSource` и т.п.), `ConfigDumpInfo.xml`. Оба инструмента
+принимают только канонический `path` узла; запись файлов, UI-диалоги и post-mutation не выполняются.
+
+**Вне объёма v1 (осознанно):**
+
+- чтение исходников BSL (`ObjectModule.bsl`, модули форм и т.п.) — `.bsl` не попадает в `list` и
+  отвергается `read` (отдельная задача);
+- generic-write произвольных XML/HTML/TXT — только доменные инструменты записи и mutation gate;
+- поиск по содержимому файлов (`onecdev_search_metadata_files`) — не реализован, `search_metadata`
+  по-прежнему ищет только по путям метаданных.
+
+#### Инструменты и аргументы
+
+| Инструмент | Аргументы | Результат |
+|---|---|---|
+| `onecdev_list_metadata_files` | `path` — канон узла; `configuration?` — выбор CF/CFE при нескольких корнях; `offset?` (целое ≥ 0, по умолчанию 0); `limit?` (1..1000, по умолчанию 200) | Фактически существующие файлы в области узла: `configuration`, `path`, `files[]` (`relativePath`, `fileKind`, `format`, `sizeBytes`, `readable`), `total`, `offset`, `limit`, `truncated`, `nextOffset?`. |
+| `onecdev_read_metadata_file` | `path` — канон узла; `configuration?`; **ровно одно** из `fileKind` (один из 13 структурных видов) или `relativePath` (путь из выдачи `onecdev_list_metadata_files`); `offset?` (целое ≥ 0, по умолчанию 0); `limit?` (1..1000, по умолчанию 200) | Сырой текст файла: `configuration`, `path`, `fileKind`, `relativePath`, `format`, `sizeBytes`, `hasBom`, `eol`, `totalLines`, `offset`, `limit`, `returnedLines`, `truncated`, `byteTruncated`, `nextOffset?`, `content`. |
+
+`relativePath` — только относительный путь от корня выбранной конфигурации/расширения (разделитель `/`),
+полученный из `list`; это идентификатор файла внутри области узла, а не канон метаданных и не произвольный
+ФС-путь. Каноническим адресом узла остаётся `path`. При нескольких корнях без `configuration` — ошибка
+выбора корня, как у остальных инструментов.
+
+#### Матрица `path` → `fileKind` → файл
+
+`fileKind` — структурная роль файла, а не карта «тип → папка»; каталоги и имена берутся из `node.xmlPath`,
+`MetaPathResolver`, `ObjectLocation`. Если слот `fileKind` неприменим к типу узла, `read` возвращает
+`isError` с перечнем доступных видов (и подсказкой `formDescriptor`/`formBody` для формы,
+`templateDescriptor`/`templateContent` для макета).
+
+| Узел (`path`) | `fileKind` | Файл |
+|---|---|---|
+| `Конфигурация` / `Расширение` | `configurationXml` | `Configuration.xml` (`node.xmlPath`) |
+| `Конфигурация` / `Расширение` | `configDumpInfoXml` | `<root>/ConfigDumpInfo.xml` |
+| `Конфигурация` / `Расширение` | `helpXml`, `flowchartXml`, `contentXml`, `predefinedXml` | `<root>/Ext/Help.xml`, `Flowchart.xml`, `Content.xml`, `Predefined.xml` (при наличии) |
+| Корневой объект (`Справочники.X`, `Документы.X`, `Отчеты.X`, …), `Роли.X`, `Подсистема.X.Y` | `metadataXml` | XML объекта (`node.xmlPath`) |
+| `Роли.X` (`Role`) | `rightsXml` | `resolveRightsXmlPath` → `Roles/X/Ext/Rights.xml` (плоская и глубокая раскладка) |
+| `Подсистема.X.Y` (`Subsystem`) | `commandInterfaceXml` | `<homeDir>/Ext/CommandInterface.xml` |
+| `Справочники.X.Форма.Y` (`Form`) | `formDescriptor` | `resolveChildFormDescriptor(ownerObjectXmlPath, label)` → `…/Forms/Y.xml` |
+| `Справочники.X.Форма.Y` (`Form`) | `formBody` | `resolveChildFormXml(ownerObjectXmlPath, label)` → `…/Forms/Y/Ext/Form.xml` |
+| `Справочники.X.Форма.Y` (`Form`) | `metadataXml` | ошибка с подсказкой: у узла формы `xmlPath` принадлежит владельцу; используйте `formDescriptor` или `formBody` |
+| `ОбщиеФормы.Y` (`CommonForm`) | `formDescriptor` | `node.xmlPath` → `CommonForms/Y.xml` |
+| `ОбщиеФормы.Y` (`CommonForm`) | `formBody` | `resolveFormXmlByDescriptor(node.xmlPath)` → `CommonForms/Y/Ext/Form.xml` |
+| `ОбщиеФормы.Y` (`CommonForm`) | `metadataXml` | ошибка с подсказкой `formDescriptor`/`formBody` |
+| `Справочники.X.Макет.Y` (`Template`), `ОбщиеМакеты.Y` (`CommonTemplate`) | `templateDescriptor` | `node.xmlPath` (дескриптор; плоская и глубокая раскладка) |
+| `…Макет.Y` / `ОбщиеМакеты.Y` | `templateContent` | По типу макета из дескриптора: XML-виды (`SpreadsheetDocument`, `DataCompositionSchema`, `HTMLDocument`, …) → `resolveTemplateContentXml(...)` (`Ext/Template.xml`); `TextDocument` → `resolveTextTemplateContentPath(...)` либо `Ext/Template.txt`; `BinaryData`/`AddIn` → `Ext/Template.bin` (чтение отвергается как бинарное). HTML-страницы `Ext/Template/<lang>.html` доступны через `list` + `relativePath`. Неизвестный тип — ошибка определения содержимого. |
+| Встроенные дочерние узлы (`Attribute`, `AddressingAttribute`, `StandardAttribute`, `TabularSection`, `Column`, `Dimension`, `Resource`, `EnumValue`, `Command`, `URLTemplate`, `Method`) | `metadataXml` | `ownerObjectXmlPath ?? node.xmlPath` (XML объекта-владельца) |
+| Любой узел с `homeDir` (включая корень, объект, роль, подсистему, форму, макет, встроенный дочерний) | `helpXml`, `flowchartXml`, `contentXml`, `predefinedXml` | `<homeDir>/Ext/Help.xml`, `Flowchart.xml`, `Content.xml`, `Predefined.xml` (при наличии) |
+
+`homeDir`: для корня — корень конфигурации; для формы — каталог формы (`dirname(dirname(formBody))`); для
+макета — каталог макета (`dirname(dirname(resolveTemplateContentXml(...)))`); для остальных —
+`getObjectLocationFromXml(xmlPath).objectDir`; для встроенного дочернего узла — каталог объекта-владельца.
+Плоский дескриптор вне `homeDir` (`Catalogs/X.xml`, `Templates/Y.xml`) доступен и в `list`, и в `read`,
+хотя лежит не внутри каталога объекта.
+
+**`auxiliary`** — дополнительный вид только в выдаче `list` (и в `fileKind` ответа `read` по
+`relativePath`): так классифицируются существующие файлы области, не совпавшие ни с одним структурным
+слотом (`Help/<lang>.html`, `Ext/Template/<lang>.html`, вложенные `ExternalDataSource/Tables/...`, прочие
+XML/HTML/TXT). Файлы `Template.txt`/`Template.bin` получают `fileKind: "templateContent"`, когда
+совпадают со слотом содержимого макета соответствующего типа. В аргументе `fileKind` инструмента `read`
+`auxiliary` не принимается — такие файлы читаются по `relativePath` из `list`.
+
+#### Области `list` и `relativePath`
+
+- **Корень (`Конфигурация`/`Расширение`)**: файлы в корне (нерекурсивно) + `<root>/Ext/**` рекурсивно.
+  Каталоги коллекций (`Catalogs/`, `Documents/`, …) не обходятся — для них есть `tree` и `metadata_info`.
+- **Корневой объект / роль / подсистема**: `<homeDir>/**` рекурсивно + дескриптор (`node.xmlPath`), если он
+  вне `homeDir` (плоская раскладка). У подсистемы вложенные `Subsystems/**` попадают в рекурсивный обход
+  собственного каталога.
+- **`Form` / `CommonForm`**: каталог формы `<formHome>/**` + дескриптор `…/Forms/Y.xml` / `CommonForms/X.xml`.
+- **`Template` / `CommonTemplate`**: каталог макета `<templateHome>/**` + дескриптор `…/Templates/Y.xml` /
+  `CommonTemplates/X.xml` (включая `Ext/Template.txt`, `Ext/Template.bin`, `Ext/Template/<lang>.html`).
+- **Встроенный дочерний узел**: область объекта-владельца.
+
+`list` возвращает только реально существующие обычные файлы; сортировка детерминированная по
+`relativePath` (сравнение code point'ов). `.bsl` исключается без учёта регистра, симлинки и junction'ы при
+обходе пропускаются. `format`: `xml` (`.xml`), `html` (`.html`/`.htm`), `text` (`.txt`), `binary` (`.bin`
+и известные бинарные расширения: `.cf`, `.cfu`, `.epf`, `.erf`, архивы, изображения, офисные файлы,
+шрифты, `.dll`/`.exe`), `other` (прочие расширения). `readable = format ∈ {xml, html, text}`. `offset`
+0-based, `limit` по умолчанию 200 и максимум 1000; `truncated` и `nextOffset` показывают наличие
+следующей страницы.
+
+#### Чтение, BOM/EOL, лимиты и пагинация
+
+- `read` отдаёт сырой текст без XML-валидации/парсинга. BOM UTF-8 (`EF BB BF`) снимается с `content`, но
+  `hasBom = true`; `sizeBytes` — полный размер файла в байтах (вместе с BOM, если он есть).
+- `content` — точный срез выбранных строк с исходными окончаниями строк; `eol` — сводка по файлу:
+  `crlf` | `lf` | `cr` | `mixed` | `none`. `totalLines` — число физических строк: пустой файл — 0,
+  `a\n` — 1 (фантомная строка после завершающего перевода не считается).
+- `offset` по умолчанию 0, `limit` по умолчанию 200 и максимум 1000. `returnedLines` — сколько строк
+  реально попало в ответ; `truncated = offset + returnedLines < totalLines`; при наличии следующих строк
+  возвращается `nextOffset = offset + returnedLines`. `offset` за концом файла — пустой `content`,
+  `returnedLines = 0`.
+- Байтовый лимит одного ответа — **256 KiB** (`262144` байта). Если строки не помещаются, `byteTruncated =
+  true`, лишние строки не возвращаются. Если первая же строка больше лимита, она обрезается по границе
+  UTF-8 символа до 256 KiB, `returnedLines = 1`, `byteTruncated = true`; хвост этой строки повторным
+  вызовом не добирается (`nextOffset`, если он есть, указывает на следующую строку, а не на хвост).
+  `truncated` при этом отражает только строчную пагинацию: для единственной гигантской строки он может
+  быть `false` при `byteTruncated = true`.
+
+#### Безопасность и отказы
+
+- Корень конфигурации — каталог `Configuration.xml` (`dirname(node.configXmlPath)`), приводится к
+  физическому `realpath`; каждый кандидат проверяется лексически (`isPathInsideRoot`, область узла) и
+  физически (`resolveRealPathInsideRoot` с сверкой ожидаемого относительного пути). Симлинк/junction внутри
+  области, ведущий наружу или на другой объект, отвергается в `read` и пропускается в `list`; alias-путь
+  самого корня (workspace через симлинк) проверку не ломает.
+- `relativePath` нормализуется: отклоняются пустая/пробельная строка, NUL, `\`, абсолютный путь (`/` или
+  буква диска `C:`), пустые сегменты (`//`), `..`, путь, не указывающий на файл после удаления `.`;
+  допускается только путь внутри выбранного CF/CFE и области узла. Выход за корень или область — ошибка
+  без чтения файла; `McpMetadataPathService.resolveObjectXmlPath` (абсолютный escape-hatch) не
+  используется.
+- `read` отвергает (`isError` с русским сообщением): оба селектора или ни одного; `.bsl` (любой регистр) —
+  «вне области этого инструмента»; бинарные расширения и `Template.bin`; неподдерживаемые расширения;
+  содержимое с NUL-байтами (бинарные данные под расширением `.xml`/`.txt` и т.п.); каталог вместо файла;
+  несуществующий файл (в т.ч. отсутствующий файл слота `fileKind` — с ожидаемым `relativePath`);
+  неприменимый к узлу `fileKind`; неизвестный тип макета для `templateContent`.
+- Ошибки формируются `gate.wrap` как `isError`; инструменты read-only — файлы не изменяются, post-mutation
+  и UI не вызываются.
+
+#### Примеры
+
+Список файлов корня:
+
+```json
+{ "path": "Конфигурация", "configuration": "ТорговыйУчет", "offset": 0, "limit": 200 }
+```
+
+```json
+{
+  "configuration": "ТорговыйУчет",
+  "path": "Конфигурация",
+  "files": [
+    { "relativePath": "ConfigDumpInfo.xml", "fileKind": "configDumpInfoXml", "format": "xml", "sizeBytes": 1234, "readable": true },
+    { "relativePath": "Configuration.xml", "fileKind": "configurationXml", "format": "xml", "sizeBytes": 2345, "readable": true }
+  ],
+  "total": 2,
+  "offset": 0,
+  "limit": 200,
+  "truncated": false
+}
+```
+
+Чтение тела формы по структурному `fileKind`:
+
+```json
+{
+  "path": "Справочники.Контрагенты.Форма.ФормаЭлемента",
+  "configuration": "ТорговыйУчет",
+  "fileKind": "formBody",
+  "offset": 0,
+  "limit": 200
+}
+```
+
+Ответ содержит `relativePath: "Catalogs/Контрагенты/Forms/ФормаЭлемента/Ext/Form.xml"`, `fileKind:
+"formBody"`, `format: "xml"`, `sizeBytes`, `hasBom`, `eol`, `totalLines`, `offset`, `limit`,
+`returnedLines`, `truncated`, `byteTruncated`, при необходимости `nextOffset`, и `content` — срез текста
+без BOM с исходными EOL.
+
+Чтение вспомогательного файла по `relativePath` из `list`:
+
+```json
+{
+  "path": "Справочники.Валюты",
+  "configuration": "ТорговыйУчет",
+  "relativePath": "Catalogs/Валюты/Ext/Help/ru.html"
+}
+```
+
+В ответе `fileKind` будет `helpXml` только если путь совпал со структурным слотом, иначе `auxiliary`
+(например, для языковой HTML-страницы или вложенного файла `ExternalDataSource`).
+
+---
 
 ## 7. Дополнительные замечания
 

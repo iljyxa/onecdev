@@ -192,7 +192,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 67 прямых + 56 add-tools.
+ * вызываются. Без debug-контроллера возвращает 69 прямых + 56 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -1168,7 +1168,7 @@ if (catalogAddAudit) {
   });
 }
 
-// Явный перечень 67 прямых инструментов registerTools.
+// Явный перечень 69 прямых инструментов registerTools.
 export const DIRECT_TOOL_NAMES = [
   'onecdev_workspace_overview',
   'onecdev_search_metadata',
@@ -1237,6 +1237,8 @@ export const DIRECT_TOOL_NAMES = [
   'onecdev_repository_status',
   'onecdev_repository_update',
   'onecdev_repository_commit',
+  'onecdev_list_metadata_files',
+  'onecdev_read_metadata_file',
 ] as const;
 
 export const DEBUG_TOOL_NAMES = [
@@ -2049,6 +2051,39 @@ directAudit('onecdev_repository_commit', 'repository', [
   }),
   error('repository_commit: пустой комментарий отклоняется', async (ctx) => {
     await callError(ctx, 'onecdev_repository_commit', { path: CATALOG, comment: '   ', confirm: true });
+  }),
+]);
+
+// Файлы исходных метаданных (read-only)
+directAudit('onecdev_list_metadata_files', 'cf', [
+  success('list_metadata_files: файлы корня конфигурации', async (ctx) => {
+    const data = await callOk(ctx, 'onecdev_list_metadata_files', { path: 'Конфигурация' }) as {
+      files?: { relativePath?: string; fileKind?: string }[];
+    };
+    assert.ok(Array.isArray(data.files));
+    assert.ok(data.files.some((file) => file.relativePath === 'Configuration.xml' && file.fileKind === 'configurationXml'));
+  }),
+  error('list_metadata_files: неканонический путь', async (ctx) => {
+    await callError(ctx, 'onecdev_list_metadata_files', { path: 'Catalog.Контрагенты' });
+  }),
+]);
+directAudit('onecdev_read_metadata_file', 'cf', [
+  success('read_metadata_file: Configuration.xml по fileKind', async (ctx) => {
+    const data = await callOk(ctx, 'onecdev_read_metadata_file', {
+      path: 'Конфигурация',
+      fileKind: 'configurationXml',
+      limit: 5,
+    }) as { relativePath?: string; fileKind?: string; content?: string };
+    assert.strictEqual(data.relativePath, 'Configuration.xml');
+    assert.strictEqual(data.fileKind, 'configurationXml');
+    assert.strictEqual(typeof data.content, 'string');
+  }),
+  error('read_metadata_file: оба селектора одновременно', async (ctx) => {
+    await callError(ctx, 'onecdev_read_metadata_file', {
+      path: 'Конфигурация',
+      fileKind: 'configurationXml',
+      relativePath: 'Configuration.xml',
+    });
   }),
 ]);
 

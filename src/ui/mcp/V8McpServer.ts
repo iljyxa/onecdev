@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import type { ConfigurationXmlEditor } from '../../infra/xml';
+import { MetadataSourceFiles } from '../../infra/fs/MetadataSourceFiles';
 import { MetadataMutationService } from '../commands/metadata/MetadataMutationService';
 import { registerAllAddTools } from './McpAddToolsRegistration';
 import { McpMutationGate } from './registration/McpMutationGate';
@@ -17,6 +18,7 @@ import { registerExternalObjectTools } from './registration/McpExternalObjectToo
 import { registerFormTools } from './registration/McpFormTools';
 import { registerSubsystemTools } from './registration/McpSubsystemTools';
 import { registerRoleTools } from './registration/McpRoleTools';
+import { registerSourceFileTools } from './registration/McpSourceFileTools';
 import { registerConfigLifecycleTools } from './registration/McpConfigLifecycleTools';
 import { registerPropertyTools } from './registration/McpPropertyTools';
 import { registerRepositoryTools } from './registration/McpRepositoryTools';
@@ -225,6 +227,7 @@ export class V8McpServer implements vscode.Disposable {
     const paths = new McpMetadataPathService(this.services.treeProvider);
     const properties = new McpPropertyService(this.xmlEditor, this.services.subsystemXmlService);
     const mutations = new MetadataMutationService(this.services);
+    const sourceFiles = new MetadataSourceFiles();
     const gate = new McpMutationGate(this.services, this.getProjectScopes);
     const deps: McpRegistrationDeps = {
       services: this.services,
@@ -232,6 +235,7 @@ export class V8McpServer implements vscode.Disposable {
       paths,
       properties,
       mutations,
+      sourceFiles,
       gate,
     };
 
@@ -245,6 +249,7 @@ export class V8McpServer implements vscode.Disposable {
     registerRoleTools(server, deps);
     registerConfigLifecycleTools(server, deps);
     registerPropertyTools(server, deps);
+    registerSourceFileTools(server, deps);
     registerRepositoryTools(server, deps);
     const debugging = this.debugController ? new McpDebugService(this.debugController, this.services, paths) : undefined;
     if (debugging) { registerDebugTools(server, debugging); }

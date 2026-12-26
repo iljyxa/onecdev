@@ -9,6 +9,7 @@ import {
 } from '../../domain/CanonicalNames';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
 import { resolveTemplateContentXml } from '../../infra/fs/MetaPathResolver';
+import type { MetadataSourceNode } from '../../infra/fs/MetadataSourceFiles';
 import { readTemplateTypeFromXml } from '../../infra/xml/TemplateXml';
 import { resolveFormBodyFromNode, resolveObjectFormNodeParts } from '../tree/formNodePaths';
 import type { MetadataNode } from '../tree/TreeNode';
@@ -16,12 +17,42 @@ import type { McpMetadataPathService } from './McpMetadataPathService';
 
 /**
  * Резолверы канонических путей в физические пути файлов и каталогов
- * для MCP-инструментов V8McpServer. Все функции — тонкие обёртки над
+ * для MCP-инструментов V8McpServer. Большинство функций — тонкие обёртки над
  * {@link McpMetadataPathService.resolveNode}: они находят узел и возвращают
  * нужный сервису путь (XML объекта, Form.xml, Rights.xml, …).
+ * {@link resolveMetadataSourceNodeByCanonical} использует
+ * {@link McpMetadataPathService.resolveIndexedNode} и возвращает
+ * `MetadataSourceNode` для infra-сервиса файлов исходных метаданных.
  *
  * Канонические пути формируются по правилам раздела 1 канона `docs/mcp-paths.md`.
  */
+
+/**
+ * Тонкий адаптер канонического пути к контракту infra-сервиса файлов исходных
+ * метаданных: забирает узел и корень из индекса MCP, не разбирая XML и не
+ * вычисляя файловые пути самостоятельно.
+ */
+export function resolveMetadataSourceNodeByCanonical(
+  paths: McpMetadataPathService,
+  canonical: string,
+  configuration?: string,
+): MetadataSourceNode {
+  const indexed = paths.resolveIndexedNode(canonical, configuration);
+  if (!indexed.root.xmlPath) {
+    throw new Error(
+      `У корня конфигурации "${indexed.root.textLabel}" отсутствует XML-файл (Configuration.xml).`,
+    );
+  }
+  return {
+    canonicalPath: canonical,
+    configuration: indexed.root.textLabel,
+    nodeKind: indexed.node.nodeKind,
+    label: indexed.node.textLabel,
+    xmlPath: indexed.node.xmlPath,
+    ownerObjectXmlPath: indexed.node.metaContext?.ownerObjectXmlPath,
+    configXmlPath: indexed.root.xmlPath,
+  };
+}
 
 /**
  * Возвращает XML-путь объекта/подсистемы по каноническому пути.
