@@ -149,6 +149,7 @@ function createBaselineServices(overrides: Partial<CommandServices> = {}): Comma
     supportService: undefined,
     repositoryService: { isEditRestricted: () => false } as never,
     projectSecretStorage: notImplemented('projectSecretStorage') as never,
+    projectEnvironmentService: notImplemented('projectEnvironmentService') as never,
     repositoryConnectionViewProvider: notImplemented('repositoryConnectionViewProvider') as never,
     repositoryCommitViewProvider: notImplemented('repositoryCommitViewProvider') as never,
     repositoryHistoryService: notImplemented('repositoryHistoryService') as never,
@@ -634,6 +635,24 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
     schemaKeys: { command: false, configurations: true, all: true, confirm: true },
   },
   {
+    name: 'onecdev_get_environment',
+    title: 'Настройки окружения проекта',
+    description: 'Возвращает настройки подключения проекта из env.json: ibConnection (--ibconnection), dbUser (--db-user), platformPath (--path), v8Version (--v8version) и признак сохранённого пароля dbPasswordSet. Сам пароль не возвращается.',
+    schemaKeys: {},
+  },
+  {
+    name: 'onecdev_set_environment',
+    title: 'Настроить окружение проекта',
+    description: 'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection), dbUser (--db-user), platformPath (--path), v8Version (--v8version). Переданные поля заменяются, остальные и формат файла сохраняются. Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath и v8Version допустимы только из установленных платформ 1С. Пароль в env.json не пишется — используйте onecdev_set_db_password.',
+    schemaKeys: { ibConnection: true, dbUser: true, platformPath: true, v8Version: true },
+  },
+  {
+    name: 'onecdev_set_db_password',
+    title: 'Сохранить пароль базы в SecretStorage',
+    description: 'Сохраняет пароль подключения к информационной базе в защищённом хранилище SecretStorage для проекта. Пустая строка или пробелы удаляют сохранённый пароль. Явная смена или очистка затирает legacy-поле --db-pwd в env.json. Значение пароля не возвращается и не пишется в журнал: в ответе только dbPasswordSet; в env.json пароль не записывается.',
+    schemaKeys: { password: false },
+  },
+  {
     name: 'onecdev_repository_history',
     title: 'История хранилища',
     description: 'Версии хранилища конфигурации по протоколу сервера: номер, автор, дата, комментарий, метка и изменённые объекты. Принимает канонический путь: Конфигурация или Расширение — вся история; объект (Справочники.Контрагенты), его форма или макет (Справочники.X.Форма.Y, Справочники.X.Макет.Y), ОбщиеФормы.X, Подсистема.X.Y — история этого объекта. Более ранние версии — повторный вызов с beforeVersion = nextBeforeVersion. Только чтение.',
@@ -681,21 +700,21 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 67 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 70 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createBaselineServices());
     // registerAllAddTools добавляет ещё 45 root + 11 child = 56 tool-ов поверх
-    // этих 67 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
+    // этих 70 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
     // фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 56,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (67 прямых + 56 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (70 прямых + 56 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 67 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 67);
+  test('ровно 70 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 70);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });
