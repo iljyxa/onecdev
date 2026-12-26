@@ -43,6 +43,8 @@ src/
 │   │                                  # infra/xml/crs/), см. docs/repository-crs.md
 │   ├── fs/AtomicFileWriter.ts        # единственная реализация атомарной записи (temp+rename),
 │   │                                  # см. «Атомарная запись файлов выгрузки» ниже
+│   ├── fs/MetadataSourceFiles.ts     # read-only файлы исходных метаданных XML-выгрузки для MCP:
+│   │                                  # области узлов, матрица fileKind, BOM/EOL/пагинация/лимиты
 │   ├── fs/JsonTextFile.ts            # правка JSON с сохранением отступа/BOM/EOL (env.json, autumn)
 │   ├── debug/                        # конфигурация, установка адаптера, аренда цели, состояние DAP
 │   ├── mcp/                          # McpServerIdentity/McpStartDecision/McpPortProbe/
@@ -95,7 +97,7 @@ src/
   + `ui/mcp/registration/*` — регистрация MCP-инструментов по доменам
   (`McpNavigationTools`, `McpConfigInfoTools`, `McpTemplateTools`,
   `McpExternalObjectTools`, `McpFormTools`, `McpSubsystemTools`, `McpRoleTools`,
-  `McpConfigLifecycleTools`, `McpPropertyTools`, `McpRepositoryOperations`,
+  `McpConfigLifecycleTools`, `McpPropertyTools`, `McpSourceFileTools`, `McpRepositoryOperations`,
   `McpDebugTools`) + `McpMutationGate` (общий
   post-mutation шлюз и формат-хелперы ответов) + `McpRegistrationDeps` (контракт
   зависимостей, разделяемых всеми доменными модулями).

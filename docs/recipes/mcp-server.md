@@ -18,6 +18,27 @@
   [mcp-paths.md](../mcp-paths.md#65-инструменты-хранилища), описание поведения —
   [repository-file-sync.md](../repository-file-sync.md#операции-хранилища-через-mcp).
 
+- **Изменение MCP-инструментов чтения файлов исходных метаданных** (`onecdev_list_metadata_files`/
+  `onecdev_read_metadata_file`, read-only, v1): `ui/mcp/registration/McpSourceFileTools.ts` (только схемы,
+  `title`/`description`, `gate.wrap` вокруг вызовов `list`/`read`; никакой ФС-логики и regex) →
+  `ui/mcp/McpPathResolvers.ts` (`resolveMetadataSourceNodeByCanonical`: канон → `MetadataSourceNode`
+  через `paths.resolveIndexedNode`, без `resolveObjectXmlPath`) → `infra/fs/MetadataSourceFiles.ts` (без
+  `vscode`; области узлов, матрица `fileKind` → файл, нормализация/безопасность `relativePath` через
+  `realpath`, классификация форматов, BOM/EOL, пагинация 200/1000 и байтовый лимит 256 KiB; переиспользует
+  `MetaPathResolver`, `ObjectLocation`/`PathKey`, `TemplateXml`, `RoleRightsXml.resolveRightsXmlPath`).
+  Проводка — `ui/mcp/registration/McpRegistrationDeps.ts` (`sourceFiles`) и `ui/mcp/V8McpServer.ts`
+  (создание экземпляра и `registerSourceFileTools`); паритет AI-каталога — две записи в
+  `infra/ai/AiMcpConfiguration.ts` (`EXTENSION_MCP_TOOLS`). BSL-исходники, generic-write и поиск по
+  содержимому в объём не входят — новые инструменты не пишут файлы, не вызывают post-mutation и не
+  показывают UI. Тесты: `metadataSourceFiles.test.ts` (infra + резолвер, фикстуры CF/CFE и временные
+  каталоги), `mcpSourceFileTools.test.ts` (MCP через `InMemoryTransport`, отказы, read-only/без UI),
+  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 69 прямых), `mcpNoUiAudit.test.ts`
+  и `support/mcpNoUiScenarios.ts` (матрица 69/139, `DIRECT_TOOL_NAMES`, success/error сценарии),
+  `configurationOperationGuardCommands.test.ts` (литерал `deps` с `sourceFiles`). Документация:
+  [mcp-paths.md](../mcp-paths.md#68-файлы-исходных-метаданных) (§6, §6.8 — матрица, области, лимиты,
+  BOM/EOL, запреты), `docs/change-recipes.md`, `docs/architecture.md` (`McpSourceFileTools`,
+  `infra/fs/MetadataSourceFiles`).
+
 - **Изменение MCP-отладки BSL**: `ui/mcp/registration/McpDebugTools.ts` (строгие схемы, публичные вызовы)
   → `ui/mcp/McpDebugService.ts` (владение сеансом, проверка доступа по machine-настройке
   `onecdev.mcp.debugVariablesAccess`, оркестрация)

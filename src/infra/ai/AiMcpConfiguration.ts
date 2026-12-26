@@ -607,6 +607,18 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
     description: 'Безопасный мост к разрешённым командам refresh, importConfigurations, updateChangedConfigurations; импорт и обновление выбирают конфигурации без участия пользователя (configurations или all); возвращает явный исход outcome (busy — с именем выполняющейся операции heldBy, invalid-selection — с available и unknown).',
     requirement: 'Команда из allowlist расширения; для импорта и обновления нескольких конфигураций — configurations (имена из onecdev_workspace_overview или available, без учёта регистра) или all: true',
   },
+  {
+    profile: 'extension',
+    name: 'onecdev_list_metadata_files',
+    description: 'Перечисляет реально существующие файлы исходных метаданных узла: XML объектов, формы, макеты, Rights.xml, CommandInterface.xml и вспомогательные XML.',
+    requirement: 'Канонический путь узла; при нескольких корнях обязательно configuration',
+  },
+  {
+    profile: 'extension',
+    name: 'onecdev_read_metadata_file',
+    description: 'Читает сырой текст файла исходных метаданных по каноническому пути и одному селектору fileKind или relativePath с постраничной выдачей.',
+    requirement: 'Канонический путь узла и ровно одно из fileKind или relativePath; BSL и бинарные файлы не читаются',
+  },
 ];
 
 export const BSL_ANALYZER_MCP_TOOLS: readonly AiMcpToolInfo[] = [
