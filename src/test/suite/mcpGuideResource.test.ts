@@ -33,6 +33,7 @@ const GUIDE_KEYWORDS = [
   'confirm: true',
   'refresh',
   'updateChangedConfigurations',
+  'targetLabel',
   'перезаписью',
   'decision-required',
   'continueWith',

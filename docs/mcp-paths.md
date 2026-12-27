@@ -1110,8 +1110,10 @@ post-mutation путём, что и прежние add-tools. Каноничес
 - Без обоих аргументов: единственный кандидат выполняется сразу, иначе исход `invalid-selection` с
   `reason: 'selection-required'`, `available` (имена кандидатов) и `message`.
 - Для `updateChangedConfigurations` не передавайте `confirm: true` заранее: сначала вызов без него; если нужна
-  полная загрузка, вернётся `decision-required` с `continueWith`, и `confirm: true` из него — подтверждение
-  конкретного решения.
+  полная загрузка, вернётся `decision-required` с `continueWith`. `confirm: true` действует на весь исходный выбор
+  целей (включая `all: true`), а не только на `decision.data.targetLabel`: перед подтверждением сузьте выбор до
+  `configurations: [targetLabel]` нужной конфигурации или убедитесь, что согласны на полную загрузку всех выбранных
+  целей.
 - Неизвестное имя — `invalid-selection` с `reason: 'unknown-names'`, `unknown` и `available`; частичного
   выполнения нет (ни одна из названных конфигураций не обрабатывается).
 - Разделение ошибок: ошибка формы входа (несовместимые аргументы, недопустимые для команды) — `isError`;

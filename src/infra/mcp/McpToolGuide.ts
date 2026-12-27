@@ -46,10 +46,11 @@ export const MCP_GUIDE_TEXT: string = [
   '- `confirm: true` обязателен для необратимых операций (`onecdev_load_cf`, `onecdev_load_all_cfe`) и запуска '
     + 'Конфигуратора. В `onecdev_execute_command` `refresh` выполняется сразу без `confirm`; '
     + '`updateChangedConfigurations` сначала вызывайте без `confirm` — если нужна полная загрузка с перезаписью '
-    + 'конфигурации базы, вернётся `decision-required` с `continueWith`, и только повтор этого вызова с `confirm: true` '
-    + 'подтверждает решение. Для `importConfigurations` `confirm: true` — неинтерактивное продолжение; если требуется '
-    + 'подтверждение, без него возвращается `decision-required` с `decision`/`continueWith` (или ошибка для '
-    + 'необратимых загрузок).',
+    + 'конфигурации базы, вернётся `decision-required` с `continueWith`. `confirm: true` действует на весь исходный '
+    + 'выбор целей (включая `all: true`), поэтому перед подтверждением сузьте выбор до `configurations: [targetLabel]` '
+    + 'нужной конфигурации или убедитесь, что согласны на полную загрузку всех выбранных. Для `importConfigurations` '
+    + '`confirm: true` — неинтерактивное продолжение; если требуется подтверждение, без него возвращается '
+    + '`decision-required` с `decision`/`continueWith` (или ошибка для необратимых загрузок).',
   '- Мутации проходят проверки поддержки и захвата хранилища; XML и файлы меняйте только через инструменты onecdev.',
   '',
   '## Файлы исходных метаданных',
