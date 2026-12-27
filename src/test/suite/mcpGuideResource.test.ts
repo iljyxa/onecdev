@@ -32,6 +32,7 @@ const GUIDE_KEYWORDS = [
   'validate_',
   'confirm: true',
   'refresh',
+  'перезаписью',
   'decision-required',
   'fileKind',
   'relativePath',
