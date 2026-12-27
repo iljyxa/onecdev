@@ -603,6 +603,24 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   },
   {
     profile: 'extension',
+    name: 'onecdev_get_environment',
+    description: 'Настройки подключения проекта из env.json (--ibconnection, --db-user, --path, --v8version) и признак сохранённого пароля dbPasswordSet; сам пароль не возвращается.',
+    requirement: 'Открытый проект в workspace; при отсутствии env.json возвращаются пустые значения',
+  },
+  {
+    profile: 'extension',
+    name: 'onecdev_set_environment',
+    description: 'Запись несекретных настроек подключения в env.json проекта: ibConnection, dbUser, platformPath, v8Version; чужие ключи и формат файла сохраняются, пароль сюда не пишется. Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath и v8Version — только из установленных платформ 1С.',
+    requirement: 'Хотя бы одно из полей ibConnection, dbUser, platformPath, v8Version',
+  },
+  {
+    profile: 'extension',
+    name: 'onecdev_set_db_password',
+    description: 'Сохранение пароля подключения к базе в SecretStorage проекта; пустая строка очищает пароль и legacy --db-pwd, значение не возвращается и не пишется в журнал.',
+    requirement: 'password; для входа в базу также нужны --db-user и --ibconnection в env.json',
+  },
+  {
+    profile: 'extension',
     name: 'onecdev_execute_command',
     description: 'Безопасный мост к разрешённым командам refresh, importConfigurations, updateChangedConfigurations; импорт и обновление выбирают конфигурации без участия пользователя (configurations или all); возвращает явный исход outcome (busy — с именем выполняющейся операции heldBy, invalid-selection — с available и unknown).',
     requirement: 'Команда из allowlist расширения; для импорта и обновления нескольких конфигураций — configurations (имена из onecdev_workspace_overview или available, без учёта регистра) или all: true',

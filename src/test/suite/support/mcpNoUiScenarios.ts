@@ -15,6 +15,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as vscode from 'vscode';
 import { ConfigurationOperationGuard } from '../../../infra/process/ConfigurationOperationGuard';
 import { RepositoryService } from '../../../infra/repository/RepositoryService';
+import { ProjectEnvironmentService } from '../../../infra/environment/ProjectEnvironmentService';
 import type { ProjectSecretStorage } from '../../../infra/environment/ProjectSecretStorage';
 import { buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
 import { VERIFIED_ADAPTER_ASSETS } from '../../../infra/debug/AdapterManifest';
@@ -192,7 +193,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 67 прямых + 56 add-tools.
+ * вызываются. Без debug-контроллера возвращает 70 прямых + 56 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -239,6 +240,7 @@ export function collectRegisteredToolNames(): { readonly direct: string[]; reado
       resolveFullName: () => null,
     },
     projectSecretStorage: { getDbPassword: () => Promise.resolve(undefined) },
+    projectEnvironmentService: {},
     repositoryConnectionViewProvider: {},
     repositoryCommitViewProvider: {},
     repositoryHistoryService: { query: () => Promise.resolve({ kind: 'disconnected' }) },
@@ -391,6 +393,7 @@ function createAuditFixtures(options: {
     supportService: undefined,
     repositoryService,
     projectSecretStorage: storage,
+    projectEnvironmentService: new ProjectEnvironmentService(workspaceRoot, storage),
     repositoryConnectionViewProvider: {} as never,
     repositoryCommitViewProvider: {} as never,
     repositoryHistoryService: {
@@ -1168,7 +1171,7 @@ if (catalogAddAudit) {
   });
 }
 
-// Явный перечень 67 прямых инструментов registerTools.
+// Явный перечень 70 прямых инструментов registerTools.
 export const DIRECT_TOOL_NAMES = [
   'onecdev_workspace_overview',
   'onecdev_search_metadata',
@@ -1231,6 +1234,9 @@ export const DIRECT_TOOL_NAMES = [
   'onecdev_cfe_patch_method',
   'onecdev_cfe_diff',
   'onecdev_execute_command',
+  'onecdev_get_environment',
+  'onecdev_set_environment',
+  'onecdev_set_db_password',
   'onecdev_repository_history',
   'onecdev_repository_lock',
   'onecdev_repository_unlock',
@@ -1967,6 +1973,33 @@ directAudit('onecdev_execute_command', 'cf', [
   }),
   error('execute_command: refresh с confirm отклоняется', async (ctx) => {
     await callError(ctx, 'onecdev_execute_command', { command: 'onecdev.refresh', confirm: true });
+  }),
+]);
+
+// Окружение проекта
+directAudit('onecdev_get_environment', 'cf', [
+  success('get_environment: настройки без секрета', async (ctx) => {
+    const data = await callOk(ctx, 'onecdev_get_environment') as { envPath?: string; settings?: Record<string, unknown> };
+    assert.strictEqual(typeof data.envPath, 'string');
+    assert.strictEqual(typeof data.settings?.dbPasswordSet, 'boolean');
+  }),
+]);
+directAudit('onecdev_set_environment', 'cf', [
+  success('set_environment: запись dbUser', async (ctx) => {
+    const data = await callOk(ctx, 'onecdev_set_environment', { dbUser: 'Аудит' }) as { settings?: Record<string, unknown> };
+    assert.strictEqual(data.settings?.dbUser, 'Аудит');
+  }),
+  error('set_environment: без полей', async (ctx) => {
+    await callError(ctx, 'onecdev_set_environment', {});
+  }),
+]);
+directAudit('onecdev_set_db_password', 'cf', [
+  success('set_db_password: секрет не возвращается', async (ctx) => {
+    const secret = 'audit-secret-356';
+    const data = await callOk(ctx, 'onecdev_set_db_password', { password: secret }) as { dbPasswordSet?: boolean };
+    assert.strictEqual(data.dbPasswordSet, true);
+    const cleared = await callOk(ctx, 'onecdev_set_db_password', { password: '' }) as { dbPasswordSet?: boolean };
+    assert.strictEqual(cleared.dbPasswordSet, false);
   }),
 ]);
 
