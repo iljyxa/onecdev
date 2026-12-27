@@ -43,7 +43,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     {
       title: 'Валидировать конфигурацию',
       description: [
-        'Проверяет Configuration.xml, ChildObjects, DefaultLanguage и базовые enum-значения.',
+        'Проверяет Configuration.xml, ChildObjects, DefaultLanguage, enum-значения и XDTO-типы значений свойств объектов.',
         'Принимает канонический путь корня: Конфигурация или Расширение.',
       ].join(' '),
       inputSchema: z.object({

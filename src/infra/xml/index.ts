@@ -38,6 +38,8 @@ export * from './ExchangePlanContentService';
 export * from './TemplateXml';
 export * from './TypedFieldPropertyRules';
 export * from './MetadataPropertiesXml';
+export * from './properties/PropertyValueValidation';
+export * from './mxl/MxlXmlValidation';
 export {
   resolveStandardAttributeXml,
   rulesetForObjectXml,

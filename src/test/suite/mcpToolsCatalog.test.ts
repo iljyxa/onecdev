@@ -284,7 +284,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_validate_configuration',
     title: 'Валидировать конфигурацию',
-    description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage и базовые enum-значения. Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage, enum-значения и XDTO-типы значений свойств объектов. Принимает канонический путь корня: Конфигурация или Расширение.',
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
@@ -320,7 +320,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_validate_mxl',
     title: 'Валидировать MXL-макет',
-    description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, области. Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
+    description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области. Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {

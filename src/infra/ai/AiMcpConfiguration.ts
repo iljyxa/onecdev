@@ -108,7 +108,7 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   {
     profile: 'extension',
     name: 'onecdev_validate_configuration',
-    description: 'Валидация Configuration.xml, ChildObjects и базовых enum-значений.',
+    description: 'Валидация Configuration.xml, ChildObjects, enum-значений и XDTO-типов значений свойств объектов.',
     requirement: 'path = "Конфигурация" или "Расширение"',
   },
   {
@@ -156,7 +156,7 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   {
     profile: 'extension',
     name: 'onecdev_validate_mxl',
-    description: 'Валидация Template.xml табличного документа.',
+    description: 'Валидация Template.xml табличного документа: индексы, палитры, формулы, области.',
     requirement: 'Канонический путь макета (Справочники.X.Макет.Y или ОбщиеМакеты.X)',
   },
   {

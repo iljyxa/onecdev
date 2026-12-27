@@ -41,7 +41,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     {
       title: 'Валидировать MXL-макет',
       description: [
-        'Проверяет Template.xml табличного документа: строки, колонки, палитры, области.',
+        'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области.',
         'Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
       ].join(' '),
       inputSchema: z.object({
