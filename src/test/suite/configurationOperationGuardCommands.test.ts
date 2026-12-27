@@ -2719,6 +2719,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         paths: {} as unknown as McpRegistrationDeps['paths'],
         properties: {} as unknown as McpRegistrationDeps['properties'],
         mutations: {} as unknown as McpRegistrationDeps['mutations'],
+        sourceFiles: {} as unknown as McpRegistrationDeps['sourceFiles'],
         gate: new McpMutationGate({} as unknown as McpCommandServices),
       };
       registerConfigLifecycleTools(mockServer as unknown as McpServer, deps);
