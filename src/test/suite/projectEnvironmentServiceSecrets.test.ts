@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
+import type { InstalledOnecPlatform } from '../../infra/process';
 import { ProjectEnvironmentService } from '../../infra/environment/ProjectEnvironmentService';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
 
@@ -12,7 +13,11 @@ import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStora
  * чтобы проверять именно S1-логику паролей (реестр содержит нужную базу
  * `any-base-id`, платформы не нужны). Секрет-хранилище — реальный код на Map.
  */
-function makeService(workspaceRoot: string, secrets: ProjectSecretStorage): ProjectEnvironmentService {
+function makeService(
+  workspaceRoot: string,
+  secrets: ProjectSecretStorage,
+  platforms: readonly InstalledOnecPlatform[] = []
+): ProjectEnvironmentService {
   return new ProjectEnvironmentService(workspaceRoot, secrets, {
     scanInfoBases: () => ({
       bases: [
@@ -23,11 +28,18 @@ function makeService(workspaceRoot: string, secrets: ProjectSecretStorage): Proj
           connection: 'File="/tmp/test-base";',
           sourcePath: '/tmp/ibases.v8i',
         },
+        {
+          id: 'second-base-id',
+          name: 'Вторая база',
+          kind: 'file',
+          connection: 'File="/tmp/second-base";',
+          sourcePath: '/tmp/ibases.v8i',
+        },
       ],
       sources: [],
       warnings: [],
     }),
-    scanPlatforms: () => [],
+    scanPlatforms: () => [...platforms],
   });
 }
 
@@ -120,7 +132,7 @@ suite('ProjectEnvironmentService — секреты (S1)', () => {
     assert.notStrictEqual(JSON.stringify(snapshot).includes('my-real-password'), true);
   });
 
-  test('повторный save с пустым паролем не стирает ранее сохранённый секрет', async () => {
+  test('повторный save с тем же подключением и пустым паролем не стирает ранее сохранённый секрет', async () => {
     const secretStore = createFakeSecretStore();
     const secrets = new ProjectSecretStorage(secretStore, workspaceRoot);
     const service = makeService(workspaceRoot, secrets);
@@ -136,13 +148,125 @@ suite('ProjectEnvironmentService — секреты (S1)', () => {
     await service.save({
       platformPath: '/opt/1C/8.3.20/1cv8',
       baseId: 'any-base-id',
-      dbUser: 'Администратор2',
+      dbUser: 'Администратор',
       dbPassword: '',
     });
 
     assert.strictEqual(await secrets.getDbPassword(), 'kept-password');
     const snapshot = await service.getSnapshot();
     assert.strictEqual((snapshot.settings as unknown as Record<string, unknown>).dbPasswordSet, true);
+  });
+
+  test('save при смене базы или пользователя с пустым паролем сбрасывает сохранённый секрет', async () => {
+    const secretStore = createFakeSecretStore();
+    const secrets = new ProjectSecretStorage(secretStore, workspaceRoot);
+    const service = makeService(workspaceRoot, secrets);
+
+    await service.save({
+      platformPath: '/opt/1C/8.3.20/1cv8',
+      baseId: 'any-base-id',
+      dbUser: 'Администратор',
+      dbPassword: 'password-for-old-connection',
+    });
+
+    const userChanged = await service.save({
+      platformPath: '/opt/1C/8.3.20/1cv8',
+      baseId: 'any-base-id',
+      dbUser: 'Другой',
+      dbPassword: '',
+    });
+    assert.strictEqual(await secrets.getDbPassword(), undefined);
+    assert.strictEqual(userChanged.settings.dbUser, 'Другой');
+    assert.strictEqual(userChanged.settings.dbPasswordSet, false);
+
+    await service.save({
+      platformPath: '/opt/1C/8.3.20/1cv8',
+      baseId: 'any-base-id',
+      dbUser: 'Другой',
+      dbPassword: 'password-for-first-base',
+    });
+    const baseChanged = await service.save({
+      platformPath: '/opt/1C/8.3.20/1cv8',
+      baseId: 'second-base-id',
+      dbUser: 'Другой',
+      dbPassword: '',
+    });
+    assert.strictEqual(await secrets.getDbPassword(), undefined);
+    assert.strictEqual(baseChanged.settings.ibConnection, 'File="/tmp/second-base";');
+    assert.strictEqual(baseChanged.settings.dbPasswordSet, false);
+  });
+
+  test('save при ошибке сброса пароля не переключает подключение', async () => {
+    const map = new Map<string, string>();
+    const secretStore: SecretStore = {
+      get: (key: string) => Promise.resolve(map.get(key)),
+      store: (key: string, value: string) => {
+        map.set(key, value);
+        return Promise.resolve();
+      },
+      delete: () => {
+        throw new Error('сбой удаления секрета');
+      },
+    };
+    const secrets = new ProjectSecretStorage(secretStore, workspaceRoot);
+    const service = makeService(workspaceRoot, secrets);
+    await service.save({
+      platformPath: '/opt/1C/8.3.20/1cv8',
+      baseId: 'any-base-id',
+      dbUser: 'Администратор',
+      dbPassword: 'kept-on-failure',
+    });
+
+    await assert.rejects(
+      service.save({
+        platformPath: '/opt/1C/8.3.20/1cv8',
+        baseId: 'second-base-id',
+        dbUser: 'Другой',
+        dbPassword: '',
+      }),
+      /Не удалось сохранить пароль/
+    );
+
+    const defaults = readEnvJson().default as Record<string, unknown>;
+    assert.strictEqual(defaults['--ibconnection'], 'File="/tmp/test-base";');
+    assert.strictEqual(defaults['--db-user'], 'Администратор');
+    assert.strictEqual(await secrets.getDbPassword(), 'kept-on-failure');
+  });
+
+  test('getInitialSnapshot до и после сканирования возвращает пустые списки без ошибок', async () => {
+    const secrets = new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot);
+    const service = makeService(workspaceRoot, secrets);
+
+    const beforeScan = await service.getInitialSnapshot();
+    assert.deepStrictEqual(beforeScan.bases, []);
+    assert.deepStrictEqual(beforeScan.sources, []);
+    assert.deepStrictEqual(beforeScan.warnings, []);
+    assert.deepStrictEqual(beforeScan.platforms, []);
+    assert.strictEqual(beforeScan.settings.ibConnection, '');
+
+    const scanned = await service.getSnapshot();
+    const afterScan = await service.getInitialSnapshot();
+    assert.deepStrictEqual(afterScan.bases, scanned.bases);
+    assert.deepStrictEqual(afterScan.sources, scanned.sources);
+    assert.deepStrictEqual(afterScan.warnings, scanned.warnings);
+    assert.deepStrictEqual(afterScan.platforms, scanned.platforms);
+  });
+
+  test('save записывает версию выбранной установленной платформы в --v8version', async () => {
+    const secrets = new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot);
+    const service = makeService(workspaceRoot, secrets, [
+      { executablePath: '/opt/1C/8.3.20/1cv8', version: '8.3.20.1000', label: '8.3.20.1000 (1cv8)' },
+    ]);
+
+    await service.save({
+      platformPath: '/opt/1C/8.3.20/1cv8',
+      baseId: 'any-base-id',
+      dbUser: 'Администратор',
+      dbPassword: '',
+    });
+
+    const defaults = readEnvJson().default as Record<string, unknown>;
+    assert.strictEqual(defaults['--v8version'], '8.3.20.1000');
   });
 
   test('миграция: legacy непустой --db-pwd в env.json переносится в секрет-хранилище и стирается из файла', async () => {

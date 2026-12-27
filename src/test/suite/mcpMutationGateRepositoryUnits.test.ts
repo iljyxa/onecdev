@@ -120,6 +120,7 @@ function createServices(overrides: Partial<CommandServices>): CommandServices {
     supportService: undefined,
     repositoryService: notImplemented('repositoryService') as never,
     projectSecretStorage: notImplemented('projectSecretStorage') as never,
+    projectEnvironmentService: notImplemented('projectEnvironmentService') as never,
     repositoryConnectionViewProvider: notImplemented('repositoryConnectionViewProvider') as never,
     repositoryCommitViewProvider: notImplemented('repositoryCommitViewProvider') as never,
     repositoryHistoryService: notImplemented('repositoryHistoryService') as never,

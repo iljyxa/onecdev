@@ -7,7 +7,7 @@ import type { CfeDiffService } from '../../infra/cfe/CfeDiffService';
 import type { CfePatchMethodService } from '../../infra/cfe/CfePatchMethodService';
 import type { RepositoryService } from '../../infra/repository/RepositoryService';
 import type { RepositoryHistoryService } from '../../infra/repository/history/RepositoryHistoryService';
-import type { ProjectSecretStorage } from '../../infra/environment';
+import type { ProjectEnvironmentService, ProjectSecretStorage } from '../../infra/environment';
 import type { RoleRightsService } from '../../infra/role';
 import type { AiSkillsInstaller } from '../../infra/skills/AiSkillsInstaller';
 import type { StandaloneServerService } from '../../infra/standalone';
@@ -77,6 +77,7 @@ export interface CommandServices {
   supportService?: SupportInfoService;
   repositoryService: RepositoryService;
   projectSecretStorage: ProjectSecretStorage;
+  projectEnvironmentService: ProjectEnvironmentService;
   repositoryConnectionViewProvider: RepositoryConnectionViewProvider;
   repositoryCommitViewProvider: RepositoryCommitViewProvider;
   repositoryHistoryService: RepositoryHistoryService;

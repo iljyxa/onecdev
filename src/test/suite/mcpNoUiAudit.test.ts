@@ -2,8 +2,8 @@
  * Этап 6 плана #315: сквозной аудит всех зарегистрированных MCP-инструментов
  * на отсутствие интерактивного UI VS Code.
  *
- * Матрица `MCP_NO_UI_MATRIX` покрывает 69 прямых инструментов `registerTools`,
- * 56 add-tools `McpAddToolsRegistration` и 14 `onecdev_debug_*` (139 имён).
+ * Матрица `MCP_NO_UI_MATRIX` покрывает 72 прямых инструмента `registerTools`,
+ * 56 add-tools `McpAddToolsRegistration` и 14 `onecdev_debug_*` (142 имени).
  * Полнота проверяется по фактической регистрации: новый tool без сценария
  * обязан уронить тест со списком непокрытых имён. Каждый сценарий выполняется
  * под `UiInteractionGuard`, который фиксирует диалоги, QuickPick/InputBox и
@@ -122,18 +122,18 @@ function registerSuite(
   });
 }
 
-suite('MCP no-UI audit: полнота матрицы 139 инструментов', () => {
+suite('MCP no-UI audit: полнота матрицы 142 инструментов', () => {
   test('каждая группа зарегистрированных tool имеет сценарий; непокрытый tool перечисляется в ошибке', () => {
     const registered = collectRegisteredToolNames();
-    assert.strictEqual(registered.direct.length, 69, 'ожидалось 69 прямых tools registerTools');
+    assert.strictEqual(registered.direct.length, 72, 'ожидалось 72 прямых tools registerTools');
     assert.strictEqual(registered.add.length, 56, 'ожидалось 56 add-tools McpAddToolsRegistration');
     assert.strictEqual(registered.debug.length, 14, 'ожидалось 14 инструментов onecdev_debug_*');
     const all = [...registered.direct, ...registered.add, ...registered.debug];
-    assert.strictEqual(new Set(all).size, 139, 'итого должно быть 139 уникальных имён');
-    assert.strictEqual(MCP_NO_UI_MATRIX.length, 139, 'матрица должна содержать ровно 139 записей');
+    assert.strictEqual(new Set(all).size, 142, 'итого должно быть 142 уникальных имени');
+    assert.strictEqual(MCP_NO_UI_MATRIX.length, 142, 'матрица должна содержать ровно 142 записи');
     assert.strictEqual(
       new Set(MCP_NO_UI_MATRIX.map((item) => item.tool)).size,
-      139,
+      142,
       'имена инструментов в матрице должны быть уникальны',
     );
 

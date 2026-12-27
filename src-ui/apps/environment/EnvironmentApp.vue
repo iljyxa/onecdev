@@ -55,7 +55,7 @@
           autocomplete="off"
           spellcheck="false"
           :disabled="isDisabled"
-          :placeholder="dbPasswordSet ? 'Пароль задан (оставьте пустым, чтобы не менять)' : 'Пароль'"
+          :placeholder="dbPasswordSet ? 'Пароль задан (пусто — не менять; при смене базы или пользователя сбросится)' : 'Пароль'"
         >
       </label>
     </section>

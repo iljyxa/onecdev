@@ -32,8 +32,8 @@
   содержимому в объём не входят — новые инструменты не пишут файлы, не вызывают post-mutation и не
   показывают UI. Тесты: `metadataSourceFiles.test.ts` (infra + резолвер, фикстуры CF/CFE и временные
   каталоги), `mcpSourceFileTools.test.ts` (MCP через `InMemoryTransport`, отказы, read-only/без UI),
-  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 69 прямых), `mcpNoUiAudit.test.ts`
-  и `support/mcpNoUiScenarios.ts` (матрица 69/139, `DIRECT_TOOL_NAMES`, success/error сценарии),
+  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 72 прямых), `mcpNoUiAudit.test.ts`
+  и `support/mcpNoUiScenarios.ts` (матрица 72/142, `DIRECT_TOOL_NAMES`, success/error сценарии),
   `configurationOperationGuardCommands.test.ts` (литерал `deps` с `sourceFiles`). Документация:
   [mcp-paths.md](../mcp-paths.md#68-файлы-исходных-метаданных) (§6, §6.8 — матрица, области, лимиты,
   BOM/EOL, запреты), `docs/change-recipes.md`, `docs/architecture.md` (`McpSourceFileTools`,
@@ -54,6 +54,17 @@
   `debugSessionController.test.ts`, `debugBreakpoints.test.ts`, `debugProtocolClient.test.ts` и сквозная
   матрица `mcpNoUiAudit.test.ts`. Сквозная проверка `mcpDebug.integration.test.ts`
   использует отдельную стендовую ИБ и проверенный архив через `ONEC_DEBUG_UI_ARCHIVE`.
+
+- **Изменение MCP-инструментов окружения проекта** (`ui/mcp/registration/McpEnvironmentTools.ts`): схемы и
+  ответы `onecdev_get_environment`, `onecdev_set_environment`, `onecdev_set_db_password` → запись `env.json` и
+  миграция legacy-пароля в `ProjectEnvironmentService` (`getLaunchSettings`/`updateLaunchSettings`/`setDbPassword`,
+  общая очередь операций, перечитывание `env.json` после `await`, проверка физической принадлежности файла проекту) →
+  `ProjectSecretStorage` для пароля (возвращается только `dbPasswordSet`, ошибки хранилища санитизируются; смена
+  подключения/пользователя сбрасывает пароль) → проверка границ workspace через `resolveWorkspaceWriteTarget` для
+  `env.json` (симлинк наружу или в другой проект отклоняется; `platformPath` и `v8Version` — только из установленных
+  платформ).
+  Тесты `mcpEnvironmentTools.test.ts`, `mcpToolsCatalog.test.ts`, `mcpNoUiAudit.test.ts`; контракт —
+  [mcp-paths.md](../mcp-paths.md#69-настройка-окружения-проекта).
 
 - **Изменение неинтерактивного контракта MCP (решения, конфликты, отказы без UI)**:
   - чистые типы решений — `src/domain/McpDecisions.ts` (`McpDecision`, `continueWith`, `isMcpDecision`)
