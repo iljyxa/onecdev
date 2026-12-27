@@ -375,6 +375,32 @@ suite('MCP-инструменты форм: ветки ошибок (T8)', () =>
     });
   }
 
+  fixtureTest('compile_form: невалидный DSL возвращает путь к полю и ссылку на справку, файлы не тронуты', {}, async (fx) => {
+    const tree = snapshotTree(fx.configRoot);
+    const result = await fx.harness.call(TOOL.compile, {
+      path: `Справочники.${fx.catalogName}.Форма.${fx.catalogFormName}`,
+      definition: { elements: [{ name: 'БезТипа' }] },
+    });
+    assert.ok(isToolError(result), toolText(result));
+    assert.match(toolText(result), /Form DSL: поле "definition\.elements\[0\]" — не удалось определить тип элемента/);
+    assert.match(toolText(result), /onecdev_get_dsl_schema с kind="form"/);
+    assert.deepStrictEqual(diffSnapshots(tree, snapshotTree(fx.configRoot)), []);
+    assertGateNotFired(fx, 'compile_form invalid DSL');
+  });
+
+  fixtureTest('edit_form: невалидный DSL возвращает путь к полю и ссылку на справку, файлы не тронуты', {}, async (fx) => {
+    const tree = snapshotTree(fx.configRoot);
+    const result = await fx.harness.call(TOOL.edit, {
+      path: `Справочники.${fx.catalogName}.Форма.${fx.catalogFormName}`,
+      definition: { attributes: [{ type: 'string' }] },
+    });
+    assert.ok(isToolError(result), toolText(result));
+    assert.match(toolText(result), /Form edit DSL: поле "definition\.attributes\[0\]\.name" — обязательное поле/);
+    assert.match(toolText(result), /onecdev_get_dsl_schema с kind="form-edit"/);
+    assert.deepStrictEqual(diffSnapshots(tree, snapshotTree(fx.configRoot)), []);
+    assertGateNotFired(fx, 'edit_form invalid DSL');
+  });
+
   fixtureTest('validate_form: в теле формы лежит XML объекта → отчёт с ровно одной ошибкой корня, без лавины ложных', {}, async (fx) => {
     fs.writeFileSync(fx.catalogFormBody, fs.readFileSync(fx.catalogXml));
     const report = parseValidate(await fx.harness.call(TOOL.validate, {

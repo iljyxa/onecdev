@@ -197,6 +197,12 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   },
   {
     profile: 'extension',
+    name: 'onecdev_get_dsl_schema',
+    description: 'JSON Schema, примеры и справка по DSL форм, MXL и СКД (kind: form, form-edit, mxl, skd, skd-edit).',
+    requirement: 'kind: form | form-edit | mxl | skd | skd-edit',
+  },
+  {
+    profile: 'extension',
     name: 'onecdev_add_help',
     description: 'Создание встроенной справки Ext/Help.xml и HTML-страницы для объекта метаданных.',
     requirement: 'Канонический путь объекта (Справочники.Контрагенты)',

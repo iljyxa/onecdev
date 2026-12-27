@@ -193,7 +193,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 72 прямых + 56 add-tools.
+ * вызываются. Без debug-контроллера возвращает 73 прямых + 56 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -1171,7 +1171,7 @@ if (catalogAddAudit) {
   });
 }
 
-// Явный перечень 72 прямых инструментов registerTools.
+// Явный перечень 73 прямых инструментов registerTools.
 export const DIRECT_TOOL_NAMES = [
   'onecdev_workspace_overview',
   'onecdev_search_metadata',
@@ -1193,6 +1193,7 @@ export const DIRECT_TOOL_NAMES = [
   'onecdev_validate_skd',
   'onecdev_compile_skd',
   'onecdev_edit_skd',
+  'onecdev_get_dsl_schema',
   'onecdev_add_help',
   'onecdev_create_epf',
   'onecdev_create_erf',
@@ -1385,6 +1386,15 @@ directAudit('onecdev_decompile_mxl', 'cf', [
   success('decompile_mxl: макет справочника', async (ctx) => {
     const data = await callOk(ctx, 'onecdev_decompile_mxl', { path: MXL_TEMPLATE });
     assert.ok(data && typeof data === 'object');
+  }),
+]);
+directAudit('onecdev_get_dsl_schema', 'cf', [
+  success('get_dsl_schema: схема MXL и форматы операций edit_skd', async (ctx) => {
+    const mxl = await callOk(ctx, 'onecdev_get_dsl_schema', { kind: 'mxl' }) as { jsonSchema?: { required?: string[] }; examples?: unknown[] };
+    assert.ok(mxl.jsonSchema?.required?.includes('columns'));
+    assert.ok(Array.isArray(mxl.examples) && mxl.examples.length > 0);
+    const skdEdit = await callOk(ctx, 'onecdev_get_dsl_schema', { kind: 'skd-edit' }) as { operationFormats?: unknown[] };
+    assert.ok(Array.isArray(skdEdit.operationFormats) && skdEdit.operationFormats.length > 0);
   }),
 ]);
 directAudit('onecdev_compile_mxl', 'cf', [

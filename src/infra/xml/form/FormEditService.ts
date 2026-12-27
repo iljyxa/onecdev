@@ -3,6 +3,7 @@ import {
   findNestingAwareElementRange,
   writeTextFilePreservingBomAndEol,
 } from '../XmlUtils';
+import { assertValidDsl, formEditDefinitionSchema } from '../../mcp/DslSchemas';
 import {
   buildAttributeXml,
   buildCommandXml,
@@ -27,6 +28,7 @@ export class FormEditService {
     const formPath = resolveFormXmlPath(options.formPath);
     // Guard корня — ДО любой мутации: правка формы не должна лечь поверх XML объекта.
     const original = readFormXml(formPath);
+    assertValidDsl(formEditDefinitionSchema, options.definition, 'form-edit');
     let next = original;
     const id = createIdAllocator(original);
     const warnings: string[] = [];

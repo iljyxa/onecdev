@@ -326,7 +326,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_mxl',
     title: 'Скомпилировать MXL-макет',
-    description: 'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL. Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ". Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
+    description: 'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL. Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ". Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X. JSON Schema, обязательные поля, допустимые значения и пример: onecdev_get_dsl_schema(kind="mxl").',
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
@@ -350,17 +350,23 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_skd',
     title: 'Скомпилировать СКД',
-    description: 'Перезаписывает содержимое существующей СКД Template.xml из JSON DSL. Для новой СКД сначала используй onecdev_add_template с templateType="Схема компоновки данных". Принимает канонический путь существующего макета СКД.',
+    description: 'Перезаписывает содержимое существующей СКД Template.xml из JSON DSL. Для новой СКД сначала используй onecdev_add_template с templateType="Схема компоновки данных". Принимает канонический путь существующего макета СКД. JSON Schema, обязательные поля, допустимые значения и пример: onecdev_get_dsl_schema(kind="skd").',
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
     name: 'onecdev_edit_skd',
     title: 'Изменить СКД',
-    description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры. Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
+    description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры. Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема. Формат value зависит от operation; описание, форматы по операциям и примеры: onecdev_get_dsl_schema(kind="skd-edit").',
     schemaKeys: {
       path: false, configuration: true, operation: false, value: false,
       dataSet: true, variant: true, noSelection: true,
     },
+  },
+  {
+    name: 'onecdev_get_dsl_schema',
+    title: 'Схема JSON DSL',
+    description: 'Возвращает JSON Schema, примеры и справку по JSON DSL инструментов onecdev_compile_form/edit_form/compile_mxl/compile_skd/edit_skd.',
+    schemaKeys: { kind: false },
   },
   {
     name: 'onecdev_add_help',
@@ -428,13 +434,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_form',
     title: 'Скомпилировать форму',
-    description: 'Перезаписывает Form.xml из JSON DSL (целиком). Для создания новой формы с регистрацией в объекте и Module.bsl используй onecdev_add_form. Принимает канонический путь существующей формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
+    description: 'Перезаписывает Form.xml из JSON DSL (целиком). Для создания новой формы с регистрацией в объекте и Module.bsl используй onecdev_add_form. Принимает канонический путь существующей формы: Справочники.X.Форма.Y или ОбщиеФормы.X. JSON Schema, допустимые поля и примеры: onecdev_get_dsl_schema(kind="form").',
     schemaKeys: { path: false, configuration: true, definition: true, fromObject: true },
   },
   {
     name: 'onecdev_edit_form',
     title: 'Изменить форму',
-    description: 'Точечно добавляет элементы, реквизиты, команды и события в существующий Form.xml. Не перезаписывает форму целиком (в отличие от compile). Принимает канонический путь формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
+    description: 'Точечно добавляет элементы, реквизиты, команды и события в существующий Form.xml. Не перезаписывает форму целиком (в отличие от compile). Принимает канонический путь формы: Справочники.X.Форма.Y или ОбщиеФормы.X. JSON Schema, допустимые поля и примеры: onecdev_get_dsl_schema(kind="form-edit").',
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
@@ -712,21 +718,21 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 72 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 73 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createBaselineServices());
     // registerAllAddTools добавляет ещё 45 root + 11 child = 56 tool-ов поверх
-    // этих 72 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
+    // этих 73 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
     // фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 56,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (72 прямых + 56 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (73 прямых + 56 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 72 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 72);
+  test('ровно 73 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 73);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });

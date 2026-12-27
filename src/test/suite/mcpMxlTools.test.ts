@@ -165,6 +165,17 @@ suite('MCP-инструменты MXL (#285)', () => {
         assert.deepStrictEqual(changed, []);
       });
 
+      test('compile возвращает путь к невалидному полю DSL и ссылку на справку без записи', async () => {
+        const before = snapshotTree(root);
+        const result = await call('onecdev_compile_mxl', { definition: { columns: 0, areas: [] } });
+        assert.strictEqual(result.isError, true);
+        const text = (result.content as { text: string }[])[0].text;
+        assert.match(text, /MXL DSL: поле "definition\.columns" — значение должно быть >= 1/);
+        assert.match(text, /onecdev_get_dsl_schema с kind="mxl"/);
+        assert.deepStrictEqual(diffSnapshots(before, snapshotTree(root)), []);
+        assert.deepStrictEqual(changed, []);
+      });
+
       test('compile отклоняет макет другого типа без записи', async () => {
         const xml = fs.readFileSync(descriptor, 'utf8');
         fs.writeFileSync(descriptor, xml.replace('SpreadsheetDocument', 'DataCompositionSchema'));

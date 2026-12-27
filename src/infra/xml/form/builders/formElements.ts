@@ -22,7 +22,7 @@ import {
 } from './formBuilderShared';
 
 // Силентная замена: модель часто пишет XML-имя или русское имя — приводим к DSL-ключу
-const ELEMENT_TYPE_SYNONYMS: Record<string, string> = {
+export const ELEMENT_TYPE_SYNONYMS: Record<string, string> = {
   commandBar: 'cmdBar',
   autoCommandBar: 'autoCmdBar',
   КоманднаяПанель: 'cmdBar',
@@ -60,7 +60,7 @@ const ELEMENT_TYPE_SYNONYMS: Record<string, string> = {
   ВсплывающееМеню: 'popup',
 };
 
-const TYPE_KEYS = [
+export const TYPE_KEYS = [
   'columnGroup', 'group', 'input', 'check', 'radio', 'label', 'labelField',
   'table', 'pages', 'page', 'button', 'picture', 'picField', 'calendar',
   'cmdBar', 'popup',

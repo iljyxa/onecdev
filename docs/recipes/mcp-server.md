@@ -32,8 +32,8 @@
   содержимому в объём не входят — новые инструменты не пишут файлы, не вызывают post-mutation и не
   показывают UI. Тесты: `metadataSourceFiles.test.ts` (infra + резолвер, фикстуры CF/CFE и временные
   каталоги), `mcpSourceFileTools.test.ts` (MCP через `InMemoryTransport`, отказы, read-only/без UI),
-  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 72 прямых), `mcpNoUiAudit.test.ts`
-  и `support/mcpNoUiScenarios.ts` (матрица 72/142, `DIRECT_TOOL_NAMES`, success/error сценарии),
+  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 73 прямых), `mcpNoUiAudit.test.ts`
+  и `support/mcpNoUiScenarios.ts` (матрица 73/143, `DIRECT_TOOL_NAMES`, success/error сценарии),
   `configurationOperationGuardCommands.test.ts` (литерал `deps` с `sourceFiles`). Документация:
   [mcp-paths.md](../mcp-paths.md#68-файлы-исходных-метаданных) (§6, §6.8 — матрица, области, лимиты,
   BOM/EOL, запреты), `docs/change-recipes.md`, `docs/architecture.md` (`McpSourceFileTools`,
@@ -65,6 +65,18 @@
   платформ).
   Тесты `mcpEnvironmentTools.test.ts`, `mcpToolsCatalog.test.ts`, `mcpNoUiAudit.test.ts`; контракт —
   [mcp-paths.md](../mcp-paths.md#69-настройка-окружения-проекта).
+
+- **Изменение JSON DSL форм/MXL/СКД и его описания в MCP** (`compile_form`, `edit_form`, `compile_mxl`,
+  `compile_skd`, `edit_skd`, `onecdev_get_dsl_schema`): единый каталог `infra/mcp/DslSchemas.ts` — Zod-схемы
+  с описаниями, примеры, форматы `value` по операциям `edit_skd`, `documentedDsl` (JSON Schema внутри
+  `z.any().meta` для `tools/list` без ранней валидации SDK) и `assertValidDsl`/`validateSkdEditValue`
+  (русские ошибки с путём `definition.*` и ссылкой `onecdev_get_dsl_schema`). Валидация вызывается в
+  `MxlTemplateService.compile`, `FormCompileService.compile`, `FormEditService.edit`,
+  `DataCompositionSchemaService.compile/edit` до любой записи; `McpTemplateTools`/`McpFormTools` только
+  подключают схемы и описания, `McpDslTools` регистрирует read-only справку. Тесты:
+  `mcpDslSchema.test.ts` (JSON Schema `tools/list`, справка по всем `kind`, ошибки валидации),
+  `mcpMxlTools.test.ts`, `mcpSkdTools.test.ts`, `mcpFormTools.test.ts`, `mcpToolsCatalog.test.ts`,
+  `mcpNoUiAudit.test.ts`. Контракт — [mcp-paths.md](../mcp-paths.md#6-полный-список-mcp-инструментов).
 
 - **Изменение неинтерактивного контракта MCP (решения, конфликты, отказы без UI)**:
   - чистые типы решений — `src/domain/McpDecisions.ts` (`McpDecision`, `continueWith`, `isMcpDecision`)

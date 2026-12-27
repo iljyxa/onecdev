@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { assertValidDsl, formCompileDefinitionSchema } from '../../mcp/DslSchemas';
 import { resolveFormatRuleset } from '../format/formatRegistry';
 import { writeTextFilePreservingBomAndEol } from '../XmlUtils';
 import {
@@ -27,6 +28,7 @@ export class FormCompileService {
     const definition = options.fromObject === true && !options.definition
       ? inferDefinitionFromOutputPath(formPath)
       : options.definition ?? {};
+    assertValidDsl(formCompileDefinitionSchema, definition, 'form');
     const compiled = buildFormXmlFromDefinition(definition, formatVersion, resolveFormatRuleset(formatVersion));
     const exists = fs.existsSync(formPath);
     const original = exists ? fs.readFileSync(formPath, 'utf-8') : '';

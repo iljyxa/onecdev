@@ -7,6 +7,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
 import {
+  documentedDsl,
+  formCompileDefinitionSchema,
+  formEditDefinitionSchema,
+} from '../../../infra/mcp/DslSchemas';
+import {
   resolveFormXmlByCanonical,
   resolveObjectFormNodeByCanonical,
   resolveOwnerObjectXmlByCanonical,
@@ -150,11 +155,12 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
         'Перезаписывает Form.xml из JSON DSL (целиком).',
         'Для создания новой формы с регистрацией в объекте и Module.bsl используй onecdev_add_form.',
         'Принимает канонический путь существующей формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
+        'JSON Schema, допустимые поля и примеры: onecdev_get_dsl_schema(kind="form").',
       ].join(' '),
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        definition: z.any().optional(),
+        definition: documentedDsl(formCompileDefinitionSchema).optional(),
         fromObject: z.boolean().optional(),
       }),
       annotations: {
@@ -182,11 +188,12 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
         'Точечно добавляет элементы, реквизиты, команды и события в существующий Form.xml.',
         'Не перезаписывает форму целиком (в отличие от compile).',
         'Принимает канонический путь формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
+        'JSON Schema, допустимые поля и примеры: onecdev_get_dsl_schema(kind="form-edit").',
       ].join(' '),
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        definition: z.any(),
+        definition: documentedDsl(formEditDefinitionSchema),
       }),
       annotations: {
         destructiveHint: true,

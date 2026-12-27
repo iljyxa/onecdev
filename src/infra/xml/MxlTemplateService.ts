@@ -1,6 +1,7 @@
 import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
+import { assertValidDsl, mxlDefinitionSchema } from '../mcp/DslSchemas';
 import { escapeXmlAttribute, escapeXmlText, unescapeXml, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
 
 const SPREADSHEET_NS = 'http://v8.1c.ru/8.2/data/spreadsheet';
@@ -125,6 +126,7 @@ export interface MxlValidationResult {
 
 export class MxlTemplateService {
   compile(options: MxlCompileOptions): MxlCompileResult {
+    assertValidDsl(mxlDefinitionSchema, options.definition, 'mxl');
     const definition = normalizeDefinition(options.definition);
     const templatePath = path.resolve(options.outputPath);
     const xml = buildSpreadsheetXml(definition);

@@ -7,6 +7,13 @@
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
+import {
+  documentedDsl,
+  mxlDefinitionSchema,
+  skdDefinitionSchema,
+  SKD_EDIT_OPERATIONS,
+  SKD_EDIT_VALUE_DESCRIPTION,
+} from '../../../infra/mcp/DslSchemas';
 import { resolveTypedTemplateContentPath } from '../McpPathResolvers';
 import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
@@ -65,11 +72,12 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
         'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL.',
         'Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ".',
         'Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
+        'JSON Schema, обязательные поля, допустимые значения и пример: onecdev_get_dsl_schema(kind="mxl").',
       ].join(' '),
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        definition: z.any(),
+        definition: documentedDsl(mxlDefinitionSchema),
       }),
       annotations: {
         destructiveHint: true,
@@ -79,7 +87,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       const target = paths.resolveIndexedNode(args.path, args.configuration);
       gate.assertNodeContentEditable(target.node);
       const outputPath = resolveTypedTemplateContentPath(target, args.path, 'SpreadsheetDocument');
-      // args.definition имеет тип any (z.any()); сервис нормализует данные внутри.
+      // documentedDsl сохраняет сырой definition: схема и ошибки проверяются сервисом.
       const result = services.mxlTemplateService.compile({ ...args, outputPath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
       gate.afterMutationIfSucceeded(result.changedFiles);
@@ -158,11 +166,12 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
         'Перезаписывает содержимое существующей СКД Template.xml из JSON DSL.',
         'Для новой СКД сначала используй onecdev_add_template с templateType="Схема компоновки данных".',
         'Принимает канонический путь существующего макета СКД.',
+        'JSON Schema, обязательные поля, допустимые значения и пример: onecdev_get_dsl_schema(kind="skd").',
       ].join(' '),
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        definition: z.any(),
+        definition: documentedDsl(skdDefinitionSchema),
       }),
       annotations: {
         destructiveHint: true,
@@ -186,43 +195,16 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
       description: [
         'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры.',
         'Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
+        'Формат value зависит от operation; описание, форматы по операциям и примеры: onecdev_get_dsl_schema(kind="skd-edit").',
       ].join(' '),
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        operation: z.enum([
-          'add-field',
-          'add-total',
-          'add-calculated-field',
-          'add-parameter',
-          'add-filter',
-          'add-dataParameter',
-          'add-order',
-          'add-selection',
-          'add-dataSetLink',
-          'add-dataSet',
-          'add-variant',
-          'add-conditionalAppearance',
-          'set-query',
-          'patch-query',
-          'set-outputParameter',
-          'set-structure',
-          'modify-field',
-          'modify-filter',
-          'modify-dataParameter',
-          'modify-parameter',
-          'rename-parameter',
-          'reorder-parameters',
-          'clear-selection',
-          'clear-order',
-          'clear-filter',
-          'remove-field',
-          'remove-total',
-          'remove-calculated-field',
-          'remove-parameter',
-          'remove-filter',
-        ]),
-        value: z.string(),
+        operation: z.enum(SKD_EDIT_OPERATIONS),
+        value: z.string().meta({
+          description: SKD_EDIT_VALUE_DESCRIPTION,
+          examples: ['Количество: decimal(15,3)', 'ВЫБРАТЬ 1 КАК Номер'],
+        }),
         dataSet: z.string().optional(),
         variant: z.string().optional(),
         noSelection: z.boolean().optional(),
