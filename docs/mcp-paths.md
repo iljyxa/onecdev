@@ -729,6 +729,14 @@ MCP-инструменты принимают только канон. Люба�
 `name` (имя нового объекта) и опциональный `configuration`; `onecdev_add_common_template`
 дополнительно принимает `templateType` (`Табличный документ`, `Текстовый документ`,
 `HTML`, `Двоичные данные`, `СКД`, `Графическая схема`, `Внешняя компонента`).
+Чтобы создание было самодостаточным, все корневые add-инструменты принимают
+опциональные `synonym`, `comment` и `properties` (объект `{ Свойство: значение }`
+простых свойств в формате `onecdev_set_properties`); типизированные виды
+(`onecdev_add_session_parameter`, `onecdev_add_common_attribute`,
+`onecdev_add_defined_type`, `onecdev_add_constant`) — ещё и `type` в формате
+значения `onecdev_set_type`. Свойства применяются сразу после создания через
+общий `McpPropertyService`; результат дополняется отчётом `properties`
+(`applied`/`failed`), ошибка свойства не отменяет создание объекта.
 
 | Инструмент | Создаёт |
 |---|---|
@@ -781,7 +789,11 @@ MCP-инструменты принимают только канон. Люба�
 ### 6.4. Tools добавления дочерних элементов
 
 Каждый инструмент принимает `path` (канонический путь объекта-владельца),
-`name` (имя нового элемента) и опциональный `configuration`. Резолвер
+`name` (имя нового элемента) и опциональный `configuration`. Как и корневые,
+дочерние add-инструменты принимают `synonym`, `comment` и `properties`;
+`onecdev_add_attribute`, `onecdev_add_addressing_attribute`,
+`onecdev_add_dimension`, `onecdev_add_resource` и `onecdev_add_column` —
+ещё и `type` в формате значения `onecdev_set_type`. Резолвер
 проверяет, что тип владельца совместим с типом дочернего элемента: например,
 `onecdev_add_dimension` потребует регистр, а не справочник.
 
@@ -800,9 +812,10 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_add_method` | Метод | `path` указывает на URL-шаблон (`HTTPСервисы.X.URLШаблон.T`) — тот же приём, что у `onecdev_add_column` с табличной частью. |
 
 Для добавления формы используется отдельный `onecdev_add_form` с
-аргументами `parentPath`/`name`/`purpose`/`autoFill` — он создаёт не только
-запись в ChildObjects, но и Form.xml, Module.bsl и регистрирует форму
-в `DefaultForm`/`DefaultObjectForm` при необходимости.
+аргументами `parentPath`/`name`/`purpose`/`synonym`/`comment`/`setDefault`/`autoFill` —
+он создаёт не только запись в ChildObjects, но и Form.xml, Module.bsl и регистрирует
+форму в `DefaultForm`/`DefaultObjectForm` при необходимости; `synonym` и `comment`
+сразу записываются в дескриптор формы.
 
 ### 6.5. Инструменты хранилища
 

@@ -43,6 +43,7 @@ import { RoleRightsService } from '../../../infra/role';
 import type { RepositoryHistoryService } from '../../../infra/repository/history/RepositoryHistoryService';
 import { V8McpServer } from '../../../ui/mcp/V8McpServer';
 import { McpMetadataPathService } from '../../../ui/mcp/McpMetadataPathService';
+import { McpPropertyService } from '../../../ui/mcp/McpPropertyService';
 import { McpDebugService } from '../../../ui/mcp/McpDebugService';
 import { registerAllAddTools } from '../../../ui/mcp/McpAddToolsRegistration';
 import { registerDebugTools, type DebugToolOperations } from '../../../ui/mcp/registration/McpDebugTools';
@@ -282,6 +283,7 @@ export function collectRegisteredToolNames(): { readonly direct: string[]; reado
   registerAllAddTools(addTools as never, {
     paths: addPaths as never,
     mutations: addMutations as never,
+    properties: new McpPropertyService(new ConfigurationXmlEditor()),
     afterMutation: () => undefined,
     wrapAsync: async (fn) => ({ content: [{ type: 'text', text: JSON.stringify(await fn()) }] }),
   });
@@ -645,6 +647,7 @@ export function createAddAuditHarness(): McpAuditContext {
   registerAllAddTools(tools as never, {
     paths: paths as never,
     mutations: mutations as never,
+    properties: new McpPropertyService(new ConfigurationXmlEditor()),
     afterMutation: () => undefined,
     wrapAsync: async (fn) => {
       try {

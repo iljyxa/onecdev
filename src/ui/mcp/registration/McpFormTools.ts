@@ -81,7 +81,8 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
         'Создаёт управляемую форму у объекта: Forms/<Имя>.xml, Form.xml, Module.bsl,',
         'регистрирует <Form>Имя</Form> в ChildObjects.',
         'parentPath — канонический путь объекта-владельца (Справочники.Контрагенты);',
-        'name — идентификатор формы 1С (ФормаЭлемента/ФормаСписка/…).',
+        'name — идентификатор формы 1С (ФормаЭлемента/ФормаСписка/…);',
+        'synonym и comment задают синоним и комментарий в дескрипторе формы сразу при создании.',
       ].join(' '),
       inputSchema: z.object({
         parentPath: z.string(),
@@ -89,6 +90,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
         configuration: z.string().optional(),
         purpose: z.string().optional(),
         synonym: z.string().optional(),
+        comment: z.string().optional(),
         setDefault: z.boolean().optional(),
         autoFill: z.boolean().optional(),
       }),

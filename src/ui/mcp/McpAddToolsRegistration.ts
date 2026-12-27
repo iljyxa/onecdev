@@ -19,10 +19,17 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as path from 'path';
 import * as z from 'zod/v4';
 import type { ChildTag } from '../../domain/ChildTag';
-import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
+import { META_TYPES, getMetaAccusativeLabel, type MetaKind } from '../../domain/MetaTypes';
 import type { TemplateType } from '../../infra/xml';
 import type { MetadataMutationService } from '../commands/metadata/MetadataMutationService';
 import type { McpMetadataPathService } from './McpMetadataPathService';
+import type { McpPropertyService } from './McpPropertyService';
+import {
+  applyCreationProperties,
+  createChildMetadataNode,
+  createRootMetadataNode,
+  readCreationPropertiesInput,
+} from './McpAddToolProperties';
 
 /**
  * Поддерживаемые типы макетов для `onecdev_add_template`/`onecdev_add_common_template`.
@@ -256,6 +263,23 @@ export const CHILD_ADD_TOOLS: readonly ChildAddToolDescriptor[] = [
   },
 ];
 
+/** Корневые add-виды, у которых создаваемый объект имеет свойство `Type`. */
+export const TYPED_ROOT_ADD_KINDS: ReadonlySet<MetaKind> = new Set([
+  'SessionParameter',
+  'CommonAttribute',
+  'DefinedType',
+  'Constant',
+]);
+
+/** Дочерние add-элементы, у которых создаваемый элемент имеет свойство `Type`. */
+export const TYPED_CHILD_ADD_TAGS: ReadonlySet<ChildTag | 'Column'> = new Set([
+  'Attribute',
+  'AddressingAttribute',
+  'Dimension',
+  'Resource',
+  'Column',
+]);
+
 /** Тип callback-а пост-мутации, переиспользует существующий путь в `V8McpServer`. */
 export type AfterMutationCallback = (changedFiles: readonly string[]) => void;
 /** Обёртка `wrapAsync` `V8McpServer` — возвращает `CallToolResult` с JSON-выдачей. */
@@ -265,6 +289,7 @@ export type WrapAsyncFn = (fn: () => Promise<unknown>) => Promise<CallToolResult
 export interface RegistrationContext {
   readonly paths: McpMetadataPathService;
   readonly mutations: MetadataMutationService;
+  readonly properties: McpPropertyService;
   readonly afterMutation: AfterMutationCallback;
   readonly wrapAsync: WrapAsyncFn;
 }
@@ -294,6 +319,7 @@ export function registerAddRootTool(server: McpServer, kind: MetaKind, ctx: Regi
   const inputShape: Record<string, z.ZodType> = {
     name: z.string(),
     configuration: z.string().optional(),
+    ...creationPropertiesShape(TYPED_ROOT_ADD_KINDS.has(kind)),
   };
   if (kind === 'CommonTemplate') {
     // У CommonTemplate можно выбрать тип макета (по умолчанию SpreadsheetDocument).
@@ -304,7 +330,7 @@ export function registerAddRootTool(server: McpServer, kind: MetaKind, ctx: Regi
   server.registerTool(
     toolName,
     {
-      title: `Добавить ${def.label.toLocaleLowerCase('ru-RU')}`,
+      title: `Добавить ${getMetaAccusativeLabel(kind)}`,
       description: buildRootDescription(kind),
       inputSchema: z.object(inputShape),
       annotations: { destructiveHint: true },
@@ -312,6 +338,7 @@ export function registerAddRootTool(server: McpServer, kind: MetaKind, ctx: Regi
     async (args: Record<string, unknown>) => ctx.wrapAsync(async () => {
       const name = z.string().parse(args.name);
       const configuration = optionalString(args.configuration);
+      const creationInput = readCreationPropertiesInput(args);
       const templateType = kind === 'CommonTemplate'
         ? normalizeTemplateTypeInput(args.templateType)
         : undefined;
@@ -328,7 +355,19 @@ export function registerAddRootTool(server: McpServer, kind: MetaKind, ctx: Regi
         templateType,
       });
       if (result.success) {
-        ctx.afterMutation(result.changedFiles);
+        const outcome = applyCreationProperties(
+          ctx.properties,
+          createRootMetadataNode(kind, configRoot, name),
+          creationInput,
+        );
+        const changedFiles = new Set(result.changedFiles);
+        for (const file of outcome.changedFiles) {
+          changedFiles.add(file);
+        }
+        ctx.afterMutation([...changedFiles]);
+        if (outcome.report) {
+          return { ...result, changedFiles: [...changedFiles], properties: outcome.report };
+        }
       }
       return result;
     }),
@@ -354,6 +393,7 @@ export function registerAddChildTool(
     path: z.string(),
     name: z.string(),
     configuration: z.string().optional(),
+    ...creationPropertiesShape(TYPED_CHILD_ADD_TAGS.has(descriptor.childTag)),
   };
   if (descriptor.childTag === 'Template') {
     inputShape.templateType = z.string().optional();
@@ -371,6 +411,7 @@ export function registerAddChildTool(
       const ownerPath = z.string().parse(args.path);
       const name = z.string().parse(args.name);
       const configuration = optionalString(args.configuration);
+      const creationInput = readCreationPropertiesInput(args);
       const templateType = descriptor.childTag === 'Template'
         ? normalizeTemplateTypeInput(args.templateType)
         : undefined;
@@ -394,10 +435,7 @@ export function registerAddChildTool(
           name,
           templateType,
         });
-        if (result.success) {
-          ctx.afterMutation(result.changedFiles);
-        }
-        return result;
+        return finalizeChildAdd(result, descriptor.childTag, node, name, creationInput, ctx);
       }
 
       // Метод HTTP-сервиса: узел-владелец — URL-шаблон; имя шаблона — textLabel
@@ -419,10 +457,7 @@ export function registerAddChildTool(
           name,
           templateType,
         });
-        if (result.success) {
-          ctx.afterMutation(result.changedFiles);
-        }
-        return result;
+        return finalizeChildAdd(result, 'Method', node, name, creationInput, ctx);
       }
 
       // Обычный дочерний: владелец — сам корневой объект (метаконтекста нет).
@@ -448,12 +483,48 @@ export function registerAddChildTool(
         name,
         templateType,
       });
-      if (result.success) {
-        ctx.afterMutation(result.changedFiles);
-      }
-      return result;
+      return finalizeChildAdd(result, descriptor.childTag, node, name, creationInput, ctx);
     }),
   );
+}
+
+/** Общие опциональные аргументы создания: синоним/комментарий/свойства и type для типизированных. */
+function creationPropertiesShape(withType: boolean): Record<string, z.ZodType> {
+  return {
+    synonym: z.string().optional(),
+    comment: z.string().optional(),
+    properties: z.record(z.string(), z.unknown()).optional(),
+    ...(withType ? { type: z.unknown().optional() } : {}),
+  };
+}
+
+function finalizeChildAdd(
+  result: {
+    readonly success: boolean;
+    readonly changedFiles: readonly string[];
+  },
+  childTag: ChildTag | 'Column',
+  ownerNode: Parameters<typeof createChildMetadataNode>[1],
+  name: string,
+  creationInput: ReturnType<typeof readCreationPropertiesInput>,
+  ctx: RegistrationContext,
+): unknown {
+  if (!result.success) {
+    return result;
+  }
+  const outcome = applyCreationProperties(
+    ctx.properties,
+    createChildMetadataNode(childTag, ownerNode, name),
+    creationInput,
+  );
+  const changedFiles = new Set(result.changedFiles);
+  for (const file of outcome.changedFiles) {
+    changedFiles.add(file);
+  }
+  ctx.afterMutation([...changedFiles]);
+  return outcome.report
+    ? { ...result, changedFiles: [...changedFiles], properties: outcome.report }
+    : result;
 }
 
 /**
@@ -532,14 +603,22 @@ function normalizeTemplateTypeInput(value: unknown): TemplateType | undefined {
   );
 }
 
+function creationArgumentsHint(withType: boolean): string {
+  return withType
+    ? 'Опциональные synonym, comment, properties и type применяются сразу при создании.'
+    : 'Опциональные synonym, comment и properties применяются сразу при создании.';
+}
+
 function buildRootDescription(kind: MetaKind): string {
   const def = META_TYPES[kind];
   const segment = def.pathSegment ?? def.pluralLabel;
+  const hint = creationArgumentsHint(TYPED_ROOT_ADD_KINDS.has(kind));
   if (kind === 'Subsystem') {
     // Подсистемы первого уровня — здесь, вложенные — через onecdev_compile_subsystem.
     return [
       'Добавляет подсистему первого уровня в конфигурацию или расширение.',
       'Для вложенных подсистем (Подсистема.А.Б) используй onecdev_compile_subsystem с parentPath.',
+      hint,
       `Пример: name="${exampleName(kind)}".`,
     ].join(' ');
   }
@@ -547,18 +626,24 @@ function buildRootDescription(kind: MetaKind): string {
     return [
       'Добавляет общий макет в конфигурацию или расширение. templateType задаёт',
       'тип содержимого (Табличный документ, Текстовый документ, HTML, Двоичные данные, СКД).',
+      hint,
       `Пример: name="${exampleName(kind)}", templateType="Табличный документ".`,
     ].join(' ');
   }
   return [
-    `Добавляет ${def.label.toLocaleLowerCase('ru-RU')} в конфигурацию или расширение.`,
+    `Добавляет ${getMetaAccusativeLabel(kind)} в конфигурацию или расширение.`,
     'Имя должно начинаться с буквы и содержать только буквы, цифры и подчёркивание.',
     `Канонический путь созданного объекта — ${segment}.<Имя>.`,
+    hint,
     `Пример: name="${exampleName(kind)}".`,
   ].join(' ');
 }
 
 function buildChildDescription(descriptor: ChildAddToolDescriptor): string {
+  return `${buildChildDescriptionBody(descriptor)} ${creationArgumentsHint(TYPED_CHILD_ADD_TAGS.has(descriptor.childTag))}`;
+}
+
+function buildChildDescriptionBody(descriptor: ChildAddToolDescriptor): string {
   if (descriptor.inTabularSection) {
     return [
       'Добавляет колонку (реквизит табличной части). path — канонический путь',

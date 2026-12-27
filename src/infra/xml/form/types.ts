@@ -5,6 +5,7 @@ export interface AddFormOptions {
   readonly formName: string;
   readonly purpose?: string;
   readonly synonym?: string;
+  readonly comment?: string;
   readonly setDefault?: boolean;
   /**
    * Если true (по умолчанию), Form.xml будет наполнен элементами по метаданным
