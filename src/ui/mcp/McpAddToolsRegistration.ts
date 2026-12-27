@@ -1,14 +1,11 @@
 /**
  * Регистрация MCP-инструментов добавления метаданных.
  *
- * Декомпозиция бывшего `onecdev_add_metadata_by_path` на отдельные tools:
- *  - один tool на каждый корневой `MetaKind` (`onecdev_add_catalog`,
- *    `onecdev_add_document`, …);
- *  - один tool на каждый дочерний `ChildTag` (`onecdev_add_attribute`,
- *    `onecdev_add_dimension`, `onecdev_add_column`, …).
- *
- * Цель: агент видит в каталоге tools «onecdev_add_catalog» и сразу понимает,
- * что и куда он добавляет, не размышляя про `childTag`/`templateType`/`path`.
+ * Корневые объекты добавляются одним инструментом `onecdev_add_metadata`
+ * с обязательным `kind` — enum русских названий типов из `ROOT_ADD_KINDS` +
+ * `META_TYPES` (без второго реестра). Дочерние элементы остаются отдельными
+ * tools (`onecdev_add_attribute`, `onecdev_add_dimension`, `onecdev_add_column`, …),
+ * чтобы у них сохранялись точечные контракты (`path`, `templateType`).
  *
  * Регистрация устроена фабриками `registerAddRootTool`/`registerAddChildTool` —
  * каждая регистрация — тонкая обёртка над `MetadataMutationService.addMetadata`,
@@ -25,8 +22,8 @@ import type { MetadataMutationService } from '../commands/metadata/MetadataMutat
 import type { McpMetadataPathService } from './McpMetadataPathService';
 
 /**
- * Поддерживаемые типы макетов для `onecdev_add_template`/`onecdev_add_common_template`.
- * Совпадает с `TemplateType` в `infra/xml/MetadataXmlCreator.ts`.
+ * Поддерживаемые типы макетов для `onecdev_add_template`/`onecdev_add_metadata`
+ * (`kind = "Общий макет"`). Совпадает с `TemplateType` в `infra/xml/MetadataXmlCreator.ts`.
  */
 const TEMPLATE_TYPES = [
   'SpreadsheetDocument',
@@ -62,8 +59,11 @@ const TEMPLATE_TYPE_ALIASES: Readonly<Record<string, TemplateType>> = {
   'внешняякомпонента': 'AddIn',
 };
 
+/** Имя консолидированного MCP-инструмента добавления корневых объектов. */
+export const ROOT_ADD_TOOL_NAME = 'onecdev_add_metadata' as const;
+
 /**
- * Список корневых типов метаданных, для которых регистрируется отдельный tool.
+ * Список корневых типов метаданных, поддерживаемых `onecdev_add_metadata`.
  * Включает только типы из таблицы §1.1 канона: `group ∈ {common, top, documents-branch}`
  * и наличие `folder`. Из общего списка исключены `Bot`/`WebSocketClient`/`Interface`/
  * `PaletteColor` — у платформы их XML-структура отличается от того, что умеет
@@ -119,6 +119,44 @@ export const ROOT_ADD_KINDS: readonly MetaKind[] = [
   'DocumentNumerator',
   'Sequence',
 ];
+
+/** Опция enum-аргумента `kind` для `onecdev_add_metadata`. */
+export interface RootAddKindOption {
+  readonly kind: MetaKind;
+  readonly label: string;
+  readonly pathSegment: string;
+}
+
+const ROOT_ADD_KIND_OPTIONS: readonly RootAddKindOption[] = ROOT_ADD_KINDS.map((kind) => {
+  const def = META_TYPES[kind];
+  return {
+    kind,
+    label: def.label,
+    /* c8 ignore next -- все ROOT_ADD_KINDS имеют pathSegment; fallback защищает будущие виды META_TYPES */
+    pathSegment: def.pathSegment ?? def.pluralLabel,
+  };
+});
+
+const ROOT_ADD_KIND_LABELS = ROOT_ADD_KIND_OPTIONS.map((option) => option.label) as [string, ...string[]];
+
+/** Детерминированный список опций `kind` (порядок `ROOT_ADD_KINDS`), кэшируется на модуле. */
+export function rootAddKindOptions(): readonly RootAddKindOption[] {
+  return ROOT_ADD_KIND_OPTIONS;
+}
+
+/** Находит `MetaKind` по русскому названию типа; нормализует пробелы и регистр ru-RU. */
+export function resolveRootAddKindByLabel(label: string): MetaKind {
+  const normalized = label.trim().toLocaleLowerCase('ru-RU');
+  const option = ROOT_ADD_KIND_OPTIONS.find(
+    (item) => item.label.toLocaleLowerCase('ru-RU') === normalized,
+  );
+  if (!option) {
+    throw new Error(
+      `Неизвестный kind "${label}". Допустимы: ${ROOT_ADD_KIND_OPTIONS.map((item) => item.label).join(', ')}.`,
+    );
+  }
+  return option.kind;
+}
 
 /**
  * Дескриптор tool-а добавления дочернего элемента.
@@ -274,42 +312,31 @@ export interface RegistrationContext {
  * Вызывается из `V8McpServer.registerTools()` один раз для каждой сессии.
  */
 export function registerAllAddTools(server: McpServer, ctx: RegistrationContext): void {
-  for (const kind of ROOT_ADD_KINDS) {
-    registerAddRootTool(server, kind, ctx);
-  }
+  registerAddRootTool(server, ctx);
   for (const descriptor of CHILD_ADD_TOOLS) {
     registerAddChildTool(server, descriptor, ctx);
   }
 }
 
-/**
- * Регистрирует tool добавления корневого объекта `kind`.
- *
- * Имя tool строится через `englishKind` в snake_case
- * (`Catalog` → `onecdev_add_catalog`, `CommonModule` → `onecdev_add_common_module`).
- */
-export function registerAddRootTool(server: McpServer, kind: MetaKind, ctx: RegistrationContext): void {
-  const def = META_TYPES[kind];
-  const toolName = `onecdev_add_${toSnakeCase(def.englishKind ?? def.kind)}`;
-  const inputShape: Record<string, z.ZodType> = {
-    name: z.string(),
-    configuration: z.string().optional(),
-  };
-  if (kind === 'CommonTemplate') {
-    // У CommonTemplate можно выбрать тип макета (по умолчанию SpreadsheetDocument).
-    // У дочерних `Template`-tool-ов аналогичный аргумент задаётся в общей фабрике.
-    inputShape.templateType = z.string().optional();
-  }
-
+/** Регистрирует единый tool добавления корневых объектов `onecdev_add_metadata`. */
+export function registerAddRootTool(server: McpServer, ctx: RegistrationContext): void {
   server.registerTool(
-    toolName,
+    ROOT_ADD_TOOL_NAME,
     {
-      title: `Добавить ${def.label.toLocaleLowerCase('ru-RU')}`,
-      description: buildRootDescription(kind),
-      inputSchema: z.object(inputShape),
+      title: 'Добавить корневой объект метаданных',
+      description: 'Добавляет корневой объект метаданных. kind — русское название из enum (например, "Справочник"), '
+        + 'name; configuration при нескольких корнях; для "Общий макет" templateType (по умолчанию "Табличный документ"). '
+        + 'Дочерние — onecdev_add_*, подсистемы — onecdev_compile_subsystem.',
+      inputSchema: z.object({
+        kind: z.enum(ROOT_ADD_KIND_LABELS),
+        name: z.string(),
+        configuration: z.string().optional(),
+        templateType: z.string().optional(),
+      }),
       annotations: { destructiveHint: true },
     },
     async (args: Record<string, unknown>) => ctx.wrapAsync(async () => {
+      const kind = resolveRootAddKindByLabel(z.string().parse(args.kind));
       const name = z.string().parse(args.name);
       const configuration = optionalString(args.configuration);
       const templateType = kind === 'CommonTemplate'
@@ -532,161 +559,47 @@ function normalizeTemplateTypeInput(value: unknown): TemplateType | undefined {
   );
 }
 
-function buildRootDescription(kind: MetaKind): string {
-  const def = META_TYPES[kind];
-  const segment = def.pathSegment ?? def.pluralLabel;
-  if (kind === 'Subsystem') {
-    // Подсистемы первого уровня — здесь, вложенные — через onecdev_compile_subsystem.
-    return [
-      'Добавляет подсистему первого уровня в конфигурацию или расширение.',
-      'Для вложенных подсистем (Подсистема.А.Б) используй onecdev_compile_subsystem с parentPath.',
-      `Пример: name="${exampleName(kind)}".`,
-    ].join(' ');
-  }
-  if (kind === 'CommonTemplate') {
-    return [
-      'Добавляет общий макет в конфигурацию или расширение. templateType задаёт',
-      'тип содержимого (Табличный документ, Текстовый документ, HTML, Двоичные данные, СКД).',
-      `Пример: name="${exampleName(kind)}", templateType="Табличный документ".`,
-    ].join(' ');
-  }
-  return [
-    `Добавляет ${def.label.toLocaleLowerCase('ru-RU')} в конфигурацию или расширение.`,
-    'Имя должно начинаться с буквы и содержать только буквы, цифры и подчёркивание.',
-    `Канонический путь созданного объекта — ${segment}.<Имя>.`,
-    `Пример: name="${exampleName(kind)}".`,
-  ].join(' ');
-}
-
 function buildChildDescription(descriptor: ChildAddToolDescriptor): string {
   if (descriptor.inTabularSection) {
-    return [
-      'Добавляет колонку (реквизит табличной части). path — канонический путь',
-      'самой табличной части (Справочники.Контрагенты.КонтактныеЛица).',
-      'Пример: path="Справочники.Контрагенты.КонтактныеЛица", name="Должность".',
-    ].join(' ');
+    return 'Добавляет колонку (реквизит ТЧ). path — канонический путь табличной части '
+      + '(Справочники.Контрагенты.КонтактныеЛица); name — имя колонки.';
+  }
+  if (descriptor.inUrlTemplate) {
+    return 'Добавляет метод HTTP-сервиса. path — канонический путь URL-шаблона '
+      + '(HTTPСервисы.X.URLШаблон.Y); name — имя метода.';
+  }
+  if (descriptor.childTag === 'URLTemplate') {
+    return 'Добавляет URL-шаблон HTTP-сервису. path — канонический путь сервиса '
+      + '(HTTPСервисы.Обмен); name — имя шаблона.';
   }
   if (descriptor.childTag === 'Template') {
-    return [
-      'Добавляет макет к объекту метаданных. path — канонический путь объекта',
-      '(Справочники.Контрагенты или Документы.РасходТовара).',
-      'templateType — тип содержимого (Табличный документ, Текстовый документ, HTML, СКД, …).',
-      'Пример: path="Справочники.Контрагенты", name="СчетФактура", templateType="Табличный документ".',
-    ].join(' ');
+    return 'Добавляет макет объекту. path — канонический путь владельца (Справочники.Контрагенты); '
+      + 'name; templateType — тип содержимого (Табличный документ, СКД, …).';
   }
   if (descriptor.childTag === 'AddressingAttribute') {
-    return [
-      'Добавляет реквизит адресации к задаче. path — канонический путь задачи',
-      '(Задачи.ВыполнитьПоручение).',
-      'Пример: path="Задачи.ВыполнитьПоручение", name="Исполнитель".',
-    ].join(' ');
+    return 'Добавляет реквизит адресации задаче. path — канонический путь задачи '
+      + '(Задачи.ВыполнитьПоручение); name.';
   }
   if (descriptor.childTag === 'Dimension' || descriptor.childTag === 'Resource') {
-    return [
-      `Добавляет ${descriptor.russianLabel} в регистр сведений, накопления, бухгалтерии или расчёта.`,
-      'path — канонический путь регистра (РегистрыСведений.КурсыВалют).',
-      `Пример: path="РегистрыСведений.КурсыВалют", name="Курс".`,
-    ].join(' ');
+    return `Добавляет ${descriptor.russianLabel} в регистр. path — канонический путь регистра `
+      + '(РегистрыСведений.КурсыВалют); name.';
   }
   if (descriptor.childTag === 'EnumValue') {
-    return [
-      'Добавляет значение перечисления. path — канонический путь перечисления',
-      '(Перечисления.СтатусыЗаказа).',
-      'Пример: path="Перечисления.СтатусыЗаказа", name="Активен".',
-    ].join(' ');
+    return 'Добавляет значение перечисления. path — канонический путь перечисления '
+      + '(Перечисления.СтатусыЗаказа); name.';
   }
   if (descriptor.childTag === 'TabularSection') {
-    return [
-      'Добавляет табличную часть к объекту метаданных. path — канонический путь',
-      'объекта-владельца (Справочники.Контрагенты).',
-      'Пример: path="Справочники.Контрагенты", name="КонтактныеЛица".',
-    ].join(' ');
+    return 'Добавляет табличную часть объекту. path — канонический путь владельца '
+      + '(Справочники.Контрагенты); name.';
   }
   if (descriptor.childTag === 'Command') {
-    return [
-      'Добавляет команду к объекту метаданных. path — канонический путь объекта',
-      '(Справочники.Контрагенты).',
-      'Пример: path="Справочники.Контрагенты", name="ВыгрузитьВExcel".',
-    ].join(' ');
+    return 'Добавляет команду объекту. path — канонический путь владельца '
+      + '(Справочники.Контрагенты); name.';
   }
-  // Реквизит и прочее — общий шаблон.
-  return [
-    `Добавляет ${descriptor.russianLabel} объекту метаданных.`,
-    'path — канонический путь объекта (Справочники.Контрагенты или Документы.РасходТовара).',
-    `Пример: path="Справочники.Контрагенты", name="ИНН".`,
-  ].join(' ');
-}
-
-/** Имя-пример для описания tool-а добавления корня. */
-function exampleName(kind: MetaKind): string {
-  switch (kind) {
-    case 'Catalog': return 'Контрагенты';
-    case 'Document': return 'РасходТовара';
-    case 'CommonModule': return 'ОбщегоНазначения';
-    case 'InformationRegister': return 'КурсыВалют';
-    case 'AccumulationRegister': return 'ТоварыНаСкладах';
-    case 'AccountingRegister': return 'Хозрасчётный';
-    case 'CalculationRegister': return 'Зарплата';
-    case 'Report': return 'ПродажиЗаПериод';
-    case 'DataProcessor': return 'ЗагрузкаПрайса';
-    case 'Role': return 'БазовыеПрава';
-    case 'Enum': return 'СтатусыЗаказа';
-    case 'BusinessProcess': return 'Согласование';
-    case 'Task': return 'ВыполнитьПоручение';
-    case 'Subsystem': return 'Продажи';
-    case 'Constant': return 'КурсДоллара';
-    case 'CommonForm': return 'ФормаНастроек';
-    case 'CommonCommand': return 'ГлобальныйПоиск';
-    case 'CommonTemplate': return 'ОбщийМакет';
-    case 'Language': return 'Английский';
-    case 'Style': return 'ОсновнойСтиль';
-    case 'StyleItem': return 'ЦветФона';
-    case 'DocumentJournal': return 'Складские';
-    case 'DocumentNumerator': return 'НомераДокументов';
-    case 'Sequence': return 'ПартииТоваров';
-    case 'ChartOfCharacteristicTypes': return 'ВидыСубконто';
-    case 'ChartOfAccounts': return 'Основной';
-    case 'ChartOfCalculationTypes': return 'ОсновныеНачисления';
-    case 'ScheduledJob': return 'ОбновлениеКурсов';
-    case 'SessionParameter': return 'ТекущийПользователь';
-    case 'CommonAttribute': return 'Организация';
-    case 'FunctionalOption': return 'УчётНДС';
-    case 'FunctionalOptionsParameter': return 'ОсновнаяОрганизация';
-    case 'DefinedType': return 'СсылкаНаОбъект';
-    case 'SettingsStorage': return 'ХранилищеПользователя';
-    case 'CommandGroup': return 'СервисныеКоманды';
-    case 'CommonPicture': return 'Логотип';
-    case 'XDTOPackage': return 'ИнтеграционныйПакет';
-    case 'WebService': return 'СервисОбмена';
-    case 'HTTPService': return 'REST_API';
-    case 'WSReference': return 'ВнешнийПоставщик';
-    case 'IntegrationService': return 'EDI';
-    case 'ExchangePlan': return 'СинхронизацияДанных';
-    case 'ExternalDataSource': return 'СтороннийПрайс';
-    case 'EventSubscription': return 'ПриЗаписиКонтрагента';
-    case 'FilterCriterion': return 'ДокументыКонтрагента';
-    default:
-      return 'НовыйОбъект';
-  }
+  return `Добавляет ${descriptor.russianLabel} объекту. path — канонический путь владельца `
+    + '(Справочники.Контрагенты); name.';
 }
 
 function describeOwnerKind(kind: MetaKind): string {
   return META_TYPES[kind].label;
-}
-
-/**
- * Конвертация PascalCase / camelCase в snake_case.
- * Используется для построения имени tool-а из `englishKind`:
- *  - `Catalog` → `catalog`
- *  - `CommonModule` → `common_module`
- *  - `ChartOfCharacteristicTypes` → `chart_of_characteristic_types`
- *  - `HTTPService` → `http_service`
- *  - `XDTOPackage` → `xdto_package`
- */
-export function toSnakeCase(value: string): string {
-  // Сначала разрываем границы вида ABBRWord (ABBR | Word).
-  const step1 = value.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2');
-  // Затем границы wordWord.
-  const step2 = step1.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
-  return step2.toLowerCase();
 }

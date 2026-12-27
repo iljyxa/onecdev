@@ -18,11 +18,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_add_help',
     {
       title: 'Добавить встроенную справку',
-      description: [
-        'Создаёт Ext/Help.xml и Ext/Help/<lang>.html для объекта и проставляет',
-        'IncludeHelpInContents у форм при отсутствии.',
-        'Принимает канонический путь объекта: Справочники.Контрагенты.',
-      ].join(' '),
+      description: 'Создаёт Ext/Help.xml и Ext/Help/<lang>.html объекту и IncludeHelpInContents у форм. path: Справочники.Контрагенты.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -47,7 +43,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_create_epf',
     {
       title: 'Создать внешнюю обработку EPF',
-      description: `Создаёт минимальные XML-исходники внешней обработки: корневой XML, каталог Ext и ObjectModule.bsl. ${writePathHint}`,
+      description: `Создаёт XML-исходники внешней обработки: корневой XML, Ext и ObjectModule.bsl. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -70,7 +66,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_create_erf',
     {
       title: 'Создать внешний отчёт ERF',
-      description: `Создаёт минимальные XML-исходники внешнего отчёта; опционально добавляет основную СКД и привязку MainDataCompositionSchema. ${writePathHint}`,
+      description: `Создаёт XML-исходники внешнего отчёта; withSkd добавляет основную СКД. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -94,7 +90,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_validate_external_object',
     {
       title: 'Валидировать EPF/ERF XML',
-      description: 'Проверяет структуру XML-исходников внешней обработки или отчёта: InternalInfo, Properties, ChildObjects, ссылки и файлы.',
+      description: 'Проверяет XML внешней обработки/отчёта: InternalInfo, Properties, ChildObjects, ссылки и файлы.',
       inputSchema: z.object({
         objectPath: z.string(),
         detailed: z.boolean().optional(),
@@ -108,7 +104,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_epf_bsp_init',
     {
       title: 'Добавить регистрацию БСП',
-      description: `Добавляет функцию СведенияОВнешнейОбработке в ObjectModule.bsl внешней обработки/отчёта и базовый обработчик команды. ${writePathHint}`,
+      description: `Добавляет СведенияОВнешнейОбработке в ObjectModule.bsl и базовый обработчик команды. ${writePathHint}`,
       inputSchema: z.object({
         objectPath: z.string(),
         kind: z.string(),
@@ -131,7 +127,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_epf_bsp_add_command',
     {
       title: 'Добавить команду БСП',
-      description: `Добавляет команду в СведенияОВнешнейОбработке и создаёт/дополняет серверный, клиентский или печатный обработчик. ${writePathHint}`,
+      description: `Добавляет команду в СведенияОВнешнейОбработке и обработчик (серверный/клиентский/печатный). ${writePathHint}`,
       inputSchema: z.object({
         objectPath: z.string(),
         identifier: z.string(),

@@ -24,6 +24,13 @@ suite('AiSkillsInstaller', () => {
       assert.ok(content.includes('onecdev_get_properties'));
       assert.ok(content.includes('Не запускай Python/PowerShell-скрипты'));
       assert.ok(!content.includes('github.com/Nikolay-Shirokov/cc-1c-skills'));
+
+      const managerRolePath = path.join(root, '.codex', 'skills', 'onecdev-metadata-manager', 'SKILL.md');
+      const managerContent = fs.readFileSync(managerRolePath, 'utf-8');
+      assert.ok(managerContent.includes('onecdev_add_metadata'));
+      assert.ok(managerContent.includes('kind="Справочник"'));
+      assert.ok(!managerContent.includes('45 root-tools'));
+      assert.ok(!managerContent.includes('отдельный инструмент на каждый тип'));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -95,7 +102,11 @@ suite('AiSkillsInstaller', () => {
       };
       const content = fs.readFileSync(rolePath, 'utf-8');
       assert.ok(content.includes('Не редактируй XML-файлы 1С напрямую'));
-      assert.ok(content.includes('Для добавления используй отдельный инструмент на каждый тип'));
+      assert.ok(content.includes('onecdev_add_metadata'));
+      assert.ok(content.includes('kind="Справочник"'));
+      assert.ok(content.includes('onecdev_add_attribute'));
+      assert.ok(!content.includes('отдельный инструмент на каждый тип'));
+      assert.ok(!content.includes('45 root-tools'));
       assert.ok(config.instructions.includes('docs/project-rules.md'));
       assert.ok(config.instructions.includes('.opencode/instructions/*.md'));
       assert.strictEqual(config.mcp.onecdev.enabled, true);

@@ -27,6 +27,8 @@ import { McpMetadataPathService } from './McpMetadataPathService';
 import { McpPropertyService } from './McpPropertyService';
 import { McpDebugService } from './McpDebugService';
 import { registerDebugTools } from './registration/McpDebugTools';
+import { registerMcpGuideResource } from './registration/McpGuideResource';
+import { MCP_SERVER_INSTRUCTIONS } from '../../infra/mcp/McpToolGuide';
 import { probeIdentity, reclaimPort } from '../../infra/mcp/McpPortProbe';
 import { formatHostForUrl } from '../../infra/mcp/McpHost';
 import { decideMcpStart } from '../../infra/mcp/McpStartDecision';
@@ -256,9 +258,10 @@ export class V8McpServer implements vscode.Disposable {
     const debugging = this.debugController ? new McpDebugService(this.debugController, this.services, paths) : undefined;
     if (debugging) { registerDebugTools(server, debugging); }
 
-    // Декомпозированные tools добавления (E8): отдельный tool на каждый корневой
-    // MetaKind и каждый дочерний ChildTag. Бывший общий `onecdev_add_metadata_by_path`
-    // удалён — он заставлял агента угадывать childTag/templateType/canonical.
+    // Корневые add-tools консолидированы в один `onecdev_add_metadata` с
+    // обязательным kind (enum русских названий ROOT_ADD_KINDS + META_TYPES);
+    // дочерние add-tools остаются отдельными по ChildTag. Бывший
+    // `onecdev_add_metadata_by_path` удалён — он заставлял угадывать canonical.
     registerAllAddTools(server, {
       paths,
       mutations,
@@ -354,11 +357,12 @@ export class V8McpServer implements vscode.Disposable {
 
   private async createSession(): Promise<McpSession> {
     let initializedSessionId: string | undefined;
-    const server = new McpServer({
-      name: 'onecdev',
-      version: this.version,
-    });
+    const server = new McpServer(
+      { name: 'onecdev', version: this.version },
+      { instructions: MCP_SERVER_INSTRUCTIONS },
+    );
     const debugging = this.registerTools(server);
+    registerMcpGuideResource(server);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sessionId) => {

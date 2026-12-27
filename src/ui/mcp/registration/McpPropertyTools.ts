@@ -18,14 +18,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_get_properties',
     {
       title: 'Свойства объекта по пути',
-      description: [
-        'Возвращает ВСЕ свойства узла, включая readonly, со всеми допустимыми',
-        'enum/multiEnum-значениями. Каждый контракт содержит propertyKey, title,',
-        'kind, currentValue, supportedBySetProperty и notes. Свойства с kind=',
-        '"metadataType" (Type/Source/CommandParameterType) сами список значений',
-        'не несут — в notes указано, какой tool вызывать для смены и получения',
-        'списка доступных типов.',
-      ].join(' '),
+      description: 'Все свойства узла (включая readonly) с enum-значениями и notes: propertyKey, title, kind, currentValue, supportedBySetProperty. Типы — через list_available_types/set_type.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -41,11 +34,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_set_property_by_path',
     {
       title: 'Изменить свойство по пути',
-      description: [
-        'Меняет простое свойство объекта по каноническому пути с проверками enum/boolean/readonly.',
-        'Корневые свойства доступны по path="Конфигурация" или "Расширение".',
-        'Для DefaultRoles удобнее onecdev_add_default_role / set_default_roles.',
-      ].join(' '),
+      description: 'Меняет одно простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -69,13 +58,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_set_properties',
     {
       title: 'Пакетная смена свойств по пути',
-      description: [
-        'Меняет несколько простых свойств объекта за один вызов. properties —',
-        'объект вида { propertyKey: value, ... }, ключи — английские имена свойств',
-        'из onecdev_get_properties. Применяет последовательно, в отчёте',
-        'показывает результат каждой пары. Для типов (Type/Source/CommandParameterType)',
-        'используй onecdev_set_type — set_properties их пропустит.',
-      ].join(' '),
+      description: 'Пакетно меняет простые свойства: properties = { propertyKey: value } из onecdev_get_properties. Типы Type/Source/CommandParameterType пропускаются — onecdev_set_type.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -111,11 +94,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_set_type',
     {
       title: 'Изменить тип объекта',
-      description: [
-        'Меняет свойство Тип / Источник / Тип параметра команды по каноническому пути.',
-        'Перед ссылочным типом вызови onecdev_list_available_types для того же path.',
-        'Принимает русские имена типов и квалификаторы (длина/точность).',
-      ].join(' '),
+      description: 'Меняет Тип/Источник/Тип параметра команды по path (propertyKey?, value/type/items, квалификаторы). Перед ссылочным типом — onecdev_list_available_types.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -148,11 +127,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_rename_metadata',
     {
       title: 'Переименовать метаданные',
-      description: [
-        'Переименовывает объект или дочерний элемент по каноническому пути.',
-        'Для корневого объекта обновляет файл, каталог, ChildObjects и ссылки.',
-        'Принимает канонический путь: Справочники.Контрагенты.',
-      ].join(' '),
+      description: 'Переименовывает объект или дочерний элемент по path (newName): файл, каталог, ChildObjects и ссылки. path: Справочники.Контрагенты.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -175,11 +150,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_remove_metadata',
     {
       title: 'Удалить метаданные',
-      description: [
-        'Удаляет объект или дочерний элемент по каноническому пути через общий сервис',
-        'удаления (используется и UI). Не удаляй XML/каталоги вручную.',
-        'Принимает канонический путь: Справочники.Контрагенты или Справочники.X.ИНН.',
-      ].join(' '),
+      description: 'Удаляет объект или дочерний элемент через общий сервис (keepFiles?); не редактируй XML вручную. path: Справочники.Контрагенты или Справочники.X.ИНН.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
