@@ -143,7 +143,7 @@ suite('McpMutationGate — многопапочная политика путе�
     fs.rmSync(sandbox, { recursive: true, force: true });
   });
 
-  test('workspaceRoots и подсказка перечисляют все корни; без папок — явное сообщение', () => {
+  test('workspaceRoots перечисляет все корни; подсказка описания статична и ограничена бюджетом', () => {
     const projectA = createProjectFixture(rootA, 'a', 0);
     const projectB = createProjectFixture(rootB, 'b', 1);
     const gate = new McpMutationGate(projectA.services as never, () => [
@@ -151,10 +151,11 @@ suite('McpMutationGate — многопапочная политика путе�
       { rootPath: projectB.folder.uri.fsPath, services: projectB.services as never },
     ]);
     assert.deepStrictEqual(gate.workspaceRoots(), [projectA.folder.uri.fsPath, projectB.folder.uri.fsPath]);
-    const hint = workspaceWritePathHint(gate.workspaceRoots());
-    assert.ok(hint.includes(projectA.folder.uri.fsPath), hint);
-    assert.ok(hint.includes(projectB.folder.uri.fsPath), hint);
-    assert.match(workspaceWritePathHint([]), /папки не открыты/);
+    const hint = workspaceWritePathHint();
+    assert.ok(!hint.includes(projectA.folder.uri.fsPath), hint);
+    assert.ok(!hint.includes(projectB.folder.uri.fsPath), hint);
+    assert.ok(hint.length <= 120, `подсказка описания должна оставаться короткой: ${String(hint.length)}`);
+    assert.match(hint, /workspace/);
     assert.deepStrictEqual(new McpMutationGate({} as never).workspaceRoots(), []);
   });
 

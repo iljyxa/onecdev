@@ -18,7 +18,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_workspace_overview',
     {
       title: 'Обзор конфигураций и расширений',
-      description: 'Возвращает основную конфигурацию, расширения, корневые пути и счётчики объектов без обхода дерева по nodeId.',
+      description: 'Основная конфигурация, расширения, корневые пути и счётчики объектов workspace (первый шаг ориентации).',
       inputSchema: z.object({}),
     },
     () => gate.ok(paths.getWorkspaceOverview())
@@ -28,7 +28,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_search_metadata',
     {
       title: 'Поиск метаданных по пути',
-      description: 'Ищет по части строки в предметных путях метаданных выбранной конфигурации: например "Польз" найдёт Справочники.Пользователи.',
+      description: 'Поиск метаданных по части строки в путях конфигурации: query, configuration; например "Польз" → Справочники.Пользователи.',
       inputSchema: z.object({
         query: z.string(),
         configuration: z.string(),
@@ -43,7 +43,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_list_metadata',
     {
       title: 'Список метаданных по группе или объекту',
-      description: 'Возвращает объекты группы или дочерние элементы по предметному пути без nodeId: список справочников, форм, реквизитов, измерений, ресурсов и т.п.',
+      description: 'Объекты группы или дочерние элементы по каноническому parentPath/kind/group/query с ограничением числа результатов limit.',
       inputSchema: z.object({
         configuration: z.string().optional(),
         parentPath: z.string().optional(),
@@ -60,12 +60,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_tree',
     {
       title: 'Плоское дерево канонических путей',
-      description: [
-        'Возвращает плоский список канонических путей метаданных. Используй для',
-        'быстрой ориентации в конфигурации без пагинации. Канон путей: множественное',
-        'число корня, прямые реквизиты/ТЧ, без английских алиасов',
-        '(Справочники.Контрагенты.ИНН, не Catalog.Counterparties.Attribute.TIN).',
-      ].join(' '),
+      description: 'Плоское дерево канонических путей (scope/depth/include/limit) для быстрой ориентации: Справочники.Контрагенты.ИНН, не Catalog.X.',
       inputSchema: z.object({
         configuration: z.string().optional(),
         scope: z.enum(['all', 'objects', 'common', 'subsystems']).optional(),
@@ -81,12 +76,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_resolve_path',
     {
       title: 'Резолв канонического пути',
-      description: [
-        'Нормализует канонический путь и проверяет наличие узла в дереве.',
-        'Возвращает каноническую форму входа и exists. На вход принимает только',
-        'канонические русские пути; английские/legacy формы (Catalog.X) отбиваются',
-        'с подсказкой канона. exists=false без ошибки означает «узла нет».',
-      ].join(' '),
+      description: 'Нормализует канонический путь и проверяет узел: canonical и exists. Английские алиасы (Catalog.X) отклоняются с подсказкой канона.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -110,12 +100,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_list_supported_types',
     {
       title: 'Реестр платформенных типов',
-      description: [
-        'Возвращает доступные типы для свойства по контексту: реквизит метаданных,',
-        'реквизит формы, параметр команды, источник подписки. Для metadataAttribute /',
-        'formAttribute базовая группа выдаётся даже без configuration; ссылочные',
-        'группы (Справочник/Документ/…) появляются только при указанной configuration.',
-      ].join(' '),
+      description: 'Платформенные типы свойства по context (metadataAttribute/formAttribute/commandParameter/eventSource); ссылочные группы — при заданной configuration.',
       inputSchema: z.object({
         context: z.enum(['metadataAttribute', 'formAttribute', 'commandParameter', 'eventSource']),
         configuration: z.string().optional(),
@@ -128,11 +113,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_list_available_types',
     {
       title: 'Доступные типы 1С',
-      description: [
-        'Возвращает стандартные и конфигурационные типы для свойства Тип / Источник /',
-        'Тип параметра команды. Для CFE показывает только собственные и заимствованные',
-        'объекты текущего расширения. Используй русское поле value при вызове set_type.',
-      ].join(' '),
+      description: 'Стандартные и конфигурационные типы для свойства Тип/Источник/Тип параметра команды. Перед set_type; для CFE — объекты расширения.',
       inputSchema: z.object({
         path: z.string().optional(),
         configuration: z.string().optional(),
