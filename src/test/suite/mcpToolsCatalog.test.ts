@@ -154,7 +154,7 @@ interface ExpectedTool {
   readonly schemaKeys: Record<string, boolean>;
 }
 
-const WRITE_PATH_HINT = workspaceWritePathHint([vscode.Uri.file('/tmp/onecdev-fixture').fsPath]);
+const WRITE_PATH_HINT = workspaceWritePathHint();
 
 const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
@@ -172,7 +172,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_list_metadata',
     title: 'Список метаданных по группе или объекту',
-    description: "Объекты группы или дочерние элементы по каноническому parentPath/kind/group/query с пагинацией limit.",
+    description: "Объекты группы или дочерние элементы по каноническому parentPath/kind/group/query с ограничением числа результатов limit.",
     schemaKeys: { configuration: true, parentPath: true, kind: true, group: true, query: true, limit: true },
   },
   {
@@ -539,7 +539,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_execute_command',
     title: 'Выполнить команду расширения',
-    description: "Команды: refresh, importConfigurations, updateChangedConfigurations. configurations (из workspace_overview) или all; confirm: true — неинтерактивное продолжение, иначе decision-required с continueWith; при нескольких без выбора — invalid-selection.",
+    description: "Команды: refresh, importConfigurations, updateChangedConfigurations. refresh — сразу, без configurations/all/confirm; остальным — configurations (workspace_overview) или all; confirm: true — продолжение без UI, иначе decision-required с continueWith; неоднозначный выбор — invalid-selection.",
     schemaKeys: { command: false, configurations: true, all: true, confirm: true },
   },
   {

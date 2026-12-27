@@ -43,7 +43,7 @@ export function registerNavigationTools(server: McpServer, deps: McpRegistration
     'onecdev_list_metadata',
     {
       title: 'Список метаданных по группе или объекту',
-      description: 'Объекты группы или дочерние элементы по каноническому parentPath/kind/group/query с пагинацией limit.',
+      description: 'Объекты группы или дочерние элементы по каноническому parentPath/kind/group/query с ограничением числа результатов limit.',
       inputSchema: z.object({
         configuration: z.string().optional(),
         parentPath: z.string().optional(),

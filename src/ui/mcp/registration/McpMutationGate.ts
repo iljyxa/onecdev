@@ -31,10 +31,13 @@ import type {
 export const WORKSPACE_WRITE_PATH_HINT =
   'Пути записи — только в workspace; относительный путь при нескольких папках отклоняется.';
 
-/** Оговорка для описаний инструментов, принимающих путь записи (#174, #181). */
-export function workspaceWritePathHint(roots: readonly string[]): string {
-  return `Пути записи — только в workspace (${formatRoots(roots)}); `
-    + 'относительный путь при нескольких папках отклоняется.';
+/**
+ * Оговорка для описаний инструментов, принимающих путь записи (#174, #181).
+ * Не зависит от состава workspace: длинные пути корней не должны раздувать
+ * `tools/list` и выводить описание за бюджет 300 символов.
+ */
+export function workspaceWritePathHint(): string {
+  return WORKSPACE_WRITE_PATH_HINT;
 }
 
 export interface McpResolvedWorkspaceWrite {

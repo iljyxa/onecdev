@@ -62,7 +62,7 @@ function toExecuteCommandResponse(
 
 export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistrationDeps): void {
   const { services, gate, paths } = deps;
-  const writePathHint = workspaceWritePathHint(gate.workspaceRoots());
+  const writePathHint = workspaceWritePathHint();
 
   server.registerTool(
     'onecdev_create_configuration',
@@ -468,8 +468,9 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_execute_command',
     {
       title: 'Выполнить команду расширения',
-      description: 'Команды: refresh, importConfigurations, updateChangedConfigurations. configurations (из workspace_overview) или all; '
-        + 'confirm: true — неинтерактивное продолжение, иначе decision-required с continueWith; при нескольких без выбора — invalid-selection.',
+      description: 'Команды: refresh, importConfigurations, updateChangedConfigurations. refresh — сразу, без configurations/all/confirm; '
+        + 'остальным — configurations (workspace_overview) или all; confirm: true — продолжение без UI, иначе decision-required с continueWith; '
+        + 'неоднозначный выбор — invalid-selection.',
       inputSchema: z.object({
         command: z.enum(ALLOWED_COMMANDS),
         configurations: z.array(z.string()).optional(),

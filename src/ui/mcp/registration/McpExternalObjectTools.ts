@@ -12,7 +12,7 @@ import type { McpRegistrationDeps } from './McpRegistrationDeps';
 
 export function registerExternalObjectTools(server: McpServer, deps: McpRegistrationDeps): void {
   const { paths, services, gate } = deps;
-  const writePathHint = workspaceWritePathHint(gate.workspaceRoots());
+  const writePathHint = workspaceWritePathHint();
 
   server.registerTool(
     'onecdev_add_help',

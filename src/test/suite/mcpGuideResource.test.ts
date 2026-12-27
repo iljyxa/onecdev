@@ -31,6 +31,7 @@ const GUIDE_KEYWORDS = [
   'templateType',
   'validate_',
   'confirm: true',
+  'refresh',
   'decision-required',
   'fileKind',
   'relativePath',
