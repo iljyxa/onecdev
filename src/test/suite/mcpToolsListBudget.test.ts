@@ -16,8 +16,8 @@
  * Этап 3 сжал описания и вынес общие правила в guide-ресурс (ресурс и
  * `instructions` не входят в `tools/list`); после статической подсказки путей
  * записи (без путей корней workspace) фактический результат:
- * 98 инструментов, `jsonBytes = 72 215`, `totalDescriptionChars = 12 961`,
- * `maxDescriptionChars = 299`.
+ * 98 инструментов, `jsonBytes = 72 246`, `totalDescriptionChars = 12 953`,
+ * `maxDescriptionChars = 291`.
  *
  * Жёсткий финальный бюджет этапа 4: `jsonBytes <= 80 000`,
  * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 98.
@@ -51,9 +51,9 @@ const STAGE_2_FACT = {
 /** Ожидаемый итог этапа 3/4 (сжатие описаний + guide-ресурс) рядом с baseline. */
 const FINAL_FACT = {
   toolCount: 98,
-  jsonBytes: 72_215,
-  totalDescriptionChars: 12_961,
-  maxDescriptionChars: 299,
+  jsonBytes: 72_246,
+  totalDescriptionChars: 12_953,
+  maxDescriptionChars: 291,
 } as const;
 
 /** Финальные жёсткие пороги каталога. */

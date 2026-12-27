@@ -1109,6 +1109,9 @@ post-mutation путём, что и прежние add-tools. Каноничес
   `isError` инструмента.
 - Без обоих аргументов: единственный кандидат выполняется сразу, иначе исход `invalid-selection` с
   `reason: 'selection-required'`, `available` (имена кандидатов) и `message`.
+- Для `updateChangedConfigurations` не передавайте `confirm: true` заранее: сначала вызов без него; если нужна
+  полная загрузка, вернётся `decision-required` с `continueWith`, и `confirm: true` из него — подтверждение
+  конкретного решения.
 - Неизвестное имя — `invalid-selection` с `reason: 'unknown-names'`, `unknown` и `available`; частичного
   выполнения нет (ни одна из названных конфигураций не обрабатывается).
 - Разделение ошибок: ошибка формы входа (несовместимые аргументы, недопустимые для команды) — `isError`;
