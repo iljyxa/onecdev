@@ -539,7 +539,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_execute_command',
     title: 'Выполнить команду расширения',
-    description: "refresh — сразу без configurations/all/confirm; остальным — configurations/all (без них одна выбирается сама, несколько — invalid-selection); confirm: true — без UI, возможна перезапись базы полной загрузкой; обновление: сначала без confirm, при decision-required — повторить с continueWith.",
+    description: "refresh — сразу без configurations/all/confirm; остальным — configurations/all (без них одна — сама, несколько — invalid-selection); confirm: true — без UI, полная загрузка может перезаписать базу; обновление без confirm; при decision-required — continueWith или configurations с именами оставшихся.",
     schemaKeys: { command: false, configurations: true, all: true, confirm: true },
   },
   {

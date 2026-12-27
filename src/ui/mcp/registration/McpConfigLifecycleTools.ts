@@ -468,9 +468,9 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_execute_command',
     {
       title: 'Выполнить команду расширения',
-      description: 'refresh — сразу без configurations/all/confirm; остальным — configurations/all (без них одна выбирается сама, '
-        + 'несколько — invalid-selection); confirm: true — без UI, возможна перезапись базы полной загрузкой; '
-        + 'обновление: сначала без confirm, при decision-required — повторить с continueWith.',
+      description: 'refresh — сразу без configurations/all/confirm; остальным — configurations/all (без них одна — сама, '
+        + 'несколько — invalid-selection); confirm: true — без UI, полная загрузка может перезаписать базу; '
+        + 'обновление без confirm; при decision-required — continueWith или configurations с именами оставшихся.',
       inputSchema: z.object({
         command: z.enum(ALLOWED_COMMANDS),
         configurations: z.array(z.string()).optional(),

@@ -47,8 +47,10 @@ export const MCP_GUIDE_TEXT: string = [
     + 'Конфигуратора. В `onecdev_execute_command` `refresh` выполняется сразу без `confirm`; '
     + '`updateChangedConfigurations` сначала вызывайте без `confirm` — если нужна полная загрузка с перезаписью '
     + 'конфигурации базы, вернётся `decision-required` с `continueWith`. `confirm: true` действует на весь исходный '
-    + 'выбор целей (включая `all: true`), поэтому перед подтверждением сузьте выбор до `configurations: [targetLabel]` '
-    + 'нужной конфигурации или убедитесь, что согласны на полную загрузку всех выбранных. Для `importConfigurations` '
+    + 'выбор целей (включая `all: true`), поэтому перед подтверждением сузьте выбор до `configurations` с точным именем '
+    + 'из `onecdev_workspace_overview` (не `targetLabel` из `decision.data`) или убедитесь, что согласны на полную '
+    + 'загрузку всех выбранных. Если часть целей уже выполнена (`completed`), повторите вызов для оставшихся целей по '
+    + 'их точным именам: `continueWith` с исходным списком может вернуть `invalid-selection`. Для `importConfigurations` '
     + '`confirm: true` — неинтерактивное продолжение; если требуется подтверждение, без него возвращается '
     + '`decision-required` с `decision`/`continueWith` (или ошибка для необратимых загрузок).',
   '- Мутации проходят проверки поддержки и захвата хранилища; XML и файлы меняйте только через инструменты onecdev.',

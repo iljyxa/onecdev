@@ -34,6 +34,8 @@ const GUIDE_KEYWORDS = [
   'refresh',
   'updateChangedConfigurations',
   'targetLabel',
+  'completed',
+  'invalid-selection',
   'перезаписью',
   'decision-required',
   'continueWith',
