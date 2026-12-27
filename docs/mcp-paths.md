@@ -679,7 +679,7 @@ MCP-инструменты принимают только канон. Люба�
 | `onecdev_repository_status` | Статусы захватов, опционально с обновлением из хранилища (`refresh: true` без UI-уведомлений — предложения и переходы идут в `warnings`). См. §6.5. | Канон единицы хранилища или массив путей |
 | `onecdev_repository_update` | Получение версии из хранилища без подтверждения в редакторе; при конфликтах — `decision-required` с `conflictDetails` и `decision`, продолжение по `conflictDecisionId` + `conflictResolution`. `full: true` — полное обновление корня без подтверждения, конфликты через `pending`/`resolution`. См. §6.5. | Канон единицы хранилища (для `full: true` — только корень) |
 | `onecdev_repository_commit` | Помещение изменений в хранилище с непустым комментарием. Требует `confirm: true`; без него — `decision-required` без побочных эффектов. Не загруженные в базу локальные изменения при `confirm: true` сначала тихо загружаются в базу. См. §6.5. | Канон единицы хранилища |
-| `onecdev_execute_command` | Allowlist команд расширения: `refresh`, `importConfigurations`, `updateChangedConfigurations`. Аргументы выбора целей — `configurations: string[]` и `all: boolean`, `confirm: boolean` подтверждает полную загрузку/ответ агента `Да`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
+| `onecdev_execute_command` | Разрешённые команды расширения — `refresh`, `importConfigurations` (выгрузка из базы в проект с перезаписью исходников), `updateChangedConfigurations` (загрузка изменений проекта в базу). Аргументы выбора целей — `configurations: string[]` и `all: boolean`, `confirm: true` обязателен для импорта и подтверждает полную загрузку/ответ агента `Да`, см. §6.6. Ответ — явный исход `outcome` (`done`/`no-changes`/`no-targets`/`cancelled`/`busy`/`failed`/`invalid-selection`/`decision-required`); при `busy` — `heldBy` с заголовком держащей операции. `cancelled` из MCP недостижим: окно выбора не открывается. | — |
 | `onecdev_get_environment` | Настройки подключения проекта из `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version` и признак сохранённого пароля `dbPasswordSet`; пароль не возвращается. См. §6.9. | — (env.json проекта) |
 | `onecdev_set_environment` | Записывает несекретные поля `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version`; переданные поля заменяются, остальные и формат файла сохраняются. Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль; `platformPath` и `v8Version` — только из установленных платформ 1С. Пароль не пишется — только `onecdev_set_db_password`. См. §6.9. | — (env.json проекта) |
 | `onecdev_set_db_password` | Сохраняет пароль подключения к базе в `SecretStorage` проекта; пустая строка очищает; явная смена/очистка затирает legacy `--db-pwd`. В ответе только `dbPasswordSet`, значение не возвращается и не логируется. См. §6.9. | — (SecretStorage проекта) |
@@ -1030,17 +1030,19 @@ MCP-инструменты принимают только канон. Люба�
 
 ### 6.6. Неинтерактивный выбор целей и решения в `onecdev_execute_command`
 
-Для `importConfigurations` и `updateChangedConfigurations` (`ui/mcp/registration/McpConfigLifecycleTools.ts`):
+`importConfigurations` выгружает конфигурации из базы в проект с перезаписью локальных исходников.
+`updateChangedConfigurations` загружает изменения проекта в базу. Аргументы обеих команд
+(`ui/mcp/registration/McpConfigLifecycleTools.ts`):
 
 | Аргумент | Тип | Смысл |
 |---|---|---|
 | `configurations` | `string[]` | имена из `onecdev_workspace_overview` или из `available` прошлого ответа; без учёта регистра, `ё` ≠ `е` |
 | `all` | boolean | все кандидаты; для `updateChangedConfigurations` — только изменённые |
-| `confirm` | boolean | подтверждает продолжение неинтерактивной операции: полную загрузку после отказа быстрой загрузки и ответ `Да` на вопрос агенту Конфигуратора. Не задан или `false` — возвращается `decision-required`; для `refresh` недопустим |
+| `confirm` | boolean | подтверждает перезапись исходников при импорте, полную загрузку после отказа быстрой загрузки и ответ `Да` на вопрос агента Конфигуратора. При необходимости подтверждения отсутствие аргумента или `false` приводит к `decision-required`. Для `refresh` недопустим |
 
 - `configurations` и `all` взаимоисключающие; для `refresh` недопустимы также `confirm`. Нарушение —
   `isError` инструмента.
-- Без обоих аргументов: единственный кандидат выполняется сразу, иначе исход `invalid-selection` с
+- Без обоих аргументов единственный кандидат выбирается автоматически, при нескольких возвращается `invalid-selection` с
   `reason: 'selection-required'`, `available` (имена кандидатов) и `message`.
 - Неизвестное имя — `invalid-selection` с `reason: 'unknown-names'`, `unknown` и `available`; частичного
   выполнения нет (ни одна из названных конфигураций не обрабатывается).
@@ -1055,12 +1057,18 @@ MCP-инструменты принимают только канон. Люба�
   `silent`/`onInterruption`, причина прерывания или сбоя попадает в `error` исхода `failed`). Если операция
   требует решения, возвращается `outcome: 'decision-required'`
   (обычный JSON, не `isError`) с `decision`:
+  - `kind: 'confirmation'`, `reason: 'overwrite-project-sources'`, `options: ['confirm', 'cancel']`,
+    `required: true` — после выбора целей импорта требуется `confirm: true`, поскольку исходники проекта
+    будут перезаписаны. Без подтверждения `completed: []`, локальные файлы сохраняются, а
+    `decision.data.configurations` содержит фактические имена выбранных конфигураций.
+    `decision.continueWith` содержит вызов `onecdev_execute_command` с `command: 'onecdev.importConfigurations'`,
+    конкретными именами выбранных целей в `configurations` и `confirm: true`;
   - `kind: 'full-sync-fallback'`, `reason: 'partial-load-refused'`, `options: ['confirm', 'cancel']` —
     быстрая загрузка отклонена платформой, полная загрузка перезапишет конфигурацию базы;
     `decision.data` содержит `targetLabel` и `failureReason`;
   - `kind: 'agent-question'`, `reason: 'agent-question'`, `options: ['yes', 'no', 'cancel']` — вопрос
     Конфигуратора `Да/Нет/Отмена`; текст вопроса в `message` и `decision.data.question`.
-  В обоих случаях `decision.continueWith` — готовый вызов `onecdev_execute_command` с тем же
+  Для `full-sync-fallback` и `agent-question` поле `decision.continueWith` — готовый вызов `onecdev_execute_command` с тем же
   `command` и выбором целей (`configurations`/`all`) плюс `confirm: true`; с `confirm: true` операция
   продолжается без диалога. Отказ загрузки со стороны подключённого хранилища (например, частичная загрузка
   запрещена из-за хранилища) предложением полной загрузки не является: его текст попадает в `warnings` и

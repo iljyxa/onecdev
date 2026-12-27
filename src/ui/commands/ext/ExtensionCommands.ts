@@ -170,6 +170,23 @@ export function registerExtensionCommands(
         return selection.kind === 'cancelled' ? { status: 'cancelled' } : selection.outcome;
       }
 
+      if (targetRequest && targetRequest.confirm !== true) {
+        const names = selection.targets.map(target => target.name);
+        return {
+          status: 'decision-required',
+          completed: [],
+          decision: {
+            kind: 'confirmation',
+            reason: 'overwrite-project-sources',
+            message: `Выгрузка из базы перезапишет локальные исходники конфигураций: ${names.join(', ')}. Продолжить?`,
+            options: ['confirm', 'cancel'],
+            required: true,
+            data: { configurations: names },
+            continueWith: configurationContinueCall('onecdev.importConfigurations', { mode: 'names', names }),
+          },
+        };
+      }
+
       const acquired = services.configurationOperationGuard.tryAcquireOrHeldBy('Импорт конфигураций');
       if (!acquired.acquired) {
         if (!nonInteractive) {

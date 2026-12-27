@@ -662,10 +662,11 @@ outputChannel) и в `bootstrap()` подписывается на `onDidChangeB
 `ConfigurationCommandOutcome` в ответ как есть (`busy` + `heldBy` при занятости приходят от самой команды).
 При наличии запроса команда окно выбора не открывает, не показывает уведомлений/`notifyConfigurationOperationBusy`
 и не вызывает модальных подтверждений: неинтерактивные ветки собирают ошибки/предупреждения в `outcome`
-через `silent`/`hooks` (`configurationInteraction.ts`), полная загрузка после отказа быстрой и вопрос
-агенту `Да/Нет/Отмена` возвращают `decision-required` с `continueWith` до `confirm: true`, а секреты
-берутся из `ProjectSecretStorage`/`env.json`. Поэтому из MCP `cancelled` недостижим. Общий код выбора для
-UI и MCP — `ui/commands/ext/configurationTargetSelection.ts` (`selectConfigurationTargets`, без `vscode`).
+через `silent`/`hooks` (`configurationInteraction.ts`). Импорт из базы в проект после выбора целей
+требует `confirm: true` для перезаписи исходников до захвата аренды guard. Полная загрузка после отказа
+быстрой и вопрос агенту `Да/Нет/Отмена` также возвращают `decision-required` с `continueWith` до
+`confirm: true`. Секреты берутся из `ProjectSecretStorage`/`env.json`. Поэтому из MCP `cancelled` недостижим.
+Общий код выбора для UI и MCP — `ui/commands/ext/configurationTargetSelection.ts` (`selectConfigurationTargets`, без `vscode`).
 Порядок `updateChangedConfigurations`: ранняя проверка `heldBy` → актуальный список изменённых по хеш-кэшу и файлам → `no-changes` без
 захвата аренды → выбор (picker только в UI при ≥ 2 кандидатах) → `tryAcquireOrHeldBy` → прогресс
 («подготовка»). Выбор целей всегда вне аренды guard. Контракт аргументов — [mcp-paths.md](./mcp-paths.md#66-неинтерактивный-выбор-целей-и-решения-в-onecdev_execute_command). Предпроверка guard'а в мосте

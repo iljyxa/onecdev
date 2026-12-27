@@ -492,13 +492,14 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     {
       title: 'Выполнить команду расширения',
       description: 'Безопасный мост только для явно разрешённых команд расширения: refresh, importConfigurations, updateChangedConfigurations. '
-        + 'importConfigurations и updateChangedConfigurations выбирают конфигурации без участия пользователя: '
+        + 'importConfigurations выгружает конфигурации из базы в проект и перезаписывает локальные исходники; updateChangedConfigurations загружает изменения проекта в базу. '
+        + 'Обе команды выбирают конфигурации без участия пользователя: '
         + 'configurations — имена конфигураций из onecdev_workspace_overview или из поля available прошлого ответа, без учёта регистра; '
         + 'all: true — все конфигурации (для updateChangedConfigurations — все изменённые). '
         + 'configurations и all взаимоисключающие и недопустимы для refresh. '
-        + 'confirm: true подтверждает продолжение неинтерактивной операции (полная загрузка после отказа быстрой, ответ «Да» агенту Конфигуратора) '
-        + 'и недопустим для refresh; без подтверждения возвращается decision-required с decision и continueWith. '
-        + 'Без них единственная конфигурация обрабатывается сразу, а при нескольких возвращается invalid-selection. '
+        + 'confirm: true обязательно для importConfigurations и подтверждает полную загрузку после отказа быстрой и ответ «Да» агенту Конфигуратора; '
+        + 'для refresh недопустим. Без необходимого подтверждения возвращается decision-required с decision и continueWith. '
+        + 'Без configurations и all единственная конфигурация выбирается автоматически, а при нескольких возвращается invalid-selection. '
         + `Ответ: command, outcome (${CONFIGURATION_COMMAND_STATUSES.join('|')}), result (true при done/no-changes), `
         + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, decision при decision-required, warnings и lockSync при наличии, '
         + 'reason (selection-required|unknown-names)/message/available/unknown при invalid-selection.',
