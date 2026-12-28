@@ -95,7 +95,7 @@ export function registerSubsystemTools(server: McpServer, deps: McpRegistrationD
     'onecdev_edit_subsystem_content',
     {
       title: 'Изменить состав подсистемы',
-      description: 'Меняет Content подсистемы (add/remove) по канону; свойства — onecdev_get_properties. path: Подсистема.Продажи.Розница.',
+      description: 'Меняет Content подсистемы (add/remove) по канону: Справочники.X, Документы.X; ссылки Catalog.X отвергаются. Свойства — onecdev_get_properties. path: Подсистема.Продажи.Розница.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

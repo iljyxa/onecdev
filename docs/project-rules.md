@@ -119,6 +119,7 @@ src-ui/         # Vue-webview: apps/* (панели), shared/ (protocol/, state/
 export interface MetaTypeDef {
   kind: MetaKind;                  // 'Catalog'
   label: string;                   // 'Справочник'
+  accusativeLabel?: string;        // 'справочник' / 'подсистему' — для «Добавить …»
   pluralLabel: string;             // 'Справочники'
   folder?: string;                 // 'Catalogs'
   icon: string;                    // имя SVG без расширения

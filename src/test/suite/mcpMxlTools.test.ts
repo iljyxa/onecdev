@@ -133,6 +133,14 @@ suite('MCP-инструменты MXL (#285)', () => {
         assert.strictEqual(result.errors, 0, result.lines.join('\n'));
       });
 
+      test('validate ловит NaN в индексе ячейки и не даёт ложного «всё хорошо»', async () => {
+        const original = fs.readFileSync(body, 'utf-8');
+        fs.writeFileSync(body, original.replace('<i>0</i>', '<i>NaN</i>'), 'utf-8');
+        const result = await read<MxlValidationResult>('onecdev_validate_mxl');
+        assert.ok(result.errors > 0, result.lines.join('\n'));
+        assert.ok(result.lines.join('\n').includes('NaN'));
+      });
+
       test('decompile возвращает DSL с данными тела макета', async () => {
         const result = await read<MxlDefinition>('onecdev_decompile_mxl');
         assert.strictEqual(result.columns, 5);

@@ -27,14 +27,16 @@ export const MCP_GUIDE_TEXT: string = [
   '1. `onecdev_workspace_overview` — конфигурации, расширения, корни и счётчики.',
   '2. Найти существующий путь: `onecdev_resolve_path` (проверка канона и `exists`), `onecdev_list_metadata`, '
     + '`onecdev_tree`, `onecdev_search_metadata`.',
-  '3. Создать корневой объект: `onecdev_add_metadata({ kind, name, configuration?, templateType? })`; `kind` — '
+  '3. Создать корневой объект: `onecdev_add_metadata({ kind, name, configuration?, templateType?, synonym?, comment?, properties?, type? })`; `kind` — '
     + 'русское название типа из enum (например, `"Справочник"`, `"Документ"`, `"Регистр сведений"`, `"Общий макет"`). '
-    + 'Для `"Общий макет"` `templateType` задаёт содержимое (по умолчанию `"Табличный документ"`).',
+    + 'Для `"Общий макет"` `templateType` задаёт содержимое (по умолчанию `"Табличный документ"`). '
+    + '`synonym`, `comment`, `properties` и `type` (у типизированных видов) применяются сразу при создании.',
   '4. Дочерние элементы — отдельные `onecdev_add_*`: `add_attribute`, `add_addressing_attribute`, '
     + '`add_tabular_section`, `add_command`, `add_template`, `add_dimension`, `add_resource`, `add_enum_value`, '
     + '`add_column`, `add_url_template`, `add_method`. `path` — владелец; для `add_column` — табличная часть '
     + '(`Справочники.X.КонтактныеЛица`), для `add_url_template` — HTTP-сервис (`HTTPСервисы.X`), для `add_method` — '
-    + 'URL-шаблон (`HTTPСервисы.X.URLШаблон.T`). Формы — `onecdev_add_form` (`parentPath`, `name`, …); вложенные '
+    + 'URL-шаблон (`HTTPСервисы.X.URLШаблон.T`). У дочерних tools те же `synonym`, `comment`, `properties`, а у '
+    + 'типизированных — `type`. Формы — `onecdev_add_form` (`parentPath`, `name`, …); вложенные '
     + 'подсистемы — `onecdev_compile_subsystem`.',
   '5. Проверить результат: `onecdev_validate_metadata`, `onecdev_validate_configuration`, `onecdev_validate_form`, '
     + '`onecdev_validate_subsystem`, `onecdev_validate_role`, `onecdev_validate_mxl`, `onecdev_validate_skd`, '

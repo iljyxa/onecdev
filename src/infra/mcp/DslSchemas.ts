@@ -63,29 +63,29 @@ interface CompactSchemaOptions {
 
 const COMPACT_SCHEMA_OPTIONS: Record<DslKind, CompactSchemaOptions> = {
   form: {
-    maxDepth: 2,
+    maxDepth: 1,
     maxProps: 16,
-    rootDescription: 'Form DSL для onecdev_compile_form. Полная схема и примеры: onecdev_get_dsl_schema(kind="form").',
+    rootDescription: 'Form DSL: onecdev_get_dsl_schema(kind="form").',
   },
   'form-edit': {
-    maxDepth: 2,
+    maxDepth: 1,
     maxProps: 16,
-    rootDescription: 'Form edit DSL для onecdev_edit_form. Полная схема и примеры: onecdev_get_dsl_schema(kind="form-edit").',
+    rootDescription: 'Form edit DSL: onecdev_get_dsl_schema(kind="form-edit").',
   },
   mxl: {
     maxDepth: 2,
     maxProps: 16,
-    rootDescription: 'MXL DSL для onecdev_compile_mxl. Полная схема и примеры: onecdev_get_dsl_schema(kind="mxl").',
+    rootDescription: 'MXL DSL: onecdev_get_dsl_schema(kind="mxl").',
   },
   skd: {
     maxDepth: 1,
     maxProps: 16,
-    rootDescription: 'SKD DSL для onecdev_compile_skd. Полная схема и примеры: onecdev_get_dsl_schema(kind="skd").',
+    rootDescription: 'SKD DSL: onecdev_get_dsl_schema(kind="skd").',
   },
   'skd-edit': {
     maxDepth: 1,
     maxProps: 16,
-    rootDescription: 'Аргументы onecdev_edit_skd. Полная схема и примеры: onecdev_get_dsl_schema(kind="skd-edit").',
+    rootDescription: 'Аргументы onecdev_edit_skd: onecdev_get_dsl_schema(kind="skd-edit").',
   },
 };
 
@@ -534,8 +534,7 @@ export const SKD_EDIT_OPERATION_FORMATS: readonly SkdOperationFormat[] = [
 ];
 
 export const SKD_EDIT_VALUE_DESCRIPTION =
-  'Значение операции; формат зависит от operation (add-field, set-query, ...). '
-  + 'Полные форматы и примеры: onecdev_get_dsl_schema(kind="skd-edit").';
+  'Значение операции: onecdev_get_dsl_schema(kind="skd-edit").';
 
 export const skdEditArgsSchema = z.object({
   operation: skdEditOperationSchema.describe('Операция точечной правки СКД.'),

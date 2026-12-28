@@ -44,7 +44,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_validate_mxl',
     {
       title: 'Валидировать MXL-макет',
-      description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, области. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
+      description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -174,7 +174,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
         operation: z.enum(SKD_EDIT_OPERATIONS),
         value: z.string().meta({
           description: SKD_EDIT_VALUE_DESCRIPTION,
-          examples: ['Количество: decimal(15,3)', 'ВЫБРАТЬ 1 КАК Номер'],
+          examples: ['Количество: decimal(15,3)'],
         }),
         dataSet: z.string().optional(),
         variant: z.string().optional(),

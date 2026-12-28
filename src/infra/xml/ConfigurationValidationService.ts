@@ -4,6 +4,7 @@ import { getMetaFolder, META_TYPES, type MetaKind } from '../../domain/MetaTypes
 import { findObjectXmlInFolder } from '../fs/ObjectLocation';
 import { ConfigXmlReader } from './ConfigXmlReader';
 import { extractSimpleTag } from './XmlUtils';
+import { validateMetadataPropertyValues } from './properties/PropertyValueValidation';
 
 export interface ConfigurationValidationOptions {
   readonly configPath: string;
@@ -110,6 +111,7 @@ export class ConfigurationValidationService {
     }
 
     validateEnumProperties(xml, ok, warn);
+    validateProperties(xml, 'Configuration.xml', error);
     validateDefaultLanguage(configXmlPath, xml, ok, warn, error);
     validateChildObjects(configXmlPath, info.childObjects, ok, warn, error);
     return buildResult(configXmlPath, issues, checks);
@@ -184,12 +186,27 @@ function validateChildObjects(
       continue;
     }
     for (const name of names) {
-      if (findObjectXmlInFolder(configRoot, folder, name) !== null) {
+      const objectXmlPath = findObjectXmlInFolder(configRoot, folder, name);
+      if (objectXmlPath !== null) {
         ok(`${kind}.${name}: XML найден.`);
+        const objectXml = safeRead(objectXmlPath, error);
+        if (objectXml !== null) {
+          validateProperties(objectXml, `${kind}.${name}`, error);
+        }
       } else {
         error(`${kind}.${name}: XML-файл не найден в ${folder}.`);
       }
     }
+  }
+}
+
+function validateProperties(
+  xml: string,
+  label: string,
+  error: (message: string) => void
+): void {
+  for (const issue of validateMetadataPropertyValues(xml)) {
+    error(`${label}: ${issue.message}`);
   }
 }
 

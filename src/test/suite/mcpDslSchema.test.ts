@@ -98,7 +98,7 @@ suite('MCP DSL: JSON Schema в tools/list, справка и ошибки вал
     const editSkdSchema = editSkd.inputSchema as { properties: Record<string, Record<string, unknown>> };
     const editValue = editSkdSchema.properties.value;
     assert.strictEqual(editValue.type, 'string');
-    assert.ok(typeof editValue.description === 'string' && editValue.description.includes('add-field'));
+    assert.ok(typeof editValue.description === 'string' && editValue.description.includes('onecdev_get_dsl_schema'));
     assert.ok(Array.isArray(editValue.examples) && editValue.examples.length > 0);
     assert.deepStrictEqual(
       editSkdSchema.properties.operation.enum,
@@ -111,20 +111,17 @@ suite('MCP DSL: JSON Schema в tools/list, справка и ошибки вал
     const formDefinition = formSchema.properties.definition;
     assert.strictEqual(formDefinition.type, 'object');
     const formProps = formDefinition.properties as Record<string, Record<string, unknown>>;
-    const formDefs = formDefinition.$defs as Record<string, { properties?: Record<string, unknown>; required?: string[] }>;
-    const resolveItem = (node: { $ref?: string; properties?: Record<string, unknown>; required?: string[] }) =>
-      node.$ref ? formDefs[node.$ref.replace('#/$defs/', '')] : node;
-    const elementProps = resolveItem(formProps.elements.items as { $ref?: string; properties?: Record<string, unknown> }).properties ?? {};
-    for (const key of ['group', 'input', 'check', 'table', 'button']) {
-      assert.ok(key in elementProps, `в схеме элемента формы нет поля ${key}`);
+    for (const key of ['title', 'properties', 'events', 'excludedCommands', 'elements', 'attributes', 'commands', 'parameters']) {
+      assert.ok(key in formProps, `в схеме form DSL нет поля ${key}`);
     }
-    const attributeItem = resolveItem(formProps.attributes.items as { $ref?: string; required?: string[] });
+    assert.strictEqual((formProps.elements.items as { type?: string }).type, 'object');
+    const attributeItem = formProps.attributes.items as { required?: string[] };
     assert.ok(attributeItem.required?.includes('name'));
 
     const editForm = tools.get('onecdev_edit_form');
     assert.ok(editForm);
     const editFormDefinition = (editForm.inputSchema as { properties: Record<string, Record<string, unknown>> }).properties.definition;
-    const editFormProps = resolveItem(editFormDefinition).properties ?? {};
+    const editFormProps = editFormDefinition.properties as Record<string, unknown>;
     for (const key of ['into', 'after', 'formEvents', 'elementEvents']) {
       assert.ok(key in editFormProps, `в схеме form-edit нет поля ${key}`);
     }

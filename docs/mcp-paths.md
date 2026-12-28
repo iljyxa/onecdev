@@ -629,7 +629,7 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_resolve_path` | Нормализует путь и проверяет существование узла. | любой канон |
 | `onecdev_list_supported_types` | Реестр платформенных типов по контексту. | — |
 | `onecdev_configuration_info` | Свойства и счётчики ChildObjects. | `Конфигурация` / `Расширение` |
-| `onecdev_validate_configuration` | Валидирует Configuration.xml и ChildObjects. | `Конфигурация` / `Расширение` |
+| `onecdev_validate_configuration` | Валидирует Configuration.xml, ChildObjects и XDTO-типы значений свойств объектов (локализованный Comment, boolean, составные). | `Конфигурация` / `Расширение` |
 | `onecdev_metadata_info` | Структура объекта: реквизиты, ТЧ, формы, команды, макеты. | `Справочники.X`, `Документы.X`, … |
 | `onecdev_validate_metadata` | Валидирует XML объекта (поддерживает массив `paths`). | `Справочники.X` или массив |
 | `onecdev_list_metadata_files` | Реально существующие файлы исходных метаданных узла: относительные пути, `fileKind`, `format`, размер, читаемость; пагинация. `.bsl` не попадает. См. §6.8. | любой канон узла |
@@ -637,7 +637,7 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_subsystem_info` | Свойства подсистемы, состав, дерево, CommandInterface. | `Подсистема.X.Y` |
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
-| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа. | как `mxl_info` |
+| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа: индексы (NaN/null/пустые), диапазоны строк и колонок, палитры, формулы, именованные области. | как `mxl_info` |
 | `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="mxl")`; ошибка валидации указывает поле и ожидание. | как `mxl_info` |
 | `onecdev_decompile_mxl` | Возвращает JSON DSL по существующему MXL. | как `mxl_info` |
 | `onecdev_skd_info` | Сводка СКД: наборы, поля, итоги, параметры, варианты. | `Отчеты.X.Макет.ОсновнаяСхема` |
@@ -658,7 +658,7 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_edit_form` | Точечное редактирование формы. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="form-edit")`; ошибка валидации указывает поле и ожидание. | как `form_info` |
 | `onecdev_get_dsl_schema` | Read-only справка по JSON DSL (`kind`: `form`, `form-edit`, `mxl`, `skd`, `skd-edit`): JSON Schema, примеры и форматы `value` по операциям `edit_skd`. | — |
 | `onecdev_compile_subsystem` | Создаёт подсистему и регистрирует в родителе. | `parentPath = Конфигурация / Расширение / Подсистема.X` |
-| `onecdev_edit_subsystem_content` | Меняет Content подсистемы. | `Подсистема.X.Y` |
+| `onecdev_edit_subsystem_content` | Меняет Content подсистемы. | `path` — `Подсистема.X.Y`; `add`/`remove` — канонические пути объектов (`Справочники.X`, `Документы.X`); английские ссылки `Catalog.X` отвергаются |
 | `onecdev_edit_command_interface` | Hide/show/place/order в CommandInterface.xml подсистемы. | `Подсистема.X.Y` |
 | `onecdev_validate_command_interface` | Валидирует CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_role_info` | Права, RLS и шаблоны из Rights.xml. | `Роли.X` |
@@ -682,8 +682,8 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_set_type` | Меняет свойство Тип / Источник / параметра команды. | канон узла |
 | `onecdev_rename_metadata` | Переименовывает объект или дочерний элемент. | канон узла |
 | `onecdev_remove_metadata` | Удаляет объект или дочерний элемент. | канон узла |
-| `onecdev_add_metadata` | Добавляет корневой объект метаданных; аргументы `kind` (enum русских названий типов), `name`, `configuration?`, `templateType?` (только `kind="Общий макет"`). Канонический корень результата — `META_TYPES[kind].pathSegment`; см. §6.3. | — (создаёт новый корень) |
-| `onecdev_add_*` (дети) | 11 дочерних add-tools без изменения контракта: реквизит, реквизит адресации, ТЧ, команда, макет, измерение, ресурс, значение перечисления, колонка ТЧ, URL-шаблон, метод. См. §6.4. | `path` к объекту-владельцу (для `add_column` — к ТЧ, `add_method` — к URL-шаблону) |
+| `onecdev_add_metadata` | Добавляет корневой объект метаданных; аргументы `kind` (enum русских названий типов), `name`, `configuration?`, `templateType?` (только `kind="Общий макет"`), `synonym?`, `comment?`, `properties?`, `type?` (для типизированных видов). Канонический корень результата — `META_TYPES[kind].pathSegment`; см. §6.3. | — (создаёт новый корень) |
+| `onecdev_add_*` (дети) | 11 дочерних add-tools: реквизит, реквизит адресации, ТЧ, команда, макет, измерение, ресурс, значение перечисления, колонка ТЧ, URL-шаблон, метод. Принимают `path`, `name`, `configuration?`, `synonym?`, `comment?`, `properties?`, а типизированные — `type?`. См. §6.4. | `path` к объекту-владельцу (для `add_column` — к ТЧ, `add_method` — к URL-шаблону) |
 | `onecdev_cfe_borrow` | Заимствует объект, форму или дочерний элемент из CF в CFE. | — (FS-аргументы) |
 | `onecdev_cfe_patch_method` | BSL-перехватчик &Перед/&После/&ИзменениеИКонтроль в CFE. `extensionPath` — каталог расширения, загруженного в проект; объект/форма модуля должны быть в его дереве (заимствованы) и проходят проверку поддержки и захвата в хранилище: модуль формы — по форме, иначе по объекту. | `Справочники.X.МодульОбъекта`, … |
 | `onecdev_cfe_diff` | Состав расширения, перехватчики BSL и событий формы, проверка переноса #Вставка. Для события формы возвращаются его имя из `Form.xml` и строка объявления обработчика в модуле. | — (`extensionPath` FS) |
@@ -741,6 +741,13 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 Все корневые объекты метаданных создаются одним инструментом
 `onecdev_add_metadata`. Он заменил прежние 45 отдельных `onecdev_add_<root>`
 (бывший общий `onecdev_add_metadata_by_path` был разложен на них ещё раньше).
+Чтобы создание было самодостаточным, инструмент принимает опциональные
+`synonym`, `comment` и `properties` (объект `{ Свойство: значение }` простых
+свойств в формате `onecdev_set_properties`); для типизированных видов
+(`Параметр сеанса`, `Общий реквизит`, `Определяемый тип`, `Константа`) —
+ещё и `type` в формате значения `onecdev_set_type`. Свойства применяются сразу
+после создания через общий `McpPropertyService`; результат дополняется отчётом
+`properties` (`applied`/`failed`), ошибка свойства не отменяет создание объекта.
 
 **Аргументы:**
 
@@ -760,6 +767,12 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
   имена `SpreadsheetDocument`, `DataCompositionSchema`, `TextDocument`, …, и алиасы
   вроде `mxl`, `скд`, `текст`, регистр и пробелы нормализуются). Для остальных
   `kind` игнорируется.
+- `synonym` (опциональный) — синоним объекта; перекрывает одноимённый ключ `properties`.
+- `comment` (опциональный) — комментарий объекта; перекрывает одноимённый ключ `properties`.
+- `properties` (опциональный) — объект `{ Свойство: значение }` простых свойств в формате
+  `onecdev_set_properties`.
+- `type` (опциональный) — тип в формате значения `onecdev_set_type`; применяется для
+  типизированных видов (`Параметр сеанса`, `Общий реквизит`, `Определяемый тип`, `Константа`).
 
 Инструмент — тонкая обёртка над тем же `MetadataMutationService.addMetadata` и
 post-mutation путём, что и прежние add-tools. Канонический корень созданного
@@ -846,12 +859,17 @@ post-mutation путём, что и прежние add-tools. Каноничес
 
 ### 6.4. Tools добавления дочерних элементов
 
-В #352 дочерние tools **не менялись**: их 11, контракт прежний. Каждый принимает
-`path` (канонический путь объекта-владельца), `name` (имя нового элемента) и
-опциональный `configuration`; `onecdev_add_template` дополнительно принимает
-`templateType`. Корневые объекты теперь создаются через `onecdev_add_metadata`
-(§6.3). Резолвер проверяет, что тип владельца совместим с типом дочернего элемента:
-например, `onecdev_add_dimension` потребует регистр, а не справочник.
+Дочерних tools 11. Каждый принимает `path` (канонический путь объекта-владельца),
+`name` (имя нового элемента) и опциональный `configuration`;
+`onecdev_add_template` дополнительно принимает `templateType`. Как и у корневого
+`onecdev_add_metadata`, доступны опциональные `synonym`, `comment` и `properties`;
+`onecdev_add_attribute`, `onecdev_add_addressing_attribute`,
+`onecdev_add_dimension`, `onecdev_add_resource` и `onecdev_add_column` —
+ещё и `type` в формате значения `onecdev_set_type`. Свойства и тип применяются
+сразу после создания через `McpPropertyService` с отчётом `properties`
+(`applied`/`failed`); ошибка свойства не отменяет создание элемента. Резолвер
+проверяет, что тип владельца совместим с типом дочернего элемента: например,
+`onecdev_add_dimension` потребует регистр, а не справочник.
 
 | Инструмент | Что добавляет | Куда |
 |---|---|---|
@@ -868,9 +886,10 @@ post-mutation путём, что и прежние add-tools. Каноничес
 | `onecdev_add_method` | Метод | `path` указывает на URL-шаблон (`HTTPСервисы.X.URLШаблон.T`) — тот же приём, что у `onecdev_add_column` с табличной частью. |
 
 Для добавления формы используется отдельный `onecdev_add_form` с
-аргументами `parentPath`/`name`/`purpose`/`autoFill` — он создаёт не только
-запись в ChildObjects, но и Form.xml, Module.bsl и регистрирует форму
-в `DefaultForm`/`DefaultObjectForm` при необходимости.
+аргументами `parentPath`/`name`/`purpose`/`synonym`/`comment`/`setDefault`/`autoFill` —
+он создаёт не только запись в ChildObjects, но и Form.xml, Module.bsl и регистрирует
+форму в `DefaultForm`/`DefaultObjectForm` при необходимости; `synonym` и `comment`
+сразу записываются в дескриптор формы.
 
 ### 6.5. Инструменты хранилища
 
