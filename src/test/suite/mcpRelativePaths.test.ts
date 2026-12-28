@@ -55,7 +55,12 @@ function createHarness(workspaceRoot: string): Harness {
     markChangedConfigurationByFiles: (files: string[]) => {
       mutatedFiles.push(...files);
     },
-    treeProvider: { refreshCacheForFiles: () => true, refresh: () => undefined },
+    reloadEntries: () => Promise.resolve(),
+    treeProvider: {
+      getEntries: () => [],
+      refreshCacheForFiles: () => true,
+      refresh: () => undefined,
+    },
     refreshActionsView: () => undefined,
   };
   const gate = new McpMutationGate(services as never);
