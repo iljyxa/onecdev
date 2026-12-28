@@ -68,10 +68,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_role_info',
     {
       title: 'Информация о правах роли',
-      description: [
-        'Возвращает разрешённые/запрещённые права, RLS и шаблоны ограничений из Rights.xml.',
-        'Принимает канонический путь роли: Роли.БазовыеПрава.',
-      ].join(' '),
+      description: 'Права (allow/deny), RLS и шаблоны ограничений из Rights.xml роли. path: Роли.БазовыеПрава; showDenied.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -90,10 +87,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_validate_role',
     {
       title: 'Валидировать роль',
-      description: [
-        'Проверяет Rights.xml роли: XML, глобальные флаги, права объектов, RLS, шаблоны',
-        'и регистрацию в Configuration.xml. Принимает канонический путь роли: Роли.БазовыеПрава.',
-      ].join(' '),
+      description: 'Проверяет Rights.xml роли: XML, флаги, права объектов, RLS, шаблоны и регистрацию в Configuration.xml. path: Роли.БазовыеПрава.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -111,11 +105,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_compile_role',
     {
       title: 'Создать роль из DSL',
-      description: [
-        'Создаёт Roles/<Имя>.xml и Roles/<Имя>/Ext/Rights.xml из JSON DSL и регистрирует',
-        'роль в Configuration.xml через ChildObjects. DefaultRoles не затрагивается.',
-        'parentPath — канонический путь корня: Конфигурация (по умолчанию) или Расширение.',
-      ].join(' '),
+      description: 'Создаёт Roles/<Имя>.xml и Ext/Rights.xml из JSON DSL definition, регистрирует в ChildObjects; DefaultRoles не меняет. parentPath корня: Конфигурация или Расширение.',
       inputSchema: z.object({
         parentPath: z.string().optional(),
         configuration: z.string().optional(),
@@ -150,12 +140,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_edit_role',
     {
       title: 'Точечное редактирование прав роли',
-      description: [
-        'Применяет операции к Rights.xml роли. Объекты задаются именами 1С с типами',
-        '(Catalog.Контрагенты или Справочник.Контрагенты). Поддерживаются операции:',
-        'grant/revoke/setRls/setFlags/addTemplate/removeTemplate.',
-        'Принимает канонический путь роли: Роли.БазовыеПрава.',
-      ].join(' '),
+      description: 'Меняет Rights.xml роли операциями grant/revoke/setRls/setFlags/addTemplate/removeTemplate; объекты — именами 1С. path: Роли.БазовыеПрава.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -178,10 +163,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_list_default_roles',
     {
       title: 'Список ролей по умолчанию',
-      description: [
-        'Возвращает текущий список <DefaultRoles> из Configuration.xml.',
-        'Принимает канонический путь корня: Конфигурация или Расширение.',
-      ].join(' '),
+      description: 'Текущий список <DefaultRoles> из Configuration.xml. path: Конфигурация или Расширение.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -197,11 +179,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_add_default_role',
     {
       title: 'Добавить роль в DefaultRoles',
-      description: [
-        'Добавляет роль в <DefaultRoles> Configuration.xml.',
-        'role — имя роли (БазовыеПрава) или полная ссылка (Role.БазовыеПрава).',
-        'Принимает канонический путь корня: Конфигурация или Расширение.',
-      ].join(' '),
+      description: 'Добавляет роль в <DefaultRoles> Configuration.xml. role: имя или Role.X; path: Конфигурация или Расширение.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -223,11 +201,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_remove_default_role',
     {
       title: 'Удалить роль из DefaultRoles',
-      description: [
-        'Убирает роль из <DefaultRoles> Configuration.xml.',
-        'role — имя роли (БазовыеПрава) или полная ссылка (Role.БазовыеПрава).',
-        'Принимает канонический путь корня: Конфигурация или Расширение.',
-      ].join(' '),
+      description: 'Убирает роль из <DefaultRoles> Configuration.xml. role: имя или Role.X; path: Конфигурация или Расширение.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -249,11 +223,7 @@ export function registerRoleTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_set_default_roles',
     {
       title: 'Задать список DefaultRoles',
-      description: [
-        'Полностью заменяет список <DefaultRoles> в Configuration.xml.',
-        'Каждое имя нормализуется в форму Role.<Имя>.',
-        'Принимает канонический путь корня: Конфигурация или Расширение.',
-      ].join(' '),
+      description: 'Полностью заменяет <DefaultRoles> в Configuration.xml (имена нормализуются в Role.X). path: Конфигурация или Расширение.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

@@ -20,10 +20,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_configuration_info',
     {
       title: 'Информация о конфигурации',
-      description: [
-        'Свойства конфигурации/расширения и счётчики ChildObjects.',
-        'Принимает канонический путь корня: Конфигурация или Расширение.',
-      ].join(' '),
+      description: 'Свойства конфигурации/расширения и счётчики ChildObjects. path: Конфигурация или Расширение; mode/limit/offset.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -42,10 +39,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_validate_configuration',
     {
       title: 'Валидировать конфигурацию',
-      description: [
-        'Проверяет Configuration.xml, ChildObjects, DefaultLanguage и базовые enum-значения.',
-        'Принимает канонический путь корня: Конфигурация или Расширение.',
-      ].join(' '),
+      description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage и enum-значения. path: Конфигурация или Расширение.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -63,11 +57,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_metadata_info',
     {
       title: 'Информация об объекте метаданных',
-      description: [
-        'Возвращает структуру объекта: реквизиты, табличные части, формы, команды, макеты.',
-        'Принимает канонический путь объекта: Справочники.Контрагенты, Документы.РасходТовара,',
-        'РегистрыСведений.КурсыВалют, Перечисления.СтатусыЗаказа и т.п.',
-      ].join(' '),
+      description: 'Структура объекта: реквизиты, ТЧ, формы, команды, макеты. path: Справочники.Контрагенты, Документы.X и т.п.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -87,11 +77,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_validate_metadata',
     {
       title: 'Валидировать объект метаданных',
-      description: [
-        'Проверяет XML объекта, тип, имя, UUID, дочерние элементы и связанные файлы.',
-        'Принимает канонический путь объекта (Справочники.Контрагенты) либо массив',
-        'таких путей через `paths` для пакетной проверки.',
-      ].join(' '),
+      description: 'Проверяет XML объекта, тип, имя, UUID, дочерние элементы и файлы. path или paths (пакетно), configuration.',
       inputSchema: z.object({
         path: z.string().optional(),
         paths: z.array(z.string()).optional(),
@@ -122,10 +108,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_subsystem_info',
     {
       title: 'Информация о подсистеме',
-      description: [
-        'Возвращает свойства подсистемы, состав, дерево дочерних подсистем и CommandInterface.xml.',
-        'Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
-      ].join(' '),
+      description: 'Свойства подсистемы, состав, дерево дочерних и CommandInterface.xml. path: Подсистема.Продажи.Розница.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -145,10 +128,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_validate_subsystem',
     {
       title: 'Валидировать подсистему',
-      description: [
-        'Проверяет XML подсистемы: свойства, Content, ChildObjects, файлы и CommandInterface.xml.',
-        'Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
-      ].join(' '),
+      description: 'Проверяет XML подсистемы: свойства, Content, ChildObjects, файлы и CommandInterface.xml. path: Подсистема.Продажи.Розница.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
