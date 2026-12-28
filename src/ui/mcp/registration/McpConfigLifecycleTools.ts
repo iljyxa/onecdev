@@ -81,11 +81,11 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         destructiveHint: true,
       },
     },
-    (args) => gate.wrap(() => {
+    async (args) => gate.wrapAsync(async () => {
       const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
       const result = target.services.configurationScaffoldService.createConfiguration({ ...args, outputDir: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
+      await gate.afterMutationAsync(result.changedFiles, target.services);
       return result;
     })
   );
@@ -111,12 +111,12 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         destructiveHint: true,
       },
     },
-    (args) => gate.wrap(() => {
+    async (args) => gate.wrapAsync(async () => {
       const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
       gate.assertOptionalPathInScope(args.configPath, target, 'configPath');
       const result = target.services.configurationScaffoldService.createExtension({ ...args, outputDir: target.path });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
+      await gate.afterMutationAsync(result.changedFiles, target.services);
       return result;
     })
   );

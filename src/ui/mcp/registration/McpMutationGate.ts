@@ -12,6 +12,7 @@
  */
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as path from 'path';
+import { findConfigurations, isConfigurationRootXmlPath } from '../../../infra/fs/ConfigLocator';
 import { pathKey } from '../../../infra/fs/PathKey';
 import {
   findContainingWorkspaceRoot,
@@ -226,11 +227,34 @@ export class McpMutationGate {
   }
 
   afterMutation(filePaths: readonly string[], services: McpCommandServices = this.services): void {
+    const pending = this.afterMutationAsync(filePaths, services);
+    if (pending) {
+      void pending.catch((error: unknown) => {
+        services.outputChannel.appendLine(`[mcp] Не удалось перечитать конфигурации: ${String(error)}`);
+      });
+    }
+  }
+
+  /**
+   * То же, что {@link afterMutation}, но при изменении состава корней
+   * возвращает завершение полного перечитывания выгрузки: инструментам,
+   * создающим корень, нужно дождаться его до ответа агенту.
+   */
+  afterMutationAsync(filePaths: readonly string[], services: McpCommandServices = this.services): void | Promise<void> {
     if (filePaths.length === 0) {
       return;
     }
     services.suppressConfigurationReloadForFiles([...filePaths]);
     services.markChangedConfigurationByFiles([...filePaths]);
+    if (this.configurationRootsChanged(filePaths, services)) {
+      // Состав корней изменился — точечный кэш дерева о новых корнях не знает;
+      // перечитываем выгрузку тем же путём, что и onecdev.refresh.
+      return Promise.resolve()
+        .then(() => services.reloadEntries())
+        .then(() => {
+          services.refreshActionsView();
+        });
+    }
     // refreshCacheForFiles сам эмитит onDidChangeTreeData (точечно для изменённых
     // узлов или полным refresh внутри). Дополнительный refresh() дублировал бы
     // работу — десятки тысяч new MetadataNode на больших конфигурациях. Делаем
@@ -241,6 +265,31 @@ export class McpMutationGate {
       services.treeProvider.refresh();
     }
     services.refreshActionsView();
+  }
+
+  /**
+   * Появился/исчез/сменил вид корень выгрузки в штатной раскладке проекта.
+   * Сравниваем фактический состав корней на диске с уже загруженным деревом:
+   * правка Configuration.xml внутри известного корня полного reloadEntries не требует.
+   */
+  private configurationRootsChanged(filePaths: readonly string[], services: McpCommandServices): boolean {
+    // Часть unit-стендов передаёт усечённый набор сервисов без workspaceFolder.
+    const projectRoot = (services as { workspaceFolder?: McpCommandServices['workspaceFolder'] })
+      .workspaceFolder?.uri.fsPath;
+    if (!projectRoot || !filePaths.some((filePath) => isConfigurationRootXmlPath(projectRoot, filePath))) {
+      return false;
+    }
+    const projectRootKey = pathKey(projectRoot);
+    const excludedRoots = this.allowedScopes()
+      .filter((scope) => pathKey(scope.rootPath) !== projectRootKey)
+      .map((scope) => scope.rootPath);
+    const discovered = findConfigurations(projectRoot, { excludedRoots });
+    const known = services.treeProvider.getEntries();
+    if (discovered.length !== known.length) {
+      return true;
+    }
+    const knownKeys = new Set(known.map((entry) => `${entry.kind}:${pathKey(entry.rootPath)}`));
+    return discovered.some((entry) => !knownKeys.has(`${entry.kind}:${pathKey(entry.rootPath)}`));
   }
 
   /**
