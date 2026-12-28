@@ -17,10 +17,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_mxl_info',
     {
       title: 'Информация о MXL-макете',
-      description: [
-        'Возвращает области, параметры, текст и статистику табличного документа.',
-        'Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
-      ].join(' '),
+      description: 'Области, параметры, текст и статистика MXL-макета. path: Справочники.X.Макет.Y или ОбщиеМакеты.X; withText.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -40,10 +37,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_validate_mxl',
     {
       title: 'Валидировать MXL-макет',
-      description: [
-        'Проверяет Template.xml табличного документа: строки, колонки, палитры, области.',
-        'Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
-      ].join(' '),
+      description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -61,11 +55,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_compile_mxl',
     {
       title: 'Скомпилировать MXL-макет',
-      description: [
-        'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL.',
-        'Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ".',
-        'Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
-      ].join(' '),
+      description: 'Перезаписывает существующий MXL Template.xml из JSON DSL definition. Новый макет — onecdev_add_template с templateType="Табличный документ".',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -91,10 +81,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_decompile_mxl',
     {
       title: 'Декомпилировать MXL-макет',
-      description: [
-        'Возвращает редактируемый JSON DSL по существующему Template.xml табличного документа.',
-        'Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
-      ].join(' '),
+      description: 'Возвращает редактируемый JSON DSL существующего MXL Template.xml. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -110,10 +97,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_skd_info',
     {
       title: 'Информация о СКД',
-      description: [
-        'Возвращает наборы, запросы, поля, итоги, параметры и варианты СКД.',
-        'Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
-      ].join(' '),
+      description: 'Наборы, запросы, поля, итоги, параметры и варианты СКД по каноническому path макета (Отчеты.X.Макет.ОсновнаяСхема).',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -133,10 +117,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_validate_skd',
     {
       title: 'Валидировать СКД',
-      description: [
-        'Проверяет Template.xml схемы компоновки данных: XML, дубли наборов, полей и параметров.',
-        'Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
-      ].join(' '),
+      description: 'Проверяет Template.xml СКД: XML, дубли наборов, полей и параметров. path: Отчеты.X.Макет.ОсновнаяСхема.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -154,11 +135,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_compile_skd',
     {
       title: 'Скомпилировать СКД',
-      description: [
-        'Перезаписывает содержимое существующей СКД Template.xml из JSON DSL.',
-        'Для новой СКД сначала используй onecdev_add_template с templateType="Схема компоновки данных".',
-        'Принимает канонический путь существующего макета СКД.',
-      ].join(' '),
+      description: 'Перезаписывает существующую СКД Template.xml из JSON DSL definition. Новая СКД — onecdev_add_template с templateType="Схема компоновки данных".',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -183,10 +160,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_edit_skd',
     {
       title: 'Изменить СКД',
-      description: [
-        'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры.',
-        'Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
-      ].join(' '),
+      description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление. path: Отчеты.X.Макет.ОсновнаяСхема.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

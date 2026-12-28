@@ -341,7 +341,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
       const commit = { type: 'command', command: 'commit', payload: { mode: 'push', message: 'фиксация' } };
       const sendOld = fakeWebview.sender();
 
-      fs.rmSync(path.join(workspace, '.git'), { recursive: true });
+      removeTempDir(path.join(workspace, '.git'));
       await sendOld(commit);
       assert.strictEqual(git(fixture.gitRoot, ['rev-parse', 'HEAD']), head, 'до переопределения корня');
 
@@ -608,7 +608,7 @@ suite('MetadataChangesViewProvider — webview-презентация предс
     assert.ok(node);
 
     windowRef.showWarningMessage = (_message: string, ...args: unknown[]) => {
-      fs.rmSync(path.join(fixture.gitRoot, '.git'), { recursive: true });
+      removeTempDir(path.join(fixture.gitRoot, '.git'));
       return Promise.resolve(args.find((arg): arg is string => typeof arg === 'string'));
     };
 

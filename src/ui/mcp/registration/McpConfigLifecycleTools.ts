@@ -8,7 +8,6 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as vscode from 'vscode';
 import * as z from 'zod/v4';
 import {
-  CONFIGURATION_COMMAND_STATUSES,
   type ConfigurationCommandOutcome,
   isConfigurationCommandSucceeded,
 } from '../../commands/ext/configurationCommandOutcome';
@@ -63,7 +62,7 @@ function toExecuteCommandResponse(
 
 export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistrationDeps): void {
   const { services, gate, paths } = deps;
-  const writePathHint = workspaceWritePathHint(gate.workspaceRoots());
+  const writePathHint = workspaceWritePathHint();
 
   server.registerTool(
     'onecdev_create_configuration',
@@ -95,7 +94,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_create_extension',
     {
       title: 'Создать расширение',
-      description: `Создаёт scaffold CFE: Configuration.xml, язык и опциональную основную роль. ${writePathHint}`,
+      description: `Создаёт scaffold CFE: Configuration.xml, язык и опционально основную роль. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -127,10 +126,8 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     {
       title: 'Выгрузить конфигурацию в CF-файл',
       description: [
-        'Выгружает конфигурацию базы в бинарный файл через пакетный Конфигуратор: основную конфигурацию в .cf,',
-        'расширение — в .cfe (если задан extensionName).',
-        'Файл появляется на целевом пути только при успешном завершении; overwrite разрешает заменить существующий файл.',
-        'Для выгрузки ВСЕХ расширений базы одной операцией используйте onecdev_dump_all_cfe — этот инструмент работает с одним объектом за вызов.',
+        'Выгрузка базы в .cf или .cfe (extensionName) через Конфигуратор; overwrite разрешает замену.',
+        'Все расширения — onecdev_dump_all_cfe.',
         writePathHint,
       ].join(' '),
       inputSchema: z.object({
@@ -168,13 +165,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_load_cf',
     {
       title: 'Загрузить конфигурацию из CF-файла',
-      description: [
-        'Загружает конфигурацию из бинарного файла в базу через пакетный Конфигуратор: .cf — в основную конфигурацию,',
-        '.cfe — в расширение (если задан extensionName; несуществующее расширение при этом создаётся в базе).',
-        'Операция необратима и требует confirm: true.',
-        'Конфигурация БАЗЫ при загрузке не обновляется — примените изменения отдельно через applyToDatabase: true.',
-        'XML-выгрузка проекта после загрузки перестаёт соответствовать базе: выполните импорт конфигураций.',
-      ].join(' '),
+      description: 'Загрузка .cf (или .cfe в extensionName) в базу через Конфигуратор необратима и требует confirm: true. applyToDatabase обновляет конфигурацию БД; XML проекта устаревает — выполните импорт.',
       inputSchema: z.object({
         inputFile: z.string(),
         extensionName: z.string().optional(),
@@ -258,11 +249,8 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     {
       title: 'Выгрузить все расширения базы в CFE-файлы',
       description: [
-        'Выгружает КАЖДОЕ подключённое к базе расширение в отдельный .cfe-файл каталога outputDir.',
-        'Список расширений берётся у самой базы; рядом с файлами пишется манифест cfe-dump.json,',
-        'по которому загрузка восстанавливает исходные имена расширений (имя файла санитизируется необратимо).',
-        'Отказ по отдельному расширению не останавливает операцию: такие расширения возвращаются в failed,',
-        'их прежние файлы остаются нетронутыми. overwrite разрешает заменять уже существующие файлы каталога.',
+        'Выгружает все расширения базы в отдельные .cfe каталога outputDir с манифестом cfe-dump.json;',
+        'отказ одного расширения возвращает его в failed и не прерывает остальные; overwrite.',
         writePathHint,
       ].join(' '),
       inputSchema: z.object({
@@ -306,14 +294,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_load_all_cfe',
     {
       title: 'Загрузить все расширения базы из CFE-файлов',
-      description: [
-        'Загружает в базу КАЖДОЕ расширение из .cfe-файлов каталога inputDir (имена восстанавливаются по манифесту cfe-dump.json).',
-        'Операция необратима и требует confirm: true.',
-        'При отказе на любом расширении загрузка ОСТАНАВЛИВАЕТСЯ: состояние сбойного расширения в базе неопределённо,',
-        'остальные не трогаются. createMissing разрешает создавать в базе расширения, которых в ней ещё нет.',
-        'Конфигурация БАЗЫ при загрузке не обновляется — примените изменения отдельно через applyToDatabase: true.',
-        'XML-выгрузка проекта после загрузки перестаёт соответствовать базе: выполните импорт конфигураций.',
-      ].join(' '),
+      description: 'Загрузка всех .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие расширения; applyToDatabase; XML проекта устаревает.',
       inputSchema: z.object({
         inputDir: z.string(),
         confirm: z.boolean(),
@@ -411,7 +392,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_cfe_borrow',
     {
       title: 'Заимствовать объект в расширение',
-      description: `Заимствует объект, форму или дочерний элемент из CF в CFE через CfeBorrowService. ${writePathHint}`,
+      description: `Заимствует объект, форму или дочерний элемент из CF в CFE. ${writePathHint}`,
       inputSchema: z.object({
         configRoot: z.string(),
         extensionRoot: z.string(),
@@ -444,11 +425,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_cfe_patch_method',
     {
       title: 'Добавить перехватчик метода CFE',
-      description: [
-        'Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль.',
-        'path — канонический путь модуля расширения: Справочники.X.МодульОбъекта,',
-        'Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X. Модуль может пока отсутствовать.',
-      ].join(' '),
+      description: 'Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.',
       inputSchema: z.object({
         extensionPath: z.string(),
         path: z.string(),
@@ -477,7 +454,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_cfe_diff',
     {
       title: 'Анализ расширения CFE',
-      description: 'Возвращает состав расширения, заимствованные объекты, BSL-перехватчики и опционально проверку переноса #Вставка.',
+      description: 'Состав расширения, заимствованные объекты, BSL-перехватчики и проверка переноса #Вставка (mode=transfer).',
       inputSchema: z.object({
         extensionPath: z.string(),
         configPath: z.string().optional(),
@@ -491,18 +468,9 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_execute_command',
     {
       title: 'Выполнить команду расширения',
-      description: 'Безопасный мост только для явно разрешённых команд расширения: refresh, importConfigurations, updateChangedConfigurations. '
-        + 'importConfigurations выгружает конфигурации из базы в проект и перезаписывает локальные исходники; updateChangedConfigurations загружает изменения проекта в базу. '
-        + 'Обе команды выбирают конфигурации без участия пользователя: '
-        + 'configurations — имена конфигураций из onecdev_workspace_overview или из поля available прошлого ответа, без учёта регистра; '
-        + 'all: true — все конфигурации (для updateChangedConfigurations — все изменённые). '
-        + 'configurations и all взаимоисключающие и недопустимы для refresh. '
-        + 'confirm: true обязательно для importConfigurations и подтверждает полную загрузку после отказа быстрой и ответ «Да» агенту Конфигуратора; '
-        + 'для refresh недопустим. Без необходимого подтверждения возвращается decision-required с decision и continueWith. '
-        + 'Без configurations и all единственная конфигурация выбирается автоматически, а при нескольких возвращается invalid-selection. '
-        + `Ответ: command, outcome (${CONFIGURATION_COMMAND_STATUSES.join('|')}), result (true при done/no-changes), `
-        + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, decision при decision-required, warnings и lockSync при наличии, '
-        + 'reason (selection-required|unknown-names)/message/available/unknown при invalid-selection.',
+      description: 'refresh без аргументов; importConfigurations — из базы в проект с перезаписью исходников, нужен confirm: true; '
+        + 'updateChangedConfigurations — из проекта в базу, сначала без confirm; configurations/all (одна — сама, иначе invalid-selection); '
+        + 'decision-required: continueWith/оставшиеся имена.',
       inputSchema: z.object({
         command: z.enum(ALLOWED_COMMANDS),
         configurations: z.array(z.string()).optional(),

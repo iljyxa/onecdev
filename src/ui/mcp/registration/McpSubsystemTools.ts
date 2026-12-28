@@ -48,11 +48,7 @@ export function registerSubsystemTools(server: McpServer, deps: McpRegistrationD
     'onecdev_compile_subsystem',
     {
       title: 'Создать подсистему',
-      description: [
-        'Создаёт XML подсистемы из JSON DSL и регистрирует её в Configuration.xml',
-        'или родительской подсистеме. parentPath — канонический путь:',
-        'Конфигурация / Расширение (по умолчанию) или Подсистема.X.Y.',
-      ].join(' '),
+      description: 'Создаёт XML подсистемы из JSON DSL и регистрирует в Configuration.xml или родительской. parentPath: Конфигурация/Расширение/Подсистема.X.Y.',
       inputSchema: z.object({
         parentPath: z.string().optional(),
         configuration: z.string().optional(),
@@ -99,12 +95,7 @@ export function registerSubsystemTools(server: McpServer, deps: McpRegistrationD
     'onecdev_edit_subsystem_content',
     {
       title: 'Изменить состав подсистемы',
-      description: [
-        'Добавляет и убирает объекты из Content подсистемы по каноническим путям',
-        'или ссылкам вида Catalog.Товары. Свойства подсистемы — через',
-        'onecdev_get_properties и onecdev_set_property_by_path.',
-        'Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
-      ].join(' '),
+      description: 'Меняет Content подсистемы (add/remove) по канону: Справочники.X, Документы.X; ссылки Catalog.X отвергаются. Свойства — onecdev_get_properties. path: Подсистема.Продажи.Розница.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -132,11 +123,7 @@ export function registerSubsystemTools(server: McpServer, deps: McpRegistrationD
     'onecdev_edit_command_interface',
     {
       title: 'Изменить командный интерфейс',
-      description: [
-        'Редактирует CommandInterface.xml подсистемы: hide/show/place/order/subsystem-order/group-order.',
-        'Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
-        'CommandInterface.xml ищется рядом с её XML; createIfMissing создаёт его, если отсутствует.',
-      ].join(' '),
+      description: 'Редактирует CommandInterface.xml подсистемы: hide/show/place/order/subsystem-order/group-order; createIfMissing создаёт файл. path подсистемы.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -161,10 +148,7 @@ export function registerSubsystemTools(server: McpServer, deps: McpRegistrationD
     'onecdev_validate_command_interface',
     {
       title: 'Валидировать командный интерфейс',
-      description: [
-        'Проверяет CommandInterface.xml: разделы, порядок, ссылки команд, дубли и форматы списков.',
-        'Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
-      ].join(' '),
+      description: 'Проверяет CommandInterface.xml: разделы, порядок, ссылки команд, дубли и форматы списков. path: Подсистема.Продажи.Розница.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
