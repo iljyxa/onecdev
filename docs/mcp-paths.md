@@ -787,11 +787,16 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
   CF/CFE (иначе ошибка выбора корня).
 - `templateType` (опциональный) — только при `kind = "Общий макет"`; тип
   содержимого макета: `Табличный документ` (по умолчанию), `Текстовый документ`,
-  `HTML-документ` (`HTMLDocument`), `Двоичные данные`, `СКД`/`Схема компоновки данных`,
-  `Графическая схема`, `Внешняя компонента` (принимаются английские канонические
-  имена `SpreadsheetDocument`, `DataCompositionSchema`, `TextDocument`, …, и алиасы
-  вроде `mxl`, `скд`, `текст`, регистр и пробелы нормализуются). Для остальных
-  `kind` игнорируется.
+  `HTML-документ` (`HTMLDocument`), `Двоичные данные`,
+  `Схема компоновки данных`/`СКД` (`DataCompositionSchema`),
+  `Макет оформления компоновки данных` (`DataCompositionAppearanceTemplate`),
+  `Графическая схема`, `Внешняя компонента`. Принимаются английские канонические
+  имена (`SpreadsheetDocument`, `TextDocument`, `HTMLDocument`, `BinaryData`,
+  `DataCompositionSchema`, `DataCompositionAppearanceTemplate`, `GraphicalSchema`,
+  `AddIn`) и алиасы `mxl`, `скд`, `текст`, `html` (например, `HTML`,
+  `HTML-документ`, `htmlдокумент` → `HTMLDocument`); регистр, пробелы, `_` и `-`
+  нормализуются. Неизвестное значение отклоняется ошибкой с перечнем допустимых
+  типов. Для остальных `kind` аргумент игнорируется.
 - `synonym` (опциональный) — синоним объекта; перекрывает одноимённый ключ `properties`.
 - `comment` (опциональный) — комментарий объекта; перекрывает одноимённый ключ `properties`.
 - `properties` (опциональный) — объект `{ Свойство: значение }` простых свойств в формате
@@ -886,7 +891,10 @@ post-mutation путём, что и прежние add-tools. Каноничес
 
 Дочерних tools 11. Каждый принимает `path` (канонический путь объекта-владельца),
 `name` (имя нового элемента) и опциональный `configuration`;
-`onecdev_add_template` дополнительно принимает `templateType`. Как и у корневого
+`onecdev_add_template` дополнительно принимает `templateType` — те же канонические
+имена, русские подписи и алиасы, что у `onecdev_add_metadata` (§6.3), включая
+`HTML`/`html`/`HTML-документ` → `HTMLDocument`; неизвестный тип — ошибка с перечнем
+допустимых. Как и у корневого
 `onecdev_add_metadata`, доступны опциональные `synonym`, `comment` и `properties`;
 `onecdev_add_attribute`, `onecdev_add_addressing_attribute`,
 `onecdev_add_dimension`, `onecdev_add_resource` и `onecdev_add_column` —
