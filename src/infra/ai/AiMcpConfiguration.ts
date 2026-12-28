@@ -497,8 +497,8 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   {
     profile: 'extension',
     name: 'onecdev_execute_command',
-    description: 'Безопасный мост к разрешённым командам refresh, importConfigurations, updateChangedConfigurations; импорт и обновление выбирают конфигурации без участия пользователя (configurations или all); возвращает явный исход outcome (busy — с именем выполняющейся операции heldBy, invalid-selection — с available и unknown).',
-    requirement: 'Команда из allowlist расширения; для импорта и обновления нескольких конфигураций — configurations (имена из onecdev_workspace_overview или available, без учёта регистра) или all: true',
+    description: 'Мост к разрешённым командам refresh, importConfigurations (выгрузка из базы в проект с перезаписью локальных исходников; требует confirm: true), updateChangedConfigurations (загрузка изменений проекта в базу); выбор целей без участия пользователя (configurations или all); возвращает явный исход outcome (decision-required — требуется решение, busy — с heldBy, invalid-selection — с available и unknown).',
+    requirement: 'Команда из allowlist расширения; для импорта обязательно confirm: true; для импорта и обновления нескольких конфигураций — configurations (имена из onecdev_workspace_overview или available, без учёта регистра) или all: true',
   },
   {
     profile: 'extension',

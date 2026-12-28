@@ -651,7 +651,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
             notifyInfo: () => undefined,
           },
         });
-        const arg = command === 'onecdev.importConfigurations' ? { mode: 'all' }
+        const arg = command === 'onecdev.importConfigurations' ? { mode: 'all', confirm: true }
           : { ...CF_NODE, xmlPath: path.join(ws.configRoot, 'Configuration.xml') };
         await vscode.commands.executeCommand(command, arg);
         assert.strictEqual(partialDump.calls.length, 1);
@@ -826,7 +826,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         },
       });
 
-      const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
+      const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto', confirm: true });
 
       assert.deepStrictEqual(result, imported
         ? { status: 'done', completed: [CF_NAME] }
@@ -860,7 +860,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
       depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
 
-      const outcome = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
+      const outcome = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto', confirm: true });
 
       const expectedWarning = restart === 'stopped'
         ? 'Операция "Импорт конфигураций" выполнена, но автономный сервер не перешёл в состояние "запущен": Сервер остановлен'
@@ -1181,7 +1181,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
     }
 
     suite('importConfigurations', () => {
-      test('auto, одна конфигурация → done [cf], picker не вызван', async () => {
+      test('auto с подтверждением, одна конфигурация → done [cf], picker не вызван', async () => {
         const markCleanCalls: string[][] = [];
         servicesBox.current = createServices({
           treeProvider: entriesProvider([CF_ENTRY]),
@@ -1192,7 +1192,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         });
         depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
 
-        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
+        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto', confirm: true });
 
         assert.deepStrictEqual(result, { status: 'done', completed: [CF_NAME] });
         assert.deepStrictEqual(markCleanCalls, [[EXAMPLE_CF]]);
@@ -1231,7 +1231,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
           decompileExtension: () => Promise.resolve(true),
         });
 
-        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'all' });
+        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'all', confirm: true });
 
         assert.deepStrictEqual(result, { status: 'done', completed: [CF_NAME, CFE_NAME] });
         assert.strictEqual(reloadCalls, 1);
@@ -1251,7 +1251,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
           decompileExtension: (name) => { decompiled.push(name); return Promise.resolve(true); },
         });
 
-        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'names', names: ['evolc'] });
+        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'names', names: ['evolc'], confirm: true });
 
         assert.deepStrictEqual(result, { status: 'done', completed: [CFE_NAME] });
         assert.deepStrictEqual(decompiled, [CFE_NAME]);
@@ -1284,7 +1284,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
           } as unknown as CommandServices['treeProvider'],
         });
 
-        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto' });
+        const result = await vscode.commands.executeCommand('onecdev.importConfigurations', { mode: 'auto', confirm: true });
 
         assert.deepStrictEqual(result, { status: 'busy', heldBy: 'Синхронизация с хранилищем: Основная конфигурация' });
         assert.strictEqual(guard.heldBy, 'Синхронизация с хранилищем: Основная конфигурация');
@@ -2917,11 +2917,85 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       assert.ok(typeof message === 'string' && message.includes('configurations'), String(message));
     });
 
-    test('import без аргументов, одна конфигурация — done [cf]', async () => {
+    for (const [label, args] of [
+      ['auto', {}],
+      ['names', { configurations: [CF_NAME], confirm: false }],
+      ['all', { all: true }],
+    ] as const) {
+      test(`issue #338: import ${label} без подтверждения сохраняет локальные файлы`, async () => {
+        const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-import-confirm-'));
+        const root = path.join(workspaceRoot, 'src', 'cf');
+        const configurationXml = path.join(root, 'Configuration.xml');
+        const localSource = path.join(root, 'Catalogs', 'Локальный.xml');
+        const ui = new UiInteractionGuard();
+        try {
+          fs.mkdirSync(path.dirname(localSource), { recursive: true });
+          fs.copyFileSync(path.join(EXAMPLE_CF, 'Configuration.xml'), configurationXml);
+          const original = fs.readFileSync(configurationXml);
+          const entries = [{ kind: 'cf', rootPath: root }, ...(label === 'all' ? [{ kind: 'cfe', rootPath: EXAMPLE_CFE_EVOLC }] : [])];
+          const selectedNames = label === 'all' ? [CF_NAME, CFE_NAME] : [CF_NAME];
+          fs.writeFileSync(localSource, '<Catalog/>');
+          const guard = new ConfigurationOperationGuard();
+          const events: boolean[] = [];
+          guard.onDidChangeBusy(busy => events.push(busy));
+          servicesBox.current = createServices({
+            workspaceFolder: { uri: vscode.Uri.file(workspaceRoot), name: 'fixture', index: 0 },
+            configurationOperationGuard: guard,
+            treeProvider: { getEntries: () => entries } as unknown as CommandServices['treeProvider'],
+            standaloneServerService: {
+              refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+            } as unknown as CommandServices['standaloneServerService'],
+            setTreeProcessingState: () => undefined,
+            markConfigurationsClean: () => undefined,
+            reloadEntries: () => Promise.resolve(),
+          });
+          depsBox.current = createDeps({
+            decompileMainConfiguration: () => {
+              fs.writeFileSync(configurationXml, '<Configuration/>');
+              fs.rmSync(localSource);
+              return Promise.resolve(true);
+            },
+            decompileExtension: () => Promise.resolve(true),
+          });
+
+          const result = await executeCommandTool({ command: 'onecdev.importConfigurations', ...args });
+
+          ui.assertNoUi();
+          assert.ok(fs.readFileSync(configurationXml).equals(original), 'Локальный Configuration.xml перезаписан без подтверждения');
+          assert.strictEqual(fs.readFileSync(localSource, 'utf8'), '<Catalog/>');
+          assert.deepStrictEqual(events, []);
+          assert.strictEqual(isErrorResult(result), false);
+          const response = extractResponse(result);
+          assert.strictEqual(response.outcome, 'decision-required');
+          assert.strictEqual(response.result, false);
+          assert.deepStrictEqual(response.completed, []);
+          const decision = response.decision as McpDecision;
+          assert.strictEqual(decision.kind, 'confirmation');
+          assert.strictEqual(decision.reason, 'overwrite-project-sources');
+          assert.strictEqual(decision.required, true);
+          assert.deepStrictEqual(decision.options, ['confirm', 'cancel']);
+          assert.deepStrictEqual(decision.data, { configurations: selectedNames });
+          assert.deepStrictEqual(decision.continueWith, {
+            tool: 'onecdev_execute_command',
+            arguments: { command: 'onecdev.importConfigurations', configurations: selectedNames, confirm: true },
+          });
+          const confirmed = await executeCommandTool(decision.continueWith.arguments);
+          assert.strictEqual(extractResponse(confirmed).outcome, 'done');
+          assert.deepStrictEqual(extractResponse(confirmed).completed, selectedNames);
+          assert.strictEqual(fs.existsSync(localSource), false);
+          ui.assertNoUi();
+        } finally {
+          ui.dispose();
+          fs.rmSync(workspaceRoot, { recursive: true, force: true });
+        }
+      });
+    }
+
+    test('import confirm:true без выбора, одна конфигурация — done [cf]', async () => {
       servicesBox.current = importServices([{ kind: 'cf', rootPath: EXAMPLE_CF }]);
       depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
 
-      const result = await executeCommandTool({ command: 'onecdev.importConfigurations' });
+      const result = await executeCommandTool({ command: 'onecdev.importConfigurations', confirm: true });
 
       assert.deepStrictEqual(extractResponse(result), {
         command: 'onecdev.importConfigurations',
@@ -2938,7 +3012,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       ]);
       depsBox.current = createDeps({ decompileExtension: () => Promise.resolve(true) });
 
-      const result = await executeCommandTool({ command: 'onecdev.importConfigurations', configurations: [CFE_NAME] });
+      const result = await executeCommandTool({ command: 'onecdev.importConfigurations', configurations: [CFE_NAME], confirm: true });
 
       assert.deepStrictEqual(extractResponse(result), {
         command: 'onecdev.importConfigurations',
@@ -2958,7 +3032,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
         decompileExtension: () => Promise.resolve(true),
       });
 
-      const result = await executeCommandTool({ command: 'onecdev.importConfigurations', all: true });
+      const result = await executeCommandTool({ command: 'onecdev.importConfigurations', all: true, confirm: true });
 
       assert.deepStrictEqual(extractResponse(result), {
         command: 'onecdev.importConfigurations',
@@ -2995,7 +3069,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
       const ui = new UiInteractionGuard();
       try {
-        const result = await executeCommandTool({ command: 'onecdev.importConfigurations' });
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations', confirm: true });
         ui.assertNoUi();
         const response = extractResponse(result);
         assert.strictEqual(isErrorResult(result), false);
@@ -3062,7 +3136,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       });
       const ui = new UiInteractionGuard();
       try {
-        const result = await executeCommandTool({ command: 'onecdev.importConfigurations', all: true });
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations', all: true, confirm: true });
         ui.assertNoUi();
         const response = extractResponse(result);
         assert.strictEqual(response.outcome, 'decision-required', JSON.stringify(response));
@@ -3104,7 +3178,7 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       depsBox.current = createDeps({ decompileMainConfiguration: () => Promise.resolve(true) });
       const ui = new UiInteractionGuard();
       try {
-        const result = await executeCommandTool({ command: 'onecdev.importConfigurations' });
+        const result = await executeCommandTool({ command: 'onecdev.importConfigurations', confirm: true });
         ui.assertNoUi();
         const response = extractResponse(result);
         assert.strictEqual(response.outcome, 'done');

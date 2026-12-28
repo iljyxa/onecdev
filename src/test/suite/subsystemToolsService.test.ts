@@ -2,6 +2,8 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
+import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
 import {
   CommandInterfaceService,
   ConfigurationScaffoldService,
@@ -155,6 +157,94 @@ suite('SubsystemToolsService и CommandInterfaceService', () => {
         severity: 'warning',
         message: `Нераспознанный формат ссылки команды: ${invalid}`,
       }]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('полный путь Ext/CommandInterface.xml сохраняется при создании, чтении и валидации', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ci-path-'));
+    try {
+      const subsystemService = new SubsystemToolsService();
+      const subsystem = subsystemService.compile({ outputDir: root, definition: { name: 'Продажи' } });
+      const home = path.join(path.dirname(subsystem.subsystemPath), 'Продажи');
+      const ciPath = path.join(home, 'Ext', 'CommandInterface.xml');
+      const service = new CommandInterfaceService();
+      const operations = [{ operation: 'hide', value: 'Catalog.Товары.StandardCommand.Create' }] as const;
+
+      assert.throws(() => service.edit({ ciPath, operations }), /CommandInterface.xml не найден/);
+      const result = service.edit({ ciPath, createIfMissing: true, operations });
+      assert.strictEqual(result.ciPath, ciPath);
+      assert.deepStrictEqual(result.changedFiles, [ciPath]);
+      assert.ok(fs.existsSync(ciPath));
+      assert.ok(!fs.existsSync(path.join(home, 'Ext', 'Ext')));
+      assert.strictEqual(service.info({ ciPath }).visibility[0].common, 'false');
+      assert.strictEqual(service.validate({ ciPath }).errors, 0);
+      assert.strictEqual(subsystemService.validate(subsystem).commandInterface?.ciPath, ciPath);
+      assert.deepStrictEqual(service.edit({ ciPath, operations }).changedFiles, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('короткий путь CommandInterface.xml поддерживает подсистему с именем Ext', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ci-subsystem-ext-'));
+    try {
+      const subsystem = new SubsystemToolsService().compile({ outputDir: root, definition: { name: 'Ext' } });
+      const home = path.join(path.dirname(subsystem.subsystemPath), 'Ext');
+      const shortPath = path.join(home, 'CommandInterface.xml');
+      const ciPath = path.join(home, 'Ext', 'CommandInterface.xml');
+      const service = new CommandInterfaceService();
+      const operations = [{ operation: 'hide', value: 'Catalog.Товары.StandardCommand.Create' }] as const;
+      const result = service.edit({ ciPath: shortPath, createIfMissing: true, operations });
+      assert.strictEqual(result.ciPath, ciPath);
+      assert.ok(fs.existsSync(ciPath));
+      assert.ok(!fs.existsSync(shortPath));
+      assert.strictEqual(service.info({ ciPath: shortPath }).ciPath, ciPath);
+      assert.strictEqual(service.validate({ ciPath: shortPath }).ciPath, ciPath);
+      assert.deepStrictEqual(service.edit({ ciPath: shortPath, operations }).changedFiles, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('созданный CommandInterface.xml сохраняется при загрузке и выгрузке платформой 1С', function () {
+    if (process.env.V8_ONEC_INTEGRATION !== '1') {
+      this.skip();
+      return;
+    }
+    this.timeout(5 * 60_000);
+    const executable = resolveV8ExecutablePath('');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ci-platform-'));
+    try {
+      const sources = path.join(root, 'sources');
+      const base = path.join(root, 'db');
+      const dump = path.join(root, 'dump');
+      fs.cpSync(path.resolve(__dirname, '../../../src/test/fixtures/debug-probe'), sources, { recursive: true });
+      fs.mkdirSync(base);
+      fs.mkdirSync(dump);
+      const catalog = new MetadataXmlCreator().addRootObject({ configRoot: sources, kind: 'Catalog', name: 'Товары' });
+      assert.strictEqual(catalog.success, true, catalog.errors.join('; '));
+      new SubsystemToolsService().compile({
+        outputDir: sources,
+        definition: { name: 'Продажи', includeInCommandInterface: true, content: ['Catalog.Товары'] },
+      });
+      const relativeCiPath = path.join('Subsystems', 'Продажи', 'Ext', 'CommandInterface.xml');
+      const ciPath = path.join(sources, relativeCiPath);
+      const service = new CommandInterfaceService();
+      const command = 'Catalog.Товары.StandardCommand.Create';
+      const edit = service.edit({ ciPath, createIfMissing: true, operations: [{ operation: 'hide', value: command }] });
+      assert.strictEqual(edit.ciPath, ciPath);
+
+      const log = path.join(root, 'designer.log');
+      const designer = (args: string[]) => execFileSync(executable, [
+        ...args, '/DisableStartupDialogs', '/DisableStartupMessages', '/Out', log,
+      ], { timeout: 60_000, stdio: 'pipe' });
+      designer(['CREATEINFOBASE', `File="${base}";`]);
+      designer(['DESIGNER', '/F', base, '/LoadConfigFromFiles', sources]);
+      designer(['DESIGNER', '/F', base, '/DumpConfigToFiles', dump]);
+      const info = service.info({ ciPath: path.join(dump, relativeCiPath) });
+      assert.deepStrictEqual(info.visibility, [{ command, common: 'false' }]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

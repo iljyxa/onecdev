@@ -1554,12 +1554,26 @@ directAudit('onecdev_edit_subsystem_content', 'cf', [
 ]);
 directAudit('onecdev_edit_command_interface', 'cf', [
   success('edit_command_interface: скрытие команды с созданием файла', async (ctx) => {
+    const name = 'АудитКомандныйИнтерфейс';
+    await callOk(ctx, 'onecdev_compile_subsystem', {
+      parentPath: 'Конфигурация',
+      definition: { name },
+    });
+    const ciPath = path.join(ctx.cfRoot, 'Subsystems', name, 'Ext', 'CommandInterface.xml');
     const data = await callOk(ctx, 'onecdev_edit_command_interface', {
-      path: SUBSYSTEM,
+      path: `Подсистема.${name}`,
       createIfMissing: true,
       operations: [{ operation: 'hide', value: 'Catalog.Контрагенты' }],
-    });
-    assert.ok(data && typeof data === 'object');
+    }) as { ciPath: string; changedFiles: string[] };
+    assert.strictEqual(data.ciPath, ciPath);
+    assert.deepStrictEqual(data.changedFiles, [ciPath]);
+    assert.ok(fs.existsSync(ciPath));
+    assert.ok(!fs.existsSync(path.join(path.dirname(ciPath), 'Ext')));
+    const validation = await callOk(ctx, 'onecdev_validate_command_interface', {
+      path: `Подсистема.${name}`,
+    }) as { ciPath: string; errors: number };
+    assert.strictEqual(validation.ciPath, ciPath);
+    assert.strictEqual(validation.errors, 0);
   }),
 ]);
 directAudit('onecdev_validate_command_interface', 'cf', [
