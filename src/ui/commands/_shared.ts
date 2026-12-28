@@ -46,6 +46,7 @@ import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEd
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 import type { FormatStringViewProvider } from '../views/formatString/FormatStringViewProvider';
 import type { FileCompareController } from './fileCompare/FileCompareController';
+import type { DebugSessionController } from '../debug/DebugSessionController';
 
 export type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
 
@@ -90,6 +91,7 @@ export interface CommandServices {
   universalPanelViewProvider?: UniversalPanelViewProvider;
   formatStringViewProvider?: FormatStringViewProvider;
   fileCompareController?: FileCompareController;
+  debugSessionController?: DebugSessionController;
   standaloneServerService: StandaloneServerService;
   standaloneServerViewProvider: StandaloneServerViewProvider;
   queryBuilderViewProvider: QueryBuilderViewProvider;

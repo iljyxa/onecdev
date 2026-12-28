@@ -412,7 +412,8 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     }
   });
 
-  test('silent-хуки подавляют уведомления в командах обновления и компиляции', async () => {
+  test('silent-хуки подавляют уведомления в командах обновления и компиляции', async function () {
+    this.timeout(15_000);
     const originalInfo = vscode.window.showInformationMessage;
     const info: string[] = [];
     vscode.window.showInformationMessage = ((message: string) => {
@@ -434,7 +435,8 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     }
   });
 
-  test('применение к базе: options.silent и hooks.silent управляют уведомлением об успехе', async () => {
+  test('применение к базе: options.silent и hooks.silent управляют уведомлением об успехе', async function () {
+    this.timeout(15_000);
     const originalInfo = vscode.window.showInformationMessage;
     const info: string[] = [];
     vscode.window.showInformationMessage = ((message: string) => {

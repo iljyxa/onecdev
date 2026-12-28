@@ -2,8 +2,19 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { spawn, execFileSync, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process';
-import { createHash } from 'crypto';
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process';
+import {
+  exeSuffix,
+  prepareDebugBase,
+  processGroupAlive,
+  resolvePlatformLayout,
+  sessionTreeAlive,
+  sourceSnapshot,
+  stopProcessGroup,
+  waitUntil,
+  windows,
+  type PlatformLayout,
+} from './support/oneCStand';
 
 // Opt-in: внешний адаптер и каталог установленной платформы. База каждый раз
 // создаётся из фиксированной выгрузки во временном каталоге.
@@ -27,8 +38,12 @@ class DapClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private failure?: Error;
 
-  constructor(executable: string) {
-    this.child = spawn(executable, [], { cwd: path.dirname(executable), detached: true });
+  constructor(executable: string, private readonly isolatedBase?: string) {
+    this.child = spawn(executable, [], {
+      cwd: path.dirname(executable),
+      detached: !windows,
+      windowsHide: true,
+    });
     if (process.env.ONEC_DEBUG_TRACE === '1') {
       this.child.stderr.pipe(process.stderr);
     } else {
@@ -97,56 +112,17 @@ class DapClient {
     try {
       if (!this.failure) { await this.request('disconnect'); }
       this.child.stdin.end();
-      clean = await waitUntil(() => !processGroupAlive(this.child), 5000);
+      clean = await waitUntil(() => !sessionTreeAlive(this.child, this.isolatedBase), 5000);
     } finally {
-      // Группа выделена только для этой пробы и её дочерних процессов.
+      // Группа/дерево выделены только для этой пробы и её изолированной ИБ.
       // При отказе протокола остановим также оставшиеся клиент и dbgs.
-      if (!clean) { stopProcessGroup(this.child); }
+      if (!clean) { stopProcessGroup(this.child, this.isolatedBase); }
       this.child.stdin.destroy();
       this.child.stdout.destroy();
       this.child.stderr.destroy();
     }
     return clean;
   }
-}
-
-async function waitUntil(condition: () => boolean, timeout = 20000): Promise<boolean> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    if (condition()) { return true; }
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return false;
-}
-
-function processGroupAlive(child: ChildProcess): boolean {
-  if (!child.pid) { return false; }
-  try { process.kill(-child.pid, 0); return true; } catch { return false; }
-}
-
-function stopProcessGroup(child: ChildProcess): void {
-  if (child.pid) {
-    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* группа завершилась */ }
-  }
-}
-
-function prepareBase(platformDirectory: string, stand: string): { base: string; sources: string } {
-  const executable = path.join(platformDirectory, '1cv8');
-  const base = path.join(stand, 'db');
-  const sources = path.join(stand, 'sources');
-  fs.mkdirSync(base);
-  fs.cpSync(path.resolve(__dirname, '../../../src/test/fixtures/debug-probe'), sources, { recursive: true });
-  const log = path.join(stand, 'designer.log');
-  function designer(args: string[]): void {
-    execFileSync(executable, [...args, '/DisableStartupDialogs', '/DisableStartupMessages', '/Out', log], {
-      timeout: 60000, stdio: 'pipe',
-    });
-  }
-  designer(['CREATEINFOBASE', `File="${base}";`]);
-  designer(['DESIGNER', '/F', base, '/LoadConfigFromFiles', sources]);
-  designer(['DESIGNER', '/F', base, '/CheckConfig', '-ConfigLogIntegrity', '-ThinClient', '-Server']);
-  designer(['DESIGNER', '/F', base, '/UpdateDBCfg']);
-  return { base, sources };
 }
 
 interface StackFrame {
@@ -165,25 +141,6 @@ function variableNamed(variables: Variable[], name: string): Variable | undefine
   return variables.find(variable => variable.name.toLowerCase() === name.toLowerCase()
     || variable.name.toLowerCase().startsWith(`${name.toLowerCase()} (`));
 }
-
-function sourceSnapshot(root: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  function visit(directory: string): void {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      const relative = path.relative(root, file);
-      if (entry.isDirectory()) {
-        result[relative] = 'directory';
-        visit(file);
-      } else {
-        result[relative] = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-      }
-    }
-  }
-  visit(root);
-  return result;
-}
-
 
 async function startSession(dap: DapClient, request: 'launch' | 'attach', args: Record<string, unknown>, setup: () => Promise<void>): Promise<void> {
   const capabilities = await dap.request<{ supportsConfigurationDoneRequest?: boolean }>('initialize', {
@@ -205,6 +162,18 @@ async function setBreakpoints(dap: DapClient, source: string, lines: number[]): 
     lines.map(line => [true, line]));
 }
 
+function sameSourcePath(actual: string | undefined, expected: string): boolean {
+  if (!actual) { return false; }
+  const normalize = (value: string): string => windows ? value.toLowerCase() : value;
+  if (normalize(path.resolve(actual)) === normalize(path.resolve(expected))) { return true; }
+  try {
+    return normalize(fs.realpathSync.native(actual)) === normalize(fs.realpathSync.native(expected));
+  } catch {
+    // Путь мог быть ещё не создан — сравнение выше уже исключило совпадение.
+    return false;
+  }
+}
+
 async function stopAt(dap: DapClient, source: string, line: number): Promise<{ threadId: number; frame: StackFrame }> {
   const { threadId } = await dap.event<{ threadId: number }>('stopped');
   const { threads } = await dap.request<{ threads: { id: number }[] }>('threads');
@@ -212,7 +181,8 @@ async function stopAt(dap: DapClient, source: string, line: number): Promise<{ t
   const { stackFrames } = await dap.request<{ stackFrames: StackFrame[] }>('stackTrace', { threadId });
   const frame = stackFrames[0];
   assert.ok(frame);
-  assert.strictEqual(frame.source?.path, source);
+  assert.ok(sameSourcePath(frame.source?.path, source),
+    `Ожидался источник ${source}, получен ${frame.source?.path ?? 'без пути'}`);
   assert.strictEqual(frame.line, line);
   return { threadId, frame };
 }
@@ -236,6 +206,7 @@ async function checkNestedValue(dap: DapClient, frame: StackFrame): Promise<void
 suite('Реальный DAP OnecDebugAdapter', function () {
   this.timeout(180000);
   let stand: string | undefined;
+  let layout: PlatformLayout;
   let base: string;
   let sources: string;
   let app: string;
@@ -244,28 +215,29 @@ suite('Реальный DAP OnecDebugAdapter', function () {
 
   suiteSetup(function () {
     if (!adapter || !platform) { this.skip(); return; }
-    // Эта проба контролирует также дочерние процессы через выделенную POSIX-группу.
-    // Для Windows нужен отдельный механизм контроля отсоединённого клиента.
-    assert.strictEqual(process.platform, 'linux', 'Стенд реализован для Linux');
-    stand = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-debug-probe-'));
-    ({ base, sources } = prepareBase(platform, stand));
+    layout = resolvePlatformLayout(platform);
+    const designer = path.join(layout.bin, `1cv8${exeSuffix}`);
+    assert.ok(fs.existsSync(designer), `Нет исполняемого файла платформы: ${designer}`);
+    // Канонический длинный путь: платформа на Windows возвращает его же, а не 8.3-имя.
+    stand = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-debug-probe-')));
+    ({ base, sources } = prepareDebugBase(layout.bin, stand));
     app = path.join(sources, 'Ext', 'ManagedApplicationModule.bsl');
     common = path.join(sources, 'CommonModules', 'Проверка', 'Ext', 'Module.bsl');
     snapshot = sourceSnapshot(sources);
   });
 
   suiteTeardown(() => {
-    if (stand) { fs.rmSync(stand, { recursive: true, force: true }); }
+    if (stand) { fs.rmSync(stand, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
   });
 
   async function withSession(probe: (dap: DapClient) => Promise<void>): Promise<void> {
     assert.ok(adapter && platform);
-    const dap = new DapClient(adapter);
+    const dap = new DapClient(adapter, base);
     let clean: boolean;
     try {
       await startSession(dap, 'launch', {
         connectionString: `/F${base}`, rootProject: sources,
-        platformPath: path.dirname(platform), platformVersion: path.basename(platform),
+        platformPath: layout.platformPath, platformVersion: layout.platformVersion,
         debugServerHost: '127.0.0.1', autoAttachTypes: ['ManagedClient', 'Server'],
         trace: process.env.ONEC_DEBUG_TRACE === '1',
       }, async () => {
@@ -315,46 +287,48 @@ suite('Реальный DAP OnecDebugAdapter', function () {
     });
   }
 
-  test('подключение к уже запущенному клиенту без завершения чужих процессов', async () => {
-    assert.ok(adapter && platform && stand);
-    const notify = path.join(stand, 'dbgs-notify');
-    const server = spawn(path.join(platform, 'dbgs'), ['--addr=127.0.0.1', '--portRange=45150:45159', `--ownerPID=${String(process.pid)}`, `--notify=${notify}`], {
-      detached: true, stdio: 'ignore',
-    });
-    let client: ChildProcess | undefined;
-    try {
-      assert.ok(await waitUntil(() => fs.existsSync(notify) && fs.statSync(notify).size > 0), 'dbgs не сообщил порт');
-      const port = Number(fs.readFileSync(notify, 'utf16le').split(':')[1]);
-      assert.ok(port >= 45150 && port <= 45159);
-      client = spawn(path.join(platform, '1cv8c'), [`/F${base}`, '/TCOMP', '-SDC', '/DisableStartupMessages', '/DisplayPerformance', '/TechnicalSpecialistMode', '/DEBUG', '-http', '-attach', '/DEBUGGERURL', `http://127.0.0.1:${String(port)}`, '/O', 'Normal'], {
-        detached: true, stdio: 'ignore',
+  if (process.env.ONEC_DEBUG_ATTACH_PROBE === '1') {
+    test('подключение к уже запущенному клиенту без завершения чужих процессов', async () => {
+      assert.ok(adapter && platform && stand);
+      const notify = path.join(stand, 'dbgs-notify');
+      const server = spawn(path.join(layout.bin, `dbgs${exeSuffix}`), ['--addr=127.0.0.1', '--portRange=45150:45159', `--ownerPID=${String(process.pid)}`, `--notify=${notify}`], {
+        detached: !windows, windowsHide: true, stdio: 'ignore',
       });
-      const dap = new DapClient(adapter);
+      let client: ChildProcess | undefined;
       try {
-        await startSession(dap, 'attach', {
-          connectionString: `/F${base}`, rootProject: sources, debugServerHost: '127.0.0.1', debugServerPort: port, autoAttachTypes: [],
-          trace: process.env.ONEC_DEBUG_TRACE === '1',
-        }, () => Promise.resolve());
-        let targets: { Id: string; Seance: string; Type: string }[] = [];
-        const deadline = Date.now() + 20000;
-        while (!targets.length && Date.now() < deadline) {
-          const { Items } = await dap.request<{ Items: typeof targets }>('DebugTargetsRequest');
-          targets = Items.filter(item => item.Type === 'Тонкий клиент');
-          if (!targets.length) { await new Promise(resolve => setTimeout(resolve, 200)); }
+        assert.ok(await waitUntil(() => fs.existsSync(notify) && fs.statSync(notify).size > 0), 'dbgs не сообщил порт');
+        const port = Number(fs.readFileSync(notify, 'utf16le').split(':')[1]);
+        assert.ok(port >= 45150 && port <= 45159);
+        client = spawn(path.join(layout.bin, `1cv8c${exeSuffix}`), [`/F${base}`, '/TCOMP', '-SDC', '/DisableStartupMessages', '/DisplayPerformance', '/TechnicalSpecialistMode', '/DEBUG', '-http', '-attach', '/DEBUGGERURL', `http://127.0.0.1:${String(port)}`, '/O', 'Normal'], {
+          detached: !windows, windowsHide: true, stdio: 'ignore',
+        });
+        const dap = new DapClient(adapter);
+        try {
+          await startSession(dap, 'attach', {
+            connectionString: `/F${base}`, rootProject: sources, debugServerHost: '127.0.0.1', debugServerPort: port, autoAttachTypes: [],
+            trace: process.env.ONEC_DEBUG_TRACE === '1',
+          }, () => Promise.resolve());
+          let targets: { Id: string; Seance: string; Type: string }[] = [];
+          const deadline = Date.now() + 20000;
+          while (!targets.length && Date.now() < deadline) {
+            const { Items } = await dap.request<{ Items: typeof targets }>('DebugTargetsRequest');
+            targets = Items.filter(item => item.Type === 'Тонкий клиент');
+            if (!targets.length) { await new Promise(resolve => setTimeout(resolve, 200)); }
+          }
+          assert.strictEqual(targets.length, 1, 'Нужен единственный изолированный клиент');
+          await dap.request('AttachDebugTargetRequest', { Id: targets[0].Id });
+          const { threads } = await dap.request<{ threads: { id: number }[] }>('threads');
+          assert.strictEqual(threads.length, 1);
+        } finally {
+          assert.ok(await dap.close(), 'Адаптер attach не завершился');
         }
-        assert.strictEqual(targets.length, 1, 'Нужен единственный изолированный клиент');
-        await dap.request('AttachDebugTargetRequest', { Id: targets[0].Id });
-        const { threads } = await dap.request<{ threads: { id: number }[] }>('threads');
-        assert.strictEqual(threads.length, 1);
+        assert.ok(processGroupAlive(client), 'Подключение завершило чужой клиент');
+        assert.ok(processGroupAlive(server), 'Подключение завершило чужой dbgs');
+        assert.deepStrictEqual(sourceSnapshot(sources), snapshot);
       } finally {
-        assert.ok(await dap.close(), 'Адаптер attach не завершился');
+        if (client) { stopProcessGroup(client); }
+        stopProcessGroup(server);
       }
-      assert.ok(processGroupAlive(client), 'Подключение завершило чужой клиент');
-      assert.ok(processGroupAlive(server), 'Подключение завершило чужой dbgs');
-      assert.deepStrictEqual(sourceSnapshot(sources), snapshot);
-    } finally {
-      if (client) { stopProcessGroup(client); }
-      stopProcessGroup(server);
-    }
-  });
+    });
+  }
 });

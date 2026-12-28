@@ -56,8 +56,8 @@ function zip(items: readonly ZipItem[]): Buffer {
 const archive = zip([{ name: 'adapter/', mode: 0o40755 }, { name: 'adapter/OnecDebugAdapter', data: 'apphost' }, { name: 'adapter/runtime.dll', data: 'runtime' }]);
 const signal = () => new AbortController().signal;
 const report = () => undefined;
-function asset(bytes: Buffer = archive, version = 'test-1', rid = 'linux-x64'): AdapterAsset {
-  return { version, rid, url: 'https://example.test/adapter.zip', sha256: createHash('sha256').update(bytes).digest('hex'), entry: 'adapter/OnecDebugAdapter' };
+function asset(bytes: Buffer = archive, version = 'test-1', rid = 'linux-x64', entry = 'adapter/OnecDebugAdapter'): AdapterAsset {
+  return { version, rid, url: 'https://example.test/adapter.zip', sha256: createHash('sha256').update(bytes).digest('hex'), entry };
 }
 
 suite('Доставка отладчика BSL', () => {
@@ -76,7 +76,59 @@ suite('Доставка отладчика BSL', () => {
     assert.strictEqual(selectAdapterAsset('linux', 'x64', []), undefined);
     assert.strictEqual(selectAdapterAsset('linux', 'x64')?.version, '0.4.1-pr19-0debd40');
     assert.strictEqual(selectAdapterAsset('linux', 'x64')?.url, undefined);
-    assert.strictEqual(selectAdapterAsset('win32', 'x64'), undefined);
+    assert.strictEqual(selectAdapterAsset('linux', 'x64')?.entry, 'onec-debug-adapter/OnecDebugAdapter');
+    const windows = selectAdapterAsset('win32', 'x64');
+    assert.ok(windows);
+    assert.strictEqual(windows.rid, 'win-x64');
+    assert.strictEqual(windows.version, '0.4.1-pr19-0debd40');
+    assert.strictEqual(windows.sha256, 'c6781ba8ab61bbd267c3625b1b33b00166b8d5d78ab0e3c83c1625af7d20fec8');
+    assert.strictEqual(windows.entry, 'onec-debug-adapter/OnecDebugAdapter.exe');
+    assert.strictEqual(windows.url, undefined);
+  });
+
+  test('win-x64: импорт ZIP с .exe, проверка кэша и офлайн-переиспользование', async () => {
+    const windowsArchive = zip([
+      { name: 'adapter/', mode: 0o40755 },
+      { name: 'adapter/OnecDebugAdapter.exe', data: 'apphost-exe' },
+      { name: 'adapter/System.Private.CoreLib.dll', data: 'runtime' },
+    ]);
+    const winAsset = asset(windowsArchive, 'win-test-1', 'win-x64', 'adapter/OnecDebugAdapter.exe');
+    const archiveFile = path.join(root, 'win-x64.zip');
+    await fs.writeFile(archiveFile, windowsArchive);
+    const cache = path.join(root, 'win-cache');
+    const installer = new AdapterInstaller(cache, () => Promise.reject(new Error('Нет сети')));
+    const entry = await installer.importArchive(winAsset, archiveFile, signal(), report);
+    assert.strictEqual(await fs.readFile(entry, 'utf8'), 'apphost-exe');
+    assert.strictEqual(await fs.readFile(path.join(path.dirname(entry), 'System.Private.CoreLib.dll'), 'utf8'), 'runtime');
+    assert.strictEqual(await verifiedCache(path.join(cache, 'win-test-1', 'win-x64'), winAsset.sha256, winAsset.entry, signal()), true);
+    assert.strictEqual(await new AdapterInstaller(cache, () => Promise.reject(new Error('Нет сети'))).ensure(winAsset, signal(), report), entry);
+    const wrong = { ...winAsset, sha256: createHash('sha256').update('other').digest('hex') };
+    await assert.rejects(installer.importArchive(wrong, archiveFile, signal(), report), /SHA-256/);
+    const noExe = zip([{ name: 'adapter/', mode: 0o40755 }, { name: 'adapter/OnecDebugAdapter', data: 'apphost' }]);
+    const noExeFile = path.join(root, 'no-exe.zip');
+    await fs.writeFile(noExeFile, noExe);
+    const noExeAsset = { ...winAsset, sha256: createHash('sha256').update(noExe).digest('hex') };
+    await assert.rejects(installer.importArchive(noExeAsset, noExeFile, signal(), report), /точк/);
+    const unsafe = zip([{ name: 'adapter/OnecDebugAdapter.exe', data: 'apphost' }, { name: 'adapter/CON', data: 'x' }]);
+    const unsafeFile = path.join(root, 'unsafe.zip');
+    await fs.writeFile(unsafeFile, unsafe);
+    const unsafeAsset = { ...winAsset, sha256: createHash('sha256').update(unsafe).digest('hex') };
+    await assert.rejects(installer.importArchive(unsafeAsset, unsafeFile, signal(), report), /Небезопасный путь/);
+  });
+
+  test('opt-in: реальный win-x64 архив соответствует манифесту (ONEC_DEBUG_WIN_ARCHIVE)', async function () {
+    const archiveFile = process.env.ONEC_DEBUG_WIN_ARCHIVE;
+    if (!archiveFile) { this.skip(); return; }
+    const winAsset = selectAdapterAsset('win32', 'x64');
+    assert.ok(winAsset);
+    const cache = path.join(root, 'real-win-cache');
+    const installer = new AdapterInstaller(cache, () => Promise.reject(new Error('Нет сети')));
+    const entry = await installer.importArchive(winAsset, archiveFile, signal(), report);
+    assert.strictEqual(path.basename(entry), 'OnecDebugAdapter.exe');
+    assert.ok((await fs.stat(entry)).isFile());
+    assert.ok((await fs.stat(path.join(path.dirname(entry), 'System.Private.CoreLib.dll'))).isFile());
+    assert.strictEqual(await verifiedCache(path.join(cache, winAsset.version, winAsset.rid), winAsset.sha256, winAsset.entry, signal()), true);
+    assert.strictEqual(await new AdapterInstaller(cache, () => Promise.reject(new Error('Нет сети'))).ensure(winAsset, signal(), report), entry);
   });
 
   test('два параллельных окна скачивают один архив, тёплый кэш работает офлайн', async () => {
