@@ -151,6 +151,23 @@ suite('MCP-инструменты СКД (#287)', () => {
     assert.deepStrictEqual(changed, []);
   });
 
+  test('compile_skd и edit_skd возвращают путь к полю DSL и формат value без записи', async () => {
+    const before = snapshotTree(root);
+    const compileResult = await call('onecdev_compile_skd', { definition: { dataSets: [{ query: 'ВЫБРАТЬ 1' }] } });
+    assert.strictEqual(compileResult.isError, true);
+    const compileText = (compileResult.content as { text: string }[])[0].text;
+    assert.match(compileText, /SKD DSL: поле "definition\.dataSets\[0\]\.name" — обязательное поле/);
+    assert.match(compileText, /onecdev_get_dsl_schema с kind="skd"/);
+
+    const editResult = await call('onecdev_edit_skd', { operation: 'rename-parameter', value: 'Плохо' });
+    assert.strictEqual(editResult.isError, true);
+    const editText = (editResult.content as { text: string }[])[0].text;
+    assert.match(editText, /SKD edit DSL: поле "value" для операции "rename-parameter" — ожидается формат: СтароеИмя => НовоеИмя/);
+    assert.match(editText, /onecdev_get_dsl_schema с kind="skd-edit"/);
+    assert.deepStrictEqual(diffSnapshots(before, snapshotTree(root)), []);
+    assert.deepStrictEqual(changed, []);
+  });
+
   test('compile отклоняет макет другого типа без записи', async () => {
     const xml = fs.readFileSync(descriptor, 'utf8');
     fs.writeFileSync(descriptor, xml.replace('DataCompositionSchema', 'SpreadsheetDocument'));

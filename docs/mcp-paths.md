@@ -589,7 +589,7 @@ MCP-инструменты принимают только канон. Люба�
 `instructions` сеанса — их клиент читает по запросу, и они не входят в `tools/list`.
 Описания инструментов поэтому краткие и не дублируют общие правила. Состав `tools/list`
 ограничен жёстким бюджетом (проверяется тестом `mcpToolsListBudget.test.ts` на реальном
-SDK): **98 инструментов** (72 прямых + 1 корневой add `onecdev_add_metadata` +
+SDK): **99 инструментов** (73 прямых + 1 корневой add `onecdev_add_metadata` +
 11 дочерних add-tools + 14 `onecdev_debug_*`), сериализованный JSON `tools/list`
 ≤ **80 000 байт**, сумма длин `description` ≤ **18 000 символов**, длина одного
 `description` ≤ **300 символов**. Новые инструменты входят в тот же бюджет; описания
@@ -638,12 +638,12 @@ SDK): **98 инструментов** (72 прямых + 1 корневой add 
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
 | `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа: индексы (NaN/null/пустые), диапазоны строк и колонок, палитры, формулы, именованные области. | как `mxl_info` |
-| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. | как `mxl_info` |
+| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="mxl")`; ошибка валидации указывает поле и ожидание. | как `mxl_info` |
 | `onecdev_decompile_mxl` | Возвращает JSON DSL по существующему MXL. | как `mxl_info` |
 | `onecdev_skd_info` | Сводка СКД: наборы, поля, итоги, параметры, варианты. | `Отчеты.X.Макет.ОсновнаяСхема` |
 | `onecdev_validate_skd` | Валидирует СКД Template.xml; вариант без `dcsset:settings` — ошибка. | как `skd_info` |
-| `onecdev_compile_skd` | Перезаписывает СКД из JSON DSL. | как `skd_info` |
-| `onecdev_edit_skd` | Точечное редактирование СКД (поля, итоги, фильтры, …). Операции варианта работают с форматом платформы (`dcsset:settings`); нет варианта или нет `dcsset:settings` (старый формат) — предупреждение без правки. Группы отбора (`FilterItemGroup`) не обходятся: `remove-filter` работает только с прямыми сравнениями; `modify-filter` заменяет первый элемент секции; `set-outputParameter` — upsert; `add/modify-dataParameter` при дубле дают предупреждение. | как `skd_info` |
+| `onecdev_compile_skd` | Перезаписывает СКД из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="skd")`; ошибка валидации указывает поле и ожидание. | как `skd_info` |
+| `onecdev_edit_skd` | Точечное редактирование СКД (поля, итоги, фильтры, …). Формат `value` зависит от `operation`; в `tools/list` — краткое описание и примеры, полные форматы по операциям — в `onecdev_get_dsl_schema(kind="skd-edit")`; ошибки формата указывают ожидаемый шаблон. Операции варианта работают с форматом платформы (`dcsset:settings`); нет варианта или нет `dcsset:settings` (старый формат) — предупреждение без правки. Группы отбора (`FilterItemGroup`) не обходятся: `remove-filter` работает только с прямыми сравнениями; `modify-filter` заменяет первый элемент секции; `set-outputParameter` — upsert; `add/modify-dataParameter` при дубле дают предупреждение. | как `skd_info` |
 | `onecdev_add_help` | Создаёт Ext/Help.xml и Help/<lang>.html для объекта. | `Справочники.X`, `Документы.X` |
 | `onecdev_create_epf` | Создаёт XML-исходники внешней обработки EPF. | — (использует `outputDir`) |
 | `onecdev_create_erf` | Создаёт XML-исходники внешнего отчёта ERF. | — (использует `outputDir`) |
@@ -654,8 +654,9 @@ SDK): **98 инструментов** (72 прямых + 1 корневой add 
 | `onecdev_validate_form` | Валидирует Form.xml: ID, DataPath, callType, типы. Возвращает ошибки И предупреждения; предупреждение на платформенной выгрузке возможно штатно (см. ниже). | как `form_info` |
 | `onecdev_add_form` | Создаёт форму объекта с регистрацией в ChildObjects. | `parentPath = Справочники.X`, `name` |
 | `onecdev_remove_form` | Удаляет форму и снимает регистрацию. | `Справочники.X.Форма.Y` |
-| `onecdev_compile_form` | Перезаписывает Form.xml из JSON DSL. | как `form_info` |
-| `onecdev_edit_form` | Точечное редактирование формы. | как `form_info` |
+| `onecdev_compile_form` | Перезаписывает Form.xml из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="form")`; ошибка валидации указывает поле, тип элемента и допустимые поля. | как `form_info` |
+| `onecdev_edit_form` | Точечное редактирование формы. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="form-edit")`; ошибка валидации указывает поле и ожидание. | как `form_info` |
+| `onecdev_get_dsl_schema` | Read-only справка по JSON DSL (`kind`: `form`, `form-edit`, `mxl`, `skd`, `skd-edit`): JSON Schema, примеры и форматы `value` по операциям `edit_skd`. | — |
 | `onecdev_compile_subsystem` | Создаёт подсистему и регистрирует в родителе. | `parentPath = Конфигурация / Расширение / Подсистема.X` |
 | `onecdev_edit_subsystem_content` | Меняет Content подсистемы. | `path` — `Подсистема.X.Y`; `add`/`remove` — канонические пути объектов (`Справочники.X`, `Документы.X`); английские ссылки `Catalog.X` отвергаются |
 | `onecdev_edit_command_interface` | Hide/show/place/order в CommandInterface.xml подсистемы. | `Подсистема.X.Y` |

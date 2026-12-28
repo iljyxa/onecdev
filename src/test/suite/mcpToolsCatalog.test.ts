@@ -12,16 +12,16 @@
  * провалить именно этот тест.
  *
  * Зафиксировано:
- *  1) Полный каталог из 72 прямых tool, регистрируемых через
+ *  1) Полный каталог из 73 прямых tool, регистрируемых через
  *     `registerTools` (`server.registerTool(...)` в V8McpServer.ts и registration/*),
- *     включая 5 инструментов #356/#357. Для каждого — имя, title, description
+ *     включая 5 инструментов #356/#357 и справку DSL #351. Для каждого — имя, title, description
  *     (построчно, дословно; после сжатия описаний #352) и набор ключей
  *     inputSchema с их опциональностью. Было 59 на момент снятия эталона;
  *     +2 — пакетные onecdev_dump_all_cfe/onecdev_load_all_cfe (новая
  *     функциональность, а не дробление: см. cfeBatch*.test.ts); +1 —
  *     onecdev_repository_history (#117); ещё четыре операции хранилища добавлены в #191;
  *     +1 — onecdev_repository_commit (#353); +3 — окружение проекта (#356);
- *     +2 — файлы исходных метаданных (#357).
+ *     +2 — файлы исходных метаданных (#357); +1 — onecdev_get_dsl_schema (#351).
  *     Отдельно вызываемые `registerAllAddTools` (1 корневой `onecdev_add_metadata`
  *     + 11 дочерних = 12 tools) сюда не входят — они уже застрахованы
  *     `mcpAddTools.test.ts` как самостоятельный декомпозированный модуль.
@@ -244,7 +244,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_mxl',
     title: 'Скомпилировать MXL-макет',
-    description: "Перезаписывает существующий MXL Template.xml из JSON DSL definition. Новый макет — onecdev_add_template с templateType=\"Табличный документ\".",
+    description: "Перезаписывает существующий MXL Template.xml из JSON DSL definition. Новый макет — onecdev_add_template с templateType=\"Табличный документ\". Схема: onecdev_get_dsl_schema(kind=\"mxl\").",
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
@@ -268,17 +268,23 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_skd',
     title: 'Скомпилировать СКД',
-    description: "Перезаписывает существующую СКД Template.xml из JSON DSL definition. Новая СКД — onecdev_add_template с templateType=\"Схема компоновки данных\".",
+    description: "Перезаписывает существующую СКД Template.xml из JSON DSL definition. Новая СКД — onecdev_add_template с templateType=\"Схема компоновки данных\". Схема: onecdev_get_dsl_schema(kind=\"skd\").",
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
     name: 'onecdev_edit_skd',
     title: 'Изменить СКД',
-    description: "Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление. path: Отчеты.X.Макет.ОсновнаяСхема.",
+    description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление. Формат value и примеры: onecdev_get_dsl_schema(kind="skd-edit"). path: Отчеты.X.Макет.ОсновнаяСхема.',
     schemaKeys: {
       path: false, configuration: true, operation: false, value: false,
       dataSet: true, variant: true, noSelection: true,
     },
+  },
+  {
+    name: 'onecdev_get_dsl_schema',
+    title: 'Схема JSON DSL',
+    description: 'JSON Schema, примеры и справка по DSL (kind).',
+    schemaKeys: { kind: false },
   },
   {
     name: 'onecdev_add_help',
@@ -346,13 +352,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_compile_form',
     title: 'Скомпилировать форму',
-    description: "Перезаписывает Form.xml из JSON DSL definition целиком. Новую форму создавай через onecdev_add_form. path существующей формы.",
+    description: 'Перезаписывает Form.xml из JSON DSL definition целиком. Новую форму создавай через onecdev_add_form. JSON Schema: onecdev_get_dsl_schema(kind="form"). path существующей формы.',
     schemaKeys: { path: false, configuration: true, definition: true, fromObject: true },
   },
   {
     name: 'onecdev_edit_form',
     title: 'Изменить форму',
-    description: "Точечно добавляет элементы, реквизиты, команды и события в Form.xml (без перезаписи целиком). path формы.",
+    description: 'Точечно добавляет элементы, реквизиты, команды и события в Form.xml (без перезаписи целиком). JSON Schema: onecdev_get_dsl_schema(kind="form-edit"). path формы.',
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
@@ -613,21 +619,21 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 72 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 73 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createCatalogBaselineServices());
     // registerAllAddTools добавляет ещё 1 корневой onecdev_add_metadata + 11 дочерних
-    // = 12 tool-ов поверх этих 72 — их каталог отдельно застрахован mcpAddTools.test.ts.
+    // = 12 tool-ов поверх этих 73 — их каталог отдельно застрахован mcpAddTools.test.ts.
     // Здесь фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 12,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (72 прямых + 12 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (73 прямых + 12 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 72 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 72);
+  test('ровно 73 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 73);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });

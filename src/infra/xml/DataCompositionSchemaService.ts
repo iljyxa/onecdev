@@ -1,6 +1,14 @@
 import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
+import {
+  assertValidDsl,
+  formatDslError,
+  skdDefinitionSchema,
+  skdEditOperationSchema,
+  validateSkdEditValue,
+  type SkdDslOperation,
+} from '../mcp/DslSchemas';
 import { hasRealChange, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
 import { matchBlocks, resolveTemplateContentPath } from './dcs/dcsShared';
 import { hasPlatformSettings } from './dcs/settingsVariant';
@@ -150,37 +158,7 @@ export interface SkdEditOptions {
   readonly noSelection?: boolean;
 }
 
-export type SkdEditOperation =
-  | 'add-field'
-  | 'add-total'
-  | 'add-calculated-field'
-  | 'add-parameter'
-  | 'add-filter'
-  | 'add-dataParameter'
-  | 'add-order'
-  | 'add-selection'
-  | 'add-dataSet'
-  | 'add-dataSetLink'
-  | 'add-variant'
-  | 'add-conditionalAppearance'
-  | 'set-query'
-  | 'patch-query'
-  | 'set-outputParameter'
-  | 'set-structure'
-  | 'modify-field'
-  | 'modify-filter'
-  | 'modify-dataParameter'
-  | 'modify-parameter'
-  | 'rename-parameter'
-  | 'reorder-parameters'
-  | 'clear-selection'
-  | 'clear-order'
-  | 'clear-filter'
-  | 'remove-field'
-  | 'remove-total'
-  | 'remove-calculated-field'
-  | 'remove-parameter'
-  | 'remove-filter';
+export type SkdEditOperation = SkdDslOperation;
 
 export interface SkdEditResult {
   readonly templatePath: string;
@@ -211,6 +189,7 @@ export interface SkdValidationResult {
 
 export class DataCompositionSchemaService {
   compile(options: SkdCompileOptions): SkdCompileResult {
+    assertValidDsl(skdDefinitionSchema, options.definition, 'skd');
     const templatePath = path.resolve(options.outputPath);
     const xml = buildSchemaXml(options.definition);
     fs.mkdirSync(path.dirname(templatePath), { recursive: true });
@@ -241,14 +220,21 @@ export class DataCompositionSchemaService {
   }
 
   edit(options: SkdEditOptions): SkdEditResult {
+    const operation = skdEditOperationSchema.safeParse(options.operation);
+    if (!operation.success) {
+      throw new Error(formatDslError('skd-edit', operation.error, 'operation'));
+    }
     const templatePath = resolveTemplateContentPath(options.templatePath);
     const original = fs.readFileSync(templatePath, 'utf-8');
     let xml = original;
     const warnings: string[] = [];
     const lines: string[] = [];
     const values = splitBatch(options.value, options.operation);
-
+    if (values.length === 0) {
+      validateSkdEditValue(options.operation, options.value);
+    }
     for (const value of values) {
+      validateSkdEditValue(options.operation, value);
       const before = xml;
       xml = applyEdit(xml, options.operation, value, options, warnings);
       // Значения (например, текст запроса) могут прийти в CRLF при LF внутри файла и

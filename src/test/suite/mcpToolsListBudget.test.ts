@@ -15,12 +15,18 @@
  *
  * Этап 3 сжал описания и вынес общие правила в guide-ресурс (ресурс и
  * `instructions` не входят в `tools/list`); после статической подсказки путей
- * записи (без путей корней workspace) фактический результат:
+ * записи (без путей корней workspace) фактический результат этапа 4:
  * 98 инструментов, `jsonBytes = 72 248`, `totalDescriptionChars = 12 961`,
  * `maxDescriptionChars = 299`.
  *
+ * #351 добавил 99-й инструмент `onecdev_get_dsl_schema` и компактные JSON
+ * Schema DSL в `definition`/`value` (полные схемы с описаниями отдаёт
+ * `onecdev_get_dsl_schema`); фактический результат: 99 инструментов,
+ * `jsonBytes = 79 595`, `totalDescriptionChars = 14 026`,
+ * `maxDescriptionChars = 293`.
+ *
  * Жёсткий финальный бюджет этапа 4: `jsonBytes <= 80 000`,
- * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 98.
+ * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 99.
  */
 import * as assert from 'assert';
 import { MCP_GUIDE_RESOURCE_URI, MCP_SERVER_INSTRUCTIONS } from '../../infra/mcp/McpToolGuide';
@@ -48,16 +54,16 @@ const STAGE_2_FACT = {
   maxDescriptionChars: 1_224,
 } as const;
 
-/** Ожидаемый итог этапа 3/4 (сжатие описаний + guide-ресурс) рядом с baseline. */
+/** Ожидаемый итог этапа 3/4 + #351 (сжатие описаний + guide-ресурс + DSL) рядом с baseline. */
 const FINAL_FACT = {
-  toolCount: 98,
-  jsonBytes: 72_248,
-  totalDescriptionChars: 12_961,
-  maxDescriptionChars: 299,
+  toolCount: 99,
+  jsonBytes: 79_595,
+  totalDescriptionChars: 14_026,
+  maxDescriptionChars: 293,
 } as const;
 
 /** Финальные жёсткие пороги каталога. */
-const EXPECTED_TOOL_COUNT = 98;
+const EXPECTED_TOOL_COUNT = 99;
 const MAX_TOOLS_LIST_BYTES = 80_000;
 const MAX_TOTAL_DESCRIPTION_CHARS = 18_000;
 const MAX_DESCRIPTION_CHARS = 300;
@@ -128,7 +134,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
     measurement = await measureToolsList();
   });
 
-  test('этап 4: 98 инструментов и финальный бюджет 80 КБ / 18 000 / 300', () => {
+  test('этап 4 + #351: 99 инструментов и финальный бюджет 80 КБ / 18 000 / 300', () => {
     assert.strictEqual(
       EXPECTED_TOOL_COUNT,
       FINAL_FACT.toolCount,
@@ -137,8 +143,8 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
     assert.strictEqual(
       measurement.toolCount,
       EXPECTED_TOOL_COUNT,
-      `${String(EXPECTED_TOOL_COUNT)} инструментов после этапа 2 ` +
-      `(72 прямых + 1 корневой add + 11 дочерних add + 14 debug), ` +
+      `${String(EXPECTED_TOOL_COUNT)} инструментов после этапа 2 и #351 ` +
+      `(73 прямых + 1 корневой add + 11 дочерних add + 14 debug), ` +
       `фактически ${String(measurement.toolCount)}`,
     );
     assert.ok(measurement.jsonBytes > 0, 'сериализованный tools/list должен быть непустым');

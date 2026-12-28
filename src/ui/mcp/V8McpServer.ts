@@ -14,6 +14,7 @@ import type { McpCommandServices, McpProjectScopeProvider } from './registration
 import { registerNavigationTools } from './registration/McpNavigationTools';
 import { registerConfigInfoTools } from './registration/McpConfigInfoTools';
 import { registerTemplateTools } from './registration/McpTemplateTools';
+import { registerDslTools } from './registration/McpDslTools';
 import { registerExternalObjectTools } from './registration/McpExternalObjectTools';
 import { registerFormTools } from './registration/McpFormTools';
 import { registerSubsystemTools } from './registration/McpSubsystemTools';
@@ -246,6 +247,7 @@ export class V8McpServer implements vscode.Disposable {
 
     registerConfigInfoTools(server, deps);
     registerTemplateTools(server, deps);
+    registerDslTools(server, deps);
     registerExternalObjectTools(server, deps);
     registerFormTools(server, deps);
     registerSubsystemTools(server, deps);
