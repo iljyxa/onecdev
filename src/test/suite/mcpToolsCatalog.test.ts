@@ -364,7 +364,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_edit_subsystem_content',
     title: 'Изменить состав подсистемы',
-    description: "Меняет Content подсистемы (add/remove) по канону; свойства — onecdev_get_properties. path: Подсистема.Продажи.Розница.",
+    description: "Меняет Content подсистемы (add/remove) по канону: Справочники.X, Документы.X; ссылки Catalog.X отвергаются. Свойства — onecdev_get_properties. path: Подсистема.Продажи.Розница.",
     schemaKeys: { path: false, configuration: true, add: true, remove: true },
   },
   {
@@ -1107,18 +1107,21 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
     fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildEmptyConfigXml(), 'utf-8');
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Document', name: 'ЗаказПокупателя' }).success, true);
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Subsystem', name: 'Продажи' }).success, true);
     const subsystemXmlPath = path.join(configRoot, 'Subsystems', 'Продажи.xml');
     const subsystemNode = new MetadataNode({ label: 'Продажи', nodeKind: 'Subsystem', xmlPath: subsystemXmlPath }, vscode.TreeItemCollapsibleState.None);
     const catalogXmlPath = path.join(configRoot, 'Catalogs', 'Товары.xml');
     const catalogNode = new MetadataNode({ label: 'Товары', nodeKind: 'Catalog', xmlPath: catalogXmlPath }, vscode.TreeItemCollapsibleState.None);
+    const documentXmlPath = path.join(configRoot, 'Documents', 'ЗаказПокупателя.xml');
+    const documentNode = new MetadataNode({ label: 'ЗаказПокупателя', nodeKind: 'Document', xmlPath: documentXmlPath }, vscode.TreeItemCollapsibleState.None);
 
     // Неизвестная ссылка: валидный канонический синтаксис («Справочники.НетТакого»),
     // но такого справочника нет ни в дереве, ни в ChildObjects конфигурации —
     // paths.resolveNode бросает исключение (перехват в wrap), гейт не должен сработать.
     const spyFail = createSpy();
     const { tools: toolsFail } = registerAllTools(withSpiedGate(spyFail, {
-      treeProvider: createNodeResolvingTreeProvider({ objectNodes: [subsystemNode, catalogNode] }),
+      treeProvider: createNodeResolvingTreeProvider({ objectNodes: [subsystemNode, catalogNode, documentNode] }),
     }));
     const editContentFail = toolsFail.get('onecdev_edit_subsystem_content');
     assert.ok(editContentFail, 'onecdev_edit_subsystem_content должен быть зарегистрирован');
@@ -1126,18 +1129,38 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
     assert.strictEqual(isErrorResult(failResult), true, 'добавление неизвестной ссылки должно вернуть ошибку tool-а');
     assertGateNotFired(spyFail, 'edit_subsystem_content failure');
 
-    // Успех: добавляем реально существующий в ChildObjects справочник по каноническому пути.
+    // Английская форма не документована и отвергается каноном ещё до чтения файлов.
+    const englishResult = await Promise.resolve(editContentFail.handler({ path: 'Подсистема.Продажи', add: ['Catalog.Товары'] }));
+    assert.strictEqual(isErrorResult(englishResult), true, 'английская ссылка Catalog.X должна отвергаться');
+    assert.ok(extractText(englishResult).includes('Catalog'), `ошибка должна указывать на английский сегмент: ${extractText(englishResult)}`);
+    assertGateNotFired(spyFail, 'edit_subsystem_content english alias rejection');
+
+    // Успех: документированный канонический вход из двух типов объектов.
     const spyOk = createSpy();
     const { tools: toolsOk } = registerAllTools(withSpiedGate(spyOk, {
-      treeProvider: createNodeResolvingTreeProvider({ objectNodes: [subsystemNode, catalogNode] }),
+      treeProvider: createNodeResolvingTreeProvider({ objectNodes: [subsystemNode, catalogNode, documentNode] }),
     }));
     const editContentOk = toolsOk.get('onecdev_edit_subsystem_content');
     assert.ok(editContentOk);
-    const okResult = await Promise.resolve(editContentOk.handler({ path: 'Подсистема.Продажи', add: ['Справочники.Товары'] }));
+    const okResult = await Promise.resolve(editContentOk.handler({
+      path: 'Подсистема.Продажи',
+      add: ['Справочники.Товары', 'Документы.ЗаказПокупателя'],
+    }));
     assert.ok(!isErrorResult(okResult), `добавление известной ссылки не должно падать: ${extractText(okResult)}`);
-    const okParsed = JSON.parse(extractText(okResult)) as { changedFiles: string[] };
+    const okParsed = JSON.parse(extractText(okResult)) as {
+      changed: boolean;
+      added: string[];
+      contentRefs: string[];
+      changedFiles: string[];
+    };
+    assert.strictEqual(okParsed.changed, true, 'добавление новых объектов должно менять состав подсистемы');
+    assert.deepStrictEqual(okParsed.added, ['Catalog.Товары', 'Document.ЗаказПокупателя']);
+    assert.deepStrictEqual(okParsed.contentRefs, ['Catalog.Товары', 'Document.ЗаказПокупателя']);
     assert.ok(okParsed.changedFiles.length > 0, 'успешное изменение состава подсистемы должно вернуть непустой changedFiles');
     assertGateFired(spyOk, okParsed.changedFiles, 'edit_subsystem_content success');
+    const subsystemXml = fs.readFileSync(subsystemXmlPath, 'utf-8');
+    assert.ok(subsystemXml.includes('Catalog.Товары') && subsystemXml.includes('Document.ЗаказПокупателя'),
+      'Content подсистемы должен содержать ссылки на добавленные объекты');
 
     fs.rmSync(configRoot, { recursive: true, force: true });
   });

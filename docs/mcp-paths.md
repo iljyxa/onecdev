@@ -657,7 +657,7 @@ SDK): **98 инструментов** (72 прямых + 1 корневой add 
 | `onecdev_compile_form` | Перезаписывает Form.xml из JSON DSL. | как `form_info` |
 | `onecdev_edit_form` | Точечное редактирование формы. | как `form_info` |
 | `onecdev_compile_subsystem` | Создаёт подсистему и регистрирует в родителе. | `parentPath = Конфигурация / Расширение / Подсистема.X` |
-| `onecdev_edit_subsystem_content` | Меняет Content подсистемы. | `Подсистема.X.Y` |
+| `onecdev_edit_subsystem_content` | Меняет Content подсистемы. | `path` — `Подсистема.X.Y`; `add`/`remove` — канонические пути объектов (`Справочники.X`, `Документы.X`); английские ссылки `Catalog.X` отвергаются |
 | `onecdev_edit_command_interface` | Hide/show/place/order в CommandInterface.xml подсистемы. | `Подсистема.X.Y` |
 | `onecdev_validate_command_interface` | Валидирует CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_role_info` | Права, RLS и шаблоны из Rights.xml. | `Роли.X` |
