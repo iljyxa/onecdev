@@ -194,7 +194,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 72 прямых + 56 add-tools.
+ * вызываются. Без debug-контроллера возвращает 72 прямых + 12 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -493,7 +493,7 @@ export function disposeCfAuditHarness(ctx: McpAuditContext): void {
   removeTempDir(ctx.root);
 }
 
-// ─── Add-tools стенд (56 инструментов McpAddToolsRegistration) ─────────────
+// ─── Add-tools стенд (12 инструментов McpAddToolsRegistration) ─────────────
 
 const addToolNodes = new Map<string, MetadataNode>();
 
@@ -983,54 +983,11 @@ async function callError(ctx: McpAuditContext, tool: string, args: Record<string
   expectToolError(result, tool);
 }
 
-// Явный перечень корневых add-tools (45) — не выводится из ROOT_ADD_KINDS,
-// чтобы добавление нового корневого типа без сценария проваливало матрицу.
+// Явный перечень корневых add-tools: после #352 все корни добавляются через
+// один onecdev_add_metadata с обязательным kind. Не выводится из ROOT_ADD_KINDS,
+// чтобы потеря регистрации корневого tool проваливала полноту матрицы.
 const ADD_ROOT_TOOL_NAMES = [
-  'onecdev_add_subsystem',
-  'onecdev_add_common_module',
-  'onecdev_add_session_parameter',
-  'onecdev_add_role',
-  'onecdev_add_common_attribute',
-  'onecdev_add_exchange_plan',
-  'onecdev_add_filter_criterion',
-  'onecdev_add_event_subscription',
-  'onecdev_add_scheduled_job',
-  'onecdev_add_functional_option',
-  'onecdev_add_functional_options_parameter',
-  'onecdev_add_defined_type',
-  'onecdev_add_settings_storage',
-  'onecdev_add_common_form',
-  'onecdev_add_common_command',
-  'onecdev_add_command_group',
-  'onecdev_add_common_template',
-  'onecdev_add_common_picture',
-  'onecdev_add_xdto_package',
-  'onecdev_add_web_service',
-  'onecdev_add_http_service',
-  'onecdev_add_ws_reference',
-  'onecdev_add_integration_service',
-  'onecdev_add_style_item',
-  'onecdev_add_style',
-  'onecdev_add_language',
-  'onecdev_add_constant',
-  'onecdev_add_catalog',
-  'onecdev_add_document',
-  'onecdev_add_document_journal',
-  'onecdev_add_document_numerator',
-  'onecdev_add_sequence',
-  'onecdev_add_enum',
-  'onecdev_add_report',
-  'onecdev_add_data_processor',
-  'onecdev_add_chart_of_characteristic_types',
-  'onecdev_add_chart_of_accounts',
-  'onecdev_add_chart_of_calculation_types',
-  'onecdev_add_information_register',
-  'onecdev_add_accumulation_register',
-  'onecdev_add_accounting_register',
-  'onecdev_add_calculation_register',
-  'onecdev_add_business_process',
-  'onecdev_add_task',
-  'onecdev_add_external_data_source',
+  'onecdev_add_metadata',
 ] as const;
 
 const ADD_CHILD_TOOL_NAMES = [
@@ -1049,24 +1006,36 @@ const ADD_CHILD_TOOL_NAMES = [
 
 const addScenarioObjects = new Map<string, McpToolAudit>();
 
-ADD_ROOT_TOOL_NAMES.forEach((tool, index) => {
-  const objectName = `АудитОбъект${String(index + 1).padStart(2, '0')}`;
-  addScenarioObjects.set(tool, {
-    tool,
-    group: 'add',
-    harness: 'add',
-    scenarios: [
-      success(`${tool}: добавляет корневой объект ${objectName}`, async (ctx) => {
-        const args: Record<string, unknown> = { name: objectName };
-        if (tool === 'onecdev_add_common_template') {
-          args.templateType = 'Табличный документ';
-        }
-        const data = await callOk(ctx, tool, args) as { success?: boolean; changedFiles?: string[] };
-        assert.strictEqual(data.success, true, `${tool}: success=false`);
-        assert.ok((data.changedFiles ?? []).length > 0, `${tool}: changedFiles пуст`);
-      }),
-    ],
-  });
+addScenarioObjects.set('onecdev_add_metadata', {
+  tool: 'onecdev_add_metadata',
+  group: 'add',
+  harness: 'add',
+  scenarios: [
+    success('add_metadata: добавляет корневой справочник', async (ctx) => {
+      const data = await callOk(ctx, 'onecdev_add_metadata', {
+        kind: 'Справочник',
+        name: 'АудитОбъект01',
+      }) as { success?: boolean; changedFiles?: string[] };
+      assert.strictEqual(data.success, true, 'add_metadata(Справочник): success=false');
+      assert.ok((data.changedFiles ?? []).length > 0, 'add_metadata(Справочник): changedFiles пуст');
+    }),
+    success('add_metadata: общий макет с templateType', async (ctx) => {
+      const data = await callOk(ctx, 'onecdev_add_metadata', {
+        kind: 'Общий макет',
+        name: 'АудитОбъект02',
+        templateType: 'Табличный документ',
+      }) as { success?: boolean; changedFiles?: string[] };
+      assert.strictEqual(data.success, true, 'add_metadata(Общий макет): success=false');
+      assert.ok((data.changedFiles ?? []).length > 0, 'add_metadata(Общий макет): changedFiles пуст');
+    }),
+    error('add_metadata: неизвестная configuration', async (ctx) => {
+      await callError(ctx, 'onecdev_add_metadata', {
+        kind: 'Справочник',
+        name: 'АудитОшибка',
+        configuration: 'НетТакойКонфигурации',
+      });
+    }),
+  ],
 });
 
 const addChildScenarios: Record<(typeof ADD_CHILD_TOOL_NAMES)[number], readonly McpToolScenario[]> = {
@@ -1157,20 +1126,6 @@ for (const tool of ADD_CHILD_TOOL_NAMES) {
     group: 'add',
     harness: 'add',
     scenarios: addChildScenarios[tool],
-  });
-}
-
-// Дополнительный ошибочный сценарий корневого add-tool (неизвестная конфигурация).
-const catalogAddAudit = addScenarioObjects.get('onecdev_add_catalog');
-if (catalogAddAudit) {
-  addScenarioObjects.set('onecdev_add_catalog', {
-    ...catalogAddAudit,
-    scenarios: [
-      ...catalogAddAudit.scenarios,
-      error('add_catalog: неизвестная configuration', async (ctx) => {
-        await callError(ctx, 'onecdev_add_catalog', { name: 'АудитОшибка', configuration: 'НетТакойКонфигурации' });
-      }),
-    ],
   });
 }
 
