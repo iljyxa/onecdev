@@ -56,6 +56,7 @@ const TEMPLATE_TYPE_ALIASES: Readonly<Record<string, TemplateType>> = {
   'текст': 'TextDocument',
   'htmldocument': 'HTMLDocument',
   'htmlдокумент': 'HTMLDocument',
+  'html': 'HTMLDocument',
   'binarydata': 'BinaryData',
   'двоичныеданные': 'BinaryData',
   'datacompositionappearancetemplate': 'DataCompositionAppearanceTemplate',
@@ -627,7 +628,12 @@ function normalizeTemplateTypeInput(value: unknown): TemplateType | undefined {
   }
   throw new Error(
     `Неподдерживаемый тип макета "${value}". Допустимы: ` +
-    'Табличный документ, Текстовый документ, HTML, Двоичные данные, СКД, Графическая схема, Внешняя компонента.',
+    'Табличный документ (SpreadsheetDocument), Текстовый документ (TextDocument), ' +
+    'HTML-документ (HTMLDocument), Двоичные данные (BinaryData), ' +
+    'Схема компоновки данных (DataCompositionSchema), ' +
+    'Макет оформления компоновки данных (DataCompositionAppearanceTemplate), ' +
+    'Графическая схема (GraphicalSchema), Внешняя компонента (AddIn); ' +
+    'алиасы: mxl, скд, текст, html.',
   );
 }
 
