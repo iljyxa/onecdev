@@ -57,34 +57,28 @@ const jsonSchemaOf = (schema: z.ZodType): Record<string, unknown> => {
 
 interface CompactSchemaOptions {
   readonly maxDepth: number;
-  readonly maxProps: number;
   readonly rootDescription: string;
 }
 
 const COMPACT_SCHEMA_OPTIONS: Record<DslKind, CompactSchemaOptions> = {
   form: {
     maxDepth: 1,
-    maxProps: 16,
     rootDescription: 'Form DSL: onecdev_get_dsl_schema(kind="form").',
   },
   'form-edit': {
     maxDepth: 1,
-    maxProps: 16,
     rootDescription: 'Form edit DSL: onecdev_get_dsl_schema(kind="form-edit").',
   },
   mxl: {
     maxDepth: 2,
-    maxProps: 16,
     rootDescription: 'MXL DSL: onecdev_get_dsl_schema(kind="mxl").',
   },
   skd: {
     maxDepth: 1,
-    maxProps: 16,
     rootDescription: 'SKD DSL: onecdev_get_dsl_schema(kind="skd").',
   },
   'skd-edit': {
     maxDepth: 1,
-    maxProps: 16,
     rootDescription: 'Аргументы onecdev_edit_skd: onecdev_get_dsl_schema(kind="skd-edit").',
   },
 };
@@ -114,10 +108,9 @@ const stripSchemaDescriptions = (node: unknown): unknown => {
  */
 export function compactJsonSchemaOf(schema: z.ZodType, kind: DslKind): Record<string, unknown> {
   const options = COMPACT_SCHEMA_OPTIONS[kind];
-  const full = jsonSchemaOf(schema);
-  const defs = (full.$defs ?? {}) as Record<string, Record<string, unknown>>;
-  const root = stripSchemaDescriptions(full) as Record<string, unknown>;
-  delete root.$defs;
+  const stripped = stripSchemaDescriptions(jsonSchemaOf(schema)) as Record<string, unknown>;
+  const defs = (stripped.$defs ?? {}) as Record<string, Record<string, unknown>>;
+  delete stripped.$defs;
 
   const walk = (record: Record<string, unknown>, depth: number): unknown => {
     if (typeof record.$ref === 'string') {
@@ -133,18 +126,10 @@ export function compactJsonSchemaOf(schema: z.ZodType, kind: DslKind): Record<st
     }
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(record)) {
-      if (key === '$defs' || key === 'description' || key === 'examples' || key === '$schema') {
-        continue;
-      }
       if (key === 'properties' || key === 'patternProperties') {
         const props: Record<string, unknown> = {};
-        let count = 0;
         for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
-          if (depth >= 1 && count >= options.maxProps) {
-            break;
-          }
           props[propName] = walk(propSchema as Record<string, unknown>, depth + 1);
-          count++;
         }
         result[key] = props;
       } else if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames') {
@@ -158,7 +143,7 @@ export function compactJsonSchemaOf(schema: z.ZodType, kind: DslKind): Record<st
     return result;
   };
 
-  const compact = walk(root, 0) as Record<string, unknown>;
+  const compact = walk(stripped, 0) as Record<string, unknown>;
   compact.description = options.rootDescription;
   return compact;
 }
