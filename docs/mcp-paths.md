@@ -918,6 +918,8 @@ post-mutation путём, что и прежние add-tools. Каноничес
 удалённых файлов (`changedFiles`), относительные пути конфликтов (`conflicts`), машиночитаемые конфликты
 (`conflictDetails`), `warnings`, `messages`, а при отложенном решении — `decision`; для повтора уже
 применённого решения — `replay: true`. При `busy` название занятой операции указано в `messages`.
+Длительные вызовы при переданном `_meta.progressToken` сопровождаются heartbeat-уведомлениями
+`notifications/progress` (см. [mcp-server-lifecycle.md](./mcp-server-lifecycle.md)).
 
 - **`lock`.** Повторный нерекурсивный захват собственной единицы (`state: 'own'` и захват не опровергнут
   сервером) идемпотентен: возвращает `done` без `confirm` и без запуска Конфигуратора. Если нужен
