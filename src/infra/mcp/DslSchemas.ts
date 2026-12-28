@@ -55,9 +55,130 @@ const jsonSchemaOf = (schema: z.ZodType): Record<string, unknown> => {
   return rest;
 };
 
-/** Поле-аргумент MCP с полной JSON Schema внутри `tools/list`, но без ранней валидации SDK: ошибки DSL формирует сервис на русском с путём и ссылкой на справку. */
-export function documentedDsl(schema: z.ZodType): z.ZodAny {
-  return z.any().meta(jsonSchemaOf(schema));
+interface CompactSchemaOptions {
+  readonly maxDepth: number;
+  readonly maxProps: number;
+  readonly rootDescription: string;
+}
+
+const COMPACT_SCHEMA_OPTIONS: Record<DslKind, CompactSchemaOptions> = {
+  form: {
+    maxDepth: 2,
+    maxProps: 16,
+    rootDescription: 'Form DSL для onecdev_compile_form. Полная схема и примеры: onecdev_get_dsl_schema(kind="form").',
+  },
+  'form-edit': {
+    maxDepth: 2,
+    maxProps: 16,
+    rootDescription: 'Form edit DSL для onecdev_edit_form. Полная схема и примеры: onecdev_get_dsl_schema(kind="form-edit").',
+  },
+  mxl: {
+    maxDepth: 2,
+    maxProps: 16,
+    rootDescription: 'MXL DSL для onecdev_compile_mxl. Полная схема и примеры: onecdev_get_dsl_schema(kind="mxl").',
+  },
+  skd: {
+    maxDepth: 1,
+    maxProps: 16,
+    rootDescription: 'SKD DSL для onecdev_compile_skd. Полная схема и примеры: onecdev_get_dsl_schema(kind="skd").',
+  },
+  'skd-edit': {
+    maxDepth: 1,
+    maxProps: 16,
+    rootDescription: 'Аргументы onecdev_edit_skd. Полная схема и примеры: onecdev_get_dsl_schema(kind="skd-edit").',
+  },
+};
+
+const stripSchemaDescriptions = (node: unknown): unknown => {
+  if (Array.isArray(node)) {
+    return node.map(stripSchemaDescriptions);
+  }
+  if (node !== null && typeof node === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (key === 'description' || key === 'examples' || key === '$schema') {
+        continue;
+      }
+      result[key] = stripSchemaDescriptions(value);
+    }
+    return result;
+  }
+  return node;
+};
+
+/**
+ * Компактная JSON Schema для `tools/list` в рамках бюджета каталога (#352):
+ * сохраняет структуру верхних уровней, `required`, `enum` и типы, но убирает
+ * подробные описания полей и ограничивает глубину/число вложенных свойств.
+ * Полная схема с описаниями и примерами отдаётся `onecdev_get_dsl_schema`.
+ */
+export function compactJsonSchemaOf(schema: z.ZodType, kind: DslKind): Record<string, unknown> {
+  const options = COMPACT_SCHEMA_OPTIONS[kind];
+  const full = jsonSchemaOf(schema);
+  const defs = (full.$defs ?? {}) as Record<string, unknown>;
+  const root = stripSchemaDescriptions(full);
+  if (root !== null && typeof root === 'object') {
+    delete (root as Record<string, unknown>).$defs;
+  }
+
+  const walk = (node: unknown, depth: number): unknown => {
+    if (Array.isArray(node)) {
+      return node.map((item) => walk(item, depth));
+    }
+    if (node === null || typeof node !== 'object') {
+      return node;
+    }
+    const record = node as Record<string, unknown>;
+    if (typeof record.$ref === 'string') {
+      const name = record.$ref.replace('#/$defs/', '');
+      return walk(defs[name] ?? {}, depth);
+    }
+    if (depth > options.maxDepth) {
+      const collapsed: Record<string, unknown> = {};
+      if (record.type !== undefined) {collapsed.type = record.type;}
+      if (record.enum !== undefined) {collapsed.enum = record.enum;}
+      if (record.required !== undefined && record.type === 'object') {collapsed.required = record.required;}
+      return collapsed;
+    }
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (key === '$defs' || key === 'description' || key === 'examples' || key === '$schema') {
+        continue;
+      }
+      if (key === 'properties' || key === 'patternProperties') {
+        if (value !== null && typeof value === 'object') {
+          const props: Record<string, unknown> = {};
+          let count = 0;
+          for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
+            if (depth >= 1 && count >= options.maxProps) {
+              break;
+            }
+            props[propName] = walk(propSchema, depth + 1);
+            count++;
+          }
+          result[key] = props;
+        }
+      } else if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames') {
+        result[key] = value !== null && typeof value === 'object' ? walk(value, depth + 1) : value;
+      } else {
+        result[key] = value;
+      }
+    }
+    return result;
+  };
+
+  const compact = walk(root, 0) as Record<string, unknown>;
+  compact.description = options.rootDescription;
+  return compact;
+}
+
+/**
+ * Поле-аргумент MCP с компактной JSON Schema внутри `tools/list`, но без
+ * ранней валидации SDK: ошибки DSL формирует сервис на русском с путём и
+ * ссылкой на справку.
+ */
+export function documentedDsl(schema: z.ZodType, kind: DslKind): z.ZodAny {
+  return z.any().meta(compactJsonSchemaOf(schema, kind));
 }
 
 const text = (description: string) => z.string().describe(description);
@@ -421,11 +542,9 @@ export const SKD_EDIT_OPERATION_FORMATS: readonly SkdOperationFormat[] = [
   { operation: 'remove-filter', valueFormat: 'Поле (левая часть сравнения) в варианте', example: 'Номенклатура' },
 ];
 
-export const SKD_EDIT_VALUE_DESCRIPTION = [
-  'Значение операции onecdev_edit_skd. Формат зависит от operation:',
-  ...SKD_EDIT_OPERATION_FORMATS.map(({ operation, valueFormat, example }) =>
-    `${operation}: ${valueFormat}${example ? ` (пример: ${example})` : ''}`),
-].join('; ');
+export const SKD_EDIT_VALUE_DESCRIPTION =
+  'Значение операции; формат зависит от operation (add-field, set-query, ...). '
+  + 'Полные форматы и примеры: onecdev_get_dsl_schema(kind="skd-edit").';
 
 export const skdEditArgsSchema = z.object({
   operation: skdEditOperationSchema.describe('Операция точечной правки СКД.'),

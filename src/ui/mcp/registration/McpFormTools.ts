@@ -35,11 +35,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_form_info',
     {
       title: 'Информация о форме',
-      description: [
-        'Возвращает структуру управляемой формы: иерархию элементов, реквизиты,',
-        'команды и события. Принимает канонический путь формы:',
-        'Справочники.Контрагенты.Форма.ФормаСписка или общую форму ОбщиеФормы.X.',
-      ].join(' '),
+      description: 'Структура управляемой формы: элементы, реквизиты, команды, события. path: Справочники.Контрагенты.Форма.ФормаСписка или ОбщиеФормы.X.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -58,13 +54,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_validate_form',
     {
       title: 'Валидировать форму',
-      description: [
-        'Проверяет Form.xml: версию, уникальность ID внутри каждого пространства нумерации',
-        '(элементы формы / реквизиты / команды / колонки таблицы отдельно — не по всему файлу),',
-        'DataPath, CommandName, события, callType, типы. Регион <BaseForm> (копия базовой формы',
-        'в расширении) из проверки уникальности исключается целиком. Принимает канонический путь',
-        'формы: Справочники.Контрагенты.Форма.ФормаСписка или ОбщиеФормы.X.',
-      ].join(' '),
+      description: 'Проверяет Form.xml: версию, уникальность ID в пространствах нумерации (BaseForm исключается), DataPath, события, типы. path формы.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -82,12 +72,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_add_form',
     {
       title: 'Добавить форму',
-      description: [
-        'Создаёт управляемую форму у объекта: Forms/<Имя>.xml, Form.xml, Module.bsl,',
-        'регистрирует <Form>Имя</Form> в ChildObjects.',
-        'parentPath — канонический путь объекта-владельца (Справочники.Контрагенты);',
-        'name — идентификатор формы 1С (ФормаЭлемента/ФормаСписка/…).',
-      ].join(' '),
+      description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы.',
       inputSchema: z.object({
         parentPath: z.string(),
         name: z.string(),
@@ -119,11 +104,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_remove_form',
     {
       title: 'Удалить форму',
-      description: [
-        'Удаляет форму у объекта: каталог формы, дескриптор Forms/<Имя>.xml,',
-        'снимает регистрацию из ChildObjects и очищает DefaultForm/DefaultObjectForm/…',
-        'Принимает канонический путь формы: Справочники.Контрагенты.Форма.ФормаСписка.',
-      ].join(' '),
+      description: 'Удаляет форму: каталог, Forms/<Имя>.xml, ChildObjects и DefaultForm. path: Справочники.Контрагенты.Форма.ФормаСписка.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -151,16 +132,11 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_compile_form',
     {
       title: 'Скомпилировать форму',
-      description: [
-        'Перезаписывает Form.xml из JSON DSL (целиком).',
-        'Для создания новой формы с регистрацией в объекте и Module.bsl используй onecdev_add_form.',
-        'Принимает канонический путь существующей формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
-        'JSON Schema, допустимые поля и примеры: onecdev_get_dsl_schema(kind="form").',
-      ].join(' '),
+      description: 'Перезаписывает Form.xml из JSON DSL definition целиком. Новую форму создавай через onecdev_add_form. JSON Schema: onecdev_get_dsl_schema(kind="form"). path существующей формы.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        definition: documentedDsl(formCompileDefinitionSchema).optional(),
+        definition: documentedDsl(formCompileDefinitionSchema, 'form').optional(),
         fromObject: z.boolean().optional(),
       }),
       annotations: {
@@ -184,16 +160,11 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_edit_form',
     {
       title: 'Изменить форму',
-      description: [
-        'Точечно добавляет элементы, реквизиты, команды и события в существующий Form.xml.',
-        'Не перезаписывает форму целиком (в отличие от compile).',
-        'Принимает канонический путь формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
-        'JSON Schema, допустимые поля и примеры: onecdev_get_dsl_schema(kind="form-edit").',
-      ].join(' '),
+      description: 'Точечно добавляет элементы, реквизиты, команды и события в Form.xml (без перезаписи целиком). JSON Schema: onecdev_get_dsl_schema(kind="form-edit"). path формы.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
-        definition: documentedDsl(formEditDefinitionSchema),
+        definition: documentedDsl(formEditDefinitionSchema, 'form-edit'),
       }),
       annotations: {
         destructiveHint: true,

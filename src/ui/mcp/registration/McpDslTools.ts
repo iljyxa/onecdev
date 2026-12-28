@@ -16,9 +16,9 @@ export function registerDslTools(server: McpServer, deps: McpRegistrationDeps): 
     'onecdev_get_dsl_schema',
     {
       title: 'Схема JSON DSL',
-      description: 'Возвращает JSON Schema, примеры и справку по JSON DSL инструментов onecdev_compile_form/edit_form/compile_mxl/compile_skd/edit_skd.',
+      description: 'JSON Schema, примеры и справка по DSL форм, MXL и СКД (kind: form, form-edit, mxl, skd, skd-edit).',
       inputSchema: z.object({
-        kind: z.enum(DSL_KINDS).describe('Вид DSL: form (compile_form), form-edit (edit_form), mxl (compile_mxl), skd (compile_skd), skd-edit (edit_skd: аргументы и форматы value по операциям).'),
+        kind: z.enum(DSL_KINDS).describe('Вид DSL: form, form-edit, mxl, skd, skd-edit.'),
       }),
       annotations: {
         destructiveHint: false,

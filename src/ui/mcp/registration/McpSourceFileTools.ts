@@ -18,7 +18,7 @@ export function registerSourceFileTools(server: McpServer, deps: McpRegistration
     'onecdev_list_metadata_files',
     {
       title: 'Список файлов исходных метаданных',
-      description: 'Перечисляет реально существующие файлы исходных метаданных выбранного узла: XML объектов, дескрипторы и тела форм, дескрипторы и содержимое макетов, Rights.xml, CommandInterface.xml и вспомогательные XML. Возвращает относительные пути от корня конфигурации, вид файла, формат, размер и признак читаемости. Принимает канонический путь узла.',
+      description: 'Перечисляет существующие файлы исходных метаданных узла (канонический path): relativePath, fileKind, формат, размер, читаемость; пагинация offset/limit. .bsl и бинарные файлы не читаются.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -36,7 +36,7 @@ export function registerSourceFileTools(server: McpServer, deps: McpRegistration
     'onecdev_read_metadata_file',
     {
       title: 'Чтение файла исходных метаданных',
-      description: 'Возвращает сырой текст файла исходных метаданных узла по каноническому пути: XML объекта, дескриптор или тело формы, дескриптор или содержимое макета, Rights.xml, CommandInterface.xml, вспомогательный XML/HTML/TXT. Укажите ровно одно из fileKind (структурный вид файла) или relativePath (путь из onecdev_list_metadata_files). Поддерживает постраничное чтение по строкам (offset/limit), сообщает размер, BOM, EOL и признак усечения. Бинарные файлы и BSL-модули не читаются.',
+      description: 'Читает сырой текст файла исходных метаданных по каноническому path. Укажи ровно одно: fileKind или relativePath (из onecdev_list_metadata_files). Пагинация offset/limit; возвращает размер, BOM, EOL, усечение. .bsl и бинарные файлы не читаются.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
