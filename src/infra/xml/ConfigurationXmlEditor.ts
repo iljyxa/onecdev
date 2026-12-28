@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
 import { getObjectLocationFromXml } from '../fs/ObjectLocation';
+import { renamePathWithRetries } from '../fs/PathRemoval';
 import { ObjectXmlReader } from './ObjectXmlReader';
 import {
   detectRootObjectKind,
@@ -277,16 +278,16 @@ export class ConfigurationXmlEditor {
 
     const changedFiles: string[] = [configXmlPath];
     if (isDeep) {
-      fs.renameSync(oldDirPath, newDirPath);
+      renamePathWithRetries(oldDirPath, newDirPath);
       const oldNameXmlInNewDir = path.join(newDirPath, `${oldObjectName}.xml`);
       if (fs.existsSync(oldNameXmlInNewDir)) {
-        fs.renameSync(oldNameXmlInNewDir, newDeepXmlPath);
+        renamePathWithRetries(oldNameXmlInNewDir, newDeepXmlPath);
       }
       changedFiles.push(newDirPath);
     }
 
     if (fs.existsSync(oldFilePath)) {
-      fs.renameSync(oldFilePath, newFilePath);
+      renamePathWithRetries(oldFilePath, newFilePath);
     }
     if (!isDeep || !fs.existsSync(newDeepXmlPath)) {
       writeTextFilePreservingBomAndEol(newFilePath, objectXml, objectXmlUpdated);
