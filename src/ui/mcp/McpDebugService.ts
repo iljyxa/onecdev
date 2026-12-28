@@ -262,7 +262,7 @@ export class McpDebugService implements DebugToolOperations {
       this.requireActive(owned);
       owned.points.replace(args.debugId, location);
       return this.snapshot(owned);
-    });
+    }, true);
   }
 
   async threads(args: DebugToolArguments<'threads'>): Promise<unknown> {
@@ -330,7 +330,7 @@ export class McpDebugService implements DebugToolOperations {
       owned.state.requireStop(args.threadId, args.stopId);
       await this.client(owned).step(args.threadId, args.kind, args.stopId);
       return this.snapshot(owned);
-    });
+    }, true);
   }
 
   continue(args: DebugToolArguments<'continue'>): Promise<unknown> {
@@ -340,7 +340,7 @@ export class McpDebugService implements DebugToolOperations {
       owned.state.requireStop(args.threadId, args.stopId);
       await this.client(owned).continue(args.threadId, args.scope, args.stopId);
       return this.snapshot(owned);
-    });
+    }, true);
   }
 
   stop(args: DebugToolArguments<'stop'>): Promise<unknown> {
@@ -359,8 +359,13 @@ export class McpDebugService implements DebugToolOperations {
     });
   }
 
-  private mutate<T>(owned: OwnedSession, operation: string, args: { requestId: string }, run: () => Promise<T>): Promise<T> {
-    return this.reserve(operation, args, () => this.safe(() => owned.state.mutate(args.requestId, JSON.stringify(args), run)));
+  private mutate<T>(owned: OwnedSession, operation: string, args: { requestId: string }, run: () => Promise<T>, activeOnly = false): Promise<T> {
+    return this.reserve(operation, args, () => this.safe(() => {
+      // Команды исполнения отсекаются до очереди мутаций, чтобы не ждать
+      // восстановления точек остановленного/переданного сеанса.
+      if (activeOnly) { this.requireActive(owned); }
+      return owned.state.mutate(args.requestId, JSON.stringify(args), run);
+    }));
   }
 
   private async safe<T>(run: () => Promise<T>): Promise<T> {
