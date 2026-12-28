@@ -2,6 +2,7 @@ import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
 import { escapeXmlAttribute, escapeXmlText, unescapeXml, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
+import { validateMxlXmlStructure } from './mxl/MxlXmlValidation';
 
 const SPREADSHEET_NS = 'http://v8.1c.ru/8.2/data/spreadsheet';
 
@@ -223,45 +224,8 @@ export class MxlTemplateService {
     if (!/<document\b/.test(xml) || !xml.includes(`xmlns="${SPREADSHEET_NS}"`)) {
       push('error', `Ожидается document в пространстве имён ${SPREADSHEET_NS}.`);
     }
-    const rows = parseRows(xml);
-    const height = readInt(xml, 'height') || rows.length;
-    const columns = Number(/<columns>[\s\S]*?<size>(\d+)<\/size>/.exec(xml)?.[1] ?? 0);
-    const formatCount = countTags(xml, 'format');
-    const fontCount = countTags(xml, 'font');
-    const lineCount = countTags(xml, 'line');
-    const maxRow = Math.max(-1, ...rows.map((row) => row.index));
-    if (height < maxRow + 1) {
-      push('error', `height=${String(height)}, но максимальный индекс строки ${String(maxRow)}.`);
-    } else {
-      push('ok', `height покрывает строки: ${String(height)}.`);
-    }
-    for (const row of rows) {
-      for (const cell of row.cells) {
-        if (columns > 0 && cell.column >= columns) {
-          push('error', `Строка ${String(row.index)}: колонка ${String(cell.column)} вне диапазона ${String(columns)}.`);
-        }
-        if (cell.format > formatCount) {
-          push('error', `Строка ${String(row.index)}: формат ${String(cell.format)} больше палитры ${String(formatCount)}.`);
-        }
-      }
-    }
-    for (const index of parseNumericTags(xml, 'font')) {
-      if (index >= fontCount) {
-        push('error', `Ссылка на шрифт ${String(index)} вне палитры ${String(fontCount)}.`);
-      }
-    }
-    for (const index of [...parseNumericTags(xml, 'leftBorder'), ...parseNumericTags(xml, 'topBorder'), ...parseNumericTags(xml, 'rightBorder'), ...parseNumericTags(xml, 'bottomBorder')]) {
-      if (index >= lineCount) {
-        push('error', `Ссылка на линию ${String(index)} вне палитры ${String(lineCount)}.`);
-      }
-    }
-    for (const area of parseNamedAreas(xml)) {
-      if (area.beginRow !== -1 && area.beginRow >= height) {
-        push('error', `Область ${area.name}: beginRow вне диапазона.`);
-      }
-      if (area.endRow !== -1 && area.endRow >= height) {
-        push('error', `Область ${area.name}: endRow вне диапазона.`);
-      }
+    for (const issue of validateMxlXmlStructure(xml)) {
+      push(issue.severity, issue.message);
     }
     return buildValidationResult(templatePath, issues, maxErrors);
   }
@@ -753,10 +717,6 @@ function inferFillType(cellXml: string): string {
 
 function countTags(xml: string, tagName: string): number {
   return (xml.match(new RegExp(`<${tagName}\\b`, 'g')) ?? []).length;
-}
-
-function parseNumericTags(xml: string, tagName: string): number[] {
-  return [...xml.matchAll(new RegExp(`<${tagName}>(\\d+)<\\/${tagName}>`, 'g'))].map((match) => Number(match[1]));
 }
 
 function truncate(items: readonly string[], max: number): string {

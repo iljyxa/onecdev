@@ -9,13 +9,13 @@ export interface LocalizedStringXmlValue {
 }
 
 /** Возвращает верхнеуровневые дочерние элементы секции `<Properties>` в порядке XML. */
-export function extractTopLevelPropertiesChildren(xml: string): { tag: string; inner: string }[] {
+export function extractTopLevelPropertiesChildren(xml: string): { tag: string; inner: string; attrs: string }[] {
   const block = extractFirstBalancedBlock(xml, 'Properties');
   if (!block) {
     return [];
   }
 
-  const result: { tag: string; inner: string }[] = [];
+  const result: { tag: string; inner: string; attrs: string }[] = [];
   let pos = 0;
   const s = block;
 
@@ -45,9 +45,10 @@ export function extractTopLevelPropertiesChildren(xml: string): { tag: string; i
     const tagName = openMatch[1];
     const openFullLen = openMatch[0].length;
     const isEmptyElement = openMatch[0].trimEnd().endsWith('/>');
+    const attrs = openMatch[0].slice(tagName.length + 1, isEmptyElement ? -2 : -1);
 
     if (isEmptyElement) {
-      result.push({ tag: tagName, inner: '' });
+      result.push({ tag: tagName, inner: '', attrs });
       pos += openFullLen;
       continue;
     }
@@ -58,7 +59,7 @@ export function extractTopLevelPropertiesChildren(xml: string): { tag: string; i
       break;
     }
 
-    result.push({ tag: tagName, inner: s.slice(innerStart, innerEnd) });
+    result.push({ tag: tagName, inner: s.slice(innerStart, innerEnd), attrs });
     pos = innerEnd + `</${tagName}>`.length;
   }
 

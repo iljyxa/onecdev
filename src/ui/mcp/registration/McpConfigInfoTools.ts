@@ -39,7 +39,7 @@ export function registerConfigInfoTools(server: McpServer, deps: McpRegistration
     'onecdev_validate_configuration',
     {
       title: 'Валидировать конфигурацию',
-      description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage и enum-значения. path: Конфигурация или Расширение.',
+      description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage, enum-значения и XDTO-типы значений свойств объектов. path: Конфигурация или Расширение.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

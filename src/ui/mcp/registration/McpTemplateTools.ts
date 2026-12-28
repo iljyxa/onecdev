@@ -37,7 +37,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_validate_mxl',
     {
       title: 'Валидировать MXL-макет',
-      description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, области. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
+      description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

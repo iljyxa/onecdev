@@ -6,6 +6,7 @@ import { ObjectXmlReader } from './ObjectXmlReader';
 import { escapeRegExp, extractMainChildObjectsInnerXml, findChildElementsFullXmlInBlock } from './XmlUtils';
 import { findDisallowedTypedFieldProperties, type TypeAwarePropertyOwnerKind } from './TypedFieldPropertyRules';
 import { resolveMetadataObjectPath } from './MetadataInfoService';
+import { validateMetadataPropertyValues } from './properties/PropertyValueValidation';
 
 export type MetadataValidationSeverity = 'error' | 'warning' | 'info';
 
@@ -123,6 +124,7 @@ export class MetadataValidationService {
     validateChildTags(object.tag, object.children, add, xmlPath);
     validateDuplicateChildren(object.children, add, xmlPath);
     validateTypedFieldProperties(object.tag, xml, add, xmlPath);
+    validateObjectPropertyValues(xml, add, xmlPath);
     validateAuxiliaryFiles(xmlPath, object.children, add);
     if (options.detailed) {
       add({ severity: 'info', code: 'parsed', message: `Объект прочитан: ${object.tag}.${object.name}`, path: xmlPath });
@@ -237,6 +239,21 @@ function validateTypedFieldProperties(
       // определяется, допустимы ли у колонки свойства заполнения.
       report('Attribute', column.name, findDisallowedTypedFieldProperties(column.xml, 'Column', ownerKind), section.name);
     }
+  }
+}
+
+function validateObjectPropertyValues(
+  xml: string,
+  add: (issue: MetadataValidationIssue) => void,
+  xmlPath: string
+): void {
+  for (const issue of validateMetadataPropertyValues(xml)) {
+    add({
+      severity: issue.severity,
+      code: issue.code,
+      message: issue.message,
+      path: xmlPath,
+    });
   }
 }
 

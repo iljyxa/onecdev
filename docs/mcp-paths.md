@@ -629,7 +629,7 @@ SDK): **98 инструментов** (72 прямых + 1 корневой add 
 | `onecdev_resolve_path` | Нормализует путь и проверяет существование узла. | любой канон |
 | `onecdev_list_supported_types` | Реестр платформенных типов по контексту. | — |
 | `onecdev_configuration_info` | Свойства и счётчики ChildObjects. | `Конфигурация` / `Расширение` |
-| `onecdev_validate_configuration` | Валидирует Configuration.xml и ChildObjects. | `Конфигурация` / `Расширение` |
+| `onecdev_validate_configuration` | Валидирует Configuration.xml, ChildObjects и XDTO-типы значений свойств объектов (локализованный Comment, boolean, составные). | `Конфигурация` / `Расширение` |
 | `onecdev_metadata_info` | Структура объекта: реквизиты, ТЧ, формы, команды, макеты. | `Справочники.X`, `Документы.X`, … |
 | `onecdev_validate_metadata` | Валидирует XML объекта (поддерживает массив `paths`). | `Справочники.X` или массив |
 | `onecdev_list_metadata_files` | Реально существующие файлы исходных метаданных узла: относительные пути, `fileKind`, `format`, размер, читаемость; пагинация. `.bsl` не попадает. См. §6.8. | любой канон узла |
@@ -637,7 +637,7 @@ SDK): **98 инструментов** (72 прямых + 1 корневой add 
 | `onecdev_subsystem_info` | Свойства подсистемы, состав, дерево, CommandInterface. | `Подсистема.X.Y` |
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
-| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа. | как `mxl_info` |
+| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа: индексы (NaN/null/пустые), диапазоны строк и колонок, палитры, формулы, именованные области. | как `mxl_info` |
 | `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. | как `mxl_info` |
 | `onecdev_decompile_mxl` | Возвращает JSON DSL по существующему MXL. | как `mxl_info` |
 | `onecdev_skd_info` | Сводка СКД: наборы, поля, итоги, параметры, варианты. | `Отчеты.X.Макет.ОсновнаяСхема` |
