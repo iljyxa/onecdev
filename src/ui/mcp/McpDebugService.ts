@@ -401,14 +401,16 @@ export class McpDebugService implements DebugToolOperations {
   private snapshot(owned: OwnedSession) {
     const snapshot = owned.state.snapshot();
     const nextActions = snapshot.state === 'stopped' ? ['stack', 'threads', 'step', 'continue', 'stop'] : snapshot.state === 'running' ? ['threads', 'wait', 'stop'] : snapshot.state === 'starting' ? ['wait', 'stop'] : snapshot.state === 'stopping' ? ['wait'] : [];
-    return { ...snapshot, origin: owned.origin, breakpoints: owned.points.snapshot(snapshot.debugId), nextActions };
+    const terminal = snapshot.state === 'terminated' || snapshot.state === 'failed';
+    const breakpoints = owned.origin === 'handoff' && terminal ? [] : owned.points.snapshot(snapshot.debugId);
+    return { ...snapshot, origin: owned.origin, breakpoints, nextActions };
   }
 
   private finish(owned: OwnedSession, failed = false): void {
     owned.state.finish(failed);
     if (owned.origin === 'launch') { this.points.clear(owned.state.debugId); }
     this.detachPoints(owned);
-    if (owned.session) { this.bySession.delete(owned.session.id); }
+    if (owned.session && this.bySession.get(owned.session.id) === owned) { this.bySession.delete(owned.session.id); }
   }
 
   dispose(): Promise<void> {

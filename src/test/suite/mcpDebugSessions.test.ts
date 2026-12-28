@@ -478,6 +478,88 @@ suite('McpDebugService: передача ручного сеанса и изол
     assert.equal((serviceA.status({ debugId: 'manual-1' }) as Snapshot).state, 'terminated');
   });
 
+  test('терминальное DAP-событие сбрасывает access granted до onTerminate', async () => {
+    accessAllowed = true;
+    trusted = true;
+    const fixture = await createManual('manual-dap-terminated', true);
+    await grantTo(serviceA, fixture);
+    assert.equal((serviceA.status({ debugId: 'manual-dap-terminated' }) as Snapshot).access, 'granted');
+    events.fire({ session: fixture.manual.session, direction: 'response', message: { type: 'event', event: 'terminated' } });
+    const byProtocol = serviceA.status({ debugId: 'manual-dap-terminated' }) as Snapshot;
+    assert.equal(byProtocol.state, 'terminated');
+    assert.equal(byProtocol.access, 'denied');
+    assert.ok(registry.grantForSession('manual-dap-terminated'));
+    terminated.fire(fixture.manual.session);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((serviceA.status({ debugId: 'manual-dap-terminated' }) as Snapshot).access, 'denied');
+    assert.equal(registry.grantForSession('manual-dap-terminated'), undefined);
+  });
+
+  test('снимок отозванного handoff не показывает точки нового владельца', async () => {
+    const fixture = await createManual('manual-points', true);
+    await grantTo(serviceA, fixture);
+    await coordinator.revoke('manual-points');
+    const revokedA = serviceA.status({ debugId: 'manual-points' }) as Snapshot;
+    assert.equal(revokedA.state, 'terminated');
+    assert.deepStrictEqual(revokedA.breakpoints, []);
+    await grantTo(serviceB, fixture);
+    const pointsB = await serviceB.set_breakpoints({
+      debugId: 'manual-points', requestId: 'points-b', configuration, path: canonical, lines: [7],
+    }) as Snapshot;
+    assert.deepStrictEqual(pointsB.breakpoints.map(point => point.requestedLine), [7]);
+    const oldA = serviceA.status({ debugId: 'manual-points' }) as Snapshot;
+    assert.equal(oldA.state, 'terminated');
+    assert.deepStrictEqual(oldA.breakpoints, []);
+    const currentB = serviceB.status({ debugId: 'manual-points' }) as Snapshot;
+    assert.deepStrictEqual(currentB.breakpoints.map(point => point.requestedLine), [7]);
+    await coordinator.revoke('manual-points');
+  });
+
+  test('повторная передача во время отзыва отклоняется, а старая очистка не портит новую передачу', async () => {
+    const fixture = await createManual('manual-regrant', true);
+    await grantTo(serviceA, fixture);
+    await serviceA.set_breakpoints({
+      debugId: 'manual-regrant', requestId: 'regrant-bp', configuration, path: canonical, lines: [5],
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    fixture.sent.length = 0;
+    fixture.control.paused = true;
+    const revoking = coordinator.revoke('manual-regrant');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fixture.sent.length, 1);
+    assert.equal(fixture.control.pending.length, 1);
+    const nextCode = await requestCode(serviceB);
+    await assert.rejects(coordinator.grant(fixture.manual.session, nextCode), errorCode('HANDOFF_CONFLICT'));
+    assert.deepStrictEqual(coordinator.listPending().map(item => item.code), [nextCode]);
+    assert.equal(registry.grantForSession('manual-regrant'), undefined);
+    assert.deepStrictEqual((serviceB.status({}) as { sessions: Snapshot[] }).sessions, []);
+
+    fixture.control.paused = false;
+    for (const release of fixture.control.pending.splice(0)) { release(); }
+    await revoking;
+    assert.equal((serviceA.status({ debugId: 'manual-regrant' }) as Snapshot).state, 'terminated');
+    await coordinator.grant(fixture.manual.session, nextCode);
+    const grantedB = serviceB.status({ debugId: 'manual-regrant' }) as Snapshot;
+    assert.equal(grantedB.origin, 'handoff');
+    assert.equal(grantedB.state, 'stopped');
+
+    await serviceA.dispose();
+    const beforeEvent = serviceB.status({ debugId: 'manual-regrant' }) as Snapshot;
+    fireProtocol(fixture, 'response', { type: 'event', event: 'thread', body: { threadId: 2, reason: 'started' } });
+    const afterEvent = serviceB.status({ debugId: 'manual-regrant' }) as Snapshot;
+    assert.ok(afterEvent.revision > beforeEvent.revision);
+    assert.ok(afterEvent.threads.some(thread => thread.threadId === 2));
+
+    fixture.sent.length = 0;
+    await coordinator.revoke('manual-regrant');
+    const revokedB = serviceB.status({ debugId: 'manual-regrant' }) as Snapshot;
+    assert.equal(revokedB.state, 'terminated');
+    assert.equal(revokedB.access, 'denied');
+    assert.equal(revokedB.origin, 'handoff');
+    assert.equal(registry.grantForSession('manual-regrant'), undefined);
+    assert.deepStrictEqual(fixture.points.snapshot('manual-regrant'), []);
+  });
+
   test('закрытие MCP-подключения с активным переданным сеансом оставляет отладку живой и восстанавливает точки', async () => {
     const fixture = await createManual('manual-1', true);
     await grantTo(serviceA, fixture);

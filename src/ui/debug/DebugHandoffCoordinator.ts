@@ -45,6 +45,7 @@ interface Owner {
 
 export class DebugHandoffCoordinator implements DebugHandoffHost, vscode.Disposable {
   private readonly owners = new Map<string, Owner>();
+  private readonly revoking = new Set<string>();
   private readonly subscription: vscode.Disposable;
   private disposed = false;
 
@@ -109,6 +110,10 @@ export class DebugHandoffCoordinator implements DebugHandoffHost, vscode.Disposa
     if (!manual) {
       this.log('Отклонена выдача управления: сеанс не является ручным');
       throw new Error('Сеанс отладки не является ручным');
+    }
+    if (this.revoking.has(session.id)) {
+      this.log('Выдача управления отладкой отклонена: сеанс ещё освобождается');
+      throw new DebugHandoffError('HANDOFF_CONFLICT', 'Сеанс отладки ещё освобождается');
     }
     let grant: DebugHandoffGrant;
     try {
@@ -189,10 +194,13 @@ export class DebugHandoffCoordinator implements DebugHandoffHost, vscode.Disposa
     if (!owner) {
       return;
     }
+    this.revoking.add(sessionId);
     try {
       await owner.handlers.onRevoke(sessionId);
     } catch {
       this.log('Ошибка владельца при отзыве управления отладкой');
+    } finally {
+      this.revoking.delete(sessionId);
     }
   }
 

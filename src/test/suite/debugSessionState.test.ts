@@ -339,4 +339,103 @@ suite('DebugSessionState: передача состояния', () => {
       assert.equal(target.snapshot().state, failed ? 'failed' : 'terminated');
     }
   });
+
+  test('capture и restore переносят executing: поздний отказ восстанавливает остановки', () => {
+    const source = new DebugSessionState('source');
+    source.markRunning();
+    source.syncThreads([{ id: 1, name: 'A' }, { id: 2, name: 'B' }]);
+    source.observe('response', event('stopped', { threadId: 1, allThreadsStopped: true, reason: 'pause' }));
+    source.observe('request', request('next', 7, { threadId: 1 }));
+    const transfer = source.capture();
+    assert.deepStrictEqual(transfer.executing, [{
+      seq: 7,
+      threadId: 1,
+      all: true,
+      stops: [[1, 'pause'], [2, 'pause']],
+      allStoppedReason: 'pause',
+    }]);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(transfer)), transfer);
+
+    const target = new DebugSessionState('target');
+    target.markRunning();
+    target.restore(transfer);
+    assert.equal(target.snapshot().state, 'running');
+    target.observe('response', response('next', 7, false));
+    const restored = target.snapshot();
+    assert.equal(restored.state, 'stopped');
+    assert.equal(restored.threads[0]?.reason, 'pause');
+    assert.equal(restored.threads[1]?.reason, 'pause');
+    assert.ok(restored.threads.every(thread => thread.stopId));
+    assert.equal(target.capture().allStoppedReason, 'pause');
+  });
+
+  test('capture опускает executing при пустом реестре и переносит вариант без threadId и allStoppedReason', () => {
+    const idle = new DebugSessionState('idle');
+    idle.markRunning();
+    idle.syncThreads([{ id: 1, name: 'A' }]);
+    const empty = idle.capture();
+    assert.equal('executing' in empty, false);
+
+    const source = new DebugSessionState('source');
+    source.markRunning();
+    source.syncThreads([{ id: 1, name: 'A' }]);
+    source.observe('response', event('stopped', { threadId: 1, reason: 'breakpoint' }));
+    source.observe('request', request('continue', 9, {}));
+    const transfer = source.capture();
+    assert.ok(transfer.executing);
+    assert.equal(transfer.executing.length, 1);
+    assert.equal('threadId' in transfer.executing[0], false);
+    assert.equal('allStoppedReason' in transfer.executing[0], false);
+    assert.equal(transfer.executing[0].all, true);
+    assert.deepStrictEqual(transfer.executing[0].stops, [[1, 'breakpoint']]);
+
+    const target = new DebugSessionState('target');
+    target.markRunning();
+    target.restore(transfer);
+    target.observe('response', response('continue', 9, false));
+    assert.equal(target.snapshot().state, 'stopped');
+    assert.equal(target.snapshot().threads[0]?.reason, 'breakpoint');
+  });
+
+  test('копии executing в capture и restore изолированы от внешних мутаций', () => {
+    const source = new DebugSessionState('source');
+    source.markRunning();
+    source.syncThreads([{ id: 1, name: 'A' }, { id: 2, name: 'B' }]);
+    source.observe('response', event('stopped', { threadId: 1, allThreadsStopped: true, reason: 'pause' }));
+    source.observe('request', request('next', 3, { threadId: 1, singleThread: true }));
+    const transfer = source.capture();
+    const saved = JSON.stringify(transfer);
+    source.observe('response', event('thread', { threadId: 1, reason: 'exited' }));
+    assert.equal(JSON.stringify(transfer), saved);
+
+    const target = new DebugSessionState('target');
+    target.markRunning();
+    target.restore(transfer);
+    assert.ok(transfer.executing);
+    const entry = transfer.executing[0];
+    entry.stops[0][1] = 'mutated';
+    entry.allStoppedReason = 'mutated';
+    entry.threadId = 2;
+    transfer.threads[0].name = 'mutated';
+    target.observe('response', response('next', 3, false));
+    assert.equal(target.snapshot().threads[0]?.name, 'A');
+    assert.equal(target.snapshot().threads[0]?.reason, 'pause');
+    assert.equal(target.capture().allStoppedReason, 'pause');
+  });
+
+  test('терминальное DAP-событие сбрасывает доступ granted-сессии в denied', () => {
+    for (const name of ['terminated', 'exited']) {
+      const state = new DebugSessionState('granted', 'granted');
+      state.markRunning();
+      state.observe('response', event(name));
+      assert.equal(state.snapshot().state, 'terminated');
+      assert.equal(state.snapshot().access, 'denied');
+      state.setAccess('granted');
+      assert.equal(state.snapshot().access, 'denied');
+    }
+    const failed = new DebugSessionState('failed', 'granted');
+    failed.markRunning();
+    failed.finish(true);
+    assert.equal(failed.snapshot().access, 'denied');
+  });
 });

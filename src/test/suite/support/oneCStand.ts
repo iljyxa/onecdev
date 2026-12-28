@@ -150,16 +150,20 @@ export function windowsProcessesMatching(fragment: string): WindowsProcess[] {
  * Процессы, принадлежащие конкретной пробе: клиент/служебные процессы с путём
  * временной ИБ в командной строке либо dbgs с --ownerPID этого адаптера.
  */
+export function isWindowsStandCommandLine(commandLine: string | null | undefined, isolatedBase: string, ownerPid?: number): boolean {
+  if (!commandLine) { return false; }
+  const command = commandLine.toLowerCase();
+  if (command.includes(isolatedBase.toLowerCase())) { return true; }
+  if (ownerPid === undefined) { return false; }
+  const pid = String(ownerPid);
+  const pattern = new RegExp(`(?:^|\\s)--ownerpid=(?:${pid}|"${pid}"|'${pid}')(?=\\s|$)`);
+  return pattern.test(command);
+}
+
 export function windowsStandProcesses(isolatedBase: string, ownerPid?: number): number[] {
-  const base = isolatedBase.toLowerCase();
-  const owner = ownerPid === undefined ? undefined : `--ownerpid=${String(ownerPid)}`;
   return windowsProcesses()
     .filter(item => item.ProcessId !== process.pid)
-    .filter(item => {
-      const command = item.CommandLine?.toLowerCase();
-      if (!command) { return false; }
-      return command.includes(base) || (owner !== undefined && command.includes(owner));
-    })
+    .filter(item => isWindowsStandCommandLine(item.CommandLine, isolatedBase, ownerPid))
     .map(item => item.ProcessId);
 }
 

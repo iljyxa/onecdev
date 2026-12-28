@@ -568,6 +568,46 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(registry.get(third.id), undefined);
   });
 
+  test('debug-команды берут контроллер выбранного проекта из services с откатом на переданный primary', async () => {
+    const calls: string[] = [];
+    const stub = (name: string): DebugSessionController => ({
+      start: () => { calls.push(`${name}:start`); return Promise.resolve(undefined); },
+      importAdapter: () => { calls.push(`${name}:importAdapter`); return Promise.resolve(); },
+      handOffToAgent: () => { calls.push(`${name}:handOff`); return Promise.resolve(); },
+      revokeHandoff: () => { calls.push(`${name}:revoke`); return Promise.resolve(); },
+    }) as unknown as DebugSessionController;
+    const selected = stub('selected');
+    const primary = stub('primary');
+    const commands: [string, string][] = [
+      ['start', 'start'],
+      ['importAdapter', 'importAdapter'],
+      ['handoffToAgent', 'handOff'],
+      ['revokeHandoff', 'revoke'],
+    ];
+    const expected = (name: string): string[] => commands.map(([, method]) => `${name}:${method}`);
+    const selectedSubscriptions: vscode.Disposable[] = [];
+    try {
+      registerDbCommands(
+        { subscriptions: selectedSubscriptions } as vscode.ExtensionContext,
+        { debugSessionController: selected } as CommandServices,
+        primary,
+      );
+      for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
+      assert.deepStrictEqual(calls, expected('selected'));
+    } finally {
+      for (const disposable of selectedSubscriptions) { disposable.dispose(); }
+    }
+    calls.length = 0;
+    const fallbackSubscriptions: vscode.Disposable[] = [];
+    try {
+      registerDbCommands({ subscriptions: fallbackSubscriptions } as vscode.ExtensionContext, {} as CommandServices, primary);
+      for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
+      assert.deepStrictEqual(calls, expected('primary'));
+    } finally {
+      for (const disposable of fallbackSubscriptions) { disposable.dispose(); }
+    }
+  });
+
   test('команды передачи отладки объявлены, маршрутизируются и освобождают координатор при closeAll', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf-8')) as {
       contributes: { commands: { command: string; title: string }[] };

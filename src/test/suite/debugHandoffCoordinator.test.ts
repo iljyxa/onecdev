@@ -290,6 +290,40 @@ suite('DebugHandoffCoordinator', () => {
     coordinator.dispose();
   });
 
+  test('grant во время незавершённого отзыва отклоняется без расхода кода заявки', async () => {
+    const manual = createManual('manual-1');
+    const { coordinator, registry } = createCoordinator({ manuals: [manual] });
+    let releaseRevoke!: () => void;
+    const revokeGate = new Promise<void>(resolve => { releaseRevoke = resolve; });
+    const granted: string[] = [];
+    let revokeStarted = false;
+    const owner = coordinator.register({
+      onGrant: session => { granted.push(session.id); },
+      onRevoke: () => { revokeStarted = true; return revokeGate; },
+    });
+    await coordinator.grant(manual.session, owner.request().code);
+    const retryCode = owner.request().code;
+    const revoking = coordinator.revoke(manual.session.id);
+    assert.equal(revokeStarted, true);
+    let settled = false;
+    const attempt = coordinator.grant(manual.session, retryCode).then(
+      () => { settled = true; },
+      (error: unknown) => { settled = true; throw error; },
+    );
+    await assert.rejects(attempt, (error: unknown) => error instanceof DebugHandoffError && error.code === 'HANDOFF_CONFLICT');
+    assert.equal(settled, true);
+    assert.deepStrictEqual(granted, [manual.session.id]);
+    assert.equal(registry.grantForSession(manual.session.id), undefined);
+    assert.deepStrictEqual(coordinator.listPending().map(item => item.code), [retryCode]);
+
+    releaseRevoke();
+    await revoking;
+    await coordinator.grant(manual.session, retryCode);
+    assert.deepStrictEqual(granted, [manual.session.id, manual.session.id]);
+    assert.ok(registry.grantForSession(manual.session.id));
+    coordinator.dispose();
+  });
+
   test('подписка на завершение сеанса уведомляет владельца, dispose снимает её и очищает состояние', async () => {
     const manual = createManual('manual-1');
     const { coordinator, registry } = createCoordinator({ manuals: [manual], withDiagnostics: false });

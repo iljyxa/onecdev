@@ -7,6 +7,7 @@ import { DebugAdapterProcess, spawnAdapterProcess, type AdapterSpawn, type Debug
 import { terminateAdapterProcess } from '../../infra/debug/AdapterProcessTree';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
 import type { AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
+import { isWindowsStandCommandLine } from './support/oneCStand';
 
 const runner = String.raw`#!/usr/bin/env node
 let buffer=Buffer.alloc(0);const fs=require('fs');
@@ -246,5 +247,24 @@ suite('Процесс DAP отладчика: реальный локальны�
       await proc.adapter.shutdown();
       assert.equal(proc.lease.state,'closed');
     } finally {if(previous===undefined){delete process.env.ONEC_DEBUG_TEST_HANG;}else{process.env.ONEC_DEBUG_TEST_HANG=previous;}}
+  });
+});
+
+suite('Стенд oneC: предикат процессов по ownerPID', () => {
+  const base = 'C:\\Temp\\stand-1';
+  test('сопоставляет ownerPID только целиком и не путает 1232 с 12320', () => {
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID=1232', base, 1232), true);
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID=12320', base, 1232), false);
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID=91232', base, 1232), false);
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID="1232" --addr=127.0.0.1', base, 1232), true);
+    assert.equal(isWindowsStandCommandLine("dbgs.exe --ownerPID='1232'", base, 1232), true);
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID=1232x', base, 1232), false);
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID="1232"x', base, 1232), false);
+    assert.equal(isWindowsStandCommandLine('\t--ownerPID=1232\t--notify=x', base, 1232), true);
+    assert.equal(isWindowsStandCommandLine('dbgs.exe --ownerPID=1232', base), false);
+    assert.equal(isWindowsStandCommandLine('1cv8.exe /F"c:\\temp\\STAND-1\\db"', base, 1232), true);
+    assert.equal(isWindowsStandCommandLine('1cv8.exe /Fother', base, 1232), false);
+    assert.equal(isWindowsStandCommandLine(undefined, base, 1232), false);
+    assert.equal(isWindowsStandCommandLine('', base, 1232), false);
   });
 });

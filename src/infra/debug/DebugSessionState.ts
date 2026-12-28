@@ -4,7 +4,8 @@ export type DebugState = 'starting' | 'running' | 'stopped' | 'stopping' | 'term
 export type DebugAccess = 'granted' | 'denied';
 export interface DebugThread { threadId: number; name?: string; stopId?: string; reason?: string }
 export interface DebugSessionSnapshot { debugId: string; state: DebugState; revision: number; threads: DebugThread[]; access: DebugAccess }
-export interface DebugStateTransfer { state: 'running' | 'stopped'; threads: DebugThread[]; allStoppedReason?: string; }
+export interface DebugExecutionTransfer { seq: number; threadId?: number; all: boolean; stops: [number, string | undefined][]; allStoppedReason?: string }
+export interface DebugStateTransfer { state: 'running' | 'stopped'; threads: DebugThread[]; allStoppedReason?: string; executing?: DebugExecutionTransfer[] }
 export interface DebugReference { threadId: number; dapId: number }
 interface ScopedReference extends DebugReference { stopId: string }
 interface Mutation { signature: string; result: Promise<unknown> }
@@ -45,6 +46,15 @@ export class DebugSessionState {
       state: this.state,
       threads: [...this.threads.values()].map(thread => ({ ...thread })),
       ...(this.allStoppedReason === undefined ? {} : { allStoppedReason: this.allStoppedReason }),
+      ...(this.executing.size === 0 ? {} : {
+        executing: [...this.executing].map(([seq, execution]) => ({
+          seq,
+          ...(execution.threadId === undefined ? {} : { threadId: execution.threadId }),
+          all: execution.all,
+          stops: [...execution.stops].map(([threadId, reason]) => [threadId, reason] as [number, string | undefined]),
+          ...(execution.allStoppedReason === undefined ? {} : { allStoppedReason: execution.allStoppedReason }),
+        })),
+      }),
     };
   }
 
@@ -61,6 +71,14 @@ export class DebugSessionState {
     this.frames.clear();
     this.variables.clear();
     this.executing.clear();
+    for (const entry of value.executing ?? []) {
+      this.executing.set(entry.seq, {
+        ...(entry.threadId === undefined ? {} : { threadId: entry.threadId }),
+        all: entry.all,
+        stops: new Map(entry.stops.map(([threadId, reason]) => [threadId, reason] as [number, string | undefined])),
+        ...(entry.allStoppedReason === undefined ? {} : { allStoppedReason: entry.allStoppedReason }),
+      });
+    }
     this.touch();
   }
 
@@ -186,7 +204,7 @@ export class DebugSessionState {
 
   markRunning(): void { if (this.state === 'starting') { this.state = 'running'; this.touch(); } }
   markStopping(): void { if (!this.terminal && this.state !== 'stopping') { this.state = 'stopping'; this.clearStops(); this.touch(); } }
-  finish(failed = false): void { if (!this.terminal) { this.state = failed ? 'failed' : 'terminated'; this.clearStops(); this.touch(); } }
+  finish(failed = false): void { if (!this.terminal) { this.state = failed ? 'failed' : 'terminated'; this.access = 'denied'; this.clearStops(); this.touch(); } }
   private clearStops(): void {
     this.allStoppedReason = undefined;
     this.frames.clear(); this.variables.clear(); this.executing.clear();
