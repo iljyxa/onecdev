@@ -164,7 +164,12 @@ function createHarness(options: { withExtension?: boolean } = {}): Harness {
   const treeProvider = new MetadataTreeProvider(entries, vscode.Uri.file(EXTENSION_ROOT), cacheRoot, undefined, undefined, repositoryService);
   const target: RepositoryTarget = { configRoot, configKind: 'cf', displayName: 'ТорговыйУчет' };
 
-  const services = createServices({ treeProvider, repositoryService, cfePatchMethodService: new CfePatchMethodService() });
+  const services = createServices({
+    treeProvider,
+    repositoryService,
+    cfePatchMethodService: new CfePatchMethodService(),
+    workspaceFolder: { uri: vscode.Uri.file(workspaceRoot), name: 'fixture', index: 0 },
+  });
   const server = new V8McpServer(services, new ConfigurationXmlEditor(), workspaceRoot, '0.0.0-test');
   const mock = createMockServer();
   (server as unknown as { registerTools(mcp: unknown): void }).registerTools(mock);
@@ -611,6 +616,43 @@ suite('MCP: onecdev_cfe_patch_method проходит шлюз поддержк�
       const noForm = callTool(harness, 'onecdev_cfe_patch_method', patchArgs(harness, 'Справочники.Контрагенты.Форма.НетТакой.МодульФормы'));
       assert.strictEqual(isErrorResult(noForm), true, extractText(noForm));
       assert.ok(!fs.existsSync(path.join(harness.extensionRoot, 'Catalogs', 'Контрагенты', 'Forms')));
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  test('относительный extensionPath разрешается от корня workspace, выход из workspace отклоняется (issue #347)', () => {
+    const harness = createHarness({ withExtension: true });
+    try {
+      const moduleFile = path.join(harness.extensionRoot, 'Catalogs', 'Контрагенты', 'Ext', 'ObjectModule.bsl');
+      assert.ok(!fs.existsSync(moduleFile), 'фикстура: модуля объекта у заимствованного справочника нет');
+
+      const relative = callTool(harness, 'onecdev_cfe_patch_method', {
+        extensionPath: path.join('src', 'cfe', 'EVOLC'),
+        path: OBJECT_MODULE,
+        methodName: 'ПередЗаписьюОтнос',
+        interceptorType: 'Before',
+      });
+      assert.strictEqual(isErrorResult(relative), false, `ожидался успех, получено: ${extractText(relative)}`);
+      assert.ok(fs.readFileSync(moduleFile, 'utf-8').includes('ПередЗаписьюОтнос'));
+
+      const dotRelative = callTool(harness, 'onecdev_cfe_patch_method', {
+        extensionPath: './src/cfe/EVOLC',
+        path: OBJECT_MODULE,
+        methodName: 'ПослеЗаписиОтнос',
+        interceptorType: 'After',
+      });
+      assert.strictEqual(isErrorResult(dotRelative), false, `ожидался успех, получено: ${extractText(dotRelative)}`);
+      assert.ok(fs.readFileSync(moduleFile, 'utf-8').includes('ПослеЗаписиОтнос'));
+
+      const outside = callTool(harness, 'onecdev_cfe_patch_method', {
+        extensionPath: path.join('..', 'outside-extension'),
+        path: OBJECT_MODULE,
+        methodName: 'Внешний',
+        interceptorType: 'Before',
+      });
+      assert.strictEqual(isErrorResult(outside), true);
+      assert.match(extractText(outside), /вне рабочего пространства/);
     } finally {
       harness.dispose();
     }

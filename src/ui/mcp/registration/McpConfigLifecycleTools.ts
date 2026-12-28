@@ -113,8 +113,8 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     },
     (args) => gate.wrap(() => {
       const target = gate.resolveWorkspaceWriteTarget(args.outputDir);
-      gate.assertOptionalPathInScope(args.configPath, target, 'configPath');
-      const result = target.services.configurationScaffoldService.createExtension({ ...args, outputDir: target.path });
+      const configPath = gate.assertOptionalPathInScope(args.configPath, target, 'configPath');
+      const result = target.services.configurationScaffoldService.createExtension({ ...args, outputDir: target.path, configPath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
       gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
@@ -188,12 +188,13 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         ));
       }
       return gate.wrapAsync(async () => withConfigurationOperationLock(services.configurationOperationGuard, 'MCP: загрузка конфигурации из файла', async () => {
+        const resolvedInputFile = gate.resolveWorkspaceInputPath(inputFile, 'inputFile');
         let failureReason = '';
         const loaded = await runLoadConfigurationFromCf({
           workspaceFolder: services.workspaceFolder,
           outputChannel: services.outputChannel,
           secrets: services.projectSecretStorage,
-          inputFile,
+          inputFile: resolvedInputFile,
           extensionName,
           silent: true,
           onFailureReason: reason => { failureReason = reason; },
@@ -235,7 +236,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         // конфигурации» залило бы СТАРЫЕ файлы обратно в базу поверх
         // только что загруженного CF.
         return {
-          inputFile,
+          inputFile: resolvedInputFile,
           extensionName: extensionName ?? '',
           databaseConfigurationUpdated: applied,
           projectSourcesOutdated: true,
@@ -316,11 +317,12 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         ));
       }
       return gate.wrapAsync(async () => withConfigurationOperationLock(services.configurationOperationGuard, 'MCP: загрузка всех расширений из CFE', async () => {
+        const resolvedInputDir = gate.resolveWorkspaceInputPath(inputDir, 'inputDir');
         const result = await runLoadAllExtensionsFromCfe({
           workspaceFolder: services.workspaceFolder,
           outputChannel: services.outputChannel,
           secrets: services.projectSecretStorage,
-          inputDir,
+          inputDir: resolvedInputDir,
           createMissing: createMissing ?? false,
           silent: true,
         });
@@ -372,7 +374,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         // менялись, а пометка заставила бы «обновить изменённые конфигурации»
         // залить СТАРЫЕ файлы обратно в базу поверх загруженного.
         return {
-          inputDir,
+          inputDir: resolvedInputDir,
           loaded,
           applied,
           notInDirectory: report.notInDirectory,
@@ -408,12 +410,12 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     },
     ({ configRoot, extensionRoot: requestedRoot, typeName, objectName, formName, childTag, childName }) => gate.wrap(() => {
       const target = gate.resolveWorkspaceWriteTarget(requestedRoot);
-      gate.assertOptionalPathInScope(configRoot, target, 'configRoot');
+      const resolvedConfigRoot = gate.assertOptionalPathInScope(configRoot, target, 'configRoot');
       const result = formName
-        ? target.services.cfeBorrowService.borrowForm(configRoot, target.path, typeName, objectName, formName)
+        ? target.services.cfeBorrowService.borrowForm(resolvedConfigRoot, target.path, typeName, objectName, formName)
         : childTag && childName
-          ? target.services.cfeBorrowService.borrowChild(configRoot, target.path, typeName, objectName, childTag, childName)
-          : target.services.cfeBorrowService.borrowObject(configRoot, target.path, typeName, objectName);
+          ? target.services.cfeBorrowService.borrowChild(resolvedConfigRoot, target.path, typeName, objectName, childTag, childName)
+          : target.services.cfeBorrowService.borrowObject(resolvedConfigRoot, target.path, typeName, objectName);
       // CfeBorrowService сигналит провал исключением (перехват в wrap), а при
       // alreadyBorrowed возвращает пустой files — гейт по списку изменённых файлов.
       gate.afterMutationIfSucceeded(result.files, true, target.services);
@@ -440,12 +442,13 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     },
     ({ path: canonical, ...rest }) => gate.wrap(() => {
       const modulePath = canonicalToLegacyModulePath(canonical);
+      const target = gate.resolveWorkspaceWriteTarget(rest.extensionPath);
       // Модуль пишется в расширение, загруженное в проект: единица (объект или форма) обязана
       // быть в его дереве и проходить ту же проверку поддержки и захвата, что и UI (#54).
-      gate.assertNodeContentEditable(paths.resolveNode(cfeModuleOwnerCanonical(canonical), rest.extensionPath));
-      const result = services.cfePatchMethodService.addMethodInterceptor({ ...rest, modulePath });
+      gate.assertNodeContentEditable(paths.resolveNode(cfeModuleOwnerCanonical(canonical), target.path));
+      const result = target.services.cfePatchMethodService.addMethodInterceptor({ ...rest, extensionPath: target.path, modulePath });
       // Сервис бросает исключение при провале (перехват в wrap); дошли сюда — успех.
-      gate.afterMutationIfSucceeded(result.changedFiles);
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
       return result;
     })
   );
@@ -461,7 +464,13 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         mode: z.enum(['overview', 'transfer']).optional(),
       }),
     },
-    (args) => gate.wrap(() => services.cfeDiffService.analyze(args))
+    (args) => gate.wrap(() => {
+      const extensionPath = gate.resolveWorkspaceInputPath(args.extensionPath, 'extensionPath');
+      const configPath = args.configPath === undefined
+        ? undefined
+        : gate.resolveWorkspaceInputPath(args.configPath, 'configPath');
+      return services.cfeDiffService.analyze({ ...args, extensionPath, configPath });
+    })
   );
 
   server.registerTool(
