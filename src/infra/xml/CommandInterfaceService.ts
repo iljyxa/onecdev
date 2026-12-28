@@ -288,9 +288,11 @@ function resolveCommandInterfacePath(inputPath: string, allowMissing = false): s
   if (fs.existsSync(ciPath) && fs.statSync(ciPath).isDirectory()) {
     ciPath = path.join(ciPath, 'Ext', 'CommandInterface.xml');
   }
+  const parentDir = path.dirname(ciPath);
+  // Ext может быть именем самой подсистемы — её XML находится рядом с каталогом.
   if (!fs.existsSync(ciPath) && path.basename(ciPath) === 'CommandInterface.xml'
-    && path.basename(path.dirname(ciPath)) !== 'Ext') {
-    const extCandidate = path.join(path.dirname(ciPath), 'Ext', 'CommandInterface.xml');
+    && (path.basename(parentDir) !== 'Ext' || fs.existsSync(`${parentDir}.xml`))) {
+    const extCandidate = path.join(parentDir, 'Ext', 'CommandInterface.xml');
     if (fs.existsSync(extCandidate) || allowMissing) {
       ciPath = extCandidate;
     }

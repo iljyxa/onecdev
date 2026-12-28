@@ -187,6 +187,27 @@ suite('SubsystemToolsService и CommandInterfaceService', () => {
     }
   });
 
+  test('короткий путь CommandInterface.xml поддерживает подсистему с именем Ext', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ci-subsystem-ext-'));
+    try {
+      const subsystem = new SubsystemToolsService().compile({ outputDir: root, definition: { name: 'Ext' } });
+      const home = path.join(path.dirname(subsystem.subsystemPath), 'Ext');
+      const shortPath = path.join(home, 'CommandInterface.xml');
+      const ciPath = path.join(home, 'Ext', 'CommandInterface.xml');
+      const service = new CommandInterfaceService();
+      const operations = [{ operation: 'hide', value: 'Catalog.Товары.StandardCommand.Create' }] as const;
+      const result = service.edit({ ciPath: shortPath, createIfMissing: true, operations });
+      assert.strictEqual(result.ciPath, ciPath);
+      assert.ok(fs.existsSync(ciPath));
+      assert.ok(!fs.existsSync(shortPath));
+      assert.strictEqual(service.info({ ciPath: shortPath }).ciPath, ciPath);
+      assert.strictEqual(service.validate({ ciPath: shortPath }).ciPath, ciPath);
+      assert.deepStrictEqual(service.edit({ ciPath: shortPath, operations }).changedFiles, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('созданный CommandInterface.xml сохраняется при загрузке и выгрузке платформой 1С', function () {
     if (process.env.V8_ONEC_INTEGRATION !== '1') {
       this.skip();
