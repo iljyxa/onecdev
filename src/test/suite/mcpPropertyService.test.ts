@@ -841,6 +841,71 @@ suite('McpPropertyService', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test('rename_metadata: повторяет EPERM/EBUSY при переименовании каталога корневого объекта (#342)', function () {
+    this.timeout(30000);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-rename-'));
+    const oldName = 'ВременныйСправочник';
+    const newName = 'ПереименованныйСправочник';
+    const fsModule = require('fs') as { renameSync: typeof fs.renameSync };
+    const originalRename = fsModule.renameSync;
+    try {
+      const catalogs = path.join(root, 'Catalogs');
+      const oldDir = path.join(catalogs, oldName);
+      const newDir = path.join(catalogs, newName);
+      fs.mkdirSync(oldDir, { recursive: true });
+      const oldXml = path.join(oldDir, `${oldName}.xml`);
+      fs.writeFileSync(
+        oldXml,
+        `<?xml version="1.0" encoding="utf-8"?>
+<MetaDataObject><Catalog><Properties><Name>${oldName}</Name></Properties></Catalog></MetaDataObject>`,
+        'utf-8'
+      );
+      const configPath = path.join(root, 'Configuration.xml');
+      fs.writeFileSync(
+        configPath,
+        `<?xml version="1.0" encoding="utf-8"?>
+<MetaDataObject>
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects><Catalog>${oldName}</Catalog></ChildObjects>
+  </Configuration>
+</MetaDataObject>`,
+        'utf-8'
+      );
+
+      const codes = ['EPERM', 'EBUSY'];
+      let directoryAttempts = 0;
+      fsModule.renameSync = (oldPath: fs.PathLike, newPath: fs.PathLike): void => {
+        if (path.resolve(String(oldPath)) === path.resolve(oldDir) && path.resolve(String(newPath)) === path.resolve(newDir)) {
+          const code = codes[directoryAttempts];
+          directoryAttempts += 1;
+          if (code) {
+            throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+          }
+        }
+        originalRename(oldPath, newPath);
+      };
+
+      const node = new MetadataNode({
+        label: oldName,
+        nodeKind: 'Catalog',
+        xmlPath: oldXml,
+      }, vscode.TreeItemCollapsibleState.None);
+      const result = new McpPropertyService(new ConfigurationXmlEditor()).rename(node, newName);
+
+      assert.strictEqual(result.success, true, result.message);
+      assert.strictEqual(result.changed, true);
+      assert.strictEqual(directoryAttempts, 3);
+      assert.strictEqual(fs.existsSync(oldDir), false);
+      assert.strictEqual(fs.existsSync(newDir), true);
+      assert.ok(fs.existsSync(path.join(newDir, `${newName}.xml`)));
+      assert.ok(fs.readFileSync(configPath, 'utf-8').includes(`<Catalog>${newName}</Catalog>`));
+    } finally {
+      fsModule.renameSync = originalRename;
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
 });
 
 function createAttributeNode(ownerXmlPath: string): MetadataNode {
