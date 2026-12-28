@@ -27,45 +27,6 @@ export function removePathWithRetries(targetPath: string): void {
 }
 
 /**
- * Переименование файла или каталога с повторами на Windows-блокировках.
- *
- * `renameSync` поверх цели, которую в этот момент держит антивирус, индексатор
- * или watcher LSP-сервера, падает EPERM/EBUSY/EACCES/ENOTEMPTY. Для временного
- * файла атомарной записи это выглядит как обрыв мутации после уже созданных
- * файлов, поэтому повтор здесь обязателен. Ошибки ФС, не связанные с занятостью
- * (ENOENT и т.п.), пробрасываются сразу, без задержки.
- */
-export const FS_RENAME_MAX_RETRIES = 4;
-export const FS_RENAME_RETRY_DELAY_MS = 20;
-
-const TRANSIENT_FS_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
-
-function isRetryableFsError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return typeof code === 'string' && TRANSIENT_FS_ERROR_CODES.has(code);
-}
-
-function sleepSync(delayMs: number): void {
-  // Синхронный примитив записи не может ждать через Promise; короткий Atomics.wait
-  // не крутит CPU, пока антивирус/индексатор отпускает файл.
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-}
-
-export function renamePathWithRetries(oldPath: string, newPath: string): void {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      fs.renameSync(oldPath, newPath);
-      return;
-    } catch (error) {
-      if (!isRetryableFsError(error) || attempt >= FS_RENAME_MAX_RETRIES) {
-        throw error;
-      }
-      sleepSync(FS_RENAME_RETRY_DELAY_MS * 2 ** attempt);
-    }
-  }
-}
-
-/**
  * Код ошибки ФС ('EPERM') вместо message: в message Node путь приходит в неверной кодировке
  * (`\\?\c:\Ïðîåêòû\…`), поэтому вызывающий подставляет свой путь. Error без строкового
  * code — message; не-Error — String().

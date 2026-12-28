@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { removePathWithRetries, renamePathWithRetries } from './PathRemoval';
+import { removePathWithRetries } from './PathRemoval';
+import { renamePathWithRetries } from './PathRename';
 
 /**
  * Атомарная запись текстового файла: запись во временный файл рядом с целью и

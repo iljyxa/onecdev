@@ -265,9 +265,9 @@ FS_RM_RETRY_DELAY_MS (100)` — на Windows `EPERM`/`EBUSY`/`ENOTEMPTY` при 
 исключения. Тот же примитив (без обёрток хранилища) удаляет временные каталоги операций
 Конфигуратора расширения (`ExtensionCommandRunner.removeTempDir`) — новый вызывающий код с
 неудаляемым временным каталогом подключает `removePathWithRetries`/`describeFsError` напрямую из
-`infra/fs/PathRemoval.ts`, а не копирует логику повтора. Тот же модуль даёт `renamePathWithRetries`
-(EPERM/EBUSY/EACCES/ENOTEMPTY с backoff) для `AtomicFileWriter` и переименований объектов метаданных
-(issue #343).
+`infra/fs/PathRemoval.ts`, а не копирует логику повтора. Для переименований есть отдельный примитив
+`renamePathWithRetries` (`infra/fs/PathRename.ts`, EPERM/EACCES/EBUSY с backoff) — им пользуются
+`AtomicFileWriter` и переименование объектов метаданных (issues #342, #343).
 
 - `.onecdev/repository/objects/<scope>-<ts>.xml` — `Objects.xml` для `-ObjectsFile` живёт только на
   время одного запуска Конфигуратора: `runSubjectCli` (`RepositoryFileSyncShared.ts`) удаляет его в

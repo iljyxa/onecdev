@@ -86,7 +86,8 @@
   BOM/EOL. Собственный
   `fs.writeFileSync`/`rename` для файла выгрузки заводить нельзя — третьей копии temp+rename быть не
   должно. Граница гарантии — обрыв процесса, не потеря питания (`fsync` нет); временный путь не оканчивается
-  на `.xml` (watcher `src/**/*.xml`). Переименования файлов выгрузки и очистка временных файлов на Windows
-  повторяются при EPERM/EBUSY/ENOTEMPTY (`PathRemoval`), а `addRootObject` откатывает созданные файлы при
-  сбое записи `Configuration.xml`. Почему это не та же механика, что staging-выгрузка CF — в
+  на `.xml` (watcher `src/**/*.xml`). Переименования файлов выгрузки на Windows повторяются при
+  EPERM/EACCES/EBUSY (`PathRename`), очистка временных файлов — через `PathRemoval`, а `addRootObject`
+  откатывает созданные файлы при сбое записи `Configuration.xml`. Почему это не та же механика, что
+  staging-выгрузка CF — в
   [architecture.md](../architecture.md#атомарная-запись-файлов-выгрузки-infrafsatomicfilewriterts).

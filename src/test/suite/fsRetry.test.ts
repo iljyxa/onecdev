@@ -5,12 +5,11 @@ import * as path from 'path';
 import { mock } from 'node:test';
 import { writeFileAtomic } from '../../infra/fs/AtomicFileWriter';
 import {
-  FS_RENAME_MAX_RETRIES,
   FS_RM_MAX_RETRIES,
   FS_RM_RETRY_DELAY_MS,
-  renamePathWithRetries,
   removePathWithRetries,
 } from '../../infra/fs/PathRemoval';
+import { FS_RENAME_MAX_RETRIES, renamePathWithRetries } from '../../infra/fs/PathRename';
 import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 
@@ -63,10 +62,10 @@ function writeMinimalConfig(configRoot: string, childObjects = '<ChildObjects/>'
   return configXml;
 }
 
-suite('PathRemoval.renamePathWithRetries: повторы переименования на Windows-блокировках', function () {
+suite('PathRename.renamePathWithRetries: повторы переименования на Windows-блокировках', function () {
   this.timeout(30000);
 
-  for (const code of ['EPERM', 'EBUSY', 'ENOTEMPTY']) {
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
     test(`${code} на первых попытках — rename повторяется и завершается успешно`, () => {
       const dir = tmpDir();
       const from = path.join(dir, 'Старое.xml');
@@ -112,19 +111,21 @@ suite('PathRemoval.renamePathWithRetries: повторы переименова�
     assert.ok(!fs.existsSync(to));
   });
 
-  test('неповторяемая ошибка ENOENT пробрасывается с первой попытки', () => {
-    const dir = tmpDir();
-    const from = path.join(dir, 'Старое.xml');
-    const to = path.join(dir, 'Новое.xml');
-    let attempts = 0;
-    withRenameMock(() => {
-      attempts += 1;
-      throw fsError('ENOENT');
-    }, () => {
-      assert.throws(() => { renamePathWithRetries(from, to); }, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+  for (const code of ['ENOENT', 'ENOTEMPTY']) {
+    test(`неповторяемая ошибка ${code} пробрасывается с первой попытки`, () => {
+      const dir = tmpDir();
+      const from = path.join(dir, 'Старое.xml');
+      const to = path.join(dir, 'Новое.xml');
+      let attempts = 0;
+      withRenameMock(() => {
+        attempts += 1;
+        throw fsError(code);
+      }, () => {
+        assert.throws(() => { renamePathWithRetries(from, to); }, (error: NodeJS.ErrnoException) => error.code === code);
+      });
+      assert.strictEqual(attempts, 1);
     });
-    assert.strictEqual(attempts, 1);
-  });
+  }
 
   test('ошибка без кода ФС не повторяется', () => {
     let attempts = 0;
