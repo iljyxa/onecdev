@@ -8,7 +8,8 @@ import type { MetaKind } from '../../../domain/MetaTypes';
 import { registerAllAddTools } from '../../../ui/mcp/McpAddToolsRegistration';
 import type { McpMetadataPathService } from '../../../ui/mcp/McpMetadataPathService';
 import type { MetadataMutationService } from '../../../ui/commands/metadata/MetadataMutationService';
-import { MetadataXmlCreator } from '../../../infra/xml/MetadataXmlCreator';
+import { ConfigurationXmlEditor, MetadataXmlCreator } from '../../../infra/xml';
+import { McpPropertyService } from '../../../ui/mcp/McpPropertyService';
 import { MetadataNode } from '../../../ui/tree/TreeNode';
 
 /**
@@ -92,6 +93,7 @@ export function createAddToolsHarness(version = '2.21'): AddToolsHarness {
   registerAllAddTools(server as never, {
     paths,
     mutations,
+    properties: new McpPropertyService(new ConfigurationXmlEditor()),
     afterMutation: () => undefined,
     wrapAsync: async (fn) => {
       try {

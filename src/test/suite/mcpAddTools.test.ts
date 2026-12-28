@@ -22,18 +22,23 @@ import {
   CHILD_ADD_TOOLS,
   ROOT_ADD_KINDS,
   ROOT_ADD_TOOL_NAME,
+  TYPED_CHILD_ADD_TAGS,
+  TYPED_ROOT_ADD_KINDS,
   registerAllAddTools,
   resolveRootAddKindByLabel,
   rootAddKindOptions,
 } from '../../ui/mcp/McpAddToolsRegistration';
 import { EXTENSION_MCP_TOOLS } from '../../infra/ai/AiMcpConfiguration';
-import { META_TYPES, type MetaKind } from '../../domain/MetaTypes';
+import { META_TYPES, getMetaAccusativeLabel, type MetaKind } from '../../domain/MetaTypes';
+import { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import type {
   McpConfigurationOverview,
   McpMetadataPathService,
 } from '../../ui/mcp/McpMetadataPathService';
+import { McpPropertyService } from '../../ui/mcp/McpPropertyService';
+import { applyCreationProperties } from '../../ui/mcp/McpAddToolProperties';
 import type { MetadataMutationService } from '../../ui/commands/metadata/MetadataMutationService';
 
 interface RegisteredTool {
@@ -231,7 +236,7 @@ suite('McpAddToolsRegistration', () => {
     }
   });
 
-  test('схема onecdev_add_metadata: enum из 45 русских label, обязательный name и опциональные configuration/templateType', () => {
+  test('схема onecdev_add_metadata: enum из 45 русских label, обязательный name и опциональные свойства создания', () => {
     const server = createMockServer();
     registerAllAddTools(server as never, createRegistrationContext());
     const tool = server.tools.get(ROOT_ADD_TOOL_NAME);
@@ -242,11 +247,17 @@ suite('McpAddToolsRegistration', () => {
       shape?: Record<string, { def?: { type?: string }; options?: readonly string[] }>;
     }).shape;
     assert.ok(shape, 'inputSchema должен быть z.object(...) с полем shape');
-    assert.deepStrictEqual(Object.keys(shape).sort(), ['configuration', 'kind', 'name', 'templateType']);
+    assert.deepStrictEqual(
+      Object.keys(shape).sort(),
+      ['comment', 'configuration', 'kind', 'name', 'properties', 'synonym', 'templateType', 'type'],
+    );
     assert.notStrictEqual(shape.kind.def?.type, 'optional', 'kind обязателен');
     assert.notStrictEqual(shape.name.def?.type, 'optional', 'name обязателен');
     assert.strictEqual(shape.configuration.def?.type, 'optional', 'configuration опционален');
     assert.strictEqual(shape.templateType.def?.type, 'optional', 'templateType опционален');
+    for (const key of ['synonym', 'comment', 'properties', 'type']) {
+      assert.strictEqual(shape[key].def?.type, 'optional', `${key} опционален`);
+    }
     assert.deepStrictEqual(
       shape.kind.options,
       options.map((option) => option.label),
@@ -546,6 +557,275 @@ suite('McpAddToolsRegistration', () => {
     assert.ok(/измерение/i.test(text), `ожидалось упоминание «измерение», получено: ${text}`);
     assert.ok(/Справочник/i.test(text), `ожидалось упоминание справочника, получено: ${text}`);
   });
+
+  test('golden: title add-tools в винительном падеже', () => {
+    const expectedChildTitles: Readonly<Record<string, string>> = {
+      onecdev_add_attribute: 'Добавить реквизит',
+      onecdev_add_addressing_attribute: 'Добавить реквизит адресации',
+      onecdev_add_tabular_section: 'Добавить табличную часть',
+      onecdev_add_command: 'Добавить команду',
+      onecdev_add_template: 'Добавить макет',
+      onecdev_add_dimension: 'Добавить измерение',
+      onecdev_add_resource: 'Добавить ресурс',
+      onecdev_add_enum_value: 'Добавить значение перечисления',
+      onecdev_add_column: 'Добавить колонку табличной части',
+      onecdev_add_url_template: 'Добавить URL-шаблон',
+      onecdev_add_method: 'Добавить метод',
+    };
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext());
+    assert.strictEqual(server.tools.size, 1 + Object.keys(expectedChildTitles).length);
+
+    const rootTool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(rootTool, `нет tool ${ROOT_ADD_TOOL_NAME}`);
+    assert.strictEqual(rootTool.title, 'Добавить корневой объект метаданных');
+
+    for (const [name, title] of Object.entries(expectedChildTitles)) {
+      const tool = server.tools.get(name);
+      assert.ok(tool, `нет tool ${name}`);
+      assert.strictEqual(tool.title, title, `${name}: title`);
+      assert.ok(!tool.description.includes('Добавляет подсистема'), `${name}: грамматика описания`);
+    }
+    assert.strictEqual(getMetaAccusativeLabel('Subsystem'), 'подсистему');
+    assert.strictEqual(getMetaAccusativeLabel('EventSubscription'), 'подписку на события');
+    assert.strictEqual(getMetaAccusativeLabel('Attribute'), 'реквизит', 'фолбэк без accusativeLabel');
+  });
+
+  test('golden: схема add-tools содержит общие свойства создания и type только у типизированных', () => {
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext());
+
+    const rootTool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(rootTool, `нет root tool ${ROOT_ADD_TOOL_NAME}`);
+    assert.deepStrictEqual(schemaShapeSignature(rootTool.inputSchema), {
+      kind: false,
+      name: false,
+      configuration: true,
+      templateType: true,
+      synonym: true,
+      comment: true,
+      properties: true,
+      type: true,
+    });
+    assert.deepStrictEqual(
+      [...TYPED_ROOT_ADD_KINDS].sort(),
+      ['CommonAttribute', 'Constant', 'DefinedType', 'SessionParameter'],
+    );
+    assert.deepStrictEqual(
+      [...TYPED_CHILD_ADD_TAGS].sort(),
+      ['AddressingAttribute', 'Attribute', 'Column', 'Dimension', 'Resource'],
+    );
+
+    for (const descriptor of CHILD_ADD_TOOLS) {
+      const tool = server.tools.get(descriptor.toolName);
+      assert.ok(tool, `нет child tool для ${descriptor.toolName}`);
+      const expected: Record<string, boolean> = {
+        path: false,
+        name: false,
+        configuration: true,
+        synonym: true,
+        comment: true,
+        properties: true,
+      };
+      if (descriptor.childTag === 'Template') {
+        expected.templateType = true;
+      }
+      if (TYPED_CHILD_ADD_TAGS.has(descriptor.childTag)) {
+        expected.type = true;
+      }
+      assert.deepStrictEqual(schemaShapeSignature(tool.inputSchema), expected, `${tool.name}: схема`);
+    }
+  });
+
+  test('onecdev_add_metadata применяет synonym, comment и properties при создании', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-props-');
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({ configRoot }));
+    const tool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(tool);
+
+    const result = await tool.handler({
+      kind: 'Справочник',
+      name: 'Контрагенты',
+      synonym: 'Контрагенты (справочник)',
+      comment: 'Создан одним вызовом',
+      properties: { CheckUnique: false },
+    });
+    assertOk(result);
+    const parsed = JSON.parse(extractText(result)) as {
+      properties?: { applied: { propertyKey: string }[]; failed: unknown[] };
+    };
+    assert.ok(parsed.properties, 'должен быть отчёт properties');
+    assert.deepStrictEqual(parsed.properties.failed, []);
+    assert.deepStrictEqual(
+      parsed.properties.applied.map((item) => item.propertyKey).sort(),
+      ['CheckUnique', 'Comment', 'Synonym'].sort(),
+    );
+    const xml = fs.readFileSync(path.join(configRoot, 'Catalogs', 'Контрагенты.xml'), 'utf-8');
+    assert.ok(xml.includes('<v8:content>Контрагенты (справочник)</v8:content>'), 'синоним записан');
+    assert.ok(xml.includes('<v8:content>Создан одним вызовом</v8:content>'), 'комментарий записан');
+    assert.ok(xml.includes('<CheckUnique>false</CheckUnique>'), 'свойство CheckUnique записано');
+  });
+
+  test('onecdev_add_attribute принимает synonym, comment и type', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-attribute-props-');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Контрагенты' }).success, true);
+    const catalogXmlPath = path.join(configRoot, 'Catalogs', 'Контрагенты.xml');
+    const catalogNode = createObjectNode('Контрагенты', 'Catalog', catalogXmlPath);
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({
+      configRoot,
+      nodes: { 'Справочники.Контрагенты': catalogNode },
+    }));
+    const tool = server.tools.get('onecdev_add_attribute');
+    assert.ok(tool);
+
+    const result = await tool.handler({
+      path: 'Справочники.Контрагенты',
+      name: 'Сумма',
+      synonym: 'Сумма документа',
+      comment: 'Числовой реквизит',
+      type: { value: 'Число', length: 10, precision: 2 },
+    });
+    assertOk(result);
+    const parsed = JSON.parse(extractText(result)) as {
+      properties?: { applied: { propertyKey: string }[]; failed: unknown[] };
+    };
+    assert.ok(parsed.properties);
+    assert.deepStrictEqual(parsed.properties.failed, []);
+    assert.deepStrictEqual(
+      parsed.properties.applied.map((item) => item.propertyKey).sort(),
+      ['Comment', 'Synonym', 'Type'].sort(),
+    );
+    const xml = fs.readFileSync(catalogXmlPath, 'utf-8');
+    assert.ok(xml.includes('<v8:content>Сумма документа</v8:content>'), 'синоним реквизита записан');
+    assert.ok(xml.includes('<v8:content>Числовой реквизит</v8:content>'), 'комментарий реквизита записан');
+    assert.ok(xml.includes('<v8:Type>xs:decimal</v8:Type>'), 'тип реквизита изменён');
+    assert.ok(xml.includes('<v8:Digits>10</v8:Digits>'));
+    assert.ok(xml.includes('<v8:FractionDigits>2</v8:FractionDigits>'));
+  });
+
+  test('onecdev_add_metadata принимает type для типизированного kind (Константа)', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-constant-type-');
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({ configRoot }));
+    const tool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(tool);
+
+    const result = await tool.handler({ kind: 'Константа', name: 'Валюта', type: 'Число' });
+    assertOk(result);
+    const parsed = JSON.parse(extractText(result)) as {
+      properties: { applied: { propertyKey: string }[]; failed: unknown[] };
+    };
+    assert.deepStrictEqual(parsed.properties.failed, []);
+    assert.deepStrictEqual(parsed.properties.applied.map((item) => item.propertyKey), ['Type']);
+    const xml = fs.readFileSync(path.join(configRoot, 'Constants', 'Валюта.xml'), 'utf-8');
+    assert.ok(xml.includes('<v8:Type>xs:decimal</v8:Type>'));
+  });
+
+  test('ошибка свойства не отменяет создание: отчёт properties.failed заполняется', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-props-fail-');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Контрагенты' }).success, true);
+    const catalogXmlPath = path.join(configRoot, 'Catalogs', 'Контрагенты.xml');
+    const catalogNode = createObjectNode('Контрагенты', 'Catalog', catalogXmlPath);
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({
+      configRoot,
+      nodes: { 'Справочники.Контрагенты': catalogNode },
+    }));
+
+    const rootTool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(rootTool);
+    const badProperty = await rootTool.handler({
+      kind: 'Справочник',
+      name: 'Партнёры',
+      synonym: 'Партнёры',
+      properties: { НесуществующееСвойство: 1 },
+    });
+    assertOk(badProperty);
+    const badPropertyParsed = JSON.parse(extractText(badProperty)) as {
+      properties: { applied: { propertyKey: string }[]; failed: { propertyKey: string }[] };
+    };
+    assert.deepStrictEqual(
+      badPropertyParsed.properties.applied.map((item) => item.propertyKey),
+      ['Synonym'],
+    );
+    assert.deepStrictEqual(
+      badPropertyParsed.properties.failed.map((item) => item.propertyKey),
+      ['НесуществующееСвойство'],
+    );
+    assert.ok(fs.existsSync(path.join(configRoot, 'Catalogs', 'Партнёры.xml')), 'объект создан несмотря на ошибку свойства');
+
+    const attributeTool = server.tools.get('onecdev_add_attribute');
+    assert.ok(attributeTool);
+    const badType = await attributeTool.handler({
+      path: 'Справочники.Контрагенты',
+      name: 'ПлохойТип',
+      type: 'ТакогоТипаНет',
+    });
+    assertOk(badType);
+    const badTypeParsed = JSON.parse(extractText(badType)) as {
+      properties: { failed: { propertyKey: string; message: string }[] };
+    };
+    assert.strictEqual(badTypeParsed.properties.failed[0]?.propertyKey, 'Type');
+    assert.ok(badTypeParsed.properties.failed[0].message.includes('Недопустимые типы'));
+    assert.ok(fs.readFileSync(catalogXmlPath, 'utf-8').includes('<Name>ПлохойТип</Name>'), 'реквизит создан');
+  });
+
+  test('applyCreationProperties: отказ записи типа попадает в properties.failed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-add-type-refused-'));
+    const xmlPath = path.join(dir, 'Параметр.xml');
+    fs.writeFileSync(xmlPath, [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<MetaDataObject>',
+      '  <SessionParameter uuid="11111111-1111-1111-1111-111111111111">',
+      '  </SessionParameter>',
+      '</MetaDataObject>',
+    ].join('\n'), 'utf-8');
+    const node = new MetadataNode({
+      label: 'Параметр',
+      nodeKind: 'SessionParameter',
+      xmlPath,
+    }, vscode.TreeItemCollapsibleState.None);
+
+    const outcome = applyCreationProperties(
+      new McpPropertyService(new ConfigurationXmlEditor()),
+      node,
+      { properties: {}, type: 'Число' },
+    );
+
+    assert.deepStrictEqual(outcome.changedFiles, []);
+    assert.deepStrictEqual(outcome.report?.failed, [
+      { propertyKey: 'Type', message: 'У выбранного элемента нет блока свойств <Properties>.' },
+    ]);
+  });
+
+  test('невалидные типы аргументов создания отклоняются до создания объекта', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-props-invalid-');
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({ configRoot }));
+    const tool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(tool);
+
+    const cases: readonly [Record<string, unknown>, RegExp, string][] = [
+      [{ kind: 'Перечисление', name: 'НедопустимыеСвойства', properties: 'не-объект' }, /properties/i, 'НедопустимыеСвойства'],
+      [{ kind: 'Перечисление', name: 'СвойстваNull', properties: null }, /properties/i, 'СвойстваNull'],
+      [{ kind: 'Перечисление', name: 'СвойстваМассив', properties: [] }, /properties/i, 'СвойстваМассив'],
+      [{ kind: 'Перечисление', name: 'НедопустимыйСиноним', synonym: 42 }, /synonym/i, 'НедопустимыйСиноним'],
+      [{ kind: 'Перечисление', name: 'НедопустимыйКомментарий', comment: 42 }, /comment/i, 'НедопустимыйКомментарий'],
+    ];
+    for (const [args, pattern, objectName] of cases) {
+      const result = await tool.handler(args);
+      assert.strictEqual(result.isError, true, `${objectName}: ожидалась ошибка`);
+      assert.ok(pattern.test(extractText(result)), `${objectName}: ${extractText(result)}`);
+      assert.ok(
+        !fs.existsSync(path.join(configRoot, 'Enums', `${objectName}.xml`)),
+        `${objectName}: объект не должен быть создан`,
+      );
+    }
+  });
 });
 
 // ─── Утилиты тестов ───────────────────────────────────────────────────────
@@ -599,6 +879,7 @@ interface RegistrationContextOptions {
 function createRegistrationContext(options: RegistrationContextOptions = {}): {
   readonly paths: McpMetadataPathService;
   readonly mutations: MetadataMutationService;
+  readonly properties: McpPropertyService;
   readonly afterMutation: (changedFiles: readonly string[]) => void;
   readonly wrapAsync: (fn: () => Promise<unknown>) => Promise<CallToolResult>;
 } {
@@ -607,6 +888,7 @@ function createRegistrationContext(options: RegistrationContextOptions = {}): {
   return {
     paths,
     mutations,
+    properties: new McpPropertyService(new ConfigurationXmlEditor()),
     afterMutation: options.afterMutation ?? (() => {
       // В тестах пост-мутация неважна — refresh tree и т.п. не вызываем.
     }),
@@ -725,4 +1007,14 @@ function extractText(result: CallToolResult): string {
     return part.text;
   }
   return '';
+}
+
+function schemaShapeSignature(inputSchema: unknown): Record<string, boolean> {
+  const shape = (inputSchema as { shape?: Record<string, { def?: { type?: string } }> }).shape;
+  assert.ok(shape, 'inputSchema должен быть z.object(...) с полем shape');
+  const signature: Record<string, boolean> = {};
+  for (const [key, fieldSchema] of Object.entries(shape)) {
+    signature[key] = fieldSchema.def?.type === 'optional';
+  }
+  return signature;
 }

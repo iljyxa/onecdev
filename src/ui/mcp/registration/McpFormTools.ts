@@ -67,13 +67,15 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_add_form',
     {
       title: 'Добавить форму',
-      description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы.',
+      description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы; synonym и comment сразу в дескриптор.',
+
       inputSchema: z.object({
         parentPath: z.string(),
         name: z.string(),
         configuration: z.string().optional(),
         purpose: z.string().optional(),
         synonym: z.string().optional(),
+        comment: z.string().optional(),
         setDefault: z.boolean().optional(),
         autoFill: z.boolean().optional(),
       }),

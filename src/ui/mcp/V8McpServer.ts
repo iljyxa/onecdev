@@ -265,6 +265,7 @@ export class V8McpServer implements vscode.Disposable {
     registerAllAddTools(server, {
       paths,
       mutations,
+      properties,
       // registerAllAddTools вызывает этот колбэк только при result.success (см.
       // if(result.success) в McpAddToolsRegistration) — success уже проверен на
       // стороне вызывающего, поэтому шлюз гейтит лишь по непустому списку файлов.

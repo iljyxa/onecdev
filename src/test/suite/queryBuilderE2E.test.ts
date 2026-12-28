@@ -70,7 +70,11 @@ suite('Конструктор запросов 1С: E2E на временных 
     provider.dispose();
     panels.restore();
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    // На Windows VS Code освобождает watcher-ы и дескрипторы открытых файлов
+    // асинхронно. Синхронный rmSync без повторов падает EPERM, а блокируя event
+    // loop, не даёт хосту обработать закрытие документов; асинхронные повторы
+    // ждут освобождения ресурсов.
+    await fs.promises.rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   test('создание запроса с соединением сохраняется во временном BSL-файле', async () => {

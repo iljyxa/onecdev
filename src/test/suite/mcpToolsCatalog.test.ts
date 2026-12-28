@@ -331,10 +331,10 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_add_form',
     title: 'Добавить форму',
-    description: "Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы.",
+    description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы; synonym и comment сразу в дескриптор.',
     schemaKeys: {
       parentPath: false, name: false, configuration: true, purpose: true,
-      synonym: true, setDefault: true, autoFill: true,
+      synonym: true, comment: true, setDefault: true, autoFill: true,
     },
   },
   {
@@ -1029,13 +1029,24 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
     }));
     const addForm = tools.get('onecdev_add_form');
     assert.ok(addForm, 'onecdev_add_form должен быть зарегистрирован');
-    const result = await Promise.resolve(addForm.handler({ parentPath: 'Справочники.Контрагенты', name: 'ФормаСписка' }));
+    const result = await Promise.resolve(addForm.handler({
+      parentPath: 'Справочники.Контрагенты',
+      name: 'ФормаСписка',
+      synonym: 'Список контрагентов',
+      comment: 'Комментарий формы',
+    }));
     assert.ok(!isErrorResult(result), `добавление формы не должно падать: ${extractText(result)}`);
     const parsed = JSON.parse(extractText(result)) as { changedFiles: string[] };
     assert.ok(parsed.changedFiles.length > 0, 'успешное добавление формы должно вернуть непустой changedFiles');
     assertGateFired(spy, parsed.changedFiles, 'add_form success');
     assert.ok(fs.existsSync(path.join(configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка', 'Ext', 'Form.xml')),
       'реальный Form.xml должен быть создан на диске (Forms/<Имя>/Ext/Form.xml)');
+    const descriptor = fs.readFileSync(
+      path.join(configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка.xml'),
+      'utf-8',
+    );
+    assert.ok(descriptor.includes('<v8:content>Список контрагентов</v8:content>'), 'синоним формы записан');
+    assert.ok(descriptor.includes('<v8:content>Комментарий формы</v8:content>'), 'комментарий формы записан');
 
     fs.rmSync(configRoot, { recursive: true, force: true });
   });

@@ -49,7 +49,10 @@ export class FormAddService {
       throw new Error(`Форма уже существует: ${formMetaPath}`);
     }
 
-    writeNewTextFile(formMetaPath, buildFormDescriptorXml(options.formName, synonym, formatVersion, isProcessorLike(loc.kind), ruleset));
+    writeNewTextFile(
+      formMetaPath,
+      buildFormDescriptorXml(options.formName, synonym, formatVersion, isProcessorLike(loc.kind), ruleset, options.comment),
+    );
     const autoFill = options.autoFill !== false; // по умолчанию true
     let formXmlContent: string | null = null;
     if (autoFill) {
@@ -166,7 +169,8 @@ export function buildFormDescriptorXml(
   synonym: string,
   formatVersion: string,
   extendedPresentation: boolean,
-  ruleset: FormatRuleset = resolveFormatRuleset(formatVersion)
+  ruleset: FormatRuleset = resolveFormatRuleset(formatVersion),
+  comment?: string
 ): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -175,7 +179,7 @@ export function buildFormDescriptorXml(
     '\t\t<Properties>',
     `\t\t\t<Name>${escapeXml(name)}</Name>`,
     buildLocalizedTag('\t\t\t', 'Synonym', synonym),
-    '\t\t\t<Comment/>',
+    comment ? buildLocalizedTag('\t\t\t', 'Comment', comment) : '\t\t\t<Comment/>',
     '\t\t\t<FormType>Managed</FormType>',
     '\t\t\t<IncludeHelpInContents>false</IncludeHelpInContents>',
     '\t\t\t<UsePurposes>',

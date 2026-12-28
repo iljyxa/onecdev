@@ -16,12 +16,14 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as vscode from 'vscode';
 import type { ChildTag } from '../../domain/ChildTag';
 import { CHILD_ADD_TOOLS, registerAllAddTools } from '../../ui/mcp/McpAddToolsRegistration';
+import { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import type {
   McpConfigurationOverview,
   McpMetadataPathService,
 } from '../../ui/mcp/McpMetadataPathService';
+import { McpPropertyService } from '../../ui/mcp/McpPropertyService';
 import type { MetadataMutationService } from '../../ui/commands/metadata/MetadataMutationService';
 
 interface RegisteredTool {
@@ -174,12 +176,14 @@ interface RegistrationContextOptions {
 function createRegistrationContext(options: RegistrationContextOptions = {}): {
   readonly paths: McpMetadataPathService;
   readonly mutations: MetadataMutationService;
+  readonly properties: McpPropertyService;
   readonly afterMutation: (changedFiles: readonly string[]) => void;
   readonly wrapAsync: (fn: () => Promise<unknown>) => Promise<CallToolResult>;
 } {
   return {
     paths: createPathsStub(options),
     mutations: createMutationsStub(),
+    properties: new McpPropertyService(new ConfigurationXmlEditor()),
     afterMutation: () => {
       // В тестах пост-мутация неважна.
     },
