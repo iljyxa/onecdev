@@ -115,23 +115,14 @@ const stripSchemaDescriptions = (node: unknown): unknown => {
 export function compactJsonSchemaOf(schema: z.ZodType, kind: DslKind): Record<string, unknown> {
   const options = COMPACT_SCHEMA_OPTIONS[kind];
   const full = jsonSchemaOf(schema);
-  const defs = (full.$defs ?? {}) as Record<string, unknown>;
-  const root = stripSchemaDescriptions(full);
-  if (root !== null && typeof root === 'object') {
-    delete (root as Record<string, unknown>).$defs;
-  }
+  const defs = (full.$defs ?? {}) as Record<string, Record<string, unknown>>;
+  const root = stripSchemaDescriptions(full) as Record<string, unknown>;
+  delete root.$defs;
 
-  const walk = (node: unknown, depth: number): unknown => {
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item, depth));
-    }
-    if (node === null || typeof node !== 'object') {
-      return node;
-    }
-    const record = node as Record<string, unknown>;
+  const walk = (record: Record<string, unknown>, depth: number): unknown => {
     if (typeof record.$ref === 'string') {
       const name = record.$ref.replace('#/$defs/', '');
-      return walk(defs[name] ?? {}, depth);
+      return walk(defs[name], depth);
     }
     if (depth > options.maxDepth) {
       const collapsed: Record<string, unknown> = {};
@@ -146,20 +137,20 @@ export function compactJsonSchemaOf(schema: z.ZodType, kind: DslKind): Record<st
         continue;
       }
       if (key === 'properties' || key === 'patternProperties') {
-        if (value !== null && typeof value === 'object') {
-          const props: Record<string, unknown> = {};
-          let count = 0;
-          for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
-            if (depth >= 1 && count >= options.maxProps) {
-              break;
-            }
-            props[propName] = walk(propSchema, depth + 1);
-            count++;
+        const props: Record<string, unknown> = {};
+        let count = 0;
+        for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
+          if (depth >= 1 && count >= options.maxProps) {
+            break;
           }
-          result[key] = props;
+          props[propName] = walk(propSchema as Record<string, unknown>, depth + 1);
+          count++;
         }
+        result[key] = props;
       } else if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames') {
-        result[key] = value !== null && typeof value === 'object' ? walk(value, depth + 1) : value;
+        result[key] = value !== null && typeof value === 'object'
+          ? walk(value as Record<string, unknown>, depth + 1)
+          : value;
       } else {
         result[key] = value;
       }
