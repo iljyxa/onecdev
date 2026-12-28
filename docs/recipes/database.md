@@ -88,14 +88,33 @@
 - **Отладка BSL (запуск и жизненный цикл)**: `infra/environment/DbLaunchContext.ts` (общее чтение окружения
   для обычного запуска и отладчика, отдельное получение пароля обычным запуском)
   → `infra/debug/DebugSources.ts`, `AdapterConfiguration.ts` (валидированные исходники и подключение)
-  → `AdapterManifest.ts`, `AdapterInstaller.ts`, `AdapterArchive.ts`, `AdapterInstallLock.ts` (пин версии,
-  целостность кэша, безопасная распаковка и межпроцессная установка)
+  → `AdapterManifest.ts`, `AdapterInstaller.ts`, `AdapterArchive.ts`, `AdapterInstallLock.ts` (пин версий
+  `linux-x64`/`win-x64`, целостность кэша, безопасная распаковка и межпроцессная установка; для `win-x64`
+  `url` не задан — только ручной импорт проверенного ZIP по SHA-256)
+  → `AdapterProcessTree.ts` (на Windows проверяется и завершается только процесс адаптера по PID, на POSIX —
+  группа процессов), `DebugSessionState.ts` (`capture`/`restore` состояния остановок для передачи ручного
+  сеанса), `DebugHandoffRegistry.ts` (заявки с TTL/лимитом, выдача, отзыв, конфликты)
   → `DebugSessionRegistry.ts`, `DebugTargetLease.ts` (аренда файловой ИБ, очистка)
   → `ui/debug/DebugSessionController.ts`, `DebugConfigurationProvider.ts`, `DebugAdapterProcess.ts`
-  (профили VS Code, привязка процесса и DAP). Точки входа регистрируются в `Container` и
-  `ui/commands/db/DbCommands.ts`, команды и вкладка отладки объявляются в `package.json`.
+  (профили VS Code, spawn с `windowsHide` и инъекцией для тестов, привязка процесса и DAP),
+  `DebugBreakpoints.ts` (прокси пользовательских/агентских точек, `addOnChanged`/`clearAndRestore`),
+  `DebugHandoffCoordinator.ts` (владельцы MCP, заявки, grant/revoke, UI-команды пользователя).
+  Точки входа регистрируются в `Container` и `ui/commands/db/DbCommands.ts`; команды `onecdev.debug.start`,
+  `importAdapter`, `handoffToAgent` («1С: Передать управление отладкой агенту»), `revokeHandoff`
+  («1С: Отозвать управление отладкой у агента») объявляются в `package.json` и `ProjectCommandRegistry.ts`.
   Для смены версии адаптера проверять полный архив, SHA-256 и матрицу платформ на изолированной ИБ.
-  Не передавать секреты или произвольный исполняемый файл в профиль DAP, не дублировать резолвер модулей.
+  Не передавать секреты или произвольный исполняемый файл в профиль DAP, не дублировать резолвер модулей;
+  в продукте не завершать дерево `1cv8c`/`dbgs` (на Windows `taskkill /T /F` допустим только в очистке
+  opt-in стенда, создавшего изолированную ИБ).
   Тесты `dbLaunchContext.test.ts`, `debugSources.test.ts`, `adapterConfiguration.test.ts`,
-  `debugAdapterInstaller.test.ts`, `debugSessionRegistry.test.ts`, `debugProvider.test.ts`,
-  `debugAdapter.integration.test.ts`. Документация — [bsl-debugging.md](../bsl-debugging.md).
+  `debugAdapterInstaller.test.ts`, `adapterProcessTree.test.ts`, `debugAdapterProcess.test.ts`,
+  `debugSessionState.test.ts`, `debugBreakpoints.test.ts`, `debugHandoffRegistry.test.ts`,
+  `debugHandoffCoordinator.test.ts`, `debugSessionRegistry.test.ts`, `debugProvider.test.ts`,
+  `debugSessionController.test.ts`, `debugAdapter.integration.test.ts`, `support/oneCStand.ts`
+  (временная файловая ИБ из `src/test/fixtures/debug-probe` и проверка/очистка процессов стенда).
+  Opt-in стенды включаются `ONEC_DEBUG_UI_ARCHIVE` (проверенный ZIP), `ONEC_DEBUG_PLATFORM` (каталог `bin`
+  на Windows / каталог версии на Linux), `ONEC_DEBUG_ADAPTER` (распакованный `OnecDebugAdapter(.exe)` для
+  сырого DAP-стенда), `ONEC_DEBUG_WIN_ARCHIVE` (реальный win-x64 ZIP для `debugAdapterInstaller.test.ts`),
+  `ONEC_DEBUG_ATTACH_PROBE=1` (сырая attach-проба, не продукт), `ONEC_DEBUG_TRACE=1` (stderr адаптера в
+  сыром DAP-стенде). Документация — [bsl-debugging.md](../bsl-debugging.md) и
+  [mcp-server-lifecycle.md](../mcp-server-lifecycle.md#сеанс-отладки-bsl-и-владелец-mcp).

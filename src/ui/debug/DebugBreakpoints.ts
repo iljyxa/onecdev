@@ -51,7 +51,15 @@ function pendingStatus(location: DebugSourceLocation, line: number): DebugBreakp
 /** Агентские точки живут в DAP-сеансе, поэтому VS Code не сохраняет их в глобальный список. */
 export class DebugBreakpoints {
   private readonly sessions = new Map<string, SessionPoints>();
-  constructor(private readonly onChanged: (debugId: string) => void = () => undefined) {}
+  private readonly listeners = new Set<(debugId: string) => void>();
+
+  constructor(onChanged?: (debugId: string) => void) {
+    if (onChanged) { this.listeners.add(onChanged); }
+  }
+
+  private changed(debugId: string): void {
+    for (const listener of [...this.listeners]) { listener(debugId); }
+  }
 
   private points(id: string): SessionPoints {
     let state = this.sessions.get(id);
@@ -70,7 +78,7 @@ export class DebugBreakpoints {
     const group = { location, statuses: location.lines.map(line => pendingStatus(location, line)) };
     if (location.lines.length) { state.groups.set(key, group); }
     else { state.groups.delete(key); }
-    this.onChanged(debugId);
+    this.changed(debugId);
     state.proxy?.update(location.file);
     return group.statuses.map(status => ({ ...status }));
   }
@@ -86,7 +94,21 @@ export class DebugBreakpoints {
     state.groups.clear();
     for (const file of files) { state.proxy?.update(file); }
     if (!state.proxy) { this.sessions.delete(debugId); }
-    this.onChanged(debugId);
+    this.changed(debugId);
+  }
+
+  addOnChanged(listener: (debugId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  async clearAndRestore(debugId: string): Promise<void> {
+    const state = this.sessions.get(debugId);
+    if (!state) { return; }
+    state.groups.clear();
+    this.changed(debugId);
+    if (state.proxy) { await state.proxy.restoreAll(); }
+    else { this.sessions.delete(debugId); }
   }
 
   /** Перед передачей сеанса пользователю дожидаемся восстановления его точек. */
@@ -94,7 +116,7 @@ export class DebugBreakpoints {
     const state = this.sessions.get(debugId);
     if (!state) { return; }
     state.groups.clear();
-    this.onChanged(debugId);
+    this.changed(debugId);
     await state.proxy?.restoreAll();
     this.sessions.delete(debugId);
   }
@@ -102,7 +124,7 @@ export class DebugBreakpoints {
   bind(debugId: string, send: (message: unknown) => void): DebugBreakpointProxy {
     const state = this.points(debugId);
     if (state.proxy) { throw new Error('Сеанс уже привязан к адаптеру'); }
-    const proxy = new SessionProxy(state.groups, send, () => this.onChanged(debugId), () => {
+    const proxy = new SessionProxy(state.groups, send, () => this.changed(debugId), () => {
       state.proxy = undefined;
       if (!state.groups.size) { this.sessions.delete(debugId); }
     });

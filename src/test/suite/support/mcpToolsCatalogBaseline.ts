@@ -117,6 +117,14 @@ export function createCatalogDebugController(): ConstructorParameters<typeof V8M
     stop: () => Promise.resolve(),
     hasSourceChanged: () => false,
     onDidProtocolMessage: () => new vscode.Disposable(() => undefined),
+    getManualSession: () => undefined,
+    handoff: {
+      register: () => ({
+        request: () => ({ code: 'TEST2345', expiresInSeconds: 300 }),
+        release: () => undefined,
+        dispose: () => undefined,
+      }),
+    },
   };
 }
 

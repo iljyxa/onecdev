@@ -19,6 +19,7 @@ import { ProjectEnvironmentService } from '../../../infra/environment/ProjectEnv
 import type { ProjectSecretStorage } from '../../../infra/environment/ProjectSecretStorage';
 import { buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
 import { VERIFIED_ADAPTER_ASSETS } from '../../../infra/debug/AdapterManifest';
+import { DebugHandoffError } from '../../../infra/debug/DebugHandoffRegistry';
 import {
   CommandInterfaceService,
   ConfigurationInfoService,
@@ -126,6 +127,7 @@ export interface DebugAuditControls {
   accessAllowed: boolean;
   trusted: boolean;
   sourceChanged: boolean;
+  handoffLimit: boolean;
   readonly terminated: vscode.EventEmitter<vscode.DebugSession>;
   readonly logs: string[];
   currentSession(): vscode.DebugSession | undefined;
@@ -761,12 +763,26 @@ export function createDebugAuditHarness(options: { readonly accessAllowed?: bool
       return Promise.resolve();
     },
     hasSourceChanged: () => controls.sourceChanged,
+    getManualSession: () => undefined,
+    handoff: {
+      register: () => ({
+        request: () => {
+          if (controls.handoffLimit) {
+            throw new DebugHandoffError('HANDOFF_LIMIT', 'Достигнут предел ожидающих заявок на передачу отладки');
+          }
+          return { code: 'TEST2345', expiresInSeconds: 300 };
+        },
+        release: () => undefined,
+        dispose: () => undefined,
+      }),
+    },
   };
 
   const controls: DebugAuditControls = {
     accessAllowed: options.accessAllowed ?? false,
     trusted: true,
     sourceChanged: false,
+    handoffLimit: false,
     terminated,
     logs,
     currentSession: () => current,
@@ -2152,11 +2168,41 @@ function debugAudit(tool: string, scenarios: readonly McpToolScenario[]): void {
 // и получают группу `debug` в матрице ниже.
 debugAudit('capabilities', [
   success('debug_capabilities: возможности запуска', async (ctx) => {
-    const data = await callOk(ctx, 'onecdev_debug_capabilities', { configuration: 'Configuration' }) as { modes?: string[] };
+    const data = await callOk(ctx, 'onecdev_debug_capabilities', { configuration: 'Configuration' }) as { modes?: string[]; attach?: boolean; handoff?: boolean };
     assert.deepStrictEqual(data.modes, ['launch']);
+    assert.strictEqual(data.attach, false);
+    assert.strictEqual(data.handoff, true);
+  }),
+  success('debug_capabilities: requestHandoff создаёт заявку без UI', async (ctx) => {
+    const data = await callOk(ctx, 'onecdev_debug_capabilities', {
+      configuration: 'Configuration',
+      requestHandoff: true,
+    }) as { handoffRequest?: { code?: string; expiresInSeconds?: number } };
+    assert.match(data.handoffRequest?.code ?? '', /^[A-HJ-NP-Z2-9]{8}$/);
+    assert.strictEqual(data.handoffRequest?.expiresInSeconds, 300);
+  }),
+  error('debug_capabilities: лимит заявок даёт TARGET_BUSY без UI', async (ctx) => {
+    assert.ok(ctx.debugControls);
+    ctx.debugControls.handoffLimit = true;
+    const result = (await ctx.call('onecdev_debug_capabilities', {
+      configuration: 'Configuration',
+      requestHandoff: true,
+    })).result;
+    const text = expectToolError(result, 'debug_capabilities handoff limit');
+    assert.match(text, /TARGET_BUSY/);
   }),
   error('debug_capabilities: неизвестная конфигурация', async (ctx) => {
     await callError(ctx, 'onecdev_debug_capabilities', { configuration: 'НетТакой' });
+  }),
+  error('debug_capabilities: закрытый сервис не создаёт заявку', async (ctx) => {
+    assert.ok(ctx.debugControls);
+    await ctx.debugControls.disposeService();
+    const result = (await ctx.call('onecdev_debug_capabilities', {
+      configuration: 'Configuration',
+      requestHandoff: true,
+    })).result;
+    const text = expectToolError(result, 'debug_capabilities closed');
+    assert.match(text, /NOT_FOUND/);
   }),
 ]);
 debugAudit('start', [
@@ -2174,6 +2220,25 @@ debugAudit('start', [
     const text = expectToolError(result, 'debug_start duplicate');
     assert.match(text, /REQUEST_CONFLICT|UNSUPPORTED/);
   }),
+  error('debug_start: режим attach не поддерживается без запуска адаптера', async (ctx) => {
+    const result = (await ctx.call('onecdev_debug_start', {
+      configuration: 'Configuration',
+      requestId: 'attach-unsupported',
+      mode: 'attach',
+    })).result;
+    const text = expectToolError(result, 'debug_start attach');
+    assert.match(text, /UNSUPPORTED/);
+  }),
+  error('debug_start: targetId не поддерживается без запуска адаптера', async (ctx) => {
+    const result = (await ctx.call('onecdev_debug_start', {
+      configuration: 'Configuration',
+      requestId: 'target-unsupported',
+      mode: 'launch',
+      targetId: 'dbgs-1',
+    })).result;
+    const text = expectToolError(result, 'debug_start targetId');
+    assert.match(text, /UNSUPPORTED/);
+  }),
 ]);
 debugAudit('targets', [
   error('debug_targets: подключение к предмету не поддерживается', async (ctx) => {
@@ -2181,6 +2246,11 @@ debugAudit('targets', [
     const result = (await ctx.call('onecdev_debug_targets', { debugId: started.debugId })).result;
     const text = expectToolError(result, 'debug_targets');
     assert.match(text, /UNSUPPORTED/);
+  }),
+  error('debug_targets: чужой debugId не найден', async (ctx) => {
+    const result = (await ctx.call('onecdev_debug_targets', { debugId: 'foreign' })).result;
+    const text = expectToolError(result, 'debug_targets foreign');
+    assert.match(text, /NOT_FOUND/);
   }),
 ]);
 debugAudit('select_target', [
@@ -2193,6 +2263,15 @@ debugAudit('select_target', [
     })).result;
     const text = expectToolError(result, 'debug_select_target');
     assert.match(text, /UNSUPPORTED/);
+  }),
+  error('debug_select_target: чужой debugId не найден', async (ctx) => {
+    const result = (await ctx.call('onecdev_debug_select_target', {
+      debugId: 'foreign',
+      requestId: 'select-target-foreign',
+      targetRef: 'x',
+    })).result;
+    const text = expectToolError(result, 'debug_select_target foreign');
+    assert.match(text, /NOT_FOUND/);
   }),
 ]);
 debugAudit('status', [
@@ -2322,17 +2401,16 @@ debugAudit('continue', [
     }) as { state?: string };
     assert.strictEqual(typeof data.state, 'string');
   }),
-  error('debug_continue: область thread не поддерживается', async (ctx) => {
+  success('debug_continue: продолжение выбранного потока', async (ctx) => {
     const { debugId, stopId } = await stoppedDebugSession(ctx, 'continue-thread');
-    const result = (await ctx.call('onecdev_debug_continue', {
+    const data = await callOk(ctx, 'onecdev_debug_continue', {
       debugId,
       requestId: 'continue-thread-req',
       stopId,
       threadId: 1,
       scope: 'thread',
-    })).result;
-    const text = expectToolError(result, 'debug_continue thread');
-    assert.match(text, /UNSUPPORTED/);
+    }) as { state?: string };
+    assert.strictEqual(data.state, 'running');
   }),
 ]);
 debugAudit('stop', [

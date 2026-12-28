@@ -45,10 +45,35 @@ suite('MCP-инструменты отладки: SDK и схемы', () => {
     assert.deepStrictEqual(received, [{ configuration: 'Конфигурация', requestId: '1', mode: 'launch' }]);
   });
 
+  test('принимает scope thread, mode attach и targetId и передаёт аргументы без подмены', async () => {
+    const continueThread = { debugId: 's', requestId: 'continue-1', stopId: 'p', threadId: 1, scope: 'thread' as const };
+    const continueAll = { debugId: 's', requestId: 'continue-2', stopId: 'p', threadId: 1, scope: 'all' as const };
+    const startAttach = { configuration: 'Конфигурация', requestId: 'attach-1', mode: 'attach' as const };
+    const startTarget = { configuration: 'Конфигурация', requestId: 'target-1', mode: 'launch' as const, targetId: 'dbgs-42' };
+    const targets = { debugId: 's' };
+    const selectTarget = { debugId: 's', requestId: 'select-1', targetRef: 'target-1' };
+    for (const [name, args] of [
+      ['continue', continueThread],
+      ['continue', continueAll],
+      ['start', startAttach],
+      ['start', startTarget],
+      ['targets', targets],
+      ['select_target', selectTarget],
+    ] as const) {
+      const result = await client.callTool({ name: `onecdev_debug_${name}`, arguments: args });
+      assert.ok(!result.isError, name);
+    }
+    assert.deepStrictEqual(received, [continueThread, continueAll, startAttach, startTarget, targets, selectTarget]);
+  });
+
   test('отклоняет произвольный DAP, абсолютные параметры запуска и пределы страниц', async () => {
     for (const [name, args] of [
       ['start', { configuration: 'CF', requestId: '1', executable: '/tmp/adapter' }],
+      ['start', { configuration: 'CF', requestId: '1', mode: 'attach', unknown: 'x' }],
       ['step', { debugId: 's', stopId: 'p', threadId: 1, requestId: '1', kind: 'evaluate' }],
+      ['continue', { debugId: 's', requestId: '1', stopId: 'p', threadId: 1, scope: 'thread', extra: 'x' }],
+      ['targets', { debugId: 's', scope: 'thread' }],
+      ['select_target', { debugId: 's', requestId: '1', targetRef: 'x', extra: true }],
       ['variables', { debugId: 's', stopId: 'p', variablesRef: 'r', limit: 51 }],
       ['variables', { debugId: 's', stopId: 'p', variablesRef: 'r', access: 'granted' }],
       ['set_breakpoints', { debugId: 's', requestId: '1', configuration: 'CF', path: 'ОбщиеМодули.А', lines: [0] }],

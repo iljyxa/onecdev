@@ -5,21 +5,29 @@ import { buildAdapterConfiguration } from '../../infra/debug/AdapterConfiguratio
 import { selectAdapterAsset, type AdapterAsset } from '../../infra/debug/AdapterManifest';
 import { resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
 import { DebugSessionState, DebugStateError } from '../../infra/debug/DebugSessionState';
+import { DebugHandoffError } from '../../infra/debug/DebugHandoffRegistry';
 import type { DebugSessionController } from '../debug/DebugSessionController';
 import { DebugProtocolClient } from '../debug/DebugProtocolClient';
 import { DebugBreakpoints } from '../debug/DebugBreakpoints';
+import type { DebugHandoffOwnerHandlers, DebugHandoffRegistration } from '../debug/DebugHandoffCoordinator';
 import { McpDebugSources, McpDebugSourceError } from './McpDebugSources';
 import type { McpMetadataPathService } from './McpMetadataPathService';
 import type { McpCommandServices } from './registration/McpRegistrationDeps';
 import { McpDebugError, type DebugToolArguments, type DebugToolOperations } from './registration/McpDebugTools';
 
+type DebugOrigin = 'launch' | 'handoff';
+
 interface OwnedSession {
   state: DebugSessionState;
   sources: DebugSources;
+  origin: DebugOrigin;
+  points: DebugBreakpoints;
   session?: vscode.DebugSession;
   started: boolean;
   cancelled: boolean;
   abort: AbortController;
+  unsubscribePoints?: () => void;
+  releasing?: Promise<void>;
 }
 
 const MAX_SESSIONS = 32;
@@ -54,18 +62,35 @@ export class McpDebugService implements DebugToolOperations {
   private readonly sources: McpDebugSources;
   private readonly points = new DebugBreakpoints(id => this.owned.get(id)?.state.touch());
   private readonly subscriptions: vscode.Disposable[];
+  private readonly registration: DebugHandoffRegistration;
   private closed = false;
   private closing?: Promise<void>;
 
-  constructor(private readonly controller: Pick<DebugSessionController, 'start' | 'stop' | 'hasSourceChanged' | 'onDidProtocolMessage'>,
+  constructor(private readonly controller: Pick<DebugSessionController, 'start' | 'stop' | 'hasSourceChanged' | 'onDidProtocolMessage' | 'getManualSession' | 'handoff'>,
     private readonly services: Pick<McpCommandServices, 'treeProvider' | 'workspaceFolder' | 'getChangedConfigurations' | 'projectSecretStorage' | 'outputChannel'>, paths: McpMetadataPathService,
     private readonly runtime: DebugServiceRuntime = DEFAULT_RUNTIME) {
     this.sources = new McpDebugSources(paths);
+    this.registration = controller.handoff.register({
+      onGrant: session => this.acceptHandoff(session),
+      onRevoke: sessionId => this.handleRevoke(sessionId),
+    } satisfies DebugHandoffOwnerHandlers);
     this.subscriptions = [controller.onDidProtocolMessage(({ session, direction, message }) => {
-      if (direction === 'response') { this.bySession.get(session.id)?.state.observe(direction, message); }
+      const owned = this.bySession.get(session.id);
+      if (!owned) { return; }
+      if (owned.origin === 'handoff') {
+        if (direction === 'request') { this.observeRequest(owned, message); return; }
+      } else if (direction !== 'response') { return; }
+      owned.state.observe(direction, message);
     }), this.runtime.onTerminate(session => {
       const owned = this.bySession.get(session.id);
-      if (owned) { this.finish(owned); }
+      if (!owned) { return; }
+      if (owned.origin === 'handoff') {
+        this.registration.release(session.id);
+        owned.state.setAccess('denied');
+        this.finish(owned);
+        return;
+      }
+      this.finish(owned);
     })];
   }
 
@@ -73,7 +98,64 @@ export class McpDebugService implements DebugToolOperations {
     this.trusted();
     const supported = this.runtime.asset();
     await this.context(args.configuration);
-    return { modes: supported ? ['launch'] : [], attach: false, handoff: false, adapterAvailable: Boolean(supported), offlineImportRequired: Boolean(supported && !supported.url), nextActions: supported ? ['start'] : [] };
+    let handoffRequest: { code: string; expiresInSeconds: number } | undefined;
+    if (args.requestHandoff) {
+      if (this.closed) { throw new McpDebugError('NOT_FOUND', 'Подключение завершено'); }
+      try { handoffRequest = this.registration.request(); }
+      catch (error) { throw this.handoffError(error); }
+    }
+    return { modes: supported ? ['launch'] : [], attach: false, handoff: true, adapterAvailable: Boolean(supported), offlineImportRequired: Boolean(supported && !supported.url), nextActions: supported ? ['start'] : [], ...(handoffRequest ? { handoffRequest } : {}) };
+  }
+
+  private handoffError(error: unknown): McpDebugError {
+    if (error instanceof DebugHandoffError) { return new McpDebugError('TARGET_BUSY', error.message); }
+    return new McpDebugError('TARGET_BUSY', 'Не удалось создать заявку на передачу отладочного сеанса');
+  }
+
+  private acceptHandoff(session: vscode.DebugSession): void {
+    const manual = this.controller.getManualSession(session.id);
+    if (!manual) { throw new McpDebugError('NOT_FOUND', 'Ручной сеанс отладки не найден'); }
+    const transfer = manual.state.capture();
+    const debugId = session.id;
+    const access = this.runtime.isVariableAccessAllowed() && this.runtime.isTrusted() ? 'granted' : 'denied';
+    const state = new DebugSessionState(debugId, access);
+    state.restore(transfer);
+    const owned: OwnedSession = {
+      state, sources: manual.sources, origin: 'handoff', points: manual.breakpoints,
+      session: manual.session, started: true, cancelled: false, abort: new AbortController(),
+    };
+    owned.unsubscribePoints = manual.breakpoints.addOnChanged(() => owned.state.touch());
+    this.owned.set(debugId, owned);
+    this.bySession.set(session.id, owned);
+  }
+
+  private async handleRevoke(sessionId: string): Promise<void> {
+    const owned = this.bySession.get(sessionId);
+    if (owned?.origin !== 'handoff') { return; }
+    await this.releaseHandoff(owned, false);
+  }
+
+  private releaseHandoff(owned: OwnedSession, releaseGrant: boolean): Promise<void> {
+    if (owned.releasing) { return owned.releasing; }
+    owned.state.setAccess('denied');
+    if (releaseGrant) { this.registration.release(owned.state.debugId); }
+    owned.state.markStopping();
+    this.detachPoints(owned);
+    owned.releasing = this.restorePoints(owned);
+    return owned.releasing;
+  }
+
+  private async restorePoints(owned: OwnedSession): Promise<void> {
+    try { await owned.points.clearAndRestore(owned.state.debugId); }
+    catch { this.services.outputChannel.appendLine('[mcp][debug] Не удалось восстановить точки пользователя. Перезапустите отладку.'); }
+    this.finish(owned);
+  }
+
+  private detachPoints(owned: OwnedSession): void {
+    if (owned.unsubscribePoints) {
+      owned.unsubscribePoints();
+      owned.unsubscribePoints = undefined;
+    }
   }
 
   start(args: DebugToolArguments<'start'>): Promise<unknown> {
@@ -109,7 +191,7 @@ export class McpDebugService implements DebugToolOperations {
     if (this.closed) { throw new McpDebugError('NOT_FOUND', 'Подключение завершено'); }
     const debugId = randomUUID();
     const access = this.runtime.isVariableAccessAllowed() && this.runtime.isTrusted() ? 'granted' : 'denied';
-    const owned: OwnedSession = { state: new DebugSessionState(debugId, access), sources, started: false, cancelled: false, abort: new AbortController() };
+    const owned: OwnedSession = { state: new DebugSessionState(debugId, access), sources, origin: 'launch', points: this.points, started: false, cancelled: false, abort: new AbortController() };
     this.owned.set(debugId, owned);
     for (const location of locations) { this.points.replace(debugId, location); }
     void this.runStart(owned);
@@ -177,7 +259,8 @@ export class McpDebugService implements DebugToolOperations {
     return this.mutate(owned, 'set_breakpoints', args, async () => {
       this.requireActive(owned);
       const location = await this.sources.resolve(args.configuration, args.path, args.lines, owned.sources);
-      this.points.replace(args.debugId, location);
+      this.requireActive(owned);
+      owned.points.replace(args.debugId, location);
       return this.snapshot(owned);
     });
   }
@@ -193,6 +276,7 @@ export class McpDebugService implements DebugToolOperations {
   async stack(args: DebugToolArguments<'stack'>): Promise<unknown> {
     const owned = this.get(args.debugId);
     return this.safe(async () => {
+      this.requireActive(owned);
       owned.state.requireStop(args.threadId, args.stopId);
       const offset = args.offset ?? 0;
       const limit = args.limit ?? 50;
@@ -210,6 +294,7 @@ export class McpDebugService implements DebugToolOperations {
   async scopes(args: DebugToolArguments<'scopes'>): Promise<unknown> {
     const owned = this.get(args.debugId);
     return this.safe(async () => {
+      this.requireActive(owned);
       const ref = owned.state.resolveFrame(args.stopId, args.frameRef);
       const values = await this.client(owned).scopes(ref.dapId);
       owned.state.requireStop(ref.threadId, args.stopId);
@@ -223,6 +308,7 @@ export class McpDebugService implements DebugToolOperations {
       throw new McpDebugError('ACCESS_DENIED', 'Чтение значений переменных отключено. Включите настройку onecdev.mcp.debugVariablesAccess и запустите новый сеанс отладки.', false);
     }
     return this.safe(async () => {
+      this.requireActive(owned);
       const ref = owned.state.resolveVariables(args.stopId, args.variablesRef);
       const offset = args.offset ?? 0;
       const limit = args.limit ?? 50;
@@ -240,6 +326,7 @@ export class McpDebugService implements DebugToolOperations {
   step(args: DebugToolArguments<'step'>): Promise<unknown> {
     const owned = this.get(args.debugId);
     return this.mutate(owned, 'step', args, async () => {
+      this.requireActive(owned);
       owned.state.requireStop(args.threadId, args.stopId);
       await this.client(owned).step(args.threadId, args.kind, args.stopId);
       return this.snapshot(owned);
@@ -249,8 +336,8 @@ export class McpDebugService implements DebugToolOperations {
   continue(args: DebugToolArguments<'continue'>): Promise<unknown> {
     const owned = this.get(args.debugId);
     return this.mutate(owned, 'continue', args, async () => {
+      this.requireActive(owned);
       owned.state.requireStop(args.threadId, args.stopId);
-      if (args.scope !== 'all') { throw new McpDebugError('UNSUPPORTED', 'Адаптер поддерживает только продолжение всех потоков'); }
       await this.client(owned).continue(args.threadId, args.scope, args.stopId);
       return this.snapshot(owned);
     });
@@ -258,13 +345,17 @@ export class McpDebugService implements DebugToolOperations {
 
   stop(args: DebugToolArguments<'stop'>): Promise<unknown> {
     const owned = this.get(args.debugId);
-    return this.mutate(owned, 'stop', args, () => {
-      if (['terminated', 'failed'].includes(owned.state.snapshot().state)) { return Promise.resolve(this.snapshot(owned)); }
+    return this.mutate(owned, 'stop', args, async () => {
+      if (['terminated', 'failed'].includes(owned.state.snapshot().state)) { return this.snapshot(owned); }
       owned.cancelled = true;
       owned.abort.abort();
       owned.state.markStopping();
+      if (owned.origin === 'handoff') {
+        await this.releaseHandoff(owned, true);
+        return this.snapshot(owned);
+      }
       if (owned.session) { void this.controller.stop(owned.session).then(() => this.finish(owned), () => this.finish(owned, true)); }
-      return Promise.resolve(this.snapshot(owned));
+      return this.snapshot(owned);
     });
   }
 
@@ -305,12 +396,13 @@ export class McpDebugService implements DebugToolOperations {
   private snapshot(owned: OwnedSession) {
     const snapshot = owned.state.snapshot();
     const nextActions = snapshot.state === 'stopped' ? ['stack', 'threads', 'step', 'continue', 'stop'] : snapshot.state === 'running' ? ['threads', 'wait', 'stop'] : snapshot.state === 'starting' ? ['wait', 'stop'] : snapshot.state === 'stopping' ? ['wait'] : [];
-    return { ...snapshot, breakpoints: this.points.snapshot(snapshot.debugId), nextActions };
+    return { ...snapshot, origin: owned.origin, breakpoints: owned.points.snapshot(snapshot.debugId), nextActions };
   }
 
   private finish(owned: OwnedSession, failed = false): void {
     owned.state.finish(failed);
-    this.points.clear(owned.state.debugId);
+    if (owned.origin === 'launch') { this.points.clear(owned.state.debugId); }
+    this.detachPoints(owned);
     if (owned.session) { this.bySession.delete(owned.session.id); }
   }
 
@@ -321,10 +413,27 @@ export class McpDebugService implements DebugToolOperations {
 
   private async close(): Promise<void> {
     this.closed = true;
+    this.registration.dispose();
     for (const disposable of this.subscriptions) { disposable.dispose(); }
     const releases: Promise<void>[] = [];
     for (const owned of this.owned.values()) {
       owned.state.setAccess('denied');
+      if (owned.origin === 'handoff') {
+        if (!['terminated', 'failed'].includes(owned.state.snapshot().state)) {
+          let release: Promise<void>;
+          if (owned.releasing) {
+            release = owned.releasing;
+          } else {
+            owned.state.markStopping();
+            this.detachPoints(owned);
+            release = owned.points.clearAndRestore(owned.state.debugId);
+          }
+          releases.push(release);
+          this.services.outputChannel.appendLine(`[mcp][debug] MCP-подключение закрыто. Переданный сеанс остаётся под управлением VS Code (${owned.state.debugId}).`);
+        }
+        this.finish(owned);
+        continue;
+      }
       if (!owned.started) {
         owned.cancelled = true;
         owned.abort.abort();

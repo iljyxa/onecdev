@@ -1307,6 +1307,8 @@ suite('V8McpServer — регистрация отладки в двух реа�
         const subscription=emitter.event(listener,thisArgs,disposables);
         return new vscode.Disposable(()=>{subscribers--;subscription.dispose();});
       },
+      getManualSession:()=>undefined,
+      handoff:{register:()=>({request:()=>({code:'TEST2345',expiresInSeconds:300}),release:()=>undefined,dispose:()=>undefined})},
     };
     const server=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
     const start=await server.start({host:'127.0.0.1',port:0});assert.strictEqual(start.kind,'started');
@@ -1332,6 +1334,8 @@ suite('V8McpServer — регистрация отладки в двух реа�
     const controller: ConstructorParameters<typeof V8McpServer>[4] = {
       start:()=>Promise.resolve(undefined),stop:()=>Promise.resolve(),hasSourceChanged:()=>false,
       onDidProtocolMessage:()=>new vscode.Disposable(()=>{released=true;}),
+      getManualSession:()=>undefined,
+      handoff:{register:()=>({request:()=>({code:'TEST2345',expiresInSeconds:300}),release:()=>undefined,dispose:()=>undefined})},
     };
     const server=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
     const internals=server as unknown as {createSession():Promise<unknown>};

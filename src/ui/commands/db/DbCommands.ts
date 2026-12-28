@@ -14,6 +14,8 @@ export function registerDbCommands(
     context.subscriptions.push(
       vscode.commands.registerCommand('onecdev.debug.start', () => debugController.start()),
       vscode.commands.registerCommand('onecdev.debug.importAdapter', () => debugController.importAdapter()),
+      vscode.commands.registerCommand('onecdev.debug.handoffToAgent', () => debugController.handOffToAgent()),
+      vscode.commands.registerCommand('onecdev.debug.revokeHandoff', () => debugController.revokeHandoff()),
     );
   }
   context.subscriptions.push(

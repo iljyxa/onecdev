@@ -4,6 +4,7 @@ export type DebugState = 'starting' | 'running' | 'stopped' | 'stopping' | 'term
 export type DebugAccess = 'granted' | 'denied';
 export interface DebugThread { threadId: number; name?: string; stopId?: string; reason?: string }
 export interface DebugSessionSnapshot { debugId: string; state: DebugState; revision: number; threads: DebugThread[]; access: DebugAccess }
+export interface DebugStateTransfer { state: 'running' | 'stopped'; threads: DebugThread[]; allStoppedReason?: string; }
 export interface DebugReference { threadId: number; dapId: number }
 interface ScopedReference extends DebugReference { stopId: string }
 interface Mutation { signature: string; result: Promise<unknown> }
@@ -34,6 +35,33 @@ export class DebugSessionState {
 
   snapshot(): DebugSessionSnapshot {
     return { debugId: this.debugId, state: this.state, revision: this.revision, threads: [...this.threads.values()].map(thread => ({ ...thread })), access: this.access };
+  }
+
+  capture(): DebugStateTransfer {
+    if (this.state !== 'running' && this.state !== 'stopped') {
+      throw new DebugStateError('INVALID_STATE', 'Состояние сеанса нельзя передать');
+    }
+    return {
+      state: this.state,
+      threads: [...this.threads.values()].map(thread => ({ ...thread })),
+      ...(this.allStoppedReason === undefined ? {} : { allStoppedReason: this.allStoppedReason }),
+    };
+  }
+
+  restore(value: DebugStateTransfer): void {
+    if (this.terminal) {
+      throw new DebugStateError('INVALID_STATE', 'Завершённый сеанс нельзя восстановить');
+    }
+    this.state = value.state;
+    this.allStoppedReason = value.allStoppedReason;
+    this.threads.clear();
+    for (const thread of value.threads) {
+      this.threads.set(thread.threadId, { ...thread });
+    }
+    this.frames.clear();
+    this.variables.clear();
+    this.executing.clear();
+    this.touch();
   }
 
   private get terminal(): boolean { return this.state === 'terminated' || this.state === 'failed'; }

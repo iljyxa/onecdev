@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import type { AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
+import { terminateAdapterProcess, waitProcessTreeExit } from '../../infra/debug/AdapterProcessTree';
 import type { SessionLease } from '../../infra/debug/DebugSessionRegistry';
 
 interface DapPacket extends vscode.DebugProtocolMessage {
@@ -22,13 +23,18 @@ export interface DebugBreakpointProxy {
 
 export type DebugBreakpointFactory = (send: (message: unknown) => void) => DebugBreakpointProxy;
 
-const MAX_FRAME = 64 * 1024 * 1024;
+export type AdapterSpawn = (executable: string, cwd: string, env: NodeJS.ProcessEnv) => ChildProcessWithoutNullStreams;
 
-/** После выхода адаптера собственный клиент может остаться открытым для сохранения данных. */
-function isGroupAlive(pid: number): boolean {
-  try { process.kill(-pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+export function spawnAdapterProcess(executable: string, cwd: string, env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
+  return spawn(executable, [], {
+    cwd,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    env,
+  });
 }
+
+const MAX_FRAME = 64 * 1024 * 1024;
 
 export class DebugAdapterProcess implements vscode.DebugAdapter {
   private readonly messages = new vscode.EventEmitter<vscode.DebugProtocolMessage>();
@@ -44,11 +50,8 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
   private readonly breakpoints?: DebugBreakpointProxy;
   private breakpointsDisposed = false;
 
-  constructor(executable: string, private readonly configuration: AdapterConfiguration, private readonly lease: SessionLease, private readonly ended: () => void, breakpoints?: DebugBreakpointFactory, private readonly onRequest?: (message: unknown) => boolean) {
-    this.child = spawn(executable, [], {
-      cwd: lease.cwd, detached: true,
-      env: { ...process.env, TMPDIR: lease.cwd, TMP: lease.cwd, TEMP: lease.cwd },
-    });
+  constructor(executable: string, private readonly configuration: AdapterConfiguration, private readonly lease: SessionLease, private readonly ended: () => void, breakpoints?: DebugBreakpointFactory, private readonly onRequest?: (message: unknown) => boolean, spawnAdapter: AdapterSpawn = spawnAdapterProcess) {
+    this.child = spawnAdapter(executable, lease.cwd, { ...process.env, TMPDIR: lease.cwd, TMP: lease.cwd, TEMP: lease.cwd });
     this.breakpoints = breakpoints?.(message => {
       if (!this.disposed && !this.breakpointsDisposed && this.child.stdin.writable) { this.write(message); }
     });
@@ -165,7 +168,7 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
     } finally { clearTimeout(timer); }
     if (this.child.exitCode === null && this.child.signalCode === null) {
       // Сервер dbgs имеет ownerPID; клиент 1С не убиваем, в нём могут быть несохранённые данные.
-      this.child.kill('SIGTERM');
+      terminateAdapterProcess(this.child);
       let exitTimer: NodeJS.Timeout | undefined;
       try {
         await Promise.race([this.exited, new Promise<never>((_, reject) => {
@@ -173,8 +176,8 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
         })]);
       } finally { clearTimeout(exitTimer); }
     }
-    // Успешный exit подтверждает только прекращение адаптера. Его группа
-    // может содержать клиент с несохранёнными данными.
+    // Успешный exit подтверждает только прекращение адаптера. На POSIX его группа
+    // может содержать клиент с несохранёнными данными; на Windows проверяется только PID адаптера.
     await this.exited;
     let releaseTimer: NodeJS.Timeout | undefined;
     try {
@@ -194,10 +197,7 @@ export class DebugAdapterProcess implements vscode.DebugAdapter {
   }
 
   private async release(): Promise<void> {
-    const pid = this.child.pid;
-    while (pid && isGroupAlive(pid)) {
-      await new Promise<void>(resolve => { const timer = setTimeout(resolve, 200); timer.unref(); });
-    }
+    await waitProcessTreeExit(this.child.pid);
     await this.lease.close();
     this.messages.dispose();
     this.ended();
