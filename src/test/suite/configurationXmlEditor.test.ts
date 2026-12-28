@@ -3,6 +3,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
+import { FS_RENAME_MAX_RETRIES } from '../../infra/fs/PathRename';
+
+interface FsModuleWithRename {
+  renameSync: typeof fs.renameSync;
+}
 
 suite('configurationXmlEditor', () => {
   test('Изменяет свойства Configuration.xml и роли по умолчанию', () => {
@@ -249,5 +254,219 @@ suite('configurationXmlEditor', () => {
     const cfg = fs.readFileSync(configPath, 'utf-8');
     assert.ok(cfg.includes('<Catalog>ДругойСправочник</Catalog>'));
     assert.ok(cfg.includes('<Catalog>Партнеры</Catalog>'));
+  });
+
+  suite('переименование корневого объекта и блокировки Windows (#342)', function () {
+    this.timeout(30000);
+
+    const OLD_NAME = 'ВременныйСправочник';
+    const NEW_NAME = 'ПереименованныйСправочник';
+
+    interface RenameFixture {
+      root: string;
+      configPath: string;
+      catalogsDir: string;
+      oldDir: string;
+      newDir: string;
+      oldXml: string;
+      newDeepXml: string;
+      partnerXml: string;
+      configBefore: string;
+      objectBefore: string;
+      partnerBefore: string;
+    }
+
+    function createFixture(): RenameFixture {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cfg-rename-'));
+      const catalogsDir = path.join(root, 'Catalogs');
+      const oldDir = path.join(catalogsDir, OLD_NAME);
+      const newDir = path.join(catalogsDir, NEW_NAME);
+      fs.mkdirSync(oldDir, { recursive: true });
+      const oldXml = path.join(oldDir, `${OLD_NAME}.xml`);
+      const newDeepXml = path.join(newDir, `${NEW_NAME}.xml`);
+      const partnerXml = path.join(catalogsDir, 'Партнеры.xml');
+      const configPath = path.join(root, 'Configuration.xml');
+
+      const objectBefore = `<?xml version="1.0" encoding="utf-8"?>
+<MetaDataObject><Catalog><Properties><Name>${OLD_NAME}</Name></Properties></Catalog></MetaDataObject>`;
+      const partnerBefore = `<?xml version="1.0" encoding="utf-8"?>
+<MetaDataObject><Catalog><Properties><Name>Партнеры</Name></Properties></Catalog></MetaDataObject>
+<!-- ссылка: Catalog.${OLD_NAME} -->`;
+      const configBefore = `<?xml version="1.0" encoding="utf-8"?>
+<MetaDataObject>
+  <Configuration>
+    <Properties><Name>Тест</Name></Properties>
+    <ChildObjects>
+      <Catalog>Партнеры</Catalog>
+      <Catalog>${OLD_NAME}</Catalog>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>`;
+      fs.writeFileSync(oldXml, objectBefore, 'utf-8');
+      fs.writeFileSync(partnerXml, partnerBefore, 'utf-8');
+      fs.writeFileSync(configPath, configBefore, 'utf-8');
+      return {
+        root,
+        configPath,
+        catalogsDir,
+        oldDir,
+        newDir,
+        oldXml,
+        newDeepXml,
+        partnerXml,
+        configBefore,
+        objectBefore,
+        partnerBefore,
+      };
+    }
+
+    function withRenameMock<T>(
+      fault: (oldPath: string, newPath: string) => Error | undefined,
+      run: () => T
+    ): T {
+      const fsModule = require('fs') as FsModuleWithRename;
+      const original = fsModule.renameSync;
+      fsModule.renameSync = (oldPath: fs.PathLike, newPath: fs.PathLike): void => {
+        const error = fault(String(oldPath), String(newPath));
+        if (error) {
+          throw error;
+        }
+        original(oldPath, newPath);
+      };
+      try {
+        return run();
+      } finally {
+        fsModule.renameSync = original;
+      }
+    }
+
+    function errorWithCode(code: string): Error {
+      return Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+    }
+
+    function samePath(left: string, right: string): boolean {
+      return path.resolve(left) === path.resolve(right);
+    }
+
+    test('повторяет EPERM и EBUSY на переименовании каталога и доводит операцию до конца', () => {
+      const fixture = createFixture();
+      try {
+        const attemptsByCode = ['EPERM', 'EBUSY'];
+        let directoryAttempts = 0;
+        withRenameMock(
+          (oldPath, newPath) => {
+            if (samePath(oldPath, fixture.oldDir) && samePath(newPath, fixture.newDir)) {
+              const code = attemptsByCode[directoryAttempts];
+              directoryAttempts += 1;
+              if (code) {
+                return errorWithCode(code);
+              }
+            }
+            return undefined;
+          },
+          () => {
+            const result = new ConfigurationXmlEditor().renameMetadataObject(fixture.oldXml, 'Catalog', NEW_NAME);
+            assert.strictEqual(result.success, true, result.errors.join('; '));
+            assert.strictEqual(directoryAttempts, 3);
+          }
+        );
+
+        assert.strictEqual(fs.existsSync(fixture.oldDir), false);
+        assert.strictEqual(fs.existsSync(fixture.newDir), true);
+        assert.ok(fs.readFileSync(fixture.newDeepXml, 'utf-8').includes(`<Name>${NEW_NAME}</Name>`));
+        assert.strictEqual(fs.existsSync(path.join(fixture.newDir, `${OLD_NAME}.xml`)), false);
+        const config = fs.readFileSync(fixture.configPath, 'utf-8');
+        assert.ok(config.includes(`<Catalog>${NEW_NAME}</Catalog>`));
+        assert.ok(!config.includes(`<Catalog>${OLD_NAME}</Catalog>`));
+        assert.ok(
+          fs.readFileSync(fixture.partnerXml, 'utf-8').includes(`Catalog.${NEW_NAME}`),
+          'ссылки на переименованный объект должны обновиться'
+        );
+      } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    });
+
+    test('исчерпание EPERM возвращает структурированную ошибку и не оставляет переименованный каталог', () => {
+      const fixture = createFixture();
+      try {
+        const innerOldXml = path.join(fixture.newDir, `${OLD_NAME}.xml`);
+        let innerAttempts = 0;
+        const result = withRenameMock(
+          (oldPath, newPath) => {
+            if (samePath(oldPath, innerOldXml) && samePath(newPath, fixture.newDeepXml)) {
+              innerAttempts += 1;
+              return errorWithCode('EPERM');
+            }
+            return undefined;
+          },
+          () => new ConfigurationXmlEditor().renameMetadataObject(fixture.oldXml, 'Catalog', NEW_NAME)
+        );
+
+        assert.strictEqual(result.success, false);
+        assert.strictEqual(result.changed, false);
+        assert.deepStrictEqual(result.changedFiles, []);
+        assert.strictEqual(innerAttempts, FS_RENAME_MAX_RETRIES + 1);
+        const message = result.errors[0];
+        assert.ok(message.includes(OLD_NAME) && message.includes(NEW_NAME), message);
+        assert.ok(message.includes('EPERM'), message);
+        assert.ok(message.includes('Изменения отменены.'), message);
+        assert.strictEqual(fs.existsSync(fixture.oldDir), true);
+        assert.strictEqual(fs.existsSync(fixture.newDir), false);
+        assert.strictEqual(fs.readFileSync(fixture.oldXml, 'utf-8'), fixture.objectBefore);
+        assert.strictEqual(fs.readFileSync(fixture.configPath, 'utf-8'), fixture.configBefore);
+        assert.strictEqual(fs.readFileSync(fixture.partnerXml, 'utf-8'), fixture.partnerBefore);
+      } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    });
+
+    test('ошибка записи Configuration.xml откатывает XML объекта, ссылки и переименование', () => {
+      const fixture = createFixture();
+      try {
+        const result = withRenameMock(
+          (_oldPath, newPath) => (samePath(newPath, fixture.configPath) ? errorWithCode('EIO') : undefined),
+          () => new ConfigurationXmlEditor().renameMetadataObject(fixture.oldXml, 'Catalog', NEW_NAME)
+        );
+
+        assert.strictEqual(result.success, false);
+        const message = result.errors[0];
+        assert.ok(message.includes('EIO'), message);
+        assert.ok(message.includes('Изменения отменены.'), message);
+        assert.strictEqual(fs.existsSync(fixture.oldDir), true);
+        assert.strictEqual(fs.existsSync(fixture.newDir), false);
+        assert.strictEqual(fs.readFileSync(fixture.oldXml, 'utf-8'), fixture.objectBefore);
+        assert.strictEqual(fs.readFileSync(fixture.partnerXml, 'utf-8'), fixture.partnerBefore);
+        assert.strictEqual(fs.readFileSync(fixture.configPath, 'utf-8'), fixture.configBefore);
+      } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    });
+
+    test('сбой отката не маскируется и явно сообщается в ошибке', () => {
+      const fixture = createFixture();
+      try {
+        const innerOldXml = path.join(fixture.newDir, `${OLD_NAME}.xml`);
+        const result = withRenameMock(
+          (oldPath, newPath) => {
+            if (samePath(oldPath, innerOldXml) && samePath(newPath, fixture.newDeepXml)) {
+              return errorWithCode('EIO');
+            }
+            if (samePath(oldPath, fixture.newDir) && samePath(newPath, fixture.oldDir)) {
+              return errorWithCode('EACCES');
+            }
+            return undefined;
+          },
+          () => new ConfigurationXmlEditor().renameMetadataObject(fixture.oldXml, 'Catalog', NEW_NAME)
+        );
+
+        assert.strictEqual(result.success, false);
+        const message = result.errors[0];
+        assert.ok(message.includes('EIO'), message);
+        assert.ok(message.includes('Не удалось полностью откатить изменения (EACCES)'), message);
+      } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    });
   });
 });

@@ -1,7 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
+import { writeFileAtomic } from '../fs/AtomicFileWriter';
 import { getObjectLocationFromXml } from '../fs/ObjectLocation';
+import { describeFsError } from '../fs/PathRemoval';
+import { renamePathWithRetries } from '../fs/PathRename';
 import { ObjectXmlReader } from './ObjectXmlReader';
 import {
   detectRootObjectKind,
@@ -276,28 +279,45 @@ export class ConfigurationXmlEditor {
     }
 
     const changedFiles: string[] = [configXmlPath];
-    if (isDeep) {
-      fs.renameSync(oldDirPath, newDirPath);
-      const oldNameXmlInNewDir = path.join(newDirPath, `${oldObjectName}.xml`);
-      if (fs.existsSync(oldNameXmlInNewDir)) {
-        fs.renameSync(oldNameXmlInNewDir, newDeepXmlPath);
+    const rollback = new MetadataRenameRollback();
+    try {
+      if (isDeep) {
+        renamePathWithRetries(oldDirPath, newDirPath);
+        rollback.trackRename(oldDirPath, newDirPath);
+        const oldNameXmlInNewDir = path.join(newDirPath, `${oldObjectName}.xml`);
+        if (fs.existsSync(oldNameXmlInNewDir)) {
+          renamePathWithRetries(oldNameXmlInNewDir, newDeepXmlPath);
+          rollback.trackRename(oldNameXmlInNewDir, newDeepXmlPath);
+        }
+        changedFiles.push(newDirPath);
       }
-      changedFiles.push(newDirPath);
-    }
 
-    if (fs.existsSync(oldFilePath)) {
-      fs.renameSync(oldFilePath, newFilePath);
-    }
-    if (!isDeep || !fs.existsSync(newDeepXmlPath)) {
-      writeTextFilePreservingBomAndEol(newFilePath, objectXml, objectXmlUpdated);
-      changedFiles.push(newFilePath);
-    } else {
-      writeTextFilePreservingBomAndEol(newDeepXmlPath, objectXml, objectXmlUpdated);
-      changedFiles.push(newDeepXmlPath);
-    }
+      if (fs.existsSync(oldFilePath)) {
+        renamePathWithRetries(oldFilePath, newFilePath);
+        rollback.trackRename(oldFilePath, newFilePath);
+      }
+      if (!isDeep || !fs.existsSync(newDeepXmlPath)) {
+        writeTextFilePreservingBomAndEol(newFilePath, objectXml, objectXmlUpdated);
+        rollback.trackWrite(newFilePath, objectXml);
+        changedFiles.push(newFilePath);
+      } else {
+        writeTextFilePreservingBomAndEol(newDeepXmlPath, objectXml, objectXmlUpdated);
+        rollback.trackWrite(newDeepXmlPath, objectXml);
+        changedFiles.push(newDeepXmlPath);
+      }
 
-    this.rewriteMetadataReferences(location.configRoot, childObjectTag, oldObjectName, newObjectName);
-    writeTextFilePreservingBomAndEol(configXmlPath, configXml, configUpdated);
+      this.rewriteMetadataReferences(location.configRoot, childObjectTag, oldObjectName, newObjectName, rollback);
+      writeTextFilePreservingBomAndEol(configXmlPath, configXml, configUpdated);
+      rollback.trackWrite(configXmlPath, configXml);
+    } catch (error) {
+      const rollbackError = rollback.rollback();
+      const outcome = rollbackError === undefined
+        ? 'Изменения отменены.'
+        : `Не удалось полностью откатить изменения (${rollbackError}).`;
+      return this.fail(
+        `Не удалось переименовать объект "${oldObjectName}" в "${newObjectName}": ${describeFsError(error)}. ${outcome}`
+      );
+    }
     return {
       success: true,
       changed: true,
@@ -471,7 +491,13 @@ export class ConfigurationXmlEditor {
     return false;
   }
 
-  private rewriteMetadataReferences(configRoot: string, objectType: string, oldName: string, newName: string): void {
+  private rewriteMetadataReferences(
+    configRoot: string,
+    objectType: string,
+    oldName: string,
+    newName: string,
+    rollback: MetadataRenameRollback
+  ): void {
     const escapedType = escapeRegExp(objectType);
     const escapedOldName = escapeRegExp(oldName);
     const referenceRe = new RegExp(`\\b${escapedType}\\.${escapedOldName}(?=[^\\p{L}\\p{Nd}_]|$)`, 'gu');
@@ -483,6 +509,7 @@ export class ConfigurationXmlEditor {
       const next = content.replace(referenceRe, `${objectType}.${newName}`);
       if (next !== content) {
         writeTextFilePreservingBomAndEol(filePath, content, next);
+        rollback.trackWrite(filePath, content);
       }
     }
   }
@@ -517,6 +544,34 @@ export class ConfigurationXmlEditor {
 
   private fail(message: string): EditResult {
     return { success: false, changed: false, changedFiles: [], warnings: [], errors: [message] };
+  }
+}
+
+/**
+ * Откат частично выполненного переименования: обратные rename и восстановление
+ * уже записанных файлов в порядке, обратном мутациям.
+ */
+class MetadataRenameRollback {
+  private readonly undo: (() => void)[] = [];
+
+  trackRename(oldPath: string, newPath: string): void {
+    this.undo.push(() => renamePathWithRetries(newPath, oldPath));
+  }
+
+  trackWrite(filePath: string, originalContent: string): void {
+    this.undo.push(() => writeFileAtomic(filePath, originalContent));
+  }
+
+  rollback(): string | undefined {
+    let failure: string | undefined;
+    for (const action of this.undo.reverse()) {
+      try {
+        action();
+      } catch (error) {
+        failure = describeFsError(error);
+      }
+    }
+    return failure;
   }
 }
 
