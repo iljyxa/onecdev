@@ -186,14 +186,7 @@ suite('Генератор форм против корпуса обеих ген
 
   test('дескриптор формы FormAddService 2.21 с комментарием: Synonym→Comment и экранирование байт-в-байт', () => {
     const base = normalizeUuid(readNormalized(path.join(generationRoot('2.21'), 'Catalogs/ПричиныВозврата/Forms/ФормаЭлемента.xml')));
-    const commentBlock = [
-      '\t\t\t<Comment>',
-      '\t\t\t\t<v8:item>',
-      '\t\t\t\t\t<v8:lang>ru</v8:lang>',
-      '\t\t\t\t\t<v8:content>Комментарий &amp; &lt;тест&gt; &quot;цитата&quot;</v8:content>',
-      '\t\t\t\t</v8:item>',
-      '\t\t\t</Comment>',
-    ].join('\n');
+    const commentBlock = '\t\t\t<Comment>Комментарий &amp; &lt;тест&gt; &quot;цитата&quot;</Comment>';
     const expected = base.replace('\t\t\t<Comment/>', commentBlock);
     assert.notStrictEqual(expected, base, 'в эталоне должен быть пустой <Comment/>');
     const actual = normalizeUuid(buildFormDescriptorXml(

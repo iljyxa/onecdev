@@ -8,6 +8,10 @@
   новом `PropertyValueKind` расширить `_types.ts` + `PropertyBuilder.ts`. Свойства выбора форм — отдельная
   таблица `FORM_PROPERTY_KEYS_BY_KIND` (см. следующий пункт) + `FORM_PROPERTY_SECTION`. Регулярки — только в
   `infra/xml/`.
+  Тип строкового свойства определяется форматом XDTO. Например, `Comment` — простая строка `xs:string`,
+  `Synonym` — локализованная строка с `v8:item`. Классификацию в `PropertySchema.ts` использует и валидатор
+  `infra/xml/properties/PropertyValueValidation.ts`. При изменении классификации проверять чтение и запись
+  через общий MCP-сервис свойств, затем XDTO-валидацию записанного XML.
 - **Новое свойство-ссылка на форму у вида метаданных** (какие теги `*Form` у вида объекта есть в
   `<Properties>`, см. [xml-format-rulesets.md](../xml-format-rulesets.md#свойства-выбора-форм-по-виду-метаданных)):
   запись в `FORM_PROPERTY_KEYS_BY_KIND` (`infra/xml/PropertySchema.ts`; порядок — по эталону, читается через

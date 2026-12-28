@@ -50,11 +50,11 @@ export interface MxlRowDefinition {
   readonly height?: number;
   readonly rowStyle?: string;
   readonly empty?: number;
-  readonly cells?: readonly MxlCellDefinition[];
+  readonly cells?: readonly (MxlCellDefinition | string)[];
 }
 
 export interface MxlCellDefinition {
-  readonly col: number;
+  readonly col?: number;
   readonly span?: number;
   readonly rowspan?: number;
   readonly style?: string;
@@ -213,14 +213,12 @@ export class MxlTemplateService {
     const maxErrors = options.maxErrors ?? 20;
     const issues: MxlValidationIssue[] = [];
     const push = (severity: MxlValidationIssue['severity'], message: string) => {
-      if (severity !== 'ok' || options.detailed) {
-        issues.push({ severity, message });
-      }
+      issues.push({ severity, message });
     };
     const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
-      return buildValidationResult(templatePath, issues, maxErrors);
+      return buildValidationResult(templatePath, issues, maxErrors, options.detailed === true);
     }
     push('ok', 'XML корректно разобран.');
     if (!/<document\b/.test(xml) || !xml.includes(`xmlns="${SPREADSHEET_NS}"`)) {
@@ -229,7 +227,7 @@ export class MxlTemplateService {
     for (const issue of validateMxlXmlStructure(xml)) {
       push(issue.severity, issue.message);
     }
-    return buildValidationResult(templatePath, issues, maxErrors);
+    return buildValidationResult(templatePath, issues, maxErrors, options.detailed === true);
   }
 }
 
@@ -472,7 +470,7 @@ function buildColumnFormats(definition: MxlDefinition, formats: FormatRegistry):
   return lines;
 }
 
-function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly MxlCellDefinition[], formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
+function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: NonNullable<MxlRowDefinition['cells']>, formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
   const parts = ['\t<rowsItem>', `\t\t<index>${String(rowIndex)}</index>`, '\t\t<row>'];
   if (row.height) {
     parts.push(`\t\t\t<formatIndex>${String(formats.height(row.height))}</formatIndex>`);
@@ -482,11 +480,13 @@ function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly Mx
   } else if (cells.length === 0) {
     parts.push('\t\t\t<empty>true</empty>');
   } else {
-    for (const cell of cells) {
+    for (const [index, input] of cells.entries()) {
+      const cell = typeof input === 'string' ? parsePositionalCell(input) : input;
+      const col = cell.col ?? index + 1;
       const fillType = cell.param ? 'Parameter' : cell.template ? 'Template' : cell.text ? 'Text' : '';
       const formatIndex = formats.cell(cell.style ?? row.rowStyle ?? 'default', fillType, styles);
       parts.push('\t\t\t<c>');
-      parts.push(`\t\t\t\t<i>${String(cell.col - 1)}</i>`);
+      parts.push(`\t\t\t\t<i>${String(col - 1)}</i>`);
       parts.push('\t\t\t\t<c>');
       parts.push(`\t\t\t\t\t<f>${String(formatIndex)}</f>`);
       if (cell.param) {
@@ -504,12 +504,17 @@ function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly Mx
       const span = cell.span ?? 1;
       const rowspan = cell.rowspan ?? 1;
       if (span > 1 || rowspan > 1) {
-        merges.push(buildMerge(rowIndex, cell.col - 1, span - 1, rowspan - 1));
+        merges.push(buildMerge(rowIndex, col - 1, span - 1, rowspan - 1));
       }
     }
   }
   parts.push('\t\t</row>', '\t</rowsItem>');
   return parts.join('\n');
+}
+
+function parsePositionalCell(input: string): MxlCellDefinition {
+  const parameter = /^\{([^{}]+)\}$/.exec(input);
+  return parameter ? { param: parameter[1] } : { text: input };
 }
 
 function buildMerge(row: number, col: number, width: number, height: number): string {
@@ -658,17 +663,17 @@ function buildInfoLines(info: Omit<MxlInfoResult, 'lines'>, maxParams: number, w
   return lines;
 }
 
-function buildValidationResult(templatePath: string, issues: readonly MxlValidationIssue[], maxErrors: number): MxlValidationResult {
-  const limited = limitErrors(issues, maxErrors);
-  const errors = limited.filter((issue) => issue.severity === 'error').length;
-  const warnings = limited.filter((issue) => issue.severity === 'warning').length;
+function buildValidationResult(templatePath: string, issues: readonly MxlValidationIssue[], maxErrors: number, detailed: boolean): MxlValidationResult {
+  const limited = limitErrors(detailed ? issues : issues.filter((issue) => issue.severity !== 'ok'), maxErrors);
+  const errors = issues.filter((issue) => issue.severity === 'error').length;
+  const warnings = issues.filter((issue) => issue.severity === 'warning').length;
   const lines = [`=== Validation: Template.${getTemplateDisplayName(templatePath)} ===`, ''];
   for (const issue of limited) {
     const prefix = issue.severity === 'error' ? '[ERROR]' : issue.severity === 'warning' ? '[WARN] ' : '[OK]   ';
     lines.push(`${prefix} ${issue.message}`);
   }
-  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(limited.length)} checks) ===`);
-  return { templatePath, errors, warnings, checks: limited.length, issues: limited, lines };
+  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(issues.length)} checks) ===`);
+  return { templatePath, errors, warnings, checks: issues.length, issues: limited, lines };
 }
 
 function parseColumnSpec(spec: string): number[] {

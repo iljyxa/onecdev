@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { ENUM_OPTIONS } from './PropertySchema';
 import { SCAFFOLD_FORMAT_VERSION } from './format/formatRegistry';
 import { escapeXmlAttribute as escapeXml, extractSimpleTag, writeTextFilePreservingBomAndEol } from './XmlUtils';
 
@@ -65,7 +66,7 @@ export class ConfigurationScaffoldService {
     const rootPath = path.resolve(options.outputDir);
     ensureNoConfiguration(rootPath);
 
-    const compatibilityMode = options.compatibilityMode ?? 'Version8_3_24';
+    const compatibilityMode = normalizeCompatibilityMode(options.compatibilityMode ?? 'Version8_3_24');
     const changedFiles = writeScaffoldFiles(rootPath, {
       configurationXml: buildConfigurationXml({
         name: options.name,
@@ -87,7 +88,7 @@ export class ConfigurationScaffoldService {
 
     const base = options.configPath ? readBaseConfiguration(options.configPath) : {
       languageUuid: '00000000-0000-0000-0000-000000000000',
-      compatibilityMode: options.compatibilityMode ?? 'Version8_3_24',
+      compatibilityMode: 'Version8_3_24',
       interfaceCompatibilityMode: 'TaxiEnableVersion8_2',
       warnings: ['Language ExtendedConfigurationObject установлен в нули. Передайте configPath, чтобы взять UUID языка из основной конфигурации.'],
     };
@@ -101,7 +102,7 @@ export class ConfigurationScaffoldService {
         purpose: options.purpose ?? 'Customization',
         version: options.version ?? '',
         vendor: options.vendor ?? '',
-        compatibilityMode: options.compatibilityMode ?? base.compatibilityMode,
+        compatibilityMode: normalizeCompatibilityMode(options.compatibilityMode ?? base.compatibilityMode),
         interfaceCompatibilityMode: base.interfaceCompatibilityMode,
         roleName: options.noRole === true ? undefined : roleName,
       }),
@@ -117,6 +118,14 @@ export class ConfigurationScaffoldService {
 
     return { rootPath, changedFiles, warnings: base.warnings };
   }
+}
+
+function normalizeCompatibilityMode(value: string): string {
+  const normalized = /^\d+\.\d+(?:\.\d+)?$/.test(value) ? `Version${value.replace(/\./g, '_')}` : value;
+  if (!ENUM_OPTIONS.CompatibilityMode.some((option) => option.value === normalized)) {
+    throw new Error(`Недопустимый compatibilityMode: "${value}". Укажите версию (например, 8.3.27) или значение перечисления (Version8_3_27, DontUse).`);
+  }
+  return normalized;
 }
 
 function writeScaffoldFiles(rootPath: string, files: { configurationXml: string; languageXml: string }): string[] {

@@ -139,13 +139,30 @@ suite('MCP-инструменты MXL (#285)', () => {
         const result = await read<MxlValidationResult>('onecdev_validate_mxl');
         assert.ok(result.errors > 0, result.lines.join('\n'));
         assert.ok(result.lines.join('\n').includes('NaN'));
+        fs.writeFileSync(body, original.replace('<i>0</i>', '<i>NaN</i>').replace('<index>0</index>', '<index>-1</index>'), 'utf-8');
+        const limited = await read<MxlValidationResult>('onecdev_validate_mxl', { maxErrors: 1 });
+        const detailed = await read<MxlValidationResult>('onecdev_validate_mxl', { detailed: true });
+        assert.strictEqual(limited.issues.length, 1);
+        assert.ok(detailed.errors >= 2);
+        assert.strictEqual(limited.errors, detailed.errors);
+        assert.strictEqual(limited.checks, detailed.checks);
+      });
+
+      test('validate возвращает ошибку синтаксиса XML и число проверок', async () => {
+        fs.writeFileSync(body, '<document>', 'utf-8');
+        const result = await read<MxlValidationResult>('onecdev_validate_mxl');
+        assert.strictEqual(result.errors, 1);
+        assert.strictEqual(result.checks, 1);
+        assert.match(result.lines.join('\n'), /XML не разобран/);
       });
 
       test('decompile возвращает DSL с данными тела макета', async () => {
         const result = await read<MxlDefinition>('onecdev_decompile_mxl');
         assert.strictEqual(result.columns, 5);
         assert.strictEqual(result.areas[0].name, 'Шапка');
-        assert.strictEqual(result.areas[0].rows[0].cells?.[0].param, 'Номер');
+        const cell = result.areas[0].rows[0].cells?.[0];
+        assert.ok(cell && typeof cell !== 'string');
+        assert.strictEqual(cell.param, 'Номер');
       });
 
       test('compile меняет только Ext/Template.xml и передаёт этот путь шлюзу', async () => {
@@ -157,6 +174,25 @@ suite('MCP-инструменты MXL (#285)', () => {
         assert.deepStrictEqual(diffSnapshots(before, snapshotTree(root)), [path.relative(root, body)]);
         assert.deepStrictEqual(fs.readFileSync(descriptor), originalDescriptor);
         assert.strictEqual((await read<MxlInfoResult>('onecdev_mxl_info')).columns, 7);
+      });
+
+      test('compile принимает позиционные строки и объекты без col (#340)', async () => {
+        await read<MxlCompileResult>('onecdev_compile_mxl', { definition: {
+          columns: 3,
+          areas: [
+            { name: 'Шапка', rows: [{ cells: ['Товар', { text: 'Артикул' }, { col: 3, text: 'Цена' }] }] },
+            { name: 'Строка', rows: [{ cells: ['{Товар}', '{Артикул}', { param: 'Цена' }] }] },
+          ],
+        } });
+        const xml = fs.readFileSync(body, 'utf-8');
+        assert.deepStrictEqual([...xml.matchAll(/<i>(.*?)<\/i>/g)].map((match) => match[1]), ['0', '1', '2', '0', '1', '2']);
+        assert.match(xml, /<parameter>Товар<\/parameter>/);
+        assert.match(xml, /<v8:content>Артикул<\/v8:content>/);
+        const result = await read<MxlValidationResult>('onecdev_validate_mxl');
+        const detailed = await read<MxlValidationResult>('onecdev_validate_mxl', { detailed: true });
+        assert.strictEqual(result.errors, 0, result.lines.join('\n'));
+        assert.ok(result.checks > 0);
+        assert.strictEqual(result.checks, detailed.checks);
       });
 
       test('отсутствие тела даёт явную ошибку во всех инструментах', async () => {

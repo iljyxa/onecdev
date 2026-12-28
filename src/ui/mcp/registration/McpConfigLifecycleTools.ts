@@ -75,7 +75,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         outputDir: z.string(),
         version: z.string().optional(),
         vendor: z.string().optional(),
-        compatibilityMode: z.string().optional(),
+        compatibilityMode: z.string().describe('Версия 8.3.27 или значение enum Version8_3_27, DontUse.').optional(),
       }),
       annotations: {
         destructiveHint: true,
@@ -103,7 +103,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
         purpose: z.enum(['Patch', 'Customization', 'AddOn']).optional(),
         version: z.string().optional(),
         vendor: z.string().optional(),
-        compatibilityMode: z.string().optional(),
+        compatibilityMode: z.string().describe('Версия 8.3.27 или значение enum Version8_3_27, DontUse.').optional(),
         configPath: z.string().optional(),
         noRole: z.boolean().optional(),
       }),

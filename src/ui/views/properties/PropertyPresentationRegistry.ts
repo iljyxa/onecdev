@@ -299,7 +299,10 @@ export function formatEnumDisplayValue(value: string): string {
 }
 
 /** Преобразует русское представление ссылок обратно в XML-форму перед записью. */
-export function toCanonicalPropertyInput(value: string): string {
+export function toCanonicalPropertyInput(value: string, propertyKey?: string): string {
+  if (propertyKey === 'Comment') {
+    return value;
+  }
   const refMatch = /^([^.\s]+)\.(.+)$/.exec(value.trim());
   if (!refMatch) {
     return value;

@@ -1054,7 +1054,7 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
       'utf-8',
     );
     assert.ok(descriptor.includes('<v8:content>Список контрагентов</v8:content>'), 'синоним формы записан');
-    assert.ok(descriptor.includes('<v8:content>Комментарий формы</v8:content>'), 'комментарий формы записан');
+    assert.ok(descriptor.includes('<Comment>Комментарий формы</Comment>'), 'комментарий формы записан');
 
     fs.rmSync(configRoot, { recursive: true, force: true });
   });

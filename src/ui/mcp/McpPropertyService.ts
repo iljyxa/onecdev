@@ -251,7 +251,7 @@ export class McpPropertyService {
         node.xmlPath ?? '',
         property.key,
         typeof normalized === 'string' && (kind === 'scalar' || kind === 'reference')
-          ? toCanonicalPropertyInput(normalized)
+          ? toCanonicalPropertyInput(normalized, property.key)
           : normalized,
         kind
       );
@@ -471,7 +471,7 @@ export class McpPropertyService {
     if (propertyKey === 'MethodName') {
       return normalizeMethodName(value);
     }
-    return toCanonicalPropertyInput(value);
+    return toCanonicalPropertyInput(value, propertyKey);
   }
 
   private toMutationResult(

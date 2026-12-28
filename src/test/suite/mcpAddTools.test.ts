@@ -664,7 +664,7 @@ suite('McpAddToolsRegistration', () => {
     );
     const xml = fs.readFileSync(path.join(configRoot, 'Catalogs', 'Контрагенты.xml'), 'utf-8');
     assert.ok(xml.includes('<v8:content>Контрагенты (справочник)</v8:content>'), 'синоним записан');
-    assert.ok(xml.includes('<v8:content>Создан одним вызовом</v8:content>'), 'комментарий записан');
+    assert.ok(xml.includes('<Comment>Создан одним вызовом</Comment>'), 'комментарий записан');
     assert.ok(xml.includes('<CheckUnique>false</CheckUnique>'), 'свойство CheckUnique записано');
   });
 
@@ -701,7 +701,7 @@ suite('McpAddToolsRegistration', () => {
     );
     const xml = fs.readFileSync(catalogXmlPath, 'utf-8');
     assert.ok(xml.includes('<v8:content>Сумма документа</v8:content>'), 'синоним реквизита записан');
-    assert.ok(xml.includes('<v8:content>Числовой реквизит</v8:content>'), 'комментарий реквизита записан');
+    assert.ok(xml.includes('<Comment>Числовой реквизит</Comment>'), 'комментарий реквизита записан');
     assert.ok(xml.includes('<v8:Type>xs:decimal</v8:Type>'), 'тип реквизита изменён');
     assert.ok(xml.includes('<v8:Digits>10</v8:Digits>'));
     assert.ok(xml.includes('<v8:FractionDigits>2</v8:FractionDigits>'));

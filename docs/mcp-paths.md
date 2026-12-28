@@ -629,7 +629,7 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_resolve_path` | Нормализует путь и проверяет существование узла. | любой канон |
 | `onecdev_list_supported_types` | Реестр платформенных типов по контексту. | — |
 | `onecdev_configuration_info` | Свойства и счётчики ChildObjects. | `Конфигурация` / `Расширение` |
-| `onecdev_validate_configuration` | Валидирует Configuration.xml, ChildObjects и XDTO-типы значений свойств объектов (локализованный Comment, boolean, составные). | `Конфигурация` / `Расширение` |
+| `onecdev_validate_configuration` | Валидирует Configuration.xml, ChildObjects и XDTO-типы значений свойств объектов (в том числе ошибочную локализацию `Comment`, некорректные boolean и составные значения). | `Конфигурация` / `Расширение` |
 | `onecdev_metadata_info` | Структура объекта: реквизиты, ТЧ, формы, команды, макеты. | `Справочники.X`, `Документы.X`, … |
 | `onecdev_validate_metadata` | Валидирует XML объекта (поддерживает массив `paths`). | `Справочники.X` или массив |
 | `onecdev_list_metadata_files` | Реально существующие файлы исходных метаданных узла: относительные пути, `fileKind`, `format`, размер, читаемость; пагинация. `.bsl` не попадает. См. §6.8. | любой канон узла |
@@ -637,8 +637,8 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_subsystem_info` | Свойства подсистемы, состав, дерево, CommandInterface. | `Подсистема.X.Y` |
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
-| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа: индексы (NaN/null/пустые), диапазоны строк и колонок, палитры, формулы, именованные области. | как `mxl_info` |
-| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="mxl")`; ошибка валидации указывает поле и ожидание. | как `mxl_info` |
+| `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа, проверяя индексы (NaN/null/пустые), диапазоны строк и колонок, палитры, формулы, именованные области. Итоговые `errors`, `warnings` и `checks` считаются независимо от `detailed` и `maxErrors`, которые управляют объёмом отчёта. | как `mxl_info` |
+| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. Массив `rows[].cells` принимает текстовые строки, строки-параметры вида `"{Имя}"` и объекты ячеек. Если `col` не указан, номер колонки берётся из позиции элемента в массиве (начиная с 1). Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="mxl")`. Ошибка валидации указывает поле и ожидание. | как `mxl_info` |
 | `onecdev_decompile_mxl` | Возвращает JSON DSL по существующему MXL. | как `mxl_info` |
 | `onecdev_skd_info` | Сводка СКД: наборы, поля, итоги, параметры, варианты. | `Отчеты.X.Макет.ОсновнаяСхема` |
 | `onecdev_validate_skd` | Валидирует СКД Template.xml; вариант без `dcsset:settings` — ошибка. | как `skd_info` |
@@ -669,15 +669,15 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_add_default_role` | Добавляет роль в `<DefaultRoles>`. | `Конфигурация` / `Расширение` |
 | `onecdev_remove_default_role` | Удаляет роль из `<DefaultRoles>`. | `Конфигурация` / `Расширение` |
 | `onecdev_set_default_roles` | Полностью заменяет `<DefaultRoles>`. | `Конфигурация` / `Расширение` |
-| `onecdev_create_configuration` | Создаёт scaffold CF (Configuration.xml + язык). | — (использует `outputDir`) |
-| `onecdev_create_extension` | Создаёт scaffold CFE. | — (использует `outputDir`) |
+| `onecdev_create_configuration` | Создаёт scaffold CF (Configuration.xml + язык). Опциональный `compatibilityMode` принимает версию (`8.3.27`) или значение перечисления (`Version8_3_27`, `DontUse`). По умолчанию — `Version8_3_24`. Значение вне перечисления отклоняется до записи файлов. | — (использует `outputDir`) |
+| `onecdev_create_extension` | Создаёт scaffold CFE. Формат `compatibilityMode` и проверка значения такие же, как у `onecdev_create_configuration`. Если параметр отсутствует, режим берётся из базовой конфигурации (`configPath`) или используется `Version8_3_24`. | — (использует `outputDir`) |
 | `onecdev_dump_cf` | Выгружает конфигурацию/расширение базы в бинарный `.cf`/`.cfe`-файл через пакетный Конфигуратор. | — (`outputFile` FS, см. §6.2) |
 | `onecdev_load_cf` | Загружает `.cf`/`.cfe`-файл в конфигурацию/расширение базы; базу НЕ обновляет. | — (`inputFile` FS, см. §6.2) |
 | `onecdev_dump_all_cfe` | Выгружает ВСЕ расширения базы в каталог, по `.cfe` на расширение, плюс манифест `cfe-dump.json`. | — (`outputDir` FS, см. §6.2) |
 | `onecdev_load_all_cfe` | Загружает ВСЕ расширения из каталога `.cfe` в базу; базу НЕ обновляет без `applyToDatabase`. | — (`inputDir` FS, см. §6.2) |
-| `onecdev_get_properties` | ВСЕ свойства узла по пути: значения, readonly, enum/multiEnum-значения; для `metadataType` в `notes` — какой tool вызывать. | любой канон узла |
+| `onecdev_get_properties` | ВСЕ свойства узла по пути: значения, readonly, enum/multiEnum-значения; для `metadataType` в `notes` — какой tool вызывать. Комментарий `Comment` имеет вид `string`, синоним `Synonym` — `localizedString`. | любой канон узла |
 | `onecdev_set_property_by_path` | Меняет одно простое свойство по пути. | любой канон узла |
-| `onecdev_set_properties` | Пакетная смена нескольких простых свойств одного узла за один вызов; типы — через `onecdev_set_type`. | любой канон узла |
+| `onecdev_set_properties` | Пакетная смена нескольких простых свойств одного узла за один вызов. Например, `properties: {"Comment":"Пояснение","Synonym":"Новый синоним"}` записывает комментарий простым текстом XDTO и синоним локализованной строкой. Типы — через `onecdev_set_type`. | любой канон узла |
 | `onecdev_list_available_types` | Стандартные и конфигурационные типы для свойства. | канон узла либо пусто |
 | `onecdev_set_type` | Меняет свойство Тип / Источник / параметра команды. | канон узла |
 | `onecdev_rename_metadata` | Переименовывает объект или дочерний элемент. | канон узла |
@@ -889,7 +889,7 @@ post-mutation путём, что и прежние add-tools. Каноничес
 аргументами `parentPath`/`name`/`purpose`/`synonym`/`comment`/`setDefault`/`autoFill` —
 он создаёт не только запись в ChildObjects, но и Form.xml, Module.bsl и регистрирует
 форму в `DefaultForm`/`DefaultObjectForm` при необходимости; `synonym` и `comment`
-сразу записываются в дескриптор формы.
+сразу записываются в дескриптор формы: `Synonym` как локализованная строка, `Comment` как простая строка XDTO.
 
 ### 6.5. Инструменты хранилища
 

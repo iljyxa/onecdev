@@ -5,6 +5,7 @@ import {
   stripXmlTags,
 } from '../../../infra/xml';
 import { getPropertyTitle } from './PropertyPresentationRegistry';
+import { buildPropertyItemsForKeys } from './PropertyBuilder';
 import {
   extractFirstBalancedBlock,
   extractTopLevelPropertiesChildren,
@@ -160,17 +161,7 @@ export function buildEventSubscriptionProperties(
     }
   }
 
-  if (childrenByTag.has('Comment')) {
-    const comment = parseLocalizedStringSection(childrenByTag.get('Comment') ?? '');
-    if (comment.presentation || comment.values.length > 0) {
-      result.push({
-        key: 'Comment',
-        title: propertyTitle('Comment'),
-        kind: 'localizedString',
-        value: comment,
-      });
-    }
-  }
+  result.push(...buildPropertyItemsForKeys(propertiesInner, ['Comment']));
 
   result.push({
     key: 'Source',

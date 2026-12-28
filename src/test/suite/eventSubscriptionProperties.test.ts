@@ -32,6 +32,22 @@ suite('eventSubscriptionProperties', () => {
     assert.ok(value.allowedValues.some((option) => option.value === 'Posting'));
   });
 
+  test('Comment подписки имеет строковый контракт, включая пустой тег', () => {
+    const service = new EventSubscriptionPropertyService();
+    const xml = buildEventSubscriptionXml('<v8:Type>cfg:DocumentObject.ЗаказПокупателя</v8:Type>', 'BeforeWrite');
+    for (const [tag, value] of [
+      ['<Comment/>', ''],
+      ['<Comment>Комментарий &amp; текст</Comment>', 'Комментарий & текст'],
+      ['<Comment>true</Comment>', 'true'],
+      ['<Comment><v8:item><v8:lang>ru</v8:lang><v8:content>Старый</v8:content></v8:item></Comment>', 'Старый'],
+    ]) {
+      const props = service.buildProperties(xml.replace('<Source>', `${tag}<Source>`), undefined);
+      const comment = props.find((item) => item.key === 'Comment');
+      assert.strictEqual(comment?.kind, 'string');
+      assert.strictEqual(comment.value, value);
+    }
+  });
+
   test('для нескольких источников оставляет только общие события', () => {
     const service = new EventSubscriptionPropertyService();
     const source = parseMetadataType([

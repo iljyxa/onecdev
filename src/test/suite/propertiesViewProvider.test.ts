@@ -6,6 +6,8 @@ import { setImmediate } from 'node:timers/promises';
 import * as vscode from 'vscode';
 import { BasedOnXmlService } from '../../infra/xml/BasedOnXmlService';
 import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
+import { ConfigurationScaffoldService } from '../../infra/xml/ConfigurationScaffoldService';
+import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { ExchangePlanContentService } from '../../infra/xml/ExchangePlanContentService';
 import { SubsystemXmlService } from '../../infra/xml/SubsystemXmlService';
 import type { CommandServices } from '../../ui/commands/_shared';
@@ -152,7 +154,7 @@ suite('PropertiesViewProvider (#205)', () => {
         payload: { value: 'Поле не указано' },
       });
       await setImmediate();
-      assert.match(fs.readFileSync(secondXml, 'utf8'), /<v8:content>Сохранено из поля<\/v8:content>/);
+      assert.match(fs.readFileSync(secondXml, 'utf8'), /<Comment>Сохранено из поля<\/Comment>/);
       messages.fire({
         type: 'command', command: 'clearFormProperty', viewVersion: secondVersion, payload: { key: 'DefaultMainForm' },
       });
@@ -180,6 +182,43 @@ suite('PropertiesViewProvider (#205)', () => {
       createProvider(PROPERTIES_VIEW_ID).resolveWebviewView(view as unknown as vscode.WebviewView);
       assert.ok(readSessionId());
       assert.notEqual(readSessionId(), sessionId);
+    } finally {
+      fs.rmSync(configRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('панель сохраняет Comment как текст и прежние виды свойств конфигурации и объекта', async () => {
+    const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-properties-comment-'));
+    try {
+      new ConfigurationScaffoldService().createConfiguration({ name: 'Тест', outputDir: configRoot });
+      const creator = new MetadataXmlCreator();
+      const catalog = creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' });
+      assert.strictEqual(catalog.success, true, catalog.errors.join('\n'));
+      const language = creator.addRootObject({ configRoot, kind: 'Language', name: 'Английский' });
+      assert.strictEqual(language.success, true, language.errors.join('\n'));
+      const configXml = path.join(configRoot, 'Configuration.xml');
+      controller.setActiveNode(new MetadataNode({ label: 'Тест', nodeKind: 'configuration', xmlPath: configXml }, vscode.TreeItemCollapsibleState.None));
+      assert.ok(controller.getViewState());
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'Comment', value: 'Справочник.Товары' });
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'Synonym', value: 'Синоним конфигурации' });
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'IncludeHelpInContents', value: true });
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'DefaultLanguage', value: 'Language.Английский' });
+      const savedConfig = fs.readFileSync(configXml, 'utf-8');
+      assert.match(savedConfig, /<Comment>Справочник.Товары<\/Comment>/);
+      assert.match(savedConfig, /<v8:content>Синоним конфигурации<\/v8:content>/);
+      assert.match(savedConfig, /<IncludeHelpInContents>true<\/IncludeHelpInContents>/);
+      assert.match(savedConfig, /<DefaultLanguage>Language.Английский<\/DefaultLanguage>/);
+
+      const catalogXml = path.join(configRoot, 'Catalogs', 'Товары.xml');
+      controller.setActiveNode(new MetadataNode({ label: 'Товары', nodeKind: 'Catalog', xmlPath: catalogXml }, vscode.TreeItemCollapsibleState.None));
+      assert.ok(controller.getViewState());
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'Comment', value: 'Справочник.Товары' });
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'Synonym', value: 'Список товаров' });
+      await controller.handleWebviewMessage({ type: 'propertyChanged', key: 'CheckUnique', value: false });
+      const savedCatalog = fs.readFileSync(catalogXml, 'utf-8');
+      assert.match(savedCatalog, /<Comment>Справочник.Товары<\/Comment>/);
+      assert.match(savedCatalog, /<v8:content>Список товаров<\/v8:content>/);
+      assert.match(savedCatalog, /<CheckUnique>false<\/CheckUnique>/);
     } finally {
       fs.rmSync(configRoot, { recursive: true, force: true });
     }

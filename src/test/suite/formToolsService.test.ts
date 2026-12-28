@@ -25,7 +25,7 @@ suite('FormToolsService', () => {
 
     const formXml = path.join(root, 'Catalogs', 'Товары', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
     const formDescriptor = fs.readFileSync(path.join(root, 'Catalogs', 'Товары', 'Forms', 'ФормаЭлемента.xml'), 'utf-8');
-    assert.ok(formDescriptor.includes('<v8:content>Основная форма товара</v8:content>'));
+    assert.ok(formDescriptor.includes('<Comment>Основная форма товара</Comment>'));
     assert.ok(added.changedFiles.includes(formXml));
     assert.ok(fs.readFileSync(objectPath, 'utf-8').includes('<Form>ФормаЭлемента</Form>'));
     assert.ok(fs.readFileSync(objectPath, 'utf-8').includes('<DefaultObjectForm>Catalog.Товары.Form.ФормаЭлемента</DefaultObjectForm>'));

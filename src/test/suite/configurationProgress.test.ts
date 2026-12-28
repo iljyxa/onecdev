@@ -62,7 +62,10 @@ suite('ConfigurationProgress #282', () => {
   });
 });
 
-suite('ConfigurationProgress #282 — Конфигуратор', () => {
+suite('ConfigurationProgress #282 — Конфигуратор', function () {
+  // Тесты запускают реальные процессы CLI. Под нагрузкой c8 короткий таймаут
+  // обрывает ожидание, пока finally ещё не восстановил переопределённые методы VS Code.
+  this.timeout(30000);
   let project: string;
   let workspace: vscode.WorkspaceFolder;
   let secrets: ReturnType<typeof createTestProjectSecretStorage>;
