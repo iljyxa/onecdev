@@ -288,7 +288,8 @@ function resolveCommandInterfacePath(inputPath: string, allowMissing = false): s
   if (fs.existsSync(ciPath) && fs.statSync(ciPath).isDirectory()) {
     ciPath = path.join(ciPath, 'Ext', 'CommandInterface.xml');
   }
-  if (!fs.existsSync(ciPath) && path.basename(ciPath) === 'CommandInterface.xml') {
+  if (!fs.existsSync(ciPath) && path.basename(ciPath) === 'CommandInterface.xml'
+    && path.basename(path.dirname(ciPath)) !== 'Ext') {
     const extCandidate = path.join(path.dirname(ciPath), 'Ext', 'CommandInterface.xml');
     if (fs.existsSync(extCandidate) || allowMissing) {
       ciPath = extCandidate;
