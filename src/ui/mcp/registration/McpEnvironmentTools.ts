@@ -27,11 +27,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
     'onecdev_get_environment',
     {
       title: 'Настройки окружения проекта',
-      description: [
-        'Возвращает настройки подключения проекта из env.json: ibConnection (--ibconnection),',
-        'dbUser (--db-user), platformPath (--path), v8Version (--v8version) и признак',
-        'сохранённого пароля dbPasswordSet. Сам пароль не возвращается.',
-      ].join(' '),
+      description: 'Настройки env.json проекта: ibConnection, dbUser, platformPath, v8Version и dbPasswordSet; сам пароль не возвращается.',
       inputSchema: z.object({}),
       annotations: {
         destructiveHint: false,
@@ -50,13 +46,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
     'onecdev_set_environment',
     {
       title: 'Настроить окружение проекта',
-      description: [
-        'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection),',
-        'dbUser (--db-user), platformPath (--path), v8Version (--v8version).',
-        'Переданные поля заменяются, остальные и формат файла сохраняются.',
-        'Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath и v8Version допустимы только из установленных платформ 1С.',
-        'Пароль в env.json не пишется — используйте onecdev_set_db_password.',
-      ].join(' '),
+      description: 'Записывает несекретные ibConnection, dbUser, platformPath, v8Version в env.json (прочие поля и формат сохраняются; платформы — только установленные). Смена ibConnection/dbUser сбрасывает пароль; пароль в env.json не пишется — onecdev_set_db_password.',
       inputSchema: z.object({
         ibConnection: z.string().optional(),
         dbUser: z.string().optional(),
@@ -86,11 +76,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
     'onecdev_set_db_password',
     {
       title: 'Сохранить пароль базы в SecretStorage',
-      description: [
-        'Сохраняет пароль подключения к информационной базе в защищённом хранилище SecretStorage для проекта.',
-        'Пустая строка или пробелы удаляют сохранённый пароль. Явная смена или очистка затирает legacy-поле --db-pwd в env.json.',
-        'Значение пароля не возвращается и не пишется в журнал: в ответе только dbPasswordSet; в env.json пароль не записывается.',
-      ].join(' '),
+      description: 'Сохраняет пароль базы в SecretStorage проекта; пустая строка очищает и удаляет legacy --db-pwd. Значение пароля не возвращается и не логируется (ответ: dbPasswordSet), в env.json не пишется.',
       inputSchema: z.object({
         password: z.string(),
       }),

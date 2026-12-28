@@ -104,7 +104,7 @@ export function registerRepositoryOperations(
   const { gate } = deps;
   server.registerTool('onecdev_repository_lock', {
     title: 'Захватить в хранилище',
-    description: 'Захватывает единицу хранилища по каноническому пути перед редактированием. Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith. Повторный захват собственной единицы идемпотентен и не требует подтверждения.',
+    description: 'Захватывает единицу хранилища по каноническому path. Запуск Конфигуратора требует confirm: true, иначе decision-required с continueWith; повторный захват своей единицы идемпотентен.',
     inputSchema: z.object({
       ...subjectInput,
       confirm: z.boolean().optional(),
@@ -115,7 +115,7 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_unlock', {
     title: 'Освободить захват',
-    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки в базе. При расхождении файлов возвращает decision-required с конфликтами и безопасными действиями; rollbackFiles: true откатывает файлы проекта к версии хранилища. По умолчанию оба флага false.',
+    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки; rollbackFiles: true откатывает файлы; при конфликтах — decision-required с вариантами.',
     inputSchema: z.object({
       ...subjectInput,
       force: z.boolean().optional(),
@@ -126,7 +126,7 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_status', {
     title: 'Статусы захватов',
-    description: 'Показывает статус захвата для одного канонического пути или массива путей. refresh: true обновляет статусы из хранилища перед чтением.',
+    description: 'Статусы захвата для path или массива путей; refresh: true обновляет статусы из хранилища перед чтением.',
     inputSchema: z.object({
       path: z.union([z.string(), z.array(z.string()).min(1)]),
       configuration: z.string().optional(),
@@ -164,12 +164,8 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_update', {
     title: 'Получить из хранилища',
-    description: 'Получает актуальную или указанную версию единицы хранилища без подтверждения в редакторе. '
-      + 'При конфликтах синхронизирует чистые файлы, сохраняет конфликтные и возвращает decision-required с conflictDetails '
-      + 'и decision (compare, replace, keep-local), продолжение — conflictDecisionId и conflictResolution. '
-      + 'full: true — полное обновление корня конфигурации или расширения без подтверждения и предпроверки: при конфликтах '
-      + 'возвращает outcome conflict, conflictDetails и pending, продолжите вызов с full: true, pendingId и resolution '
-      + '(compare/replace/keep-local).',
+    description: 'Получает версию единицы хранилища (или version) без подтверждения. Конфликты → decision-required с conflictDetails/decision '
+      + '(compare/replace/keep-local), продолжение — conflictDecisionId/conflictResolution. full: true — полное обновление корня с pendingId/resolution.',
     inputSchema: z.object({
       ...subjectInput,
       version: z.number().int().positive().optional(),
@@ -189,11 +185,8 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_commit', {
     title: 'Поместить в хранилище',
-    description: 'Помещает изменения единицы хранилища с непустым комментарием. '
-      + 'Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith без побочных эффектов. '
-      + 'Если локальные изменения ещё не загружены в базу, с confirm: true они сначала загружаются в базу без интерактивных диалогов. '
-      + 'keepLocked: true сохраняет захват после помещения; по умолчанию захват снимается. '
-      + 'Ответ: путь, цель, исход, units, changedFiles, warnings, messages и decision при decision-required.',
+    description: 'Помещает изменения единицы с непустым comment. Запуск Конфигуратора требует confirm: true, иначе decision-required с continueWith; '
+      + 'keepLocked сохраняет захват; незагруженные изменения при confirm сначала тихо загружаются в базу.',
     inputSchema: z.object({
       ...subjectInput,
       comment: z.string(),

@@ -12,17 +12,19 @@
  * провалить именно этот тест.
  *
  * Зафиксировано:
- *  1) Полный каталог из 66 tool, регистрируемых через
- *     `registerTools` (`server.registerTool(...)` прямо в V8McpServer.ts).
- *     Для каждого — имя, title, description (построчно, дословно) и набор
- *     ключей inputSchema с их опциональностью. Было 59 на момент снятия эталона;
+ *  1) Полный каталог из 72 прямых tool, регистрируемых через
+ *     `registerTools` (`server.registerTool(...)` в V8McpServer.ts и registration/*),
+ *     включая 5 инструментов #356/#357. Для каждого — имя, title, description
+ *     (построчно, дословно; после сжатия описаний #352) и набор ключей
+ *     inputSchema с их опциональностью. Было 59 на момент снятия эталона;
  *     +2 — пакетные onecdev_dump_all_cfe/onecdev_load_all_cfe (новая
  *     функциональность, а не дробление: см. cfeBatch*.test.ts); +1 —
  *     onecdev_repository_history (#117); ещё четыре операции хранилища добавлены в #191;
- *     +1 — onecdev_repository_commit (#353).
- *     Отдельно вызываемые `registerAllAddTools` (45 root + 11 child = 56 tools)
- *     сюда не входят — они уже застрахованы `mcpAddTools.test.ts` как
- *     самостоятельный декомпозированный модуль.
+ *     +1 — onecdev_repository_commit (#353); +3 — окружение проекта (#356);
+ *     +2 — файлы исходных метаданных (#357).
+ *     Отдельно вызываемые `registerAllAddTools` (1 корневой `onecdev_add_metadata`
+ *     + 11 дочерних = 12 tools) сюда не входят — они уже застрахованы
+ *     `mcpAddTools.test.ts` как самостоятельный декомпозированный модуль.
  *  2) Инвариант единого post-mutation пути (`suppressConfigurationReloadForFiles`
  *     → `markChangedConfigurationByFiles` → `refreshCacheForFiles`/`refresh`
  *     → `refreshActionsView`) на репрезентативных tools из разных будущих
@@ -52,17 +54,12 @@ import { workspaceWritePathHint } from '../../ui/mcp/registration/McpMutationGat
 import type { DebugProtocolObservation } from '../../ui/debug/DebugSessionController';
 import { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
-import { MetadataXmlRemover } from '../../infra/xml/MetadataXmlRemover';
-import { ExternalObjectService } from '../../infra/xml/ExternalObjectService';
-import { ConfigurationScaffoldService } from '../../infra/xml/ConfigurationScaffoldService';
-import { SubsystemXmlService } from '../../infra/xml/SubsystemXmlService';
 import { FormToolsService } from '../../infra/xml/form/FormToolsService';
-import { RoleRightsService } from '../../infra/role';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import type { CommandServices } from '../../ui/commands/_shared';
-import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { getRootLockName } from '../../infra/repository/RepositoryObjectNames';
+import { createCatalogBaselineServices } from './support/mcpToolsCatalogBaseline';
 import { createLockWorkspace, lockFixturePath, must } from './support/repositoryLockFixtures';
 
 // ─── Инфраструктура мока McpServer (образец mcpAddTools.test.ts / mcpServerAfterMutationGate.test.ts) ───
@@ -98,85 +95,6 @@ function createMockServer(): MockMcpServer {
       });
     },
   };
-}
-
-/** Пустой `MetadataTreeProvider`-стаб — регистрация tools его методы не вызывает. */
-function createEmptyTreeProvider(): MetadataTreeProvider {
-  return {
-    getAutomationRoots: () => [],
-    getEntries: () => [],
-    refreshCacheForFiles: () => false,
-    refresh: () => undefined,
-  } as unknown as MetadataTreeProvider;
-}
-
-/**
- * Минимальный набор `CommandServices`, достаточный, чтобы тело
- * `registerTools` целиком отработало без исключений (регистрирует все tools,
- * не вызывая их handlers). Все поля, не участвующие ни в одном мутационном
- * сценарии теста, — заглушки, которые бросят понятную ошибку при случайном
- * вызове (чтобы не маскировать регресс тихим no-op).
- */
-function createBaselineServices(overrides: Partial<CommandServices> = {}): CommandServices {
-  const notImplemented = (member: string) => () => {
-    throw new Error(`Стаб CommandServices: "${member}" не должен вызываться в этом тесте.`);
-  };
-  const base: CommandServices = {
-    treeProvider: createEmptyTreeProvider(),
-    workspaceFolder: { uri: vscode.Uri.file('/tmp/onecdev-fixture'), name: 'fixture', index: 0 },
-    metadataXmlCreator: new MetadataXmlCreator(),
-    metadataXmlRemover: new MetadataXmlRemover(),
-    configurationInfoService: notImplemented('configurationInfoService') as never,
-    configurationScaffoldService: new ConfigurationScaffoldService(),
-    configurationValidationService: notImplemented('configurationValidationService') as never,
-    metadataInfoService: notImplemented('metadataInfoService') as never,
-    metadataValidationService: notImplemented('metadataValidationService') as never,
-    subsystemToolsService: notImplemented('subsystemToolsService') as never,
-    subsystemXmlService: new SubsystemXmlService(),
-    commandInterfaceService: notImplemented('commandInterfaceService') as never,
-    mxlTemplateService: notImplemented('mxlTemplateService') as never,
-    dataCompositionSchemaService: notImplemented('dataCompositionSchemaService') as never,
-    externalObjectService: new ExternalObjectService(),
-    formToolsService: new FormToolsService(),
-    cfeBorrowService: notImplemented('cfeBorrowService') as never,
-    cfeDiffService: notImplemented('cfeDiffService') as never,
-    cfePatchMethodService: notImplemented('cfePatchMethodService') as never,
-    roleRightsService: new RoleRightsService(),
-    reloadEntries: () => undefined,
-    propertiesViewProvider: { handleMetadataRemoved: () => undefined } as never,
-    subsystemEditorViewProvider: { handleMetadataRemoved: () => undefined } as never,
-    outputChannel: { appendLine: () => undefined } as unknown as vscode.OutputChannel,
-    supportService: undefined,
-    repositoryService: { isEditRestricted: () => false } as never,
-    projectSecretStorage: notImplemented('projectSecretStorage') as never,
-    projectEnvironmentService: notImplemented('projectEnvironmentService') as never,
-    repositoryConnectionViewProvider: notImplemented('repositoryConnectionViewProvider') as never,
-    repositoryCommitViewProvider: notImplemented('repositoryCommitViewProvider') as never,
-    repositoryHistoryService: notImplemented('repositoryHistoryService') as never,
-    repositoryHistoryViewProvider: notImplemented('repositoryHistoryViewProvider') as never,
-    bslAnalyzerConfigService: notImplemented('bslAnalyzerConfigService') as never,
-    projectEnvironmentViewProvider: notImplemented('projectEnvironmentViewProvider') as never,
-    aiMcpViewProvider: undefined,
-    standaloneServerService: notImplemented('standaloneServerService') as never,
-    standaloneServerViewProvider: notImplemented('standaloneServerViewProvider') as never,
-    queryBuilderViewProvider: notImplemented('queryBuilderViewProvider') as never,
-    aiSkillsInstaller: notImplemented('aiSkillsInstaller') as never,
-    refreshChangedConfigurationState: () => undefined,
-    markChangedConfigurationByFiles: () => undefined,
-    getChangedConfigurations: () => [],
-    scanUnloadedChanges: () => { throw new Error('Сканирование изменений не используется в этом наборе тестов'); },
-    markConfigurationsClean: () => undefined,
-    suppressConfigurationReloadForFiles: () => undefined,
-    revealTreeNode: () => Promise.resolve(false),
-    setTreeMessage: () => undefined,
-    setTreeProcessingState: () => undefined,
-    refreshActionsView: () => undefined,
-    // Issue #10: MCP-мост onecdev_execute_command идёт через общий guard —
-    // поле обязательно в CommandServices, гейт мутаций сюда не заглядывает,
-    // поэтому реальный (а не notImplemented) экземпляр.
-    configurationOperationGuard: new ConfigurationOperationGuard(),
-  };
-  return { ...base, ...overrides };
 }
 
 /** Создаёт `V8McpServer` и вызывает приватный `registerTools` на mock-сервере. */
@@ -236,127 +154,127 @@ interface ExpectedTool {
   readonly schemaKeys: Record<string, boolean>;
 }
 
-const WRITE_PATH_HINT = workspaceWritePathHint([vscode.Uri.file('/tmp/onecdev-fixture').fsPath]);
+const WRITE_PATH_HINT = workspaceWritePathHint();
 
 const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_workspace_overview',
     title: 'Обзор конфигураций и расширений',
-    description: 'Возвращает основную конфигурацию, расширения, корневые пути и счётчики объектов без обхода дерева по nodeId.',
+    description: "Основная конфигурация, расширения, корневые пути и счётчики объектов workspace (первый шаг ориентации).",
     schemaKeys: {},
   },
   {
     name: 'onecdev_search_metadata',
     title: 'Поиск метаданных по пути',
-    description: 'Ищет по части строки в предметных путях метаданных выбранной конфигурации: например "Польз" найдёт Справочники.Пользователи.',
+    description: "Поиск метаданных по части строки в путях конфигурации: query, configuration; например \"Польз\" → Справочники.Пользователи.",
     schemaKeys: { query: false, configuration: false, kind: true, limit: true },
   },
   {
     name: 'onecdev_list_metadata',
     title: 'Список метаданных по группе или объекту',
-    description: 'Возвращает объекты группы или дочерние элементы по предметному пути без nodeId: список справочников, форм, реквизитов, измерений, ресурсов и т.п.',
+    description: "Объекты группы или дочерние элементы по каноническому parentPath/kind/group/query с ограничением числа результатов limit.",
     schemaKeys: { configuration: true, parentPath: true, kind: true, group: true, query: true, limit: true },
   },
   {
     name: 'onecdev_tree',
     title: 'Плоское дерево канонических путей',
-    description: 'Возвращает плоский список канонических путей метаданных. Используй для быстрой ориентации в конфигурации без пагинации. Канон путей: множественное число корня, прямые реквизиты/ТЧ, без английских алиасов (Справочники.Контрагенты.ИНН, не Catalog.Counterparties.Attribute.TIN).',
+    description: "Плоское дерево канонических путей (scope/depth/include/limit) для быстрой ориентации: Справочники.Контрагенты.ИНН, не Catalog.X.",
     schemaKeys: { configuration: true, scope: true, depth: true, include: true, limit: true },
   },
   {
     name: 'onecdev_resolve_path',
     title: 'Резолв канонического пути',
-    description: 'Нормализует канонический путь и проверяет наличие узла в дереве. Возвращает каноническую форму входа и exists. На вход принимает только канонические русские пути; английские/legacy формы (Catalog.X) отбиваются с подсказкой канона. exists=false без ошибки означает «узла нет».',
+    description: "Нормализует канонический путь и проверяет узел: canonical и exists. Английские алиасы (Catalog.X) отклоняются с подсказкой канона.",
     schemaKeys: { path: false, configuration: true },
   },
   {
     name: 'onecdev_list_supported_types',
     title: 'Реестр платформенных типов',
-    description: 'Возвращает доступные типы для свойства по контексту: реквизит метаданных, реквизит формы, параметр команды, источник подписки. Для metadataAttribute / formAttribute базовая группа выдаётся даже без configuration; ссылочные группы (Справочник/Документ/…) появляются только при указанной configuration.',
+    description: "Платформенные типы свойства по context (metadataAttribute/formAttribute/commandParameter/eventSource); ссылочные группы — при заданной configuration.",
     schemaKeys: { context: false, configuration: true },
   },
   {
     name: 'onecdev_configuration_info',
     title: 'Информация о конфигурации',
-    description: 'Свойства конфигурации/расширения и счётчики ChildObjects. Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: "Свойства конфигурации/расширения и счётчики ChildObjects. path: Конфигурация или Расширение; mode/limit/offset.",
     schemaKeys: { path: false, configuration: true, mode: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_configuration',
     title: 'Валидировать конфигурацию',
-    description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage, enum-значения и XDTO-типы значений свойств объектов. Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: 'Проверяет Configuration.xml, ChildObjects, DefaultLanguage, enum-значения и XDTO-типы значений свойств объектов. path: Конфигурация или Расширение.',
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_metadata_info',
     title: 'Информация об объекте метаданных',
-    description: 'Возвращает структуру объекта: реквизиты, табличные части, формы, команды, макеты. Принимает канонический путь объекта: Справочники.Контрагенты, Документы.РасходТовара, РегистрыСведений.КурсыВалют, Перечисления.СтатусыЗаказа и т.п.',
+    description: "Структура объекта: реквизиты, ТЧ, формы, команды, макеты. path: Справочники.Контрагенты, Документы.X и т.п.",
     schemaKeys: { path: false, configuration: true, mode: true, name: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_metadata',
     title: 'Валидировать объект метаданных',
-    description: 'Проверяет XML объекта, тип, имя, UUID, дочерние элементы и связанные файлы. Принимает канонический путь объекта (Справочники.Контрагенты) либо массив таких путей через `paths` для пакетной проверки.',
+    description: "Проверяет XML объекта, тип, имя, UUID, дочерние элементы и файлы. path или paths (пакетно), configuration.",
     schemaKeys: { path: true, paths: true, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_subsystem_info',
     title: 'Информация о подсистеме',
-    description: 'Возвращает свойства подсистемы, состав, дерево дочерних подсистем и CommandInterface.xml. Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
+    description: "Свойства подсистемы, состав, дерево дочерних и CommandInterface.xml. path: Подсистема.Продажи.Розница.",
     schemaKeys: { path: false, configuration: true, mode: true, name: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_subsystem',
     title: 'Валидировать подсистему',
-    description: 'Проверяет XML подсистемы: свойства, Content, ChildObjects, файлы и CommandInterface.xml. Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
+    description: "Проверяет XML подсистемы: свойства, Content, ChildObjects, файлы и CommandInterface.xml. path: Подсистема.Продажи.Розница.",
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_mxl_info',
     title: 'Информация о MXL-макете',
-    description: 'Возвращает области, параметры, текст и статистику табличного документа. Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
+    description: "Области, параметры, текст и статистика MXL-макета. path: Справочники.X.Макет.Y или ОбщиеМакеты.X; withText.",
     schemaKeys: { path: false, configuration: true, withText: true, maxParams: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_mxl',
     title: 'Валидировать MXL-макет',
-    description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области. Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
+    description: 'Проверяет Template.xml табличного документа: строки, колонки, палитры, индексы (NaN/null), формулы, области. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_compile_mxl',
     title: 'Скомпилировать MXL-макет',
-    description: 'Перезаписывает содержимое существующего MXL Template.xml из JSON DSL. Для нового макета сначала используй onecdev_add_template с templateType="Табличный документ". Принимает канонический путь существующего макета: Справочники.X.Макет.Y или ОбщиеМакеты.X.',
+    description: "Перезаписывает существующий MXL Template.xml из JSON DSL definition. Новый макет — onecdev_add_template с templateType=\"Табличный документ\".",
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
     name: 'onecdev_decompile_mxl',
     title: 'Декомпилировать MXL-макет',
-    description: 'Возвращает редактируемый JSON DSL по существующему Template.xml табличного документа. Принимает канонический путь макета: Справочники.X.Макет.СчетФактура или ОбщиеМакеты.X.',
+    description: "Возвращает редактируемый JSON DSL существующего MXL Template.xml. path: Справочники.X.Макет.Y или ОбщиеМакеты.X.",
     schemaKeys: { path: false, configuration: true },
   },
   {
     name: 'onecdev_skd_info',
     title: 'Информация о СКД',
-    description: 'Возвращает наборы, запросы, поля, итоги, параметры и варианты СКД. Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
+    description: "Наборы, запросы, поля, итоги, параметры и варианты СКД по каноническому path макета (Отчеты.X.Макет.ОсновнаяСхема).",
     schemaKeys: { path: false, configuration: true, mode: true, name: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_skd',
     title: 'Валидировать СКД',
-    description: 'Проверяет Template.xml схемы компоновки данных: XML, дубли наборов, полей и параметров. Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
+    description: "Проверяет Template.xml СКД: XML, дубли наборов, полей и параметров. path: Отчеты.X.Макет.ОсновнаяСхема.",
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_compile_skd',
     title: 'Скомпилировать СКД',
-    description: 'Перезаписывает содержимое существующей СКД Template.xml из JSON DSL. Для новой СКД сначала используй onecdev_add_template с templateType="Схема компоновки данных". Принимает канонический путь существующего макета СКД.',
+    description: "Перезаписывает существующую СКД Template.xml из JSON DSL definition. Новая СКД — onecdev_add_template с templateType=\"Схема компоновки данных\".",
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
     name: 'onecdev_edit_skd',
     title: 'Изменить СКД',
-    description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры. Принимает канонический путь макета: Отчеты.X.Макет.ОсновнаяСхема.',
+    description: "Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление. path: Отчеты.X.Макет.ОсновнаяСхема.",
     schemaKeys: {
       path: false, configuration: true, operation: false, value: false,
       dataSet: true, variant: true, noSelection: true,
@@ -365,55 +283,55 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_add_help',
     title: 'Добавить встроенную справку',
-    description: 'Создаёт Ext/Help.xml и Ext/Help/<lang>.html для объекта и проставляет IncludeHelpInContents у форм при отсутствии. Принимает канонический путь объекта: Справочники.Контрагенты.',
+    description: "Создаёт Ext/Help.xml и Ext/Help/<lang>.html объекту и IncludeHelpInContents у форм. path: Справочники.Контрагенты.",
     schemaKeys: { path: false, configuration: true, lang: true, title: true },
   },
   {
     name: 'onecdev_create_epf',
     title: 'Создать внешнюю обработку EPF',
-    description: 'Создаёт минимальные XML-исходники внешней обработки: корневой XML, каталог Ext и ObjectModule.bsl. ' + WRITE_PATH_HINT,
+    description: "Создаёт XML-исходники внешней обработки: корневой XML, Ext и ObjectModule.bsl." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { name: false, synonym: true, outputDir: false },
   },
   {
     name: 'onecdev_create_erf',
     title: 'Создать внешний отчёт ERF',
-    description: 'Создаёт минимальные XML-исходники внешнего отчёта; опционально добавляет основную СКД и привязку MainDataCompositionSchema. ' + WRITE_PATH_HINT,
+    description: "Создаёт XML-исходники внешнего отчёта; withSkd добавляет основную СКД." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { name: false, synonym: true, outputDir: false, withSkd: true },
   },
   {
     name: 'onecdev_validate_external_object',
     title: 'Валидировать EPF/ERF XML',
-    description: 'Проверяет структуру XML-исходников внешней обработки или отчёта: InternalInfo, Properties, ChildObjects, ссылки и файлы.',
+    description: "Проверяет XML внешней обработки/отчёта: InternalInfo, Properties, ChildObjects, ссылки и файлы.",
     schemaKeys: { objectPath: false, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_epf_bsp_init',
     title: 'Добавить регистрацию БСП',
-    description: 'Добавляет функцию СведенияОВнешнейОбработке в ObjectModule.bsl внешней обработки/отчёта и базовый обработчик команды. ' + WRITE_PATH_HINT,
+    description: "Добавляет СведенияОВнешнейОбработке в ObjectModule.bsl и базовый обработчик команды." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { objectPath: false, kind: false, targets: true },
   },
   {
     name: 'onecdev_epf_bsp_add_command',
     title: 'Добавить команду БСП',
-    description: 'Добавляет команду в СведенияОВнешнейОбработке и создаёт/дополняет серверный, клиентский или печатный обработчик. ' + WRITE_PATH_HINT,
+    description: "Добавляет команду в СведенияОВнешнейОбработке и обработчик (серверный/клиентский/печатный)." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { objectPath: false, identifier: false, commandType: true, presentation: true, formModulePath: true },
   },
   {
     name: 'onecdev_form_info',
     title: 'Информация о форме',
-    description: 'Возвращает структуру управляемой формы: иерархию элементов, реквизиты, команды и события. Принимает канонический путь формы: Справочники.Контрагенты.Форма.ФормаСписка или общую форму ОбщиеФормы.X.',
+    description: "Структура управляемой формы: элементы, реквизиты, команды, события. path: Справочники.Контрагенты.Форма.ФормаСписка или ОбщиеФормы.X.",
     schemaKeys: { path: false, configuration: true, expand: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_form',
     title: 'Валидировать форму',
-    description: 'Проверяет Form.xml: версию, уникальность ID внутри каждого пространства нумерации (элементы формы / реквизиты / команды / колонки таблицы отдельно — не по всему файлу), DataPath, CommandName, события, callType, типы. Регион <BaseForm> (копия базовой формы в расширении) из проверки уникальности исключается целиком. Принимает канонический путь формы: Справочники.Контрагенты.Форма.ФормаСписка или ОбщиеФормы.X.',
+    description: "Проверяет Form.xml: версию, уникальность ID в пространствах нумерации (BaseForm исключается), DataPath, события, типы. path формы.",
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_add_form',
     title: 'Добавить форму',
-    description: 'Создаёт управляемую форму у объекта: Forms/<Имя>.xml, Form.xml, Module.bsl, регистрирует <Form>Имя</Form> в ChildObjects. parentPath — канонический путь объекта-владельца (Справочники.Контрагенты); name — идентификатор формы 1С (ФормаЭлемента/ФормаСписка/…).',
+    description: "Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы.",
     schemaKeys: {
       parentPath: false, name: false, configuration: true, purpose: true,
       synonym: true, setDefault: true, autoFill: true,
@@ -422,97 +340,97 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_remove_form',
     title: 'Удалить форму',
-    description: 'Удаляет форму у объекта: каталог формы, дескриптор Forms/<Имя>.xml, снимает регистрацию из ChildObjects и очищает DefaultForm/DefaultObjectForm/… Принимает канонический путь формы: Справочники.Контрагенты.Форма.ФормаСписка.',
+    description: "Удаляет форму: каталог, Forms/<Имя>.xml, ChildObjects и DefaultForm. path: Справочники.Контрагенты.Форма.ФормаСписка.",
     schemaKeys: { path: false, configuration: true },
   },
   {
     name: 'onecdev_compile_form',
     title: 'Скомпилировать форму',
-    description: 'Перезаписывает Form.xml из JSON DSL (целиком). Для создания новой формы с регистрацией в объекте и Module.bsl используй onecdev_add_form. Принимает канонический путь существующей формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
+    description: "Перезаписывает Form.xml из JSON DSL definition целиком. Новую форму создавай через onecdev_add_form. path существующей формы.",
     schemaKeys: { path: false, configuration: true, definition: true, fromObject: true },
   },
   {
     name: 'onecdev_edit_form',
     title: 'Изменить форму',
-    description: 'Точечно добавляет элементы, реквизиты, команды и события в существующий Form.xml. Не перезаписывает форму целиком (в отличие от compile). Принимает канонический путь формы: Справочники.X.Форма.Y или ОбщиеФормы.X.',
+    description: "Точечно добавляет элементы, реквизиты, команды и события в Form.xml (без перезаписи целиком). path формы.",
     schemaKeys: { path: false, configuration: true, definition: false },
   },
   {
     name: 'onecdev_compile_subsystem',
     title: 'Создать подсистему',
-    description: 'Создаёт XML подсистемы из JSON DSL и регистрирует её в Configuration.xml или родительской подсистеме. parentPath — канонический путь: Конфигурация / Расширение (по умолчанию) или Подсистема.X.Y.',
+    description: "Создаёт XML подсистемы из JSON DSL и регистрирует в Configuration.xml или родительской. parentPath: Конфигурация/Расширение/Подсистема.X.Y.",
     schemaKeys: { parentPath: true, configuration: true, definition: false },
   },
   {
     name: 'onecdev_edit_subsystem_content',
     title: 'Изменить состав подсистемы',
-    description: 'Добавляет и убирает объекты из Content подсистемы по каноническим путям или ссылкам вида Catalog.Товары. Свойства подсистемы — через onecdev_get_properties и onecdev_set_property_by_path. Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
+    description: "Меняет Content подсистемы (add/remove) по канону; свойства — onecdev_get_properties. path: Подсистема.Продажи.Розница.",
     schemaKeys: { path: false, configuration: true, add: true, remove: true },
   },
   {
     name: 'onecdev_edit_command_interface',
     title: 'Изменить командный интерфейс',
-    description: 'Редактирует CommandInterface.xml подсистемы: hide/show/place/order/subsystem-order/group-order. Принимает канонический путь подсистемы: Подсистема.Продажи.Розница. CommandInterface.xml ищется рядом с её XML; createIfMissing создаёт его, если отсутствует.',
+    description: "Редактирует CommandInterface.xml подсистемы: hide/show/place/order/subsystem-order/group-order; createIfMissing создаёт файл. path подсистемы.",
     schemaKeys: { path: false, configuration: true, createIfMissing: true, operations: false },
   },
   {
     name: 'onecdev_validate_command_interface',
     title: 'Валидировать командный интерфейс',
-    description: 'Проверяет CommandInterface.xml: разделы, порядок, ссылки команд, дубли и форматы списков. Принимает канонический путь подсистемы: Подсистема.Продажи.Розница.',
+    description: "Проверяет CommandInterface.xml: разделы, порядок, ссылки команд, дубли и форматы списков. path: Подсистема.Продажи.Розница.",
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_role_info',
     title: 'Информация о правах роли',
-    description: 'Возвращает разрешённые/запрещённые права, RLS и шаблоны ограничений из Rights.xml. Принимает канонический путь роли: Роли.БазовыеПрава.',
+    description: "Права (allow/deny), RLS и шаблоны ограничений из Rights.xml роли. path: Роли.БазовыеПрава; showDenied.",
     schemaKeys: { path: false, configuration: true, showDenied: true, limit: true, offset: true },
   },
   {
     name: 'onecdev_validate_role',
     title: 'Валидировать роль',
-    description: 'Проверяет Rights.xml роли: XML, глобальные флаги, права объектов, RLS, шаблоны и регистрацию в Configuration.xml. Принимает канонический путь роли: Роли.БазовыеПрава.',
+    description: "Проверяет Rights.xml роли: XML, флаги, права объектов, RLS, шаблоны и регистрацию в Configuration.xml. path: Роли.БазовыеПрава.",
     schemaKeys: { path: false, configuration: true, detailed: true, maxErrors: true },
   },
   {
     name: 'onecdev_compile_role',
     title: 'Создать роль из DSL',
-    description: 'Создаёт Roles/<Имя>.xml и Roles/<Имя>/Ext/Rights.xml из JSON DSL и регистрирует роль в Configuration.xml через ChildObjects. DefaultRoles не затрагивается. parentPath — канонический путь корня: Конфигурация (по умолчанию) или Расширение.',
+    description: "Создаёт Roles/<Имя>.xml и Ext/Rights.xml из JSON DSL definition, регистрирует в ChildObjects; DefaultRoles не меняет. parentPath корня: Конфигурация или Расширение.",
     schemaKeys: { parentPath: true, configuration: true, definition: false },
   },
   {
     name: 'onecdev_edit_role',
     title: 'Точечное редактирование прав роли',
-    description: 'Применяет операции к Rights.xml роли. Объекты задаются именами 1С с типами (Catalog.Контрагенты или Справочник.Контрагенты). Поддерживаются операции: grant/revoke/setRls/setFlags/addTemplate/removeTemplate. Принимает канонический путь роли: Роли.БазовыеПрава.',
+    description: "Меняет Rights.xml роли операциями grant/revoke/setRls/setFlags/addTemplate/removeTemplate; объекты — именами 1С. path: Роли.БазовыеПрава.",
     schemaKeys: { path: false, configuration: true, operations: false },
   },
   {
     name: 'onecdev_list_default_roles',
     title: 'Список ролей по умолчанию',
-    description: 'Возвращает текущий список <DefaultRoles> из Configuration.xml. Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: "Текущий список <DefaultRoles> из Configuration.xml. path: Конфигурация или Расширение.",
     schemaKeys: { path: false, configuration: true },
   },
   {
     name: 'onecdev_add_default_role',
     title: 'Добавить роль в DefaultRoles',
-    description: 'Добавляет роль в <DefaultRoles> Configuration.xml. role — имя роли (БазовыеПрава) или полная ссылка (Role.БазовыеПрава). Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: "Добавляет роль в <DefaultRoles> Configuration.xml. role: имя или Role.X; path: Конфигурация или Расширение.",
     schemaKeys: { path: false, configuration: true, role: false },
   },
   {
     name: 'onecdev_remove_default_role',
     title: 'Удалить роль из DefaultRoles',
-    description: 'Убирает роль из <DefaultRoles> Configuration.xml. role — имя роли (БазовыеПрава) или полная ссылка (Role.БазовыеПрава). Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: "Убирает роль из <DefaultRoles> Configuration.xml. role: имя или Role.X; path: Конфигурация или Расширение.",
     schemaKeys: { path: false, configuration: true, role: false },
   },
   {
     name: 'onecdev_set_default_roles',
     title: 'Задать список DefaultRoles',
-    description: 'Полностью заменяет список <DefaultRoles> в Configuration.xml. Каждое имя нормализуется в форму Role.<Имя>. Принимает канонический путь корня: Конфигурация или Расширение.',
+    description: "Полностью заменяет <DefaultRoles> в Configuration.xml (имена нормализуются в Role.X). path: Конфигурация или Расширение.",
     schemaKeys: { path: false, configuration: true, roles: false },
   },
   {
     name: 'onecdev_create_configuration',
     title: 'Создать пустую конфигурацию',
-    description: 'Создаёт scaffold CF: Configuration.xml и Languages/Русский.xml. ' + WRITE_PATH_HINT,
+    description: "Создаёт scaffold CF: Configuration.xml и Languages/Русский.xml." + ' ' + WRITE_PATH_HINT,
     schemaKeys: {
       name: false, synonym: true, outputDir: false, version: true,
       vendor: true, compatibilityMode: true,
@@ -521,7 +439,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_create_extension',
     title: 'Создать расширение',
-    description: 'Создаёт scaffold CFE: Configuration.xml, язык и опциональную основную роль. ' + WRITE_PATH_HINT,
+    description: "Создаёт scaffold CFE: Configuration.xml, язык и опционально основную роль." + ' ' + WRITE_PATH_HINT,
     schemaKeys: {
       name: false, synonym: true, namePrefix: true, outputDir: false, purpose: true,
       version: true, vendor: true, compatibilityMode: true, configPath: true, noRole: true,
@@ -530,55 +448,55 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_dump_cf',
     title: 'Выгрузить конфигурацию в CF-файл',
-    description: 'Выгружает конфигурацию базы в бинарный файл через пакетный Конфигуратор: основную конфигурацию в .cf, расширение — в .cfe (если задан extensionName). Файл появляется на целевом пути только при успешном завершении; overwrite разрешает заменить существующий файл. Для выгрузки ВСЕХ расширений базы одной операцией используйте onecdev_dump_all_cfe — этот инструмент работает с одним объектом за вызов. ' + WRITE_PATH_HINT,
+    description: "Выгрузка базы в .cf или .cfe (extensionName) через Конфигуратор; overwrite разрешает замену. Все расширения — onecdev_dump_all_cfe." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { outputFile: false, extensionName: true, overwrite: true },
   },
   {
     name: 'onecdev_load_cf',
     title: 'Загрузить конфигурацию из CF-файла',
-    description: 'Загружает конфигурацию из бинарного файла в базу через пакетный Конфигуратор: .cf — в основную конфигурацию, .cfe — в расширение (если задан extensionName; несуществующее расширение при этом создаётся в базе). Операция необратима и требует confirm: true. Конфигурация БАЗЫ при загрузке не обновляется — примените изменения отдельно через applyToDatabase: true. XML-выгрузка проекта после загрузки перестаёт соответствовать базе: выполните импорт конфигураций.',
+    description: "Загрузка .cf (или .cfe в extensionName) в базу через Конфигуратор необратима и требует confirm: true. applyToDatabase обновляет конфигурацию БД; XML проекта устаревает — выполните импорт.",
     schemaKeys: { inputFile: false, extensionName: true, confirm: false, applyToDatabase: true },
   },
   {
     name: 'onecdev_dump_all_cfe',
     title: 'Выгрузить все расширения базы в CFE-файлы',
-    description: 'Выгружает КАЖДОЕ подключённое к базе расширение в отдельный .cfe-файл каталога outputDir. Список расширений берётся у самой базы; рядом с файлами пишется манифест cfe-dump.json, по которому загрузка восстанавливает исходные имена расширений (имя файла санитизируется необратимо). Отказ по отдельному расширению не останавливает операцию: такие расширения возвращаются в failed, их прежние файлы остаются нетронутыми. overwrite разрешает заменять уже существующие файлы каталога. ' + WRITE_PATH_HINT,
+    description: "Выгружает все расширения базы в отдельные .cfe каталога outputDir с манифестом cfe-dump.json; отказ одного расширения возвращает его в failed и не прерывает остальные; overwrite." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { outputDir: false, overwrite: true },
   },
   {
     name: 'onecdev_load_all_cfe',
     title: 'Загрузить все расширения базы из CFE-файлов',
-    description: 'Загружает в базу КАЖДОЕ расширение из .cfe-файлов каталога inputDir (имена восстанавливаются по манифесту cfe-dump.json). Операция необратима и требует confirm: true. При отказе на любом расширении загрузка ОСТАНАВЛИВАЕТСЯ: состояние сбойного расширения в базе неопределённо, остальные не трогаются. createMissing разрешает создавать в базе расширения, которых в ней ещё нет. Конфигурация БАЗЫ при загрузке не обновляется — примените изменения отдельно через applyToDatabase: true. XML-выгрузка проекта после загрузки перестаёт соответствовать базе: выполните импорт конфигураций.',
+    description: "Загрузка всех .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие расширения; applyToDatabase; XML проекта устаревает.",
     schemaKeys: { inputDir: false, confirm: false, createMissing: true, applyToDatabase: true },
   },
   {
     name: 'onecdev_get_properties',
     title: 'Свойства объекта по пути',
-    description: 'Возвращает ВСЕ свойства узла, включая readonly, со всеми допустимыми enum/multiEnum-значениями. Каждый контракт содержит propertyKey, title, kind, currentValue, supportedBySetProperty и notes. Свойства с kind= "metadataType" (Type/Source/CommandParameterType) сами список значений не несут — в notes указано, какой tool вызывать для смены и получения списка доступных типов.',
+    description: "Все свойства узла (включая readonly) с enum-значениями и notes: propertyKey, title, kind, currentValue, supportedBySetProperty. Типы — через list_available_types/set_type.",
     schemaKeys: { path: false, configuration: true },
   },
   {
     name: 'onecdev_set_property_by_path',
     title: 'Изменить свойство по пути',
-    description: 'Меняет простое свойство объекта по каноническому пути с проверками enum/boolean/readonly. Корневые свойства доступны по path="Конфигурация" или "Расширение". Для DefaultRoles удобнее onecdev_add_default_role / set_default_roles.',
+    description: "Меняет одно простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.",
     schemaKeys: { path: false, configuration: true, propertyKey: false, value: false },
   },
   {
     name: 'onecdev_set_properties',
     title: 'Пакетная смена свойств по пути',
-    description: 'Меняет несколько простых свойств объекта за один вызов. properties — объект вида { propertyKey: value, ... }, ключи — английские имена свойств из onecdev_get_properties. Применяет последовательно, в отчёте показывает результат каждой пары. Для типов (Type/Source/CommandParameterType) используй onecdev_set_type — set_properties их пропустит.',
+    description: "Пакетно меняет простые свойства: properties = { propertyKey: value } из onecdev_get_properties. Типы Type/Source/CommandParameterType пропускаются — onecdev_set_type.",
     schemaKeys: { path: false, configuration: true, properties: false },
   },
   {
     name: 'onecdev_list_available_types',
     title: 'Доступные типы 1С',
-    description: 'Возвращает стандартные и конфигурационные типы для свойства Тип / Источник / Тип параметра команды. Для CFE показывает только собственные и заимствованные объекты текущего расширения. Используй русское поле value при вызове set_type.',
+    description: "Стандартные и конфигурационные типы для свойства Тип/Источник/Тип параметра команды. Перед set_type; для CFE — объекты расширения.",
     schemaKeys: { path: true, configuration: true, propertyKey: true },
   },
   {
     name: 'onecdev_set_type',
     title: 'Изменить тип объекта',
-    description: 'Меняет свойство Тип / Источник / Тип параметра команды по каноническому пути. Перед ссылочным типом вызови onecdev_list_available_types для того же path. Принимает русские имена типов и квалификаторы (длина/точность).',
+    description: "Меняет Тип/Источник/Тип параметра команды по path (propertyKey?, value/type/items, квалификаторы). Перед ссылочным типом — onecdev_list_available_types.",
     schemaKeys: {
       path: false, configuration: true, propertyKey: true, value: true, type: true, items: true,
       length: true, allowedLength: true, digits: true, fractionDigits: true, precision: true,
@@ -588,19 +506,19 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_rename_metadata',
     title: 'Переименовать метаданные',
-    description: 'Переименовывает объект или дочерний элемент по каноническому пути. Для корневого объекта обновляет файл, каталог, ChildObjects и ссылки. Принимает канонический путь: Справочники.Контрагенты.',
+    description: "Переименовывает объект или дочерний элемент по path (newName): файл, каталог, ChildObjects и ссылки. path: Справочники.Контрагенты.",
     schemaKeys: { path: false, configuration: true, newName: false },
   },
   {
     name: 'onecdev_remove_metadata',
     title: 'Удалить метаданные',
-    description: 'Удаляет объект или дочерний элемент по каноническому пути через общий сервис удаления (используется и UI). Не удаляй XML/каталоги вручную. Принимает канонический путь: Справочники.Контрагенты или Справочники.X.ИНН.',
+    description: "Удаляет объект или дочерний элемент через общий сервис (keepFiles?); не редактируй XML вручную. path: Справочники.Контрагенты или Справочники.X.ИНН.",
     schemaKeys: { path: false, configuration: true, keepFiles: true },
   },
   {
     name: 'onecdev_cfe_borrow',
     title: 'Заимствовать объект в расширение',
-    description: 'Заимствует объект, форму или дочерний элемент из CF в CFE через CfeBorrowService. ' + WRITE_PATH_HINT,
+    description: "Заимствует объект, форму или дочерний элемент из CF в CFE." + ' ' + WRITE_PATH_HINT,
     schemaKeys: {
       configRoot: false, extensionRoot: false, typeName: false, objectName: false,
       formName: true, childTag: true, childName: true,
@@ -609,117 +527,98 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_cfe_patch_method',
     title: 'Добавить перехватчик метода CFE',
-    description: 'Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path — канонический путь модуля расширения: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X. Модуль может пока отсутствовать.',
+    description: "Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.",
     schemaKeys: { extensionPath: false, path: false, methodName: false, interceptorType: false, context: true, isFunction: true },
   },
   {
     name: 'onecdev_cfe_diff',
     title: 'Анализ расширения CFE',
-    description: 'Возвращает состав расширения, заимствованные объекты, BSL-перехватчики и опционально проверку переноса #Вставка.',
+    description: "Состав расширения, заимствованные объекты, BSL-перехватчики и проверка переноса #Вставка (mode=transfer).",
     schemaKeys: { extensionPath: false, configPath: true, mode: true },
   },
   {
     name: 'onecdev_execute_command',
     title: 'Выполнить команду расширения',
-    description: 'Безопасный мост только для явно разрешённых команд расширения: refresh, importConfigurations, updateChangedConfigurations. '
-      + 'importConfigurations и updateChangedConfigurations выбирают конфигурации без участия пользователя: '
-      + 'configurations — имена конфигураций из onecdev_workspace_overview или из поля available прошлого ответа, без учёта регистра; '
-      + 'all: true — все конфигурации (для updateChangedConfigurations — все изменённые). '
-      + 'configurations и all взаимоисключающие и недопустимы для refresh. '
-      + 'confirm: true подтверждает продолжение неинтерактивной операции (полная загрузка после отказа быстрой, ответ «Да» агенту Конфигуратора) '
-      + 'и недопустим для refresh; без подтверждения возвращается decision-required с decision и continueWith. '
-      + 'Без них единственная конфигурация обрабатывается сразу, а при нескольких возвращается invalid-selection. '
-      + 'Ответ: command, outcome (done|no-changes|no-targets|cancelled|busy|failed|invalid-selection|decision-required), result (true при done/no-changes), '
-      + 'heldBy при busy — выполняющаяся операция, completed/stoppedAt/error при done/failed, decision при decision-required, warnings и lockSync при наличии, '
-      + 'reason (selection-required|unknown-names)/message/available/unknown при invalid-selection.',
+    description: "refresh — сразу без configurations/all/confirm; остальным — configurations/all (без них одна — сама, несколько — invalid-selection); confirm: true — без UI, полная загрузка может перезаписать базу; обновление без confirm; при decision-required — continueWith или configurations с именами оставшихся.",
     schemaKeys: { command: false, configurations: true, all: true, confirm: true },
   },
   {
     name: 'onecdev_get_environment',
     title: 'Настройки окружения проекта',
-    description: 'Возвращает настройки подключения проекта из env.json: ibConnection (--ibconnection), dbUser (--db-user), platformPath (--path), v8Version (--v8version) и признак сохранённого пароля dbPasswordSet. Сам пароль не возвращается.',
+    description: "Настройки env.json проекта: ibConnection, dbUser, platformPath, v8Version и dbPasswordSet; сам пароль не возвращается.",
     schemaKeys: {},
   },
   {
     name: 'onecdev_set_environment',
     title: 'Настроить окружение проекта',
-    description: 'Записывает несекретные настройки подключения в env.json проекта: ibConnection (--ibconnection), dbUser (--db-user), platformPath (--path), v8Version (--v8version). Переданные поля заменяются, остальные и формат файла сохраняются. Смена ibConnection или dbUser сбрасывает сохранённый пароль; platformPath и v8Version допустимы только из установленных платформ 1С. Пароль в env.json не пишется — используйте onecdev_set_db_password.',
+    description: "Записывает несекретные ibConnection, dbUser, platformPath, v8Version в env.json (прочие поля и формат сохраняются; платформы — только установленные). Смена ibConnection/dbUser сбрасывает пароль; пароль в env.json не пишется — onecdev_set_db_password.",
     schemaKeys: { ibConnection: true, dbUser: true, platformPath: true, v8Version: true },
   },
   {
     name: 'onecdev_set_db_password',
     title: 'Сохранить пароль базы в SecretStorage',
-    description: 'Сохраняет пароль подключения к информационной базе в защищённом хранилище SecretStorage для проекта. Пустая строка или пробелы удаляют сохранённый пароль. Явная смена или очистка затирает legacy-поле --db-pwd в env.json. Значение пароля не возвращается и не пишется в журнал: в ответе только dbPasswordSet; в env.json пароль не записывается.',
+    description: "Сохраняет пароль базы в SecretStorage проекта; пустая строка очищает и удаляет legacy --db-pwd. Значение пароля не возвращается и не логируется (ответ: dbPasswordSet), в env.json не пишется.",
     schemaKeys: { password: false },
   },
   {
     name: 'onecdev_repository_history',
     title: 'История хранилища',
-    description: 'Версии хранилища конфигурации по протоколу сервера: номер, автор, дата, комментарий, метка и изменённые объекты. Принимает канонический путь: Конфигурация или Расширение — вся история; объект (Справочники.Контрагенты), его форма или макет (Справочники.X.Форма.Y, Справочники.X.Макет.Y), ОбщиеФормы.X, Подсистема.X.Y — история этого объекта. Более ранние версии — повторный вызов с beforeVersion = nextBeforeVersion. Только чтение.',
+    description: "История хранилища (версии, автор, дата, комментарий, метка, изменения) для корня, объекта, формы, макета или подсистемы; beforeVersion — следующая страница. Только чтение.",
     schemaKeys: { path: false, configuration: true, limit: true, beforeVersion: true, maxChangesPerVersion: true },
   },
   {
     name: 'onecdev_repository_lock',
     title: 'Захватить в хранилище',
-    description: 'Захватывает единицу хранилища по каноническому пути перед редактированием. Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith. Повторный захват собственной единицы идемпотентен и не требует подтверждения.',
+    description: "Захватывает единицу хранилища по каноническому path. Запуск Конфигуратора требует confirm: true, иначе decision-required с continueWith; повторный захват своей единицы идемпотентен.",
     schemaKeys: { path: false, configuration: true, recursive: true, confirm: true, conflictDecisionId: true, conflictResolution: true },
   },
   {
     name: 'onecdev_repository_unlock',
     title: 'Освободить захват',
-    description: 'Освобождает единицу хранилища. force: true отменяет непомещённые правки в базе. При расхождении файлов возвращает decision-required с конфликтами и безопасными действиями; rollbackFiles: true откатывает файлы проекта к версии хранилища. По умолчанию оба флага false.',
+    description: "Освобождает единицу хранилища. force: true отменяет непомещённые правки; rollbackFiles: true откатывает файлы; при конфликтах — decision-required с вариантами.",
     schemaKeys: { path: false, configuration: true, recursive: true, force: true, rollbackFiles: true, conflictDecisionId: true },
   },
   {
     name: 'onecdev_repository_status',
     title: 'Статусы захватов',
-    description: 'Показывает статус захвата для одного канонического пути или массива путей. refresh: true обновляет статусы из хранилища перед чтением.',
+    description: "Статусы захвата для path или массива путей; refresh: true обновляет статусы из хранилища перед чтением.",
     schemaKeys: { path: false, configuration: true, refresh: true },
   },
   {
     name: 'onecdev_repository_update',
     title: 'Получить из хранилища',
-    description: 'Получает актуальную или указанную версию единицы хранилища без подтверждения в редакторе. '
-      + 'При конфликтах синхронизирует чистые файлы, сохраняет конфликтные и возвращает decision-required с conflictDetails '
-      + 'и decision (compare, replace, keep-local), продолжение — conflictDecisionId и conflictResolution. '
-      + 'full: true — полное обновление корня конфигурации или расширения без подтверждения и предпроверки: при конфликтах '
-      + 'возвращает outcome conflict, conflictDetails и pending, продолжите вызов с full: true, pendingId и resolution '
-      + '(compare/replace/keep-local).',
+    description: "Получает версию единицы хранилища (или version) без подтверждения. Конфликты → decision-required с conflictDetails/decision (compare/replace/keep-local), продолжение — conflictDecisionId/conflictResolution. full: true — полное обновление корня с pendingId/resolution.",
     schemaKeys: { path: false, configuration: true, recursive: true, version: true, confirm: true, conflictDecisionId: true, conflictResolution: true, full: true, pendingId: true, resolution: true },
   },
   {
     name: 'onecdev_repository_commit',
     title: 'Поместить в хранилище',
-    description: 'Помещает изменения единицы хранилища с непустым комментарием. '
-      + 'Запуск Конфигуратора требует явного confirm: true; без него возвращается decision-required с continueWith без побочных эффектов. '
-      + 'Если локальные изменения ещё не загружены в базу, с confirm: true они сначала загружаются в базу без интерактивных диалогов. '
-      + 'keepLocked: true сохраняет захват после помещения; по умолчанию захват снимается. '
-      + 'Ответ: путь, цель, исход, units, changedFiles, warnings, messages и decision при decision-required.',
+    description: "Помещает изменения единицы с непустым comment. Запуск Конфигуратора требует confirm: true, иначе decision-required с continueWith; keepLocked сохраняет захват; незагруженные изменения при confirm сначала тихо загружаются в базу.",
     schemaKeys: { path: false, configuration: true, recursive: true, comment: false, keepLocked: true, confirm: true },
   },
   {
     name: 'onecdev_list_metadata_files',
     title: 'Список файлов исходных метаданных',
-    description: 'Перечисляет реально существующие файлы исходных метаданных выбранного узла: XML объектов, дескрипторы и тела форм, дескрипторы и содержимое макетов, Rights.xml, CommandInterface.xml и вспомогательные XML. Возвращает относительные пути от корня конфигурации, вид файла, формат, размер и признак читаемости. Принимает канонический путь узла.',
+    description: "Перечисляет существующие файлы исходных метаданных узла (канонический path): relativePath, fileKind, формат, размер, читаемость; пагинация offset/limit. .bsl и бинарные файлы не читаются.",
     schemaKeys: { path: false, configuration: true, offset: true, limit: true },
   },
   {
     name: 'onecdev_read_metadata_file',
     title: 'Чтение файла исходных метаданных',
-    description: 'Возвращает сырой текст файла исходных метаданных узла по каноническому пути: XML объекта, дескриптор или тело формы, дескриптор или содержимое макета, Rights.xml, CommandInterface.xml, вспомогательный XML/HTML/TXT. Укажите ровно одно из fileKind (структурный вид файла) или relativePath (путь из onecdev_list_metadata_files). Поддерживает постраничное чтение по строкам (offset/limit), сообщает размер, BOM, EOL и признак усечения. Бинарные файлы и BSL-модули не читаются.',
+    description: "Читает сырой текст файла исходных метаданных по каноническому path. Укажи ровно одно: fileKind или relativePath (из onecdev_list_metadata_files). Пагинация offset/limit; возвращает размер, BOM, EOL, усечение. .bsl и бинарные файлы не читаются.",
     schemaKeys: { path: false, configuration: true, fileKind: true, relativePath: true, offset: true, limit: true },
   },
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
   test('регистрирует ровно 72 прямых tool (без учёта registerAllAddTools)', () => {
-    const { tools } = registerAllTools(createBaselineServices());
-    // registerAllAddTools добавляет ещё 45 root + 11 child = 56 tool-ов поверх
-    // этих 72 — их каталог отдельно застрахован mcpAddTools.test.ts. Здесь
-    // фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
+    const { tools } = registerAllTools(createCatalogBaselineServices());
+    // registerAllAddTools добавляет ещё 1 корневой onecdev_add_metadata + 11 дочерних
+    // = 12 tool-ов поверх этих 72 — их каталог отдельно застрахован mcpAddTools.test.ts.
+    // Здесь фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
-    assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 56,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (72 прямых + 56 add-tools)`);
+    assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 12,
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (72 прямых + 12 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
@@ -733,7 +632,7 @@ suite('V8McpServer.registerTools — golden-каталог перед деком
 
   for (const expected of EXPECTED_TOOLS) {
     test(`каталог: "${expected.name}" — title/description/inputSchema побайтово совпадают с эталоном`, () => {
-      const { tools } = registerAllTools(createBaselineServices());
+      const { tools } = registerAllTools(createCatalogBaselineServices());
       const actual = tools.get(expected.name);
       assert.ok(actual, `tool "${expected.name}" должен быть зарегистрирован`);
       assert.strictEqual(actual.title, expected.title, `title "${expected.name}" разошёлся с эталоном`);
@@ -747,7 +646,7 @@ suite('V8McpServer.registerTools — golden-каталог перед деком
   test('onecdev_edit_skd: операции add-drilldown в контракте нет (#34)', () => {
     // Операция писала в корень схемы <template> с дочерним <field>, которого у макета СКД нет:
     // платформа отбивала импорт всей конфигурации. Убрана до генерации по эталону Конфигуратора.
-    const tool = registerAllTools(createBaselineServices()).tools.get('onecdev_edit_skd');
+    const tool = registerAllTools(createCatalogBaselineServices()).tools.get('onecdev_edit_skd');
     assert.ok(tool);
     const schema = tool.inputSchema as { safeParse: (value: unknown) => { success: boolean } };
     const args = { path: 'Отчеты.Запасы.Макет.ОсновнаяСхемаКомпоновкиДанных', value: 'Номенклатура' };
@@ -794,7 +693,7 @@ function withSpiedGate(spy: PostMutationSpy, overrides: Partial<CommandServices>
     refresh: () => undefined,
   } as unknown as MetadataTreeProvider;
 
-  return createBaselineServices({
+  return createCatalogBaselineServices({
     ...overrides,
     treeProvider: spiedTreeProvider,
     suppressConfigurationReloadForFiles: (filePaths: string[]) => {
@@ -1367,7 +1266,7 @@ suite('V8McpServer — регистрация отладки в двух реа�
         return new vscode.Disposable(()=>{subscribers--;subscription.dispose();});
       },
     };
-    const server=new V8McpServer(createBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
+    const server=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
     const start=await server.start({host:'127.0.0.1',port:0});assert.strictEqual(start.kind,'started');
     const first=new Client({name:'one',version:'1'});const second=new Client({name:'two',version:'1'});
     const firstTransport=new StreamableHTTPClientTransport(new URL(start.endpoint));const secondTransport=new StreamableHTTPClientTransport(new URL(start.endpoint));
@@ -1392,12 +1291,12 @@ suite('V8McpServer — регистрация отладки в двух реа�
       start:()=>Promise.resolve(undefined),stop:()=>Promise.resolve(),hasSourceChanged:()=>false,
       onDidProtocolMessage:()=>new vscode.Disposable(()=>{released=true;}),
     };
-    const server=new V8McpServer(createBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
+    const server=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
     const internals=server as unknown as {createSession():Promise<unknown>};
     McpServer.prototype.connect=()=>Promise.reject(new Error('connect failed'));
     try {
       await assert.rejects(internals.createSession(),/connect failed/);assert.equal(released,true);
-      const withoutDebugging=new V8McpServer(createBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test') as unknown as {createSession():Promise<unknown>};
+      const withoutDebugging=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test') as unknown as {createSession():Promise<unknown>};
       await assert.rejects(withoutDebugging.createSession(),/connect failed/);
     }
     finally {Object.defineProperty(McpServer.prototype,'connect',original);}
