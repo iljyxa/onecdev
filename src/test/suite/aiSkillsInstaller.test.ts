@@ -216,6 +216,67 @@ suite('AiSkillsInstaller', () => {
     }
   });
 
+  test('не перезаписывает пользовательский файл роли без маркера и предупреждает с путём', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-ai-roles-user-file-'));
+    try {
+      const platform = AI_SKILLS_PLATFORMS.find((item) => item.id === 'codex') ?? AI_SKILLS_PLATFORMS[0];
+      const roleDir = path.join(root, '.codex', 'skills', 'onecdev-mcp-required');
+      const userFilePath = path.join(roleDir, 'SKILL.md');
+      const userContent = '---\nname: onecdev-mcp-required\n---\nмои локальные правила\n';
+      fs.mkdirSync(roleDir, { recursive: true });
+      fs.writeFileSync(userFilePath, userContent, 'utf-8');
+
+      const installer = new AiSkillsInstaller({ appendLine: () => undefined });
+      const result = installer.installProjectRoles({
+        projectRoot: root,
+        platform,
+      });
+
+      assert.strictEqual(fs.readFileSync(userFilePath, 'utf-8'), userContent);
+      assert.strictEqual(result.installedCount, 4);
+      assert.strictEqual(result.warnings.length, 1);
+      const expectedRelativePath = path.join('.codex', 'skills', 'onecdev-mcp-required', 'SKILL.md');
+      assert.ok(result.warnings[0].includes(expectedRelativePath));
+      assert.ok(result.warnings[0].includes('пропущен'));
+      assert.deepStrictEqual(fs.readdirSync(roleDir), ['SKILL.md']);
+
+      const otherRolePath = path.join(root, '.codex', 'skills', 'onecdev-1c-developer', 'SKILL.md');
+      assert.ok(fs.readFileSync(otherRolePath, 'utf-8').includes('<!-- onecdev:generated-role -->'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('обновляет сгенерированный файл роли с маркером и не оставляет временных файлов', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-ai-roles-generated-update-'));
+    try {
+      const platform = AI_SKILLS_PLATFORMS.find((item) => item.id === 'codex') ?? AI_SKILLS_PLATFORMS[0];
+      const roleDir = path.join(root, '.codex', 'skills', 'onecdev-mcp-required');
+      const rolePath = path.join(roleDir, 'SKILL.md');
+      fs.mkdirSync(roleDir, { recursive: true });
+      fs.writeFileSync(
+        rolePath,
+        '---\nname: onecdev-mcp-required\n---\n<!-- onecdev:generated-role -->\nстарая версия\n',
+        'utf-8'
+      );
+
+      const installer = new AiSkillsInstaller({ appendLine: () => undefined });
+      const result = installer.installProjectRoles({
+        projectRoot: root,
+        platform,
+      });
+
+      const content = fs.readFileSync(rolePath, 'utf-8');
+      assert.ok(content.includes('onecdev_add_metadata'));
+      assert.ok(!content.includes('старая версия'));
+      assert.strictEqual(result.installedCount, 5);
+      assert.deepStrictEqual(result.warnings, []);
+      assert.deepStrictEqual(fs.readdirSync(roleDir), ['SKILL.md']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('для OpenCode читает JSONC-конфиг и не теряет MCP-серверы', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-ai-roles-opencode-jsonc-'));
     try {
