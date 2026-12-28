@@ -22,8 +22,8 @@
  * #351 добавил 99-й инструмент `onecdev_get_dsl_schema` и компактные JSON
  * Schema DSL в `definition`/`value` (полные схемы с описаниями отдаёт
  * `onecdev_get_dsl_schema`); фактический результат: 99 инструментов,
- * `jsonBytes = 79 621`, `totalDescriptionChars = 14 036`,
- * `maxDescriptionChars = 299`.
+ * `jsonBytes = 79 595`, `totalDescriptionChars = 14 026`,
+ * `maxDescriptionChars = 293`.
  *
  * Жёсткий финальный бюджет этапа 4: `jsonBytes <= 80 000`,
  * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 99.
@@ -57,9 +57,9 @@ const STAGE_2_FACT = {
 /** Ожидаемый итог этапа 3/4 + #351 (сжатие описаний + guide-ресурс + DSL) рядом с baseline. */
 const FINAL_FACT = {
   toolCount: 99,
-  jsonBytes: 79_621,
-  totalDescriptionChars: 14_036,
-  maxDescriptionChars: 299,
+  jsonBytes: 79_595,
+  totalDescriptionChars: 14_026,
+  maxDescriptionChars: 293,
 } as const;
 
 /** Финальные жёсткие пороги каталога. */
