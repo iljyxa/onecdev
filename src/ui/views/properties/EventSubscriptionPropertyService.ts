@@ -1,11 +1,11 @@
 import {
-  extractSimpleTag,
   parseConfigXml,
   readDefinedTypeInnerXml,
   resolveConfigurationXml,
   stripXmlTags,
 } from '../../../infra/xml';
 import { getPropertyTitle } from './PropertyPresentationRegistry';
+import { buildPropertyItemsForKeys } from './PropertyBuilder';
 import {
   extractFirstBalancedBlock,
   extractTopLevelPropertiesChildren,
@@ -161,14 +161,7 @@ export function buildEventSubscriptionProperties(
     }
   }
 
-  if (childrenByTag.has('Comment')) {
-    result.push({
-      key: 'Comment',
-      title: propertyTitle('Comment'),
-      kind: 'string',
-      value: extractSimpleTag(fullObjectXml, 'Comment') ?? '',
-    });
-  }
+  result.push(...buildPropertyItemsForKeys(propertiesInner, ['Comment']));
 
   result.push({
     key: 'Source',

@@ -1,4 +1,4 @@
-import { XMLParser, XMLValidator, type validationOptions } from 'fast-xml-parser';
+import { XMLParser, XMLValidator, type validationOptions, type X2jOptions } from 'fast-xml-parser';
 import { preserveBomAndEol } from './LineEndings';
 import { writeFileAtomic } from '../fs/AtomicFileWriter';
 
@@ -14,7 +14,7 @@ export type XmlElementNode = Record<string, XmlNodeList>;
 export type XmlNode = XmlTextNode | XmlElementNode;
 export type XmlNodeList = XmlNode[];
 
-const parser = new XMLParser({
+const parserOptions: X2jOptions = {
   preserveOrder: true,
   ignoreAttributes: false,
   trimValues: false,
@@ -25,7 +25,10 @@ const parser = new XMLParser({
   // а не сериализацией парсера, поэтому сущности в блоках остаются нетронутыми.
   // Запись значений выполняется через escapeXmlText — симметрия чтение↔запись цела.
   processEntities: true,
-});
+};
+const parser = new XMLParser(parserOptions);
+// Для свободного текста сохраняем пробелы, CDATA и декодируем числовые XML-сущности за один проход.
+const directTextParser = new XMLParser({ ...parserOptions, htmlEntities: true });
 
 /**
  * Возвращает список узлов XML в режиме `preserveOrder`.
@@ -104,6 +107,11 @@ export interface XmlElementRange {
   readonly closeStart: number;
 }
 
+/** Сохраняет смещения XML при поиске тегов, исключая разметку внутри CDATA. */
+export function maskCdataForTagSearch(xml: string): string {
+  return xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, (section) => ' '.repeat(section.length));
+}
+
 export function findNestingAwareElementRange(xml: string, tagName: string): XmlElementRange | null {
   const tagRe = new RegExp(`</?${escapeRegExp(tagName)}(?:\\s[^<>]*)?\\/?>`, 'g');
   let depth = 0;
@@ -111,7 +119,8 @@ export function findNestingAwareElementRange(xml: string, tagName: string): XmlE
   let openEnd = -1;
   let match: RegExpExecArray | null;
 
-  while ((match = tagRe.exec(xml)) !== null) {
+  const searchable = maskCdataForTagSearch(xml);
+  while ((match = tagRe.exec(searchable)) !== null) {
     const text = match[0];
     if (text.startsWith('</')) {
       if (start === -1) {
@@ -166,7 +175,8 @@ export function findDirectElementEntries(xml: string): { tag: string; start: num
   let current: { tag: string; start: number } | null = null;
   let match: RegExpExecArray | null;
 
-  while ((match = tagRe.exec(xml)) !== null) {
+  const searchable = maskCdataForTagSearch(xml);
+  while ((match = tagRe.exec(searchable)) !== null) {
     const text = match[0];
     const name = match[1];
     if (text.startsWith('</')) {
@@ -256,6 +266,16 @@ export function extractSimpleTag(xml: string, tagName: string): string | undefin
   }
   const value = collectText(getElementChildren(element));
   return value.length > 0 ? value : undefined;
+}
+
+/** Читает текстовое содержимое тега без обрезки пробелов; вложенные элементы запрещены. */
+export function extractDirectTextTag(xml: string, tagName: string): string | undefined {
+  const element = findFirstElement(directTextParser.parse(xml) as XmlNodeList, tagName);
+  if (!element) {
+    return undefined;
+  }
+  const children = getElementChildren(element);
+  return children.every(isTextNode) ? children.map((child) => child['#text']).join('') : undefined;
 }
 
 /** Извлекает синоним из `<Synonym><v8:item><v8:content>...</v8:content>`. */

@@ -215,14 +215,12 @@ export class MxlTemplateService {
     const maxErrors = options.maxErrors ?? 20;
     const issues: MxlValidationIssue[] = [];
     const push = (severity: MxlValidationIssue['severity'], message: string) => {
-      if (severity !== 'ok' || options.detailed) {
-        issues.push({ severity, message });
-      }
+      issues.push({ severity, message });
     };
     const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
-      return buildValidationResult(templatePath, issues, maxErrors);
+      return buildValidationResult(templatePath, issues, maxErrors, options.detailed === true);
     }
     push('ok', 'XML корректно разобран.');
     if (!/<document\b/.test(xml) || !xml.includes(`xmlns="${SPREADSHEET_NS}"`)) {
@@ -231,7 +229,7 @@ export class MxlTemplateService {
     for (const issue of validateMxlXmlStructure(xml)) {
       push(issue.severity, issue.message);
     }
-    return buildValidationResult(templatePath, issues, maxErrors);
+    return buildValidationResult(templatePath, issues, maxErrors, options.detailed === true);
   }
 }
 
@@ -701,17 +699,17 @@ function buildInfoLines(info: Omit<MxlInfoResult, 'lines'>, maxParams: number, w
   return lines;
 }
 
-function buildValidationResult(templatePath: string, issues: readonly MxlValidationIssue[], maxErrors: number): MxlValidationResult {
-  const limited = limitErrors(issues, maxErrors);
-  const errors = limited.filter((issue) => issue.severity === 'error').length;
-  const warnings = limited.filter((issue) => issue.severity === 'warning').length;
+function buildValidationResult(templatePath: string, issues: readonly MxlValidationIssue[], maxErrors: number, detailed: boolean): MxlValidationResult {
+  const limited = limitErrors(detailed ? issues : issues.filter((issue) => issue.severity !== 'ok'), maxErrors);
+  const errors = issues.filter((issue) => issue.severity === 'error').length;
+  const warnings = issues.filter((issue) => issue.severity === 'warning').length;
   const lines = [`=== Validation: Template.${getTemplateDisplayName(templatePath)} ===`, ''];
   for (const issue of limited) {
     const prefix = issue.severity === 'error' ? '[ERROR]' : issue.severity === 'warning' ? '[WARN] ' : '[OK]   ';
     lines.push(`${prefix} ${issue.message}`);
   }
-  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(limited.length)} checks) ===`);
-  return { templatePath, errors, warnings, checks: limited.length, issues: limited, lines };
+  lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(issues.length)} checks) ===`);
+  return { templatePath, errors, warnings, checks: issues.length, issues: limited, lines };
 }
 
 function parseColumnSpec(spec: string): number[] {

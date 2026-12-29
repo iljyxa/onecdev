@@ -21,7 +21,7 @@ export function normalizeCompatibilityMode(value: string): string {
     return candidate;
   }
   throw new Error(
-    `Неизвестный режим совместимости "${value}". Укажите версию (например, 8.3.27) или значение перечисления (например, Version8_3_27).`
+    `Неизвестный режим совместимости compatibilityMode "${value}". Укажите версию (например, 8.3.27) или значение перечисления (например, Version8_3_27, DontUse).`
   );
 }
 

@@ -126,8 +126,8 @@ suite('MCP: создание конфигурации/расширения об�
         name: 'ПлохаяCF', outputDir: badCfDir, compatibilityMode: '8.3.99',
       });
       assert.strictEqual(cfFailed.isError, true);
-      assert.ok(text(cfFailed).includes('Неизвестный режим совместимости'), text(cfFailed));
-      assert.strictEqual(fs.existsSync(path.join(badCfDir, 'Configuration.xml')), false);
+      assert.match(text(cfFailed), /Неизвестный режим совместимости compatibilityMode.*DontUse/);
+      assert.strictEqual(fs.existsSync(badCfDir), false);
 
       const cfeDir = path.join(workspaceRoot, 'src', 'cfe', 'СовместимостьCFE');
       const cfeCreated = await call(tools, 'onecdev_create_extension', {
@@ -142,8 +142,8 @@ suite('MCP: создание конфигурации/расширения об�
         name: 'ПлохаяCFE', outputDir: badCfeDir, compatibilityMode: 'Unknown', noRole: true,
       });
       assert.strictEqual(cfeFailed.isError, true);
-      assert.ok(text(cfeFailed).includes('Неизвестный режим совместимости'), text(cfeFailed));
-      assert.strictEqual(fs.existsSync(path.join(badCfeDir, 'Configuration.xml')), false);
+      assert.match(text(cfeFailed), /Неизвестный режим совместимости compatibilityMode.*DontUse/);
+      assert.strictEqual(fs.existsSync(badCfeDir), false);
     } finally {
       await runtime.close();
     }

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigXmlReader } from './ConfigXmlReader';
-import { escapeXmlText, extractSimpleTag, unescapeXml, writeTextFilePreservingBomAndEol } from './XmlUtils';
+import { escapeXmlText, extractSimpleTag, maskCdataForTagSearch, unescapeXml, writeTextFilePreservingBomAndEol } from './XmlUtils';
 import { getMetaFolder, getMetaLabel, META_TYPES, type MetaKind } from '../../domain/MetaTypes';
 import { findObjectXmlInFolder, findRelativeObjectXmlInFolder } from '../fs/ObjectLocation';
 
@@ -547,15 +547,18 @@ function extractChildSubsystems(xml: string): string[] {
 }
 
 function replacePropertyBlock(xml: string, propertyName: string, nextBlock: string): string {
-  const properties = /<Properties>([\s\S]*?)<\/Properties>/.exec(xml)?.[1];
-  if (properties === undefined) {
+  const propertiesMatch = /<Properties>([\s\S]*?)<\/Properties>/.exec(maskCdataForTagSearch(xml));
+  if (!propertiesMatch) {
     return xml;
   }
+  const innerStart = propertiesMatch.index + '<Properties>'.length;
+  const properties = xml.slice(innerStart, innerStart + propertiesMatch[1].length);
   const propertyRe = new RegExp(`<${propertyName}>[\\s\\S]*?<\\/${propertyName}>|<${propertyName}\\s*\\/>`);
-  const nextProperties = propertyRe.test(properties)
-    ? properties.replace(propertyRe, () => nextBlock)
+  const match = propertyRe.exec(propertiesMatch[1]);
+  const nextProperties = match
+    ? properties.slice(0, match.index) + nextBlock + properties.slice(match.index + match[0].length)
     : insertBeforeClosingProperty(properties, nextBlock);
-  return xml.replace(properties, () => nextProperties);
+  return xml.slice(0, innerStart) + nextProperties + xml.slice(innerStart + properties.length);
 }
 
 function replaceRootBlock(xml: string, tagName: string, nextBlock: string): string {

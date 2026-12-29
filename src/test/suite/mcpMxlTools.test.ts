@@ -139,6 +139,13 @@ suite('MCP-инструменты MXL (#285)', () => {
         const result = await read<MxlValidationResult>('onecdev_validate_mxl');
         assert.ok(result.errors > 0, result.lines.join('\n'));
         assert.ok(result.lines.join('\n').includes('NaN'));
+        fs.writeFileSync(body, original.replace('<i>0</i>', '<i>NaN</i>').replace('<index>0</index>', '<index>-1</index>'), 'utf-8');
+        const limited = await read<MxlValidationResult>('onecdev_validate_mxl', { maxErrors: 1 });
+        const detailed = await read<MxlValidationResult>('onecdev_validate_mxl', { detailed: true });
+        assert.strictEqual(limited.issues.length, 1);
+        assert.ok(detailed.errors >= 2);
+        assert.strictEqual(limited.errors, detailed.errors);
+        assert.strictEqual(limited.checks, detailed.checks);
       });
 
       test('compile с позиционными ячейками даёт Template.xml без NaN и проходит validate', async () => {
@@ -158,6 +165,17 @@ suite('MCP-инструменты MXL (#285)', () => {
         assert.deepStrictEqual(indices, ['0', '1', '0', '1']);
         const validation = await read<MxlValidationResult>('onecdev_validate_mxl');
         assert.strictEqual(validation.errors, 0, validation.lines.join('\n'));
+        const detailed = await read<MxlValidationResult>('onecdev_validate_mxl', { detailed: true });
+        assert.ok(validation.checks > 0);
+        assert.strictEqual(validation.checks, detailed.checks);
+      });
+
+      test('validate возвращает ошибку синтаксиса XML и число проверок', async () => {
+        fs.writeFileSync(body, '<document>', 'utf-8');
+        const result = await read<MxlValidationResult>('onecdev_validate_mxl');
+        assert.strictEqual(result.errors, 1);
+        assert.strictEqual(result.checks, 1);
+        assert.match(result.lines.join('\n'), /XML не разобран/);
       });
 
       test('decompile возвращает DSL с данными тела макета', async () => {

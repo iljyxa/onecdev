@@ -955,11 +955,11 @@ export class PropertiesViewController {
     const valueKind: 'string' | 'boolean' | 'localizedString' = currentProperty.kind === 'enum'
       ? 'string'
       : currentProperty.kind;
-    const objectValue = Array.isArray(nextValue)
-      ? ''
+    const objectValue = typeof nextValue === 'boolean'
+      ? nextValue
       : currentProperty.kind === 'string'
-      ? toCanonicalPropertyInput(String(nextValue))
-      : nextValue;
+        ? toCanonicalPropertyInput(String(nextValue), key)
+        : String(nextValue);
     const saved = this.xmlEditor.modifyObjectProperty(propertyTarget.xmlPath, {
       targetKind: propertyTarget.targetKind,
       targetName: propertyTarget.targetName,
@@ -998,7 +998,7 @@ export class PropertiesViewController {
       : 'scalar';
 
     const scalarValue = typeof value === 'string' && (kind === 'scalar' || kind === 'reference')
-      ? toCanonicalPropertyInput(value)
+      ? toCanonicalPropertyInput(value, key)
       : value;
     const saved = key === 'DefaultRoles' && Array.isArray(value)
       ? this.xmlEditor.setDefaultRoles(this.activeNode.xmlPath, value)

@@ -11,6 +11,7 @@ import type {
 } from './_types';
 import {
   escapeXmlText,
+  extractDirectTextTag,
   extractElementInnerXml,
   extractFirstBalancedBlock,
   extractRepeatedSimpleTagValues,
@@ -143,6 +144,15 @@ function tryBuildScalarStringPropertyItem(params: {
   ) {
     return null;
   }
+  // Comment — свободный текст, включая пробелы. Старое ошибочное значение
+  // v8:item читаем из исходного v8:content, чтобы восстановить его без потерь.
+  if (key === 'Comment') {
+    const inner = complexInner ?? '';
+    const text = extractDirectTextTag(`<Comment>${inner}</Comment>`, 'Comment') ?? extractDirectTextTag(inner, 'v8:content');
+    if (text !== undefined) {
+      return { key, title: propertyTitle(key), kind: 'string', value: text, readonly: false };
+    }
+  }
   return {
     key,
     title: propertyTitle(key),
@@ -255,7 +265,7 @@ export function buildPropertyItemsForKeys(
     }
 
     const isKnownBoolean = BOOLEAN_PROPERTY_TAGS.has(key);
-    if (isKnownBoolean || isBooleanScalar(rawSimpleValue)) {
+    if (isKnownBoolean || (key !== 'Comment' && isBooleanScalar(rawSimpleValue))) {
       if (!isKnownBoolean && !propsInner.includes(`<${key}>`)) {
         continue;
       }
@@ -486,7 +496,7 @@ export function buildConfigurationProperties(fullConfigXml: string): ObjectPrope
     // раньше конъюнкция `(... || isBooleanScalar) && isBooleanScalar` схлопывалась в
     // `isBooleanScalar`, из-за чего known-boolean тег без 'true'/'false' уезжал в enum/string.
     // Эталон — buildPropertyItemsForKeys (~1795): правильное ИЛИ.
-    if (BOOLEAN_PROPERTY_TAGS.has(key) || isBooleanScalar(rawSimpleValue)) {
+    if (BOOLEAN_PROPERTY_TAGS.has(key) || (key !== 'Comment' && isBooleanScalar(rawSimpleValue))) {
       result.push({
         key,
         title: propertyTitle(key),

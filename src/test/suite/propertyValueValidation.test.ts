@@ -34,7 +34,7 @@ suite('Проверка значений свойств метаданных (XD
   });
 
   test('не считает локализованным пустой Comment и простой текст Comment', () => {
-    for (const comment of ['<Comment/>', '<Comment>Простой текст</Comment>']) {
+    for (const comment of ['<Comment/>', '<Comment>Простой текст</Comment>', '<Comment><![CDATA[</Properties> <v8:item> </Comment>]]></Comment>']) {
       const issues = validateMetadataPropertyValues(buildCatalogXml('Номенклатура', comment));
       assert.deepStrictEqual(issues, [], comment);
     }

@@ -1,4 +1,4 @@
-import { escapeRegExp, extractSimpleTag } from './XmlUtils';
+import { escapeRegExp, extractSimpleTag, maskCdataForTagSearch } from './XmlUtils';
 
 export interface LocalizedStringXmlValue {
   presentation: string;
@@ -69,7 +69,7 @@ export function extractTopLevelPropertiesChildren(xml: string): { tag: string; i
 /** Первое вхождение `<tagName>...</tagName>` с учётом вложенных одноимённых тегов. */
 export function extractFirstBalancedBlock(xml: string, tagName: string): string | null {
   const openRe = new RegExp(`<${tagName}\\b[^>]*>`, 'm');
-  const openM = openRe.exec(xml);
+  const openM = openRe.exec(maskCdataForTagSearch(xml));
   if (!openM) {
     return null;
   }
@@ -143,8 +143,12 @@ export function formatUnknownPropertyInner(inner: string): string {
 /** Извлекает внутренность первого тега без учёта namespace-префикса у имени. */
 export function extractTagInnerXml(xml: string, tagName: string): string | null {
   const tagPattern = escapeRegExp(tagName);
-  const match = new RegExp(`<${tagPattern}\\b[^>]*>([\\s\\S]*?)<\\/${tagPattern}>`).exec(xml);
-  return match?.[1] ?? null;
+  const match = new RegExp(`<${tagPattern}\\b[^>]*>([\\s\\S]*?)<\\/${tagPattern}>`).exec(maskCdataForTagSearch(xml));
+  if (!match) {
+    return null;
+  }
+  const start = match.index + match[0].indexOf('>') + 1;
+  return xml.slice(start, start + match[1].length);
 }
 
 /** Проверяет наличие пустого тега `<Tag/>`. */
@@ -164,7 +168,8 @@ export function extractRootMetadataObjectElementXml(fullXml: string): string | n
     return null;
   }
   const re = new RegExp(`<${rootTag}\\b[^>]*>[\\s\\S]*?<\\/${rootTag}>`);
-  return re.exec(fullXml)?.[0] ?? null;
+  const match = re.exec(maskCdataForTagSearch(fullXml));
+  return match ? fullXml.slice(match.index, match.index + match[0].length) : null;
 }
 
 /** Внутренность `<Properties>` корневого объекта внутри `<MetaDataObject>`. */
@@ -231,17 +236,18 @@ function findClosingTagIndex(xml: string, innerStart: number, tagName: string): 
   const closeTag = `</${tagName}>`;
   let depth = 1;
   let pos = innerStart;
+  const searchable = maskCdataForTagSearch(xml);
 
   openTag.lastIndex = 0;
 
   while (depth > 0 && pos < xml.length) {
-    const nextClose = xml.indexOf(closeTag, pos);
+    const nextClose = searchable.indexOf(closeTag, pos);
     if (nextClose < 0) {
       return -1;
     }
 
     openTag.lastIndex = pos;
-    const nextOpen = openTag.exec(xml);
+    const nextOpen = openTag.exec(searchable);
     if (nextOpen !== null && nextOpen.index < nextClose) {
       depth++;
       pos = nextOpen.index + nextOpen[0].length;
