@@ -109,7 +109,9 @@ src/
   файлов и дочерних элементов метаданных.
 - `infra/xml/ExternalObjectService.ts` (фасад) + `infra/xml/external/*`
   (`externalObjectShared`, `externalObjectXml`, `bspRegistration`,
-  `externalObjectFiles`, `externalObjectValidation`) — работа с EPF/ERF.
+  `externalObjectFiles`, `externalObjectValidation`, `externalProject`,
+  `externalObjectBuild`) — работа с EPF/ERF, включая импорт и сборку через
+  Конфигуратор 1С.
 - `infra/xml/DataCompositionSchemaService.ts` (фасад) + `infra/xml/dcs/*`
   (`dcsShared`, `schemaParse`, `schemaBuilders`, `editOperations`, `settingsVariant`) — СКД.
   `settingsVariant` — вариант настроек в формате платформы (`dcsset:`/`dcscor:`): порядок секций
@@ -198,6 +200,12 @@ src/
 Функций `promptExtensionNameManually`/`validateExtensionName` и типа
 `ExtensionPickItem` в коде больше нет — подключение расширения возможно
 только выбором из списка базы.
+
+Тот же путь переиспользует read-only MCP-инструмент `onecdev_list_database_extensions`
+(`ui/mcp/registration/McpDatabaseExtensionTools.ts`): он вызывает
+`listConnectedDatabaseExtensions` и общие чистые хелперы `readConnectedExtensionFolderNames`/
+`planExtensionChoices` из `infra/environment/ExtensionListParser.ts`, а при недоступности списка
+возвращает общее санитизированное сообщение без секретов, путей, логов и UI.
 
 ### Паттерн: бинарный обмен CF/CFE через пакетный Конфигуратор (`/DumpCfg`/`/LoadCfg`)
 

@@ -21,7 +21,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { execFileSync } from 'child_process';
 import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
-import { ConfigurationScaffoldService, ConfigurationXmlEditor, ENUM_OPTIONS, extractSimpleTag, FormToolsService, MxlTemplateService } from '../../infra/xml';
+import { ConfigurationScaffoldService, ConfigurationXmlEditor, ENUM_OPTIONS, extractSimpleTag, FormToolsService, MxlTemplateService, validateXml } from '../../infra/xml';
 import { validateMetadataPropertyValues } from '../../infra/xml/properties/PropertyValueValidation';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { MetadataNode } from '../../ui/tree/TreeNode';
@@ -101,6 +101,7 @@ suite('McpPropertyService.setProperties', () => {
       const cases = [
         ['<![CDATA[ A &lt; & B ]]>', ' A &lt; & B '],
         ['A<![CDATA[ B ]]>C&#10;&#x41; &amp;#39;', 'A B C\nA &#39;'],
+        ['<![CDATA[x </Comment> <Comment> </Properties> </Catalog> <Name> y]]>', 'x </Comment> <Comment> </Properties> </Catalog> <Name> y'],
         ['<v8:item><v8:lang>ru</v8:lang><v8:content/></v8:item>', ''],
       ];
       for (const [inner, expected] of cases) {
@@ -110,7 +111,9 @@ suite('McpPropertyService.setProperties', () => {
         assert.strictEqual(contract.currentValue, expected);
         assert.strictEqual(contract.readonly, false);
         assert.strictEqual(service.setProperty(node, 'Comment', '').success, true);
-        assert.ok(fs.readFileSync(xmlPath, 'utf-8').includes('<Comment/>'));
+        const saved = fs.readFileSync(xmlPath, 'utf-8');
+        assert.strictEqual(saved, original);
+        assert.strictEqual(validateXml(saved), true);
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -138,6 +141,11 @@ suite('McpPropertyService.setProperties', () => {
       assert.match(xml, /<v8:content>Новое имя<\/v8:content>/);
       assert.match(xml, /<IncludeHelpInContents>true<\/IncludeHelpInContents>/);
       assert.match(xml, /<DefaultLanguage>Language.Английский<\/DefaultLanguage>/);
+      const cdataText = 'x </Comment> <Comment> </Properties> </Configuration> y';
+      fs.writeFileSync(xmlPath, xml.replace('<Comment>Справочник.Товары</Comment>', `<Comment><![CDATA[${cdataText}]]></Comment>`));
+      assert.strictEqual(service.getPropertyContract(node, 'Comment').currentValue, cdataText);
+      assert.strictEqual(service.setProperty(node, 'Comment', 'Справочник.Товары').success, true);
+      assert.strictEqual(fs.readFileSync(xmlPath, 'utf-8'), xml);
       fs.writeFileSync(xmlPath, fs.readFileSync(xmlPath, 'utf-8').replace('<Comment>Справочник.Товары</Comment>', '<Comment><Other/></Comment>'));
       assert.strictEqual(service.getPropertyContract(node, 'Comment').readonly, true);
     } finally {

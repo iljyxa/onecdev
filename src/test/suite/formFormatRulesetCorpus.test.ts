@@ -184,7 +184,7 @@ suite('Генератор форм против корпуса обеих ген
     });
   }
 
-  test('дескриптор формы FormAddService 2.21 с комментарием: Synonym→Comment и экранирование байт-в-байт', () => {
+  test('дескриптор формы FormAddService 2.21 с комментарием: простая строка Comment и экранирование байт-в-байт', () => {
     const base = normalizeUuid(readNormalized(path.join(generationRoot('2.21'), 'Catalogs/ПричиныВозврата/Forms/ФормаЭлемента.xml')));
     const commentBlock = '\t\t\t<Comment>Комментарий &amp; &lt;тест&gt; &quot;цитата&quot;</Comment>';
     const expected = base.replace('\t\t\t<Comment/>', commentBlock);

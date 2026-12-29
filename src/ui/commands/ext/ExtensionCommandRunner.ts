@@ -627,6 +627,11 @@ async function runBatchDecompileExtension(
   }
 }
 
+export interface ListConnectedDatabaseExtensionsOptions {
+  /** MCP-режим: без уведомлений UI и записей в outputChannel (пути и хвост ошибки не утекают). */
+  readonly silent?: boolean;
+}
+
 /**
  * Возвращает список имён расширений, подключённых к базе проекта, через
  * внутренний CLI (`list-db-extensions` → Конфигуратор). Если подключение к базе
@@ -637,8 +642,13 @@ async function runBatchDecompileExtension(
 export async function listConnectedDatabaseExtensions(
   workspaceFolder: vscode.WorkspaceFolder,
   outputChannel: vscode.OutputChannel,
-  secrets: ProjectSecretStorage
+  secrets: ProjectSecretStorage,
+  options?: ListConnectedDatabaseExtensionsOptions
 ): Promise<string[] | undefined> {
+  const silent = options?.silent === true;
+  const logChannel = silent
+    ? { appendLine: (): void => undefined, show: (): void => undefined } as unknown as vscode.OutputChannel
+    : outputChannel;
   const settingsPath = resolveProjectSettingsPath(workspaceFolder.uri.fsPath);
   let connection: ConnectionParams;
   try {
@@ -669,16 +679,17 @@ export async function listConnectedDatabaseExtensions(
         logPrefix: 'list-db-extensions',
         showSuccessMessage: false,
         showErrorMessage: false,
+        silent,
       },
       workspaceFolder,
-      outputChannel
+      logChannel
     );
     if (!ok) {
       return undefined;
     }
     return readExtensionListFromDumpFile(resultFile);
   } finally {
-    removeTempDir(tempRoot, outputChannel);
+    removeTempDir(tempRoot, logChannel);
   }
 }
 /* c8 ignore stop */

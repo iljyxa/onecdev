@@ -107,6 +107,11 @@ export interface XmlElementRange {
   readonly closeStart: number;
 }
 
+/** Сохраняет смещения XML при поиске тегов, исключая разметку внутри CDATA. */
+export function maskCdataForTagSearch(xml: string): string {
+  return xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, (section) => ' '.repeat(section.length));
+}
+
 export function findNestingAwareElementRange(xml: string, tagName: string): XmlElementRange | null {
   const tagRe = new RegExp(`</?${escapeRegExp(tagName)}(?:\\s[^<>]*)?\\/?>`, 'g');
   let depth = 0;
@@ -114,7 +119,8 @@ export function findNestingAwareElementRange(xml: string, tagName: string): XmlE
   let openEnd = -1;
   let match: RegExpExecArray | null;
 
-  while ((match = tagRe.exec(xml)) !== null) {
+  const searchable = maskCdataForTagSearch(xml);
+  while ((match = tagRe.exec(searchable)) !== null) {
     const text = match[0];
     if (text.startsWith('</')) {
       if (start === -1) {
@@ -169,7 +175,8 @@ export function findDirectElementEntries(xml: string): { tag: string; start: num
   let current: { tag: string; start: number } | null = null;
   let match: RegExpExecArray | null;
 
-  while ((match = tagRe.exec(xml)) !== null) {
+  const searchable = maskCdataForTagSearch(xml);
+  while ((match = tagRe.exec(searchable)) !== null) {
     const text = match[0];
     const name = match[1];
     if (text.startsWith('</')) {

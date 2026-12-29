@@ -14,6 +14,7 @@ import {
   findColumnRangeInTabularSection,
   findMethodRangeInUrlTemplate,
   hasRealChange,
+  maskCdataForTagSearch,
   writeTextFilePreservingBomAndEol,
 } from './XmlUtils';
 import {
@@ -917,31 +918,33 @@ function updatePropertyInElement(
   value: string | boolean | string[],
   ownerKind?: string
 ): string | null {
-  const propertiesMatch = /<Properties>([\s\S]*?)<\/Properties>/.exec(elementXml);
+  const propertiesMatch = /<Properties>([\s\S]*?)<\/Properties>/.exec(maskCdataForTagSearch(elementXml));
   if (!propertiesMatch) {
     return null;
   }
-  const propsInner = propertiesMatch[1];
+  const innerStart = propertiesMatch.index + '<Properties>'.length;
+  const propsInner = elementXml.slice(innerStart, innerStart + propertiesMatch[1].length);
+  const searchable = propertiesMatch[1];
   const propertyRe = new RegExp(`<${propertyKey}>[\\s\\S]*?<\\/${propertyKey}>`);
   const selfClosingRe = new RegExp(`<${propertyKey}(?:\\s[^>]*)?\\/>`);
-  const propertyMatch = propertyRe.exec(propsInner);
+  const propertyMatch = propertyRe.exec(searchable);
+  const selfClosingMatch = selfClosingRe.exec(searchable);
   // Очистка локализованного свойства идёт НЕ через правку содержимого: платформа
   // пустое значение пишет самозакрытым тегом, а правка по месту оставила бы
   // осиротевший `<v8:item>` с пустым `<v8:content>` — такой формы в эталоне нет
   // ни разу (105 278 заполненных `<v8:content>`, пустых 0). Массив на этом входе
   // означает то же самое: коэрсия ниже превращает его в пустую строку.
   const nextValueBlock = propertyMatch && valueKind === 'localizedString' && !isEmptyPropertyValue(value)
-    ? updateLocalizedPropertyContent(propertyMatch[0], value)
+    ? updateLocalizedPropertyContent(propsInner.slice(propertyMatch.index, propertyMatch.index + propertyMatch[0].length), value)
     : buildPropertyValueBlock(propertyKey, valueKind, value, detectPropertyBlockIndent(elementXml, propertyKey));
 
   // Отсутствующее свойство встаёт на КАНОНИЧЕСКОЕ место (ROOT_PROPERTY_ORDER),
   // а не в конец блока: 1С принимает `<Properties>` только в порядке xs:sequence
   // своей схемы, а выбор формы на выгрузке 2.20 (тега в файле нет) до этого
   // уезжал за Explanation.
-  const nextPropsInner = propertyMatch
-    ? propsInner.replace(propertyMatch[0], () => nextValueBlock)
-    : selfClosingRe.test(propsInner)
-    ? propsInner.replace(selfClosingRe, () => nextValueBlock)
+  const existing = propertyMatch ?? selfClosingMatch;
+  const nextPropsInner = existing
+    ? propsInner.slice(0, existing.index) + nextValueBlock + propsInner.slice(existing.index + existing[0].length)
     : insertPropertyBlockInOrder(propsInner, ownerKind, propertyKey, nextValueBlock);
 
   if (nextPropsInner === propsInner) {
@@ -950,6 +953,5 @@ function updatePropertyInElement(
   // Подстановка по СМЕЩЕНИЮ, а не `elementXml.replace(propsInner, …)`: на пустом
   // парном `<Properties></Properties>` содержимое — пустая строка, и
   // `String.replace('')` вставил бы свойство в позицию 0, то есть перед `<?xml`.
-  const innerStart = propertiesMatch.index + '<Properties>'.length;
   return elementXml.slice(0, innerStart) + nextPropsInner + elementXml.slice(innerStart + propsInner.length);
 }

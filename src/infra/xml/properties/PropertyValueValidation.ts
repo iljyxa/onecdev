@@ -1,4 +1,5 @@
 import { BOOLEAN_PROPERTY_TAGS, COMPOSITE_VALUE_PROPERTY_TAGS, LOCALIZED_PROPERTY_TAGS } from '../PropertySchema';
+import { maskCdataForTagSearch } from '../XmlUtils';
 import { extractTopLevelPropertiesChildren } from '../MetadataPropertiesXml';
 
 export interface PropertyValueIssue {
@@ -69,11 +70,12 @@ function collectPropertiesBlocks(xml: string): string[] {
   const blocks: string[] = [];
   const openRe = /<Properties\b([^>]*?)(\/?)>/g;
   let match: RegExpExecArray | null;
-  while ((match = openRe.exec(xml)) !== null) {
+  const searchable = maskCdataForTagSearch(xml);
+  while ((match = openRe.exec(searchable)) !== null) {
     if (match[2] === '/') {
       continue;
     }
-    const closeIndex = xml.indexOf('</Properties>', openRe.lastIndex);
+    const closeIndex = searchable.indexOf('</Properties>', openRe.lastIndex);
     if (closeIndex < 0) {
       break;
     }
@@ -84,7 +86,7 @@ function collectPropertiesBlocks(xml: string): string[] {
 }
 
 function containsLocalizedItem(inner: string): boolean {
-  return /<v8:item\b|<v8:content\b/.test(inner);
+  return /<v8:item\b|<v8:content\b/.test(maskCdataForTagSearch(inner));
 }
 
 function stripNamespace(tag: string): string {

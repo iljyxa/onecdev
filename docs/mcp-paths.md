@@ -609,12 +609,12 @@ MCP-инструменты принимают только канон. Люба�
 `path` указаны явно.
 
 **Краткая справка и бюджет каталога.** Общие правила (канон путей, порядок работы,
-`confirm`, неинтерактивность, краткие заметки по source-file и environment-инструментам)
+`confirm`, неинтерактивность, краткие заметки по source-file, environment и database-инструментам)
 сервер отдаёт MCP-ресурсом `onecdev://guide/mcp-tools` (`text/markdown`) и коротким
 `instructions` сеанса — их клиент читает по запросу, и они не входят в `tools/list`.
 Описания инструментов поэтому краткие и не дублируют общие правила. Состав `tools/list`
 ограничен жёстким бюджетом (проверяется тестом `mcpToolsListBudget.test.ts` на реальном
-SDK): **99 инструментов** (73 прямых + 1 корневой add `onecdev_add_metadata` +
+SDK): **101 инструмент** (75 прямых + 1 корневой add `onecdev_add_metadata` +
 11 дочерних add-tools + 14 `onecdev_debug_*`), сериализованный JSON `tools/list`
 ≤ **80 000 байт**, сумма длин `description` ≤ **18 000 символов**, длина одного
 `description` ≤ **300 символов**. Новые инструменты входят в тот же бюджет; описания
@@ -673,6 +673,7 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_create_epf` | Создаёт XML-исходники внешней обработки EPF. | — (использует `outputDir`) |
 | `onecdev_create_erf` | Создаёт XML-исходники внешнего отчёта ERF. | — (использует `outputDir`) |
 | `onecdev_validate_external_object` | Валидирует EPF/ERF XML. | `objectPath` (FS) |
+| `onecdev_build_external_object` | Собирает `.epf`/`.erf` из XML-исходников через Конфигуратор 1С; `overwrite` разрешает замену файла. См. §6.10. | `objectPath` (FS), `outputFile` (FS) |
 | `onecdev_epf_bsp_init` | Добавляет регистрацию БСП в ObjectModule.bsl. | `objectPath` (FS) |
 | `onecdev_epf_bsp_add_command` | Добавляет команду в БСП-регистрацию. | `objectPath` (FS) |
 | `onecdev_form_info` | Структура управляемой формы: элементы, реквизиты, команды. | `Справочники.X.Форма.Y` / `ОбщиеФормы.X` |
@@ -722,9 +723,10 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_get_environment` | Настройки подключения проекта из `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version` и признак сохранённого пароля `dbPasswordSet`; пароль не возвращается. См. §6.9. | — (env.json проекта) |
 | `onecdev_set_environment` | Записывает несекретные поля `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version`; переданные поля заменяются, остальные и формат файла сохраняются. Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль; `platformPath` и `v8Version` — только из установленных платформ 1С. Пароль не пишется — только `onecdev_set_db_password`. См. §6.9. | — (env.json проекта) |
 | `onecdev_set_db_password` | Сохраняет пароль подключения к базе в `SecretStorage` проекта; пустая строка очищает; явная смена/очистка затирает legacy `--db-pwd`. В ответе только `dbPasswordSet`, значение не возвращается и не логируется. См. §6.9. | — (SecretStorage проекта) |
+| `onecdev_list_database_extensions` | Расширения, подключённые к базе проекта: имена и `connectedToProject` (наличие в `src/cfe`), `total`, `allConnected`. Только чтение; тот же путь, что у `connectExtension`. См. §6.11. | — (env.json проекта) |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
-`epf_bsp_*`/`cfe_borrow`/`cfe_diff`) работают с EPF/ERF/CFE по обычному
+`build_external_object`/`epf_bsp_*`/`cfe_borrow`/`cfe_diff`) работают с EPF/ERF/CFE по обычному
 файловому пути, потому что объект ещё не зарегистрирован в дереве
 конфигурации. Для них канон путей метаданных неприменим, аргументы остаются
 файловыми (`objectPath`, `extensionPath`, `outputDir`).
@@ -1560,6 +1562,55 @@ SecretStorage), отклоняется до доступа к чужим нас�
 Порядок для агента: `onecdev_set_environment` (строка подключения, пользователь, при необходимости платформа) →
 `onecdev_set_db_password` (если база требует пароль) → `onecdev_get_environment` для проверки `dbPasswordSet: true`.
 При `AGENT_SECRET_MISSING` в `onecdev_execute_command` сообщение ошибки указывает на эти инструменты.
+
+### 6.10. Сборка EPF/ERF из XML-исходников
+
+`onecdev_build_external_object` (`McpExternalObjectTools.ts` → `ExternalObjectService.buildExternalObject` →
+`infra/xml/external/externalObjectBuild.ts`) собирает бинарник внешнего объекта из XML-исходников
+через установленную платформу 1С, не требуя подключения проекта к базе. `objectPath` — корневой XML
+или каталог исходников (как у `validate_external_object`), `outputFile` — целевой `.epf`/`.erf`,
+`overwrite` (по умолчанию `false`) разрешает замену существующего файла.
+
+Перед запуском платформы исходники проверяются существующим валидатором; тип `ExternalDataProcessor`
+требует расширение `.epf`, `ExternalReport` — `.erf`. Платформа запускается тем же механизмом
+`externalProject.ts` (`OnecPlatform` + `/@`-файл параметров): временная файловая ИБ через `CREATEINFOBASE`
+и `DESIGNER /LoadExternalDataProcessorOrReportFromFiles`; путь к платформе берётся из `env.json`
+проекта (`--path`/`--v8version`); подключение к базе проекта и `confirm` не требуются. Платформа
+пишет результат во временный каталог, затем файл публикуется в целевой каталог через staging и
+Windows-устойчивое переименование. При `overwrite: true` существующий `outputFile` сохраняется в
+backup до успешной публикации и восстанавливается при сбое rename; при `overwrite: false` отсутствие
+`outputFile` перепроверяется перед публикацией, чтобы не затереть появившийся файл. Временные
+файлы и backup удаляются в любом случае. `outputFile` и `objectPath`
+должны принадлежать одному проекту workspace (относительные пути в многопапочном окне отклоняются,
+симлинк наружу отклоняется).
+
+Успешный ответ: `{ outcome: 'done', kind: 'epf' | 'erf', sourceFile, outputFile, overwritten,
+changedFiles: [outputFile] }`; после успеха выполняется общий post-mutation путь. Ошибки (неверные
+исходники, существующий файл без `overwrite`, отсутствие платформы, сбой Конфигуратора или отсутствие
+непустого результата) возвращаются как `isError` с причиной и хвостом лога платформы. Навыки ИИ и
+AI-каталог зеркалируют инструмент (`EXTENSION_MCP_TOOLS`).
+
+### 6.11. Расширения базы
+
+Read-only инструмент `onecdev_list_database_extensions` возвращает список расширений, подключённых к базе проекта, тем же путём, что QuickPick команды `onecdev.connectExtension`: `ExtensionCommandRunner.listConnectedDatabaseExtensions` → CLI `list-db-extensions` (`/DumpDBCfgList -AllExtensions`) → `infra/environment/ExtensionListParser.ts`. Аргументов нет; используется `workspaceFolder`, `env.json` и `SecretStorage` проекта MCP-сервера.
+
+Ответ при успехе:
+
+```json
+{
+  "extensions": [
+    { "name": "EVOLC", "connectedToProject": true },
+    { "name": "ТестРасш", "connectedToProject": false }
+  ],
+  "total": 2,
+  "allConnected": false
+}
+```
+
+`connectedToProject` — есть ли в проекте каталог `src/cfe/<имя>`; `allConnected` — все расширения базы уже подключены в проект (для пустого списка `false`). Сравнение имён регистронезависимое. Инструмент ничего не пишет на диск и в базу, post-mutation путь не задействован; пассивный `withProgress` существующего runner'а допустим.
+
+Ошибка (`isError`): при недоступном списке (нет/некорректный `env.json`, нет подключения к базе, платформа старее 8.3.11, ошибка CLI или исключение) возвращается общее сообщение «Не удалось получить список расширений из базы. Проверьте подключение к базе (env.json) и версию платформы — список расширений доступен начиная с 8.3.11.» без исходного текста ошибки, путей, пароля, записей в журнал и UI.
+
 ## 7. Дополнительные замечания
 
 - Если в workspace несколько конфигураций (`cf` + одно или несколько `cfe/*`),
@@ -1574,12 +1625,3 @@ SecretStorage), отклоняется до доступа к чужим нас�
   часть одного объекта с одинаковым именем запрещены платформой, поэтому
   прямой сегмент `Справочники.X.Y` однозначен.
 - Пути в выдаче всегда канонические. Никаких параллельных алиасов в ответе.
-- **Отложено (не реализовано):** read-only-инструмент `onecdev_list_database_extensions`
-  — список расширений, подключённых к базе проекта (тот же источник, что
-  QuickPick команды `onecdev.connectExtension`), для ИИ-агентов, планирующих
-  подключение/выгрузку расширения без ручного опроса пользователя. Переиспользует
-  готовую связку `ExtensionCommandRunner.listConnectedDatabaseExtensions` → CLI
-  `list-db-extensions` → `infra/environment/ExtensionListParser.ts` (см.
-  [architecture.md](./architecture.md#паттерн-чтение-данных-из-базы-через-пакетный-конфигуратор-file-handoff)) —
-  бизнес-логику писать заново не нужно, только регистрация tool'а в
-  `V8McpServer`/доменном модуле `registration/`.

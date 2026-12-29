@@ -12,7 +12,7 @@
  * провалить именно этот тест.
  *
  * Зафиксировано:
- *  1) Полный каталог из 73 прямых tool, регистрируемых через
+ *  1) Полный каталог из 75 прямых tool, регистрируемых через
  *     `registerTools` (`server.registerTool(...)` в V8McpServer.ts и registration/*),
  *     включая 5 инструментов #356/#357 и справку DSL #351. Для каждого — имя, title, description
  *     (построчно, дословно; после сжатия описаний #352) и набор ключей
@@ -21,7 +21,8 @@
  *     функциональность, а не дробление: см. cfeBatch*.test.ts); +1 —
  *     onecdev_repository_history (#117); ещё четыре операции хранилища добавлены в #191;
  *     +1 — onecdev_repository_commit (#353); +3 — окружение проекта (#356);
- *     +2 — файлы исходных метаданных (#357); +1 — onecdev_get_dsl_schema (#351).
+ *     +2 — файлы исходных метаданных (#357); +1 — onecdev_get_dsl_schema (#351);
+ *     +1 — onecdev_list_database_extensions (#354); +1 — onecdev_build_external_object (#355).
  *     Отдельно вызываемые `registerAllAddTools` (1 корневой `onecdev_add_metadata`
  *     + 11 дочерних = 12 tools) сюда не входят — они уже застрахованы
  *     `mcpAddTools.test.ts` как самостоятельный декомпозированный модуль.
@@ -291,37 +292,43 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_add_help',
     title: 'Добавить встроенную справку',
-    description: "Создаёт Ext/Help.xml и Ext/Help/<lang>.html объекту и IncludeHelpInContents у форм. path: Справочники.Контрагенты.",
+    description: "Создаёт Ext/Help.xml, Ext/Help/<lang>.html и IncludeHelpInContents у форм. path: Справочники.X.",
     schemaKeys: { path: false, configuration: true, lang: true, title: true },
   },
   {
     name: 'onecdev_create_epf',
     title: 'Создать внешнюю обработку EPF',
-    description: "Создаёт XML-исходники внешней обработки: корневой XML, Ext и ObjectModule.bsl." + ' ' + WRITE_PATH_HINT,
+    description: "Создаёт XML-исходники EPF: корневой XML, Ext и ObjectModule.bsl." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { name: false, synonym: true, outputDir: false },
   },
   {
     name: 'onecdev_create_erf',
     title: 'Создать внешний отчёт ERF',
-    description: "Создаёт XML-исходники внешнего отчёта; withSkd добавляет основную СКД." + ' ' + WRITE_PATH_HINT,
+    description: "Создаёт XML-исходники ERF; withSkd — основную СКД." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { name: false, synonym: true, outputDir: false, withSkd: true },
   },
   {
     name: 'onecdev_validate_external_object',
     title: 'Валидировать EPF/ERF XML',
-    description: "Проверяет XML внешней обработки/отчёта: InternalInfo, Properties, ChildObjects, ссылки и файлы.",
+    description: "Проверяет XML EPF/ERF: InternalInfo, Properties, ChildObjects, ссылки и файлы.",
     schemaKeys: { objectPath: false, detailed: true, maxErrors: true },
+  },
+  {
+    name: 'onecdev_build_external_object',
+    title: 'Собрать EPF/ERF из исходников',
+    description: "Собирает .epf/.erf из XML-исходников Конфигуратором 1С; overwrite заменяет файл." + ' ' + WRITE_PATH_HINT,
+    schemaKeys: { objectPath: false, outputFile: false, overwrite: true },
   },
   {
     name: 'onecdev_epf_bsp_init',
     title: 'Добавить регистрацию БСП',
-    description: "Добавляет СведенияОВнешнейОбработке в ObjectModule.bsl и базовый обработчик команды." + ' ' + WRITE_PATH_HINT,
+    description: "Добавляет СведенияОВнешнейОбработке в ObjectModule.bsl и обработчик команды." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { objectPath: false, kind: false, targets: true },
   },
   {
     name: 'onecdev_epf_bsp_add_command',
     title: 'Добавить команду БСП',
-    description: "Добавляет команду в СведенияОВнешнейОбработке и обработчик (серверный/клиентский/печатный)." + ' ' + WRITE_PATH_HINT,
+    description: "Добавляет команду БСП в СведенияОВнешнейОбработке и обработчик (серверный/клиентский/печатный)." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { objectPath: false, identifier: false, commandType: true, presentation: true, formModulePath: true },
   },
   {
@@ -339,7 +346,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_add_form',
     title: 'Добавить форму',
-    description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы; synonym и comment сразу в дескриптор.',
+    description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name; synonym и comment в дескриптор.',
     schemaKeys: {
       parentPath: false, name: false, configuration: true, purpose: true,
       synonym: true, comment: true, setDefault: true, autoFill: true,
@@ -348,7 +355,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_remove_form',
     title: 'Удалить форму',
-    description: "Удаляет форму: каталог, Forms/<Имя>.xml, ChildObjects и DefaultForm. path: Справочники.Контрагенты.Форма.ФормаСписка.",
+    description: "Удаляет форму (каталог, Forms/<Имя>.xml, ChildObjects, DefaultForm) по path формы.",
     schemaKeys: { path: false, configuration: true },
   },
   {
@@ -474,19 +481,19 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_load_all_cfe',
     title: 'Загрузить все расширения базы из CFE-файлов',
-    description: "Загрузка всех .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие расширения; applyToDatabase; XML проекта устаревает.",
+    description: "Загрузка .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие; applyToDatabase; XML проекта устаревает.",
     schemaKeys: { inputDir: false, confirm: false, createMissing: true, applyToDatabase: true },
   },
   {
     name: 'onecdev_get_properties',
     title: 'Свойства объекта по пути',
-    description: "Все свойства узла (включая readonly) с enum-значениями и notes: propertyKey, title, kind, currentValue, supportedBySetProperty. Типы — через list_available_types/set_type.",
+    description: "Все свойства узла (включая readonly) с enum и notes: propertyKey, title, kind, currentValue, supportedBySetProperty. Типы — list_available_types/set_type.",
     schemaKeys: { path: false, configuration: true },
   },
   {
     name: 'onecdev_set_property_by_path',
     title: 'Изменить свойство по пути',
-    description: "Меняет одно простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.",
+    description: "Меняет простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.",
     schemaKeys: { path: false, configuration: true, propertyKey: false, value: false },
   },
   {
@@ -535,7 +542,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_cfe_patch_method',
     title: 'Добавить перехватчик метода CFE',
-    description: "Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.",
+    description: "Создаёт/дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.",
     schemaKeys: { extensionPath: false, path: false, methodName: false, interceptorType: false, context: true, isFunction: true },
   },
   {
@@ -555,25 +562,31 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_get_environment',
     title: 'Настройки окружения проекта',
-    description: "Настройки env.json проекта: ibConnection, dbUser, platformPath, v8Version и dbPasswordSet; сам пароль не возвращается.",
+    description: "Настройки env.json: ibConnection, dbUser, platformPath, v8Version, dbPasswordSet; пароль не возвращается.",
     schemaKeys: {},
   },
   {
     name: 'onecdev_set_environment',
     title: 'Настроить окружение проекта',
-    description: "Записывает несекретные ibConnection, dbUser, platformPath, v8Version в env.json (прочие поля и формат сохраняются; платформы — только установленные). Смена ibConnection/dbUser сбрасывает пароль; пароль в env.json не пишется — onecdev_set_db_password.",
+    description: "Записывает ibConnection, dbUser, platformPath, v8Version в env.json (прочие поля и формат сохраняются; платформы — только установленные). Смена ibConnection/dbUser сбрасывает пароль; пароль — onecdev_set_db_password.",
     schemaKeys: { ibConnection: true, dbUser: true, platformPath: true, v8Version: true },
   },
   {
     name: 'onecdev_set_db_password',
     title: 'Сохранить пароль базы в SecretStorage',
-    description: "Сохраняет пароль базы в SecretStorage проекта; пустая строка очищает и удаляет legacy --db-pwd. Значение пароля не возвращается и не логируется (ответ: dbPasswordSet), в env.json не пишется.",
+    description: "Пароль базы в SecretStorage; пустая строка очищает и удаляет legacy --db-pwd. Не возвращается и не логируется; в env.json не пишется.",
     schemaKeys: { password: false },
+  },
+  {
+    name: 'onecdev_list_database_extensions',
+    title: 'Расширения базы',
+    description: "Расширения базы проекта: имя и connectedToProject (наличие в src/cfe). Только чтение.",
+    schemaKeys: {},
   },
   {
     name: 'onecdev_repository_history',
     title: 'История хранилища',
-    description: "История хранилища (версии, автор, дата, комментарий, метка, изменения) для корня, объекта, формы, макета или подсистемы; beforeVersion — следующая страница. Только чтение.",
+    description: "История хранилища (версии, автор, дата, комментарий, метка, изменения) для корня, объекта, формы, макета или подсистемы; beforeVersion — следующая страница.",
     schemaKeys: { path: false, configuration: true, limit: true, beforeVersion: true, maxChangesPerVersion: true },
   },
   {
@@ -621,21 +634,21 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 73 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 75 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createCatalogBaselineServices());
     // registerAllAddTools добавляет ещё 1 корневой onecdev_add_metadata + 11 дочерних
-    // = 12 tool-ов поверх этих 73 — их каталог отдельно застрахован mcpAddTools.test.ts.
+    // = 12 tool-ов поверх этих 75 — их каталог отдельно застрахован mcpAddTools.test.ts.
     // Здесь фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 12,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (73 прямых + 12 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (75 прямых + 12 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 73 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 73);
+  test('ровно 75 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 75);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });
@@ -1129,7 +1142,7 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
       'utf-8',
     );
     assert.ok(descriptor.includes('<v8:content>Список контрагентов</v8:content>'), 'синоним формы записан');
-    assert.ok(descriptor.includes('<Comment>Комментарий формы</Comment>'), 'комментарий формы записан');
+    assert.ok(descriptor.includes('<Comment>Комментарий формы</Comment>'), 'комментарий формы записан простой строкой');
 
     fs.rmSync(configRoot, { recursive: true, force: true });
   });

@@ -227,6 +227,12 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   },
   {
     profile: 'extension',
+    name: 'onecdev_build_external_object',
+    description: 'Сборка EPF/ERF из XML-исходников через Конфигуратор 1С.',
+    requirement: 'Путь к корневому XML или каталогу исходников, outputFile и флаг overwrite при необходимости',
+  },
+  {
+    profile: 'extension',
     name: 'onecdev_epf_bsp_init',
     description: 'Добавление функции СведенияОВнешнейОбработке для регистрации в БСП.',
     requirement: 'Путь к внешней обработке/отчёту, вид обработки и назначение для назначаемых видов',
@@ -493,6 +499,12 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
     name: 'onecdev_set_db_password',
     description: 'Сохранение пароля подключения к базе в SecretStorage проекта; пустая строка очищает пароль и legacy --db-pwd, значение не возвращается и не пишется в журнал.',
     requirement: 'password; для входа в базу также нужны --db-user и --ibconnection в env.json',
+  },
+  {
+    profile: 'extension',
+    name: 'onecdev_list_database_extensions',
+    description: 'Список расширений, подключённых к базе проекта, с признаком наличия в проекте (connectedToProject); только чтение, без запуска UI.',
+    requirement: 'Настроенное подключение к базе в env.json проекта и платформа 1С 8.3.11+',
   },
   {
     profile: 'extension',

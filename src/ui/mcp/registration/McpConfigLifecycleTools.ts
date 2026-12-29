@@ -295,7 +295,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_load_all_cfe',
     {
       title: 'Загрузить все расширения базы из CFE-файлов',
-      description: 'Загрузка всех .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие расширения; applyToDatabase; XML проекта устаревает.',
+      description: 'Загрузка .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие; applyToDatabase; XML проекта устаревает.',
       inputSchema: z.object({
         inputDir: z.string(),
         confirm: z.boolean(),
@@ -427,7 +427,7 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_cfe_patch_method',
     {
       title: 'Добавить перехватчик метода CFE',
-      description: 'Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.',
+      description: 'Создаёт/дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.',
       inputSchema: z.object({
         extensionPath: z.string(),
         path: z.string(),

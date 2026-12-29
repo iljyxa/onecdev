@@ -11,6 +11,7 @@ import {
   escapeRegExp,
   escapeXmlText,
   isEmptyPropertyValue,
+  maskCdataForTagSearch,
   writeTextFilePreservingBomAndEol,
 } from './XmlUtils';
 import { CONFIGURATION_CHILD_ORDER } from './childObjects/ChildObjectsOrder';
@@ -97,10 +98,12 @@ export class ConfigurationXmlEditor {
       return this.fail(`Не найден файл: ${configXmlPath}`);
     }
     const xml = fs.readFileSync(configXmlPath, 'utf-8');
-    const properties = /<Properties>([\s\S]*?)<\/Properties>/.exec(xml)?.[1];
-    if (!properties) {
+    const propertiesMatch = /<Properties>([\s\S]*?)<\/Properties>/.exec(maskCdataForTagSearch(xml));
+    if (!propertiesMatch?.[1]) {
       return this.fail('В Configuration.xml отсутствует блок <Properties>.');
     }
+    const innerStart = propertiesMatch.index + '<Properties>'.length;
+    const properties = xml.slice(innerStart, innerStart + propertiesMatch[1].length);
     const propRe = new RegExp(`<${propertyName}>[\\s\\S]*?<\\/${propertyName}>|<${propertyName}\\s*\\/>`);
     const replacement = this.buildRootPropertyBlock(propertyName, value, kind);
     // Фолбэк «тега в файле нет» здесь ЗАПРЕЩАЮЩИЙ и этим намеренно отличается от
@@ -109,8 +112,9 @@ export class ConfigurationXmlEditor {
     // Разрешить «создать любой тег» нельзя — опечатка в имени тихо породила бы
     // мусорный тег, который платформа не примет.
     const ownerKind = detectRootObjectKind(xml);
-    const updatedProps = propRe.test(properties)
-      ? properties.replace(propRe, () => replacement)
+    const match = propRe.exec(propertiesMatch[1]);
+    const updatedProps = match
+      ? properties.slice(0, match.index) + replacement + properties.slice(match.index + match[0].length)
       : rootPropertyRank(ownerKind, propertyName) === null
         ? null
         : insertPropertyBlockInOrder(properties, ownerKind, propertyName, replacement);
@@ -120,7 +124,7 @@ export class ConfigurationXmlEditor {
     if (updatedProps === properties) {
       return this.warn('Значение свойства не изменилось.');
     }
-    const updatedXml = xml.replace(properties, () => updatedProps);
+    const updatedXml = xml.slice(0, innerStart) + updatedProps + xml.slice(innerStart + properties.length);
     writeTextFilePreservingBomAndEol(configXmlPath, xml, updatedXml);
     return this.ok([configXmlPath]);
   }

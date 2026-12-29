@@ -14,6 +14,8 @@
 
 При открытии проекта, обновлении навигатора и после импорта `discoverExternalObjects` асинхронно собирает список файлов. `externalRoots` строит группы из этого списка отдельно от `ConfigEntry`. Пустые группы скрыты. Файлы подписаны путями относительно каталога объекта. Чтобы добавить заготовку, созданную командами EPF или ERF вне проекта, выберите её XML в команде импорта.
 
+Обратная операция — сборка `.epf`/`.erf` из XML-исходников — доступна через MCP-инструмент `onecdev_build_external_object`: он проверяет исходники, запускает Конфигуратор во временной файловой базе (`CREATEINFOBASE` + `/LoadExternalDataProcessorOrReportFromFiles`) и публикует результат в `outputFile` с учётом `overwrite` и границ workspace (см. [mcp-paths.md](./mcp-paths.md#610-сборка-epferf-из-xml-исходников)).
+
 ## Поиск конфигураций (ConfigFinder)
 
 `findConfigurations(rootDir)` рекурсивно (до 10 уровней) обходит файловую систему воркспейса, пропуская `node_modules`, `.git`, `.cursor`, `dist`, `out`.

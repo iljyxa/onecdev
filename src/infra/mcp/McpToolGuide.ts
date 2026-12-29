@@ -46,7 +46,9 @@ export const MCP_GUIDE_TEXT: string = [
   '- MCP никогда не показывает диалоги, QuickPick и уведомления редактора; ошибки возвращаются как `isError` с '
     + 'понятным текстом.',
   '- `confirm: true` обязателен для необратимых операций (`onecdev_load_cf`, `onecdev_load_all_cfe`) и запуска '
-    + 'Конфигуратора. В `onecdev_execute_command` `refresh` выполняется сразу без `confirm`; '
+    + 'Конфигуратора с подключением к базе проекта. Сборка внешнего объекта (`onecdev_build_external_object`) '
+    + 'запускает Конфигуратор во временной файловой ИБ и `confirm` не требует. '
+    + 'В `onecdev_execute_command` `refresh` выполняется сразу без `confirm`; '
     + '`updateChangedConfigurations` загружает изменения проекта в базу; сначала вызывайте без `confirm` — если нужна полная загрузка с перезаписью '
     + 'конфигурации базы, вернётся `decision-required` с `continueWith`. `confirm: true` действует на весь исходный '
     + 'выбор целей (включая `all: true`), поэтому перед подтверждением сузьте выбор до `configurations` с точным именем '
@@ -69,6 +71,8 @@ export const MCP_GUIDE_TEXT: string = [
     + '(`ibConnection`, `dbUser`, `platformPath`, `v8Version`); смена `ibConnection`/`dbUser` сбрасывает сохранённый пароль.',
   '- `onecdev_set_db_password` сохраняет пароль базы в SecretStorage; пароль не возвращается, не логируется и не '
     + 'пишется в `env.json` — в ответе только `dbPasswordSet`.',
+  '- `onecdev_list_database_extensions` читает список расширений, подключённых к базе проекта, и отмечает '
+    + '`connectedToProject` для уже выгруженных в `src/cfe`; инструмент только читает и не показывает UI.',
 ].join('\n');
 
 export const MCP_SERVER_INSTRUCTIONS: string =

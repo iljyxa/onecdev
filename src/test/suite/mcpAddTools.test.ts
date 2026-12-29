@@ -342,10 +342,12 @@ suite('McpAddToolsRegistration', () => {
       [],
       `эти зарегистрированные add-tools отсутствуют в EXTENSION_MCP_TOOLS: ${missing.join(', ')}`
     );
-    assert.strictEqual(EXTENSION_MCP_TOOLS.length, 80,
-      'в EXTENSION_MCP_TOOLS должно быть 80 записей (45 root заменены одной onecdev_add_metadata, добавлена справка DSL #351)');
+    assert.strictEqual(EXTENSION_MCP_TOOLS.length, 82,
+      'в EXTENSION_MCP_TOOLS должно быть 82 записи (45 root заменены одной onecdev_add_metadata, добавлены справка DSL #351, расширения базы #354 и сборка внешнего объекта #355)');
     assert.ok(catalogued.has(ROOT_ADD_TOOL_NAME), 'в каталоге должна быть запись onecdev_add_metadata');
     assert.ok(catalogued.has('onecdev_get_dsl_schema'), 'в каталоге должна быть запись onecdev_get_dsl_schema');
+    assert.ok(catalogued.has('onecdev_list_database_extensions'), 'в каталоге должна быть запись onecdev_list_database_extensions');
+    assert.ok(catalogued.has('onecdev_build_external_object'), 'в каталоге должна быть запись onecdev_build_external_object');
     for (const name of NEW_356_357_TOOL_NAMES) {
       assert.ok(catalogued.has(name), `в каталоге должна сохраниться запись ${name}`);
     }
@@ -704,7 +706,8 @@ suite('McpAddToolsRegistration', () => {
     );
     const xml = fs.readFileSync(path.join(configRoot, 'Catalogs', 'Контрагенты.xml'), 'utf-8');
     assert.ok(xml.includes('<v8:content>Контрагенты (справочник)</v8:content>'), 'синоним записан');
-    assert.ok(xml.includes('<Comment>Создан одним вызовом</Comment>'), 'комментарий записан');
+    assert.ok(xml.includes('<Comment>Создан одним вызовом</Comment>'), 'комментарий записан простой строкой');
+    assert.ok(!/<Comment>\s*<v8:item/.test(xml), 'комментарий не локализуется');
     assert.ok(xml.includes('<CheckUnique>false</CheckUnique>'), 'свойство CheckUnique записано');
   });
 
@@ -741,7 +744,8 @@ suite('McpAddToolsRegistration', () => {
     );
     const xml = fs.readFileSync(catalogXmlPath, 'utf-8');
     assert.ok(xml.includes('<v8:content>Сумма документа</v8:content>'), 'синоним реквизита записан');
-    assert.ok(xml.includes('<Comment>Числовой реквизит</Comment>'), 'комментарий реквизита записан');
+    assert.ok(xml.includes('<Comment>Числовой реквизит</Comment>'), 'комментарий реквизита записан простой строкой');
+    assert.ok(!/<Comment>\s*<v8:item/.test(xml), 'комментарий реквизита не локализуется');
     assert.ok(xml.includes('<v8:Type>xs:decimal</v8:Type>'), 'тип реквизита изменён');
     assert.ok(xml.includes('<v8:Digits>10</v8:Digits>'));
     assert.ok(xml.includes('<v8:FractionDigits>2</v8:FractionDigits>'));
