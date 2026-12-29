@@ -111,7 +111,14 @@ suite('MCP-операции хранилища (#191, #315)', function () {
   let getChangedConfigurations: () => ChangedConfiguration[];
   let updateBeforeCommitCalls: { kind: 'cf' | 'cfe'; name: string; showSuccessMessage: boolean; silent: boolean }[];
   let updateBeforeCommitResult: boolean;
-  let handlers: Map<string, (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<CallToolResult>>;
+  let handlers: Map<string, (
+    args: Record<string, unknown>,
+    extra: {
+      signal: AbortSignal;
+      _meta?: { progressToken?: string | number };
+      sendNotification?: (notification: unknown) => Promise<void>;
+    },
+  ) => Promise<CallToolResult>>;
 
   setup(async () => {
     workspace = await createLockWorkspace({ repoPath: lockFixturePath('8.5.1'), repoUser: 'Admin', repoPassword: '' });
@@ -338,6 +345,16 @@ suite('MCP-операции хранилища (#191, #315)', function () {
     return operationResult(CallToolResultSchema.parse(result)) as T;
   }
 
+  async function invokeHttpWithOptions<T = OperationOutput>(
+    client: Client,
+    tool: string,
+    args: Record<string, unknown>,
+    options: NonNullable<Parameters<Client['callTool']>[2]>
+  ): Promise<T> {
+    const result = await client.callTool({ name: `onecdev_repository_${tool}`, arguments: args }, undefined, options);
+    return operationResult(CallToolResultSchema.parse(result)) as T;
+  }
+
   async function withHttpClients(testRun: (connect: () => Promise<Client>) => Promise<void>): Promise<void> {
     const sessions = new Map<string, StreamableHTTPServerTransport>();
     const clients: Client[] = [];
@@ -417,6 +434,62 @@ suite('MCP-операции хранилища (#191, #315)', function () {
       assert.match(status.warnings[0], /собственных захватов вне проекта/);
       assert.strictEqual(calls.length, 1);
     });
+  });
+
+  test('Streamable HTTP: длительные lock и unlock удерживают сессию прогрессом (#284)', async () => {
+    repositoryDeps.progressIntervalMs = 50;
+    beforeCli = () => delay(700);
+    const args = { path: CATALOG };
+    const xml = path.join(workspace.configRoot, OWNER_XML);
+    await withHttpClients(async (connect) => {
+      const client = await connect();
+      const progress: number[] = [];
+      const options = {
+        timeout: 400,
+        resetTimeoutOnProgress: true,
+        onprogress: (event: { progress: number }) => { progress.push(event.progress); },
+      };
+      const locked = await invokeHttpWithOptions(client, 'lock', { ...args, confirm: true }, options);
+      assert.strictEqual(locked.outcome, 'done');
+      gate.assertMetadataEditable(xml);
+      assert.ok(progress.length >= 2);
+      assert.ok(progress.every((value, index) => index === 0 || value > progress[index - 1]));
+      const unlocked = await invokeHttpWithOptions(client, 'unlock', args, options);
+      assert.strictEqual(unlocked.outcome, 'done');
+      const status = await invokeHttp<{ items: { state: string }[] }>(client, 'status', args);
+      assert.strictEqual(status.items[0].state, 'free');
+      assert.strictEqual(calls.length, 2);
+    });
+  });
+
+  test('Streamable HTTP: прогресс с интервалом по умолчанию не мешает короткой операции (#284)', async () => {
+    const args = { path: CATALOG };
+    beforeCli = () => delay(20);
+    await withHttpClients(async (connect) => {
+      const client = await connect();
+      const locked = await invokeHttpWithOptions(
+        client, 'lock', { ...args, confirm: true }, { onprogress: () => undefined },
+      );
+      assert.strictEqual(locked.outcome, 'done');
+      assert.strictEqual(calls.length, 1);
+    });
+  });
+
+  test('Ошибка отправки прогресса не прерывает освобождение захвата (#284)', async () => {
+    const args = { path: 'Справочники.Товары' };
+    workspace.service.setLocked(workspace.target, ['Справочник.Товары'], true);
+    repositoryDeps.progressIntervalMs = 5;
+    beforeCli = () => delay(30);
+    const handler = handlers.get('onecdev_repository_unlock');
+    assert.ok(handler);
+    const result = await handler(args, {
+      signal: request.signal,
+      _meta: { progressToken: 'progress-1' },
+      sendNotification: () => Promise.reject(new Error('connection closed')),
+    });
+    const unlocked = operationResult(result) as OperationOutput;
+    assert.strictEqual(unlocked.outcome, 'done');
+    assert.strictEqual(calls.length, 1);
   });
 
   async function rejects(tool: string, args: Record<string, unknown>, expected: RegExp): Promise<void> {
