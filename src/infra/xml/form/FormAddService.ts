@@ -179,7 +179,7 @@ export function buildFormDescriptorXml(
     '\t\t<Properties>',
     `\t\t\t<Name>${escapeXml(name)}</Name>`,
     buildLocalizedTag('\t\t\t', 'Synonym', synonym),
-    comment ? buildLocalizedTag('\t\t\t', 'Comment', comment) : '\t\t\t<Comment/>',
+    comment ? `\t\t\t<Comment>${escapeXml(comment)}</Comment>` : '\t\t\t<Comment/>',
     '\t\t\t<FormType>Managed</FormType>',
     '\t\t\t<IncludeHelpInContents>false</IncludeHelpInContents>',
     '\t\t\t<UsePurposes>',

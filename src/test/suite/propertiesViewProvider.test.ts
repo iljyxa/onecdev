@@ -152,7 +152,7 @@ suite('PropertiesViewProvider (#205)', () => {
         payload: { value: 'Поле не указано' },
       });
       await setImmediate();
-      assert.match(fs.readFileSync(secondXml, 'utf8'), /<v8:content>Сохранено из поля<\/v8:content>/);
+      assert.match(fs.readFileSync(secondXml, 'utf8'), /<Comment>Сохранено из поля<\/Comment>/);
       messages.fire({
         type: 'command', command: 'clearFormProperty', viewVersion: secondVersion, payload: { key: 'DefaultMainForm' },
       });

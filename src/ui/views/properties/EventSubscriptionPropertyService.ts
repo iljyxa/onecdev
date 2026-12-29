@@ -1,4 +1,5 @@
 import {
+  extractSimpleTag,
   parseConfigXml,
   readDefinedTypeInnerXml,
   resolveConfigurationXml,
@@ -161,15 +162,12 @@ export function buildEventSubscriptionProperties(
   }
 
   if (childrenByTag.has('Comment')) {
-    const comment = parseLocalizedStringSection(childrenByTag.get('Comment') ?? '');
-    if (comment.presentation || comment.values.length > 0) {
-      result.push({
-        key: 'Comment',
-        title: propertyTitle('Comment'),
-        kind: 'localizedString',
-        value: comment,
-      });
-    }
+    result.push({
+      key: 'Comment',
+      title: propertyTitle('Comment'),
+      kind: 'string',
+      value: extractSimpleTag(fullObjectXml, 'Comment') ?? '',
+    });
   }
 
   result.push({

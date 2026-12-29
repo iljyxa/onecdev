@@ -15,10 +15,12 @@ export interface EnumPropertyOption {
 /** Набор допустимых enum-значений по ключу */
 export type EnumOptionsMap = Readonly<Record<string, readonly EnumPropertyOption[]>>;
 
-/** Теги со строкой локализации (v8:item/v8:lang/v8:content) */
+/**
+ * Теги со строкой локализации (v8:item/v8:lang/v8:content).
+ * `Comment` сюда не входит: в XDTO метаданных он имеет тип `xs:string` (#339).
+ */
 export const LOCALIZED_PROPERTY_TAGS: ReadonlySet<string> = new Set([
   'Synonym',
-  'Comment',
   'Caption',
   'ShortCaption',
   'BriefInformation',

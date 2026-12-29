@@ -46,7 +46,7 @@ suite('McpPropertyService.setProperties', () => {
 
       const saved = fs.readFileSync(xmlPath, 'utf-8');
       assert.ok(saved.includes('<v8:content>Контрагенты — все</v8:content>'), 'синоним записан');
-      assert.ok(saved.includes('<v8:content>Пакетная правка</v8:content>'), 'комментарий записан как локализованная строка');
+      assert.ok(saved.includes('<Comment>Пакетная правка</Comment>'), 'комментарий записан простой строкой');
       assert.ok(saved.includes('<CheckUnique>false</CheckUnique>'), 'булево свойство записано');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -74,7 +74,7 @@ suite('McpPropertyService.setProperties', () => {
 
       const saved = fs.readFileSync(xmlPath, 'utf-8');
       assert.ok(saved.includes('<v8:content>Партнёры (батч)</v8:content>'));
-      assert.ok(saved.includes('<v8:content>Частичный сбой</v8:content>'));
+      assert.ok(saved.includes('<Comment>Частичный сбой</Comment>'));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
