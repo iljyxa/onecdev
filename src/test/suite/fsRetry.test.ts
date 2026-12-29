@@ -285,6 +285,16 @@ suite('MetadataXmlCreator: откат созданных файлов при с�
     assert.strictEqual(fs.readFileSync(path.join(configRoot, 'Configuration.xml'), 'utf-8'), originalConfig);
   });
 
+  test('зарегистрированный объект: повторный add → «уже существует» без диагностики сирот', () => {
+    const configRoot = tmpDir();
+    writeMinimalConfig(configRoot);
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'HTTPService', name: 'Сервис' }).success, true);
+    const result = creator.addRootObject({ configRoot, kind: 'HTTPService', name: 'Сервис' });
+    assert.strictEqual(result.success, false);
+    assert.deepStrictEqual(result.errors, ['Объект "HTTPService.Сервис" уже существует.']);
+  });
+
   test('осиротевшие файлы без регистрации: диагностика вместо сухого «уже существует»', () => {
     const configRoot = tmpDir();
     writeMinimalConfig(configRoot);
