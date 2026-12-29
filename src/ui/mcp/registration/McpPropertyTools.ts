@@ -18,7 +18,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_get_properties',
     {
       title: 'Свойства объекта по пути',
-      description: 'Все свойства узла (включая readonly) с enum-значениями и notes: propertyKey, title, kind, currentValue, supportedBySetProperty. Типы — через list_available_types/set_type.',
+      description: 'Все свойства узла (включая readonly) с enum и notes: propertyKey, title, kind, currentValue, supportedBySetProperty. Типы — list_available_types/set_type.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

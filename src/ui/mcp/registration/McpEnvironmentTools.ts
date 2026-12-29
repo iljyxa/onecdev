@@ -27,7 +27,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
     'onecdev_get_environment',
     {
       title: 'Настройки окружения проекта',
-      description: 'Настройки env.json проекта: ibConnection, dbUser, platformPath, v8Version и dbPasswordSet; сам пароль не возвращается.',
+      description: 'Настройки env.json: ibConnection, dbUser, platformPath, v8Version, dbPasswordSet; пароль не возвращается.',
       inputSchema: z.object({}),
       annotations: {
         destructiveHint: false,
@@ -76,7 +76,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
     'onecdev_set_db_password',
     {
       title: 'Сохранить пароль базы в SecretStorage',
-      description: 'Сохраняет пароль базы в SecretStorage проекта; пустая строка очищает и удаляет legacy --db-pwd. Значение пароля не возвращается и не логируется (ответ: dbPasswordSet), в env.json не пишется.',
+      description: 'Пароль базы в SecretStorage; пустая строка очищает и удаляет legacy --db-pwd. Не возвращается и не логируется; в env.json не пишется.',
       inputSchema: z.object({
         password: z.string(),
       }),

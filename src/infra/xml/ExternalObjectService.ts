@@ -30,6 +30,7 @@ import {
   normalizeBspKind,
   requiresTargets,
 } from './external/bspRegistration';
+import { buildExternalObject, type BuildExternalObjectOptions, type BuildExternalObjectResult } from './external/externalObjectBuild';
 import { runValidation } from './external/externalObjectValidation';
 import {
   detectFormatVersion,
@@ -41,6 +42,7 @@ import {
 } from './external/externalObjectShared';
 
 export type { BspProcessingKind, BspCommandType } from './external/bspRegistration';
+export type { BuildExternalObjectOptions, BuildExternalObjectResult } from './external/externalObjectBuild';
 export type {
   ExternalObjectValidationOptions,
   ExternalObjectValidationResult,
@@ -240,5 +242,9 @@ export class ExternalObjectService {
 
   validate(options: ExternalObjectValidationOptions): ExternalObjectValidationResult {
     return runValidation(options);
+  }
+
+  buildExternalObject(options: BuildExternalObjectOptions): Promise<BuildExternalObjectResult> {
+    return buildExternalObject(options);
   }
 }

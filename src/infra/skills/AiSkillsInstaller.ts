@@ -104,7 +104,7 @@ const ROLE_DEFINITIONS: readonly AiRoleDefinition[] = [
       '- `mxl-*`, `template-*` -> `onecdev_mxl_info`, `onecdev_validate_mxl`, `onecdev_compile_mxl`, `onecdev_decompile_mxl`.',
       '- `subsystem-*`, `interface-*` -> `onecdev_subsystem_info`, `onecdev_validate_subsystem`, `onecdev_compile_subsystem`, `onecdev_get_properties`, `onecdev_set_property_by_path`, `onecdev_edit_subsystem_content`, `onecdev_edit_command_interface`, `onecdev_validate_command_interface`.',
       '- `role-*` -> `onecdev_role_info`, `onecdev_validate_role`, `onecdev_compile_role`.',
-      '- `epf-*`, `erf-*`, `help-add` -> `onecdev_create_epf`, `onecdev_create_erf`, `onecdev_validate_external_object`, `onecdev_add_help`.',
+      '- `epf-*`, `erf-*`, `help-add` -> `onecdev_create_epf`, `onecdev_create_erf`, `onecdev_validate_external_object`, `onecdev_build_external_object`, `onecdev_add_help`.',
       '- `cfe-*` -> `onecdev_cfe_borrow`, `onecdev_cfe_patch_method`, `onecdev_cfe_diff`, `onecdev_validate_configuration`.',
     ].join('\n'),
   },
@@ -155,7 +155,7 @@ const ROLE_DEFINITIONS: readonly AiRoleDefinition[] = [
       '- Для дополнительных обработок сначала добавляй регистрацию через `onecdev_epf_bsp_init`, затем команды через `onecdev_epf_bsp_add_command`.',
       '- Идентификаторы команд делай стабильными, без пробелов и локализованных вариантов; представление команды выноси в пользовательский текст.',
       '- Серверные, клиентские и печатные обработчики команд держи раздельно, не смешивай клиентский UI-код с серверной бизнес-логикой.',
-      '- После изменения EPF/ERF обязательно выполняй `onecdev_validate_external_object`.',
+      '- После изменения EPF/ERF обязательно выполняй `onecdev_validate_external_object`; для сборки бинарника — `onecdev_build_external_object`.',
     ].join('\n'),
   },
   {

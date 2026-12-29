@@ -109,7 +109,9 @@ src/
   файлов и дочерних элементов метаданных.
 - `infra/xml/ExternalObjectService.ts` (фасад) + `infra/xml/external/*`
   (`externalObjectShared`, `externalObjectXml`, `bspRegistration`,
-  `externalObjectFiles`, `externalObjectValidation`) — работа с EPF/ERF.
+  `externalObjectFiles`, `externalObjectValidation`, `externalProject`,
+  `externalObjectBuild`) — работа с EPF/ERF, включая импорт и сборку через
+  Конфигуратор 1С.
 - `infra/xml/DataCompositionSchemaService.ts` (фасад) + `infra/xml/dcs/*`
   (`dcsShared`, `schemaParse`, `schemaBuilders`, `editOperations`, `settingsVariant`) — СКД.
   `settingsVariant` — вариант настроек в формате платформы (`dcsset:`/`dcscor:`): порядок секций

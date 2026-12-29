@@ -2,7 +2,7 @@
  * MCP-инструменты внешних объектов (EPF/ERF), встроенной справки и БСП.
  *
  * Домен «externalObject»: add_help, create_epf, create_erf,
- * validate_external_object, epf_bsp_init, epf_bsp_add_command.
+ * validate_external_object, build_external_object, epf_bsp_init, epf_bsp_add_command.
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
@@ -18,7 +18,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_add_help',
     {
       title: 'Добавить встроенную справку',
-      description: 'Создаёт Ext/Help.xml и Ext/Help/<lang>.html объекту и IncludeHelpInContents у форм. path: Справочники.Контрагенты.',
+      description: 'Создаёт Ext/Help.xml, Ext/Help/<lang>.html и IncludeHelpInContents у форм. path: Справочники.X.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
@@ -43,7 +43,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_create_epf',
     {
       title: 'Создать внешнюю обработку EPF',
-      description: `Создаёт XML-исходники внешней обработки: корневой XML, Ext и ObjectModule.bsl. ${writePathHint}`,
+      description: `Создаёт XML-исходники EPF: корневой XML, Ext и ObjectModule.bsl. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -66,7 +66,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_create_erf',
     {
       title: 'Создать внешний отчёт ERF',
-      description: `Создаёт XML-исходники внешнего отчёта; withSkd добавляет основную СКД. ${writePathHint}`,
+      description: `Создаёт XML-исходники ERF; withSkd — основную СКД. ${writePathHint}`,
       inputSchema: z.object({
         name: z.string(),
         synonym: z.string().optional(),
@@ -90,7 +90,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_validate_external_object',
     {
       title: 'Валидировать EPF/ERF XML',
-      description: 'Проверяет XML внешней обработки/отчёта: InternalInfo, Properties, ChildObjects, ссылки и файлы.',
+      description: 'Проверяет XML EPF/ERF: InternalInfo, Properties, ChildObjects, ссылки и файлы.',
       inputSchema: z.object({
         objectPath: z.string(),
         detailed: z.boolean().optional(),
@@ -101,10 +101,38 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
   );
 
   server.registerTool(
+    'onecdev_build_external_object',
+    {
+      title: 'Собрать EPF/ERF из исходников',
+      description: `Собирает .epf/.erf из XML-исходников Конфигуратором 1С; overwrite заменяет файл. ${writePathHint}`,
+      inputSchema: z.object({
+        objectPath: z.string(),
+        outputFile: z.string(),
+        overwrite: z.boolean().optional(),
+      }),
+      annotations: {
+        destructiveHint: true,
+      },
+    },
+    async (args) => gate.wrapAsync(async () => {
+      const target = gate.resolveWorkspaceWriteTarget(args.outputFile);
+      const objectPath = gate.resolveWorkspaceWritePathInScope(args.objectPath, target, 'objectPath');
+      const result = await target.services.externalObjectService.buildExternalObject({
+        objectPath,
+        outputFile: target.path,
+        overwrite: args.overwrite,
+        projectRoot: target.rootPath,
+      });
+      gate.afterMutationIfSucceeded(result.changedFiles, true, target.services);
+      return result;
+    })
+  );
+
+  server.registerTool(
     'onecdev_epf_bsp_init',
     {
       title: 'Добавить регистрацию БСП',
-      description: `Добавляет СведенияОВнешнейОбработке в ObjectModule.bsl и базовый обработчик команды. ${writePathHint}`,
+      description: `Добавляет СведенияОВнешнейОбработке в ObjectModule.bsl и обработчик команды. ${writePathHint}`,
       inputSchema: z.object({
         objectPath: z.string(),
         kind: z.string(),
@@ -127,7 +155,7 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
     'onecdev_epf_bsp_add_command',
     {
       title: 'Добавить команду БСП',
-      description: `Добавляет команду в СведенияОВнешнейОбработке и обработчик (серверный/клиентский/печатный). ${writePathHint}`,
+      description: `Добавляет команду БСП в СведенияОВнешнейОбработке и обработчик (серверный/клиентский/печатный). ${writePathHint}`,
       inputSchema: z.object({
         objectPath: z.string(),
         identifier: z.string(),
