@@ -3,6 +3,7 @@ import * as path from 'path';
 import type { ChildTag } from '../../domain/ChildTag';
 import { getMetaFolder, type MetaKind } from '../../domain/MetaTypes';
 import { getObjectLocationFromXml } from '../fs/ObjectLocation';
+import { describeFsError, removePathWithRetries, type RemoveTree } from '../fs/PathRemoval';
 import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { ConfigurationXmlEditor, type EditResult } from './ConfigurationXmlEditor';
 import { escapeRegExp, writeTextFilePreservingBomAndEol } from './XmlUtils';
@@ -72,6 +73,8 @@ const TYPE_RU_MANAGER: Partial<Record<MetaKind, string>> = {
 export class MetadataXmlRemover {
   private readonly configEditor = new ConfigurationXmlEditor();
 
+  constructor(private readonly removeTree: RemoveTree = removePathWithRetries) {}
+
   removeRootObject(options: RemoveRootMetadataOptions): RemoveMetadataResult {
     const folder = getMetaFolder(options.kind);
     if (!folder) {
@@ -130,13 +133,11 @@ export class MetadataXmlRemover {
     if (!options.keepFiles) {
       for (const filePath of [flatXmlPath, deepXmlPath]) {
         if (fs.existsSync(filePath) && this.isInsideOrEqual(filePath, options.configRoot)) {
-          fs.rmSync(filePath, { force: true });
-          changedFiles.push(filePath);
+          this.removeTreeAndRecord(filePath, changedFiles, warnings);
         }
       }
       if (hasDir && this.isInsideOrEqual(objectDir, options.configRoot)) {
-        fs.rmSync(objectDir, { recursive: true, force: true });
-        changedFiles.push(objectDir);
+        this.removeTreeAndRecord(objectDir, changedFiles, warnings);
       }
     }
 
@@ -160,10 +161,13 @@ export class MetadataXmlRemover {
 
     writeTextFilePreservingBomAndEol(options.ownerObjectXmlPath, xml, nextXml.xml);
     const changedFiles = [options.ownerObjectXmlPath];
+    const warnings: string[] = [];
     if (!options.keepFiles) {
-      changedFiles.push(...this.removeAuxiliaryChildFiles(options));
+      const auxiliary = this.removeAuxiliaryChildFiles(options);
+      changedFiles.push(...auxiliary.changedFiles);
+      warnings.push(...auxiliary.warnings);
     }
-    return ok(uniquePaths(changedFiles), [], []);
+    return ok(uniquePaths(changedFiles), warnings, []);
   }
 
   private isRegistered(configXmlPath: string, kind: MetaKind, name: string): boolean {
@@ -262,15 +266,15 @@ export class MetadataXmlRemover {
     return changed;
   }
 
-  private removeAuxiliaryChildFiles(options: RemoveChildMetadataOptions): string[] {
+  private removeAuxiliaryChildFiles(options: RemoveChildMetadataOptions): { changedFiles: string[]; warnings: string[] } {
     const loc = getObjectLocationFromXml(options.ownerObjectXmlPath);
-    const changed: string[] = [];
+    const changedFiles: string[] = [];
+    const warnings: string[] = [];
     const removePath = (targetPath: string) => {
       if (!fs.existsSync(targetPath) || !this.isInsideOrEqual(targetPath, loc.configRoot)) {
         return;
       }
-      fs.rmSync(targetPath, { recursive: true, force: true });
-      changed.push(targetPath);
+      this.removeTreeAndRecord(targetPath, changedFiles, warnings);
     };
 
     if (options.childTag === 'Command') {
@@ -282,7 +286,21 @@ export class MetadataXmlRemover {
       removePath(path.join(loc.objectDir, 'Templates', `${options.name}.xml`));
       removePath(path.join(loc.objectDir, 'Templates', options.name));
     }
-    return changed;
+    return { changedFiles, warnings };
+  }
+
+  /**
+   * Удаление файла/каталога после мутации XML: на Windows каталог держит watcher
+   * или антивирус, поэтому ошибка ФС после снятия регистрации объекта не отменяет
+   * уже выполненное удаление метаданных — она уходит в предупреждения результата.
+   */
+  private removeTreeAndRecord(targetPath: string, changedFiles: string[], warnings: string[]): void {
+    try {
+      this.removeTree(targetPath);
+      changedFiles.push(targetPath);
+    } catch (error) {
+      warnings.push(`Не удалось удалить "${targetPath}": ${describeFsError(error)}`);
+    }
   }
 
   private walkFiles(rootDir: string): string[] {

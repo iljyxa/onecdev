@@ -66,6 +66,50 @@ interface McpRepositoryOperationDeps {
   flow: RepositoryFileSyncDeps;
   pendingRoot?: string;
   databaseSyncDeps?: RepositoryDatabaseSyncDeps;
+  /** Интервал heartbeat-уведомлений прогресса; в тестах уменьшается. */
+  progressIntervalMs?: number;
+}
+
+interface RepositoryToolContext {
+  readonly signal: AbortSignal;
+  readonly _meta?: { readonly progressToken?: string | number };
+  readonly sendNotification: (notification: {
+    method: 'notifications/progress';
+    params: { progressToken: string | number; progress: number; message: string };
+  }) => Promise<void>;
+}
+
+const TOOL_PROGRESS_INTERVAL_MS = 5_000;
+
+/**
+ * Длительный вызов инструмента без событий в SSE-потоке клиент обрывает по таймауту
+ * запроса (у SDK по умолчанию 60 с). Heartbeat прогресса удерживает запрос живым
+ * у клиентов с progress-aware таймаутом; ошибки доставки не прерывают операцию.
+ */
+function runWithProgress(
+  context: RepositoryToolContext,
+  title: string,
+  repositoryDeps: McpRepositoryOperationDeps,
+  run: () => Promise<unknown>
+): Promise<unknown> {
+  const progressToken = context._meta?.progressToken;
+  if (progressToken === undefined) {
+    return run();
+  }
+  const intervalMs = repositoryDeps.progressIntervalMs ?? TOOL_PROGRESS_INTERVAL_MS;
+  let ticks = 0;
+  const timer = setInterval(() => {
+    ticks += 1;
+    void context.sendNotification({
+      method: 'notifications/progress',
+      params: {
+        progressToken,
+        progress: ticks,
+        message: `${title}: операция выполняется...`,
+      },
+    }).catch(() => undefined);
+  }, intervalMs);
+  return Promise.resolve().then(run).finally(() => clearInterval(timer));
 }
 
 export interface RepositoryOperationOutput {
@@ -111,7 +155,8 @@ export function registerRepositoryOperations(
       conflictDecisionId: z.string().optional(),
       conflictResolution: conflictResolutionSchema.optional(),
     }),
-  }, (input, { signal }) => gate.wrapAsync(() => runOperation('lock', input, deps, repositoryDeps, signal)));
+  }, (input, extra) => gate.wrapAsync(() => runWithProgress(extra, 'Захват', repositoryDeps, () =>
+    runOperation('lock', input, deps, repositoryDeps, extra.signal))));
 
   server.registerTool('onecdev_repository_unlock', {
     title: 'Освободить захват',
@@ -122,7 +167,8 @@ export function registerRepositoryOperations(
       rollbackFiles: z.boolean().optional(),
       conflictDecisionId: z.string().optional(),
     }),
-  }, (input, { signal }) => gate.wrapAsync(() => runOperation('unlock', input, deps, repositoryDeps, signal)));
+  }, (input, extra) => gate.wrapAsync(() => runWithProgress(extra, 'Освобождение', repositoryDeps, () =>
+    runOperation('unlock', input, deps, repositoryDeps, extra.signal))));
 
   server.registerTool('onecdev_repository_status', {
     title: 'Статусы захватов',
@@ -176,12 +222,12 @@ export function registerRepositoryOperations(
       pendingId: z.string().min(1).optional(),
       resolution: z.enum(['compare', 'replace', 'keep-local']).optional(),
     }),
-  }, (input, { signal }) => gate.wrapAsync(() => {
+  }, (input, extra) => gate.wrapAsync(() => runWithProgress(extra, 'Получение', repositoryDeps, () => {
     validateUpdateArguments(input);
     return input.full === true
-      ? runFullUpdate(input, deps, repositoryDeps, signal)
-      : runOperation('update', input, deps, repositoryDeps, signal);
-  }));
+      ? runFullUpdate(input, deps, repositoryDeps, extra.signal)
+      : runOperation('update', input, deps, repositoryDeps, extra.signal);
+  })));
 
   server.registerTool('onecdev_repository_commit', {
     title: 'Поместить в хранилище',
@@ -193,7 +239,8 @@ export function registerRepositoryOperations(
       keepLocked: z.boolean().optional(),
       confirm: z.boolean().optional(),
     }),
-  }, (input, { signal }) => gate.wrapAsync(() => runCommit(input, deps, repositoryDeps, signal)));
+  }, (input, extra) => gate.wrapAsync(() => runWithProgress(extra, 'Помещение', repositoryDeps, () =>
+    runCommit(input, deps, repositoryDeps, extra.signal))));
 }
 
 function validateUpdateArguments(input: RepositoryOperationInput): void {
