@@ -105,6 +105,49 @@ suite('MCP: создание конфигурации/расширения об�
       await runtime.close();
     }
   });
+
+  test('#341: compatibilityMode-версия нормализуется в XML CF/CFE, неизвестное значение — ошибка без файла', async () => {
+    const { runtime, tools } = createEmptyRuntime(parent, 'compat-mode');
+    try {
+      await runtime.ready;
+      const workspaceRoot = runtime.folder.uri.fsPath;
+
+      const cfDir = path.join(workspaceRoot, 'src', 'cf');
+      const cfCreated = await call(tools, 'onecdev_create_configuration', {
+        name: 'СовместимостьCF', outputDir: cfDir, compatibilityMode: '8.3.27',
+      });
+      assert.notStrictEqual(cfCreated.isError, true, text(cfCreated));
+      const cfXml = fs.readFileSync(path.join(cfDir, 'Configuration.xml'), 'utf-8');
+      assert.ok(cfXml.includes('<CompatibilityMode>Version8_3_27</CompatibilityMode>'), cfXml);
+      assert.ok(cfXml.includes('<ConfigurationExtensionCompatibilityMode>Version8_3_27</ConfigurationExtensionCompatibilityMode>'), cfXml);
+
+      const badCfDir = path.join(workspaceRoot, 'src', 'bad-cf');
+      const cfFailed = await call(tools, 'onecdev_create_configuration', {
+        name: 'ПлохаяCF', outputDir: badCfDir, compatibilityMode: '8.3.99',
+      });
+      assert.strictEqual(cfFailed.isError, true);
+      assert.ok(text(cfFailed).includes('Неизвестный режим совместимости'), text(cfFailed));
+      assert.strictEqual(fs.existsSync(path.join(badCfDir, 'Configuration.xml')), false);
+
+      const cfeDir = path.join(workspaceRoot, 'src', 'cfe', 'СовместимостьCFE');
+      const cfeCreated = await call(tools, 'onecdev_create_extension', {
+        name: 'СовместимостьCFE', outputDir: cfeDir, compatibilityMode: 'Version8_3_27', noRole: true,
+      });
+      assert.notStrictEqual(cfeCreated.isError, true, text(cfeCreated));
+      const cfeXml = fs.readFileSync(path.join(cfeDir, 'Configuration.xml'), 'utf-8');
+      assert.ok(cfeXml.includes('<ConfigurationExtensionCompatibilityMode>Version8_3_27</ConfigurationExtensionCompatibilityMode>'), cfeXml);
+
+      const badCfeDir = path.join(workspaceRoot, 'src', 'cfe', 'ПлохаяCFE');
+      const cfeFailed = await call(tools, 'onecdev_create_extension', {
+        name: 'ПлохаяCFE', outputDir: badCfeDir, compatibilityMode: 'Unknown', noRole: true,
+      });
+      assert.strictEqual(cfeFailed.isError, true);
+      assert.ok(text(cfeFailed).includes('Неизвестный режим совместимости'), text(cfeFailed));
+      assert.strictEqual(fs.existsSync(path.join(badCfeDir, 'Configuration.xml')), false);
+    } finally {
+      await runtime.close();
+    }
+  });
 });
 
 suite('isConfigurationRootXmlPath — штатные места Configuration.xml', () => {
