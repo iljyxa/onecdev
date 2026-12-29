@@ -21,7 +21,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { execFileSync } from 'child_process';
 import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
-import { ConfigurationScaffoldService, ConfigurationXmlEditor, FormToolsService, MxlTemplateService } from '../../infra/xml';
+import { ConfigurationScaffoldService, ConfigurationXmlEditor, ENUM_OPTIONS, extractSimpleTag, FormToolsService, MxlTemplateService } from '../../infra/xml';
 import { validateMetadataPropertyValues } from '../../infra/xml/properties/PropertyValueValidation';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { MetadataNode } from '../../ui/tree/TreeNode';
@@ -142,7 +142,16 @@ suite('McpPropertyService.setProperties', () => {
           throw new Error(`${String(error)}\n${fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : ''}`, { cause: error });
         }
       };
-      for (const [index, compatibilityMode] of ['8.3.27', 'Version8_3_27'].entries()) {
+      const assertLoadedMode = (file: string, tag: 'CompatibilityMode' | 'ConfigurationExtensionCompatibilityMode', expected: string) => {
+        const actual = extractSimpleTag(fs.readFileSync(file, 'utf-8'), tag);
+        if (expected === 'DontUse') {
+          // При загрузке DontUse платформа может назначить конкретную версию режима совместимости.
+          assert.ok(ENUM_OPTIONS[tag].some((option) => option.value === actual), `${tag}: ${String(actual)}`);
+        } else {
+          assert.strictEqual(actual, expected);
+        }
+      };
+      for (const [index, [compatibilityMode, expectedMode]] of ([['8.3.27', 'Version8_3_27'], ['Version8_3_27', 'Version8_3_27'], ['DontUse', 'DontUse']] as const).entries()) {
         const cfRoot = path.join(root, `cf-${String(index)}`);
         const cfeRoot = path.join(root, `cfe-${String(index)}`);
         const base = path.join(root, `db-${String(index)}`);
@@ -184,7 +193,7 @@ suite('McpPropertyService.setProperties', () => {
         designer(['DESIGNER', '/F', base, '/DumpConfigToFiles', dump]);
         assert.match(fs.readFileSync(path.join(dump, 'Catalogs', 'Товары.xml'), 'utf-8'), /<Comment>Создан через MCP<\/Comment>/);
         assert.match(fs.readFileSync(path.join(dump, 'Catalogs', 'Товары', 'Forms', 'ФормаЭлемента.xml'), 'utf-8'), /<Comment>Создана через MCP<\/Comment>/);
-        assert.match(fs.readFileSync(path.join(dump, 'Configuration.xml'), 'utf-8'), /<CompatibilityMode>Version8_3_27<\/CompatibilityMode>/);
+        assertLoadedMode(path.join(dump, 'Configuration.xml'), 'CompatibilityMode', expectedMode);
         assert.strictEqual(mxl.validate({ templatePath: path.join(dump, relativeTemplate) }).errors, 0);
         const configNode = new MetadataNode({ label: 'Тест', nodeKind: 'configuration', xmlPath: path.join(dump, 'Configuration.xml') }, vscode.TreeItemCollapsibleState.None);
         const localized = properties.setProperties(configNode, {
@@ -197,7 +206,7 @@ suite('McpPropertyService.setProperties', () => {
         const extensionDump = path.join(root, `extension-dump-${String(index)}`);
         fs.mkdirSync(extensionDump);
         designer(['DESIGNER', '/F', base, '/DumpConfigToFiles', extensionDump, '-Extension', 'Расширение']);
-        assert.match(fs.readFileSync(path.join(extensionDump, 'Configuration.xml'), 'utf-8'), /<ConfigurationExtensionCompatibilityMode>Version8_3_27<\/ConfigurationExtensionCompatibilityMode>/);
+        assertLoadedMode(path.join(extensionDump, 'Configuration.xml'), 'ConfigurationExtensionCompatibilityMode', expectedMode);
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

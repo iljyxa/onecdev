@@ -215,7 +215,8 @@ export class MxlTemplateService {
     const maxErrors = options.maxErrors ?? 20;
     const issues: MxlValidationIssue[] = [];
     const push = (severity: MxlValidationIssue['severity'], message: string) => {
-      issues.push({ severity, message });    };
+      issues.push({ severity, message });
+    };
     const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);

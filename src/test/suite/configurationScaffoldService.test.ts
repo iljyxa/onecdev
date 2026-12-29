@@ -146,6 +146,21 @@ suite('configurationScaffoldService', () => {
     }
   });
 
+  test('DontUse принимается как режим совместимости CF и CFE', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-compat-dontuse-'));
+    try {
+      const service = new ConfigurationScaffoldService();
+      const cfRoot = path.join(root, 'cf');
+      const cfeRoot = path.join(root, 'cfe');
+      service.createConfiguration({ name: 'Основа', outputDir: cfRoot, compatibilityMode: 'DontUse' });
+      service.createExtension({ name: 'Расширение', outputDir: cfeRoot, configPath: cfRoot, compatibilityMode: 'DontUse', noRole: true });
+      assert.match(fs.readFileSync(path.join(cfRoot, 'Configuration.xml'), 'utf-8'), /<CompatibilityMode>DontUse<\/CompatibilityMode>/);
+      assert.match(fs.readFileSync(path.join(cfeRoot, 'Configuration.xml'), 'utf-8'), /<ConfigurationExtensionCompatibilityMode>DontUse<\/ConfigurationExtensionCompatibilityMode>/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('createExtension переопределяет режим совместимости базы нормализованным значением', () => {
     const cfRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cf-base-mode-'));
     const cfeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-cfe-override-mode-'));
@@ -187,20 +202,20 @@ suite('configurationScaffoldService', () => {
 
   test('отклоняет неизвестный compatibilityMode до создания Configuration.xml', () => {
     const service = new ConfigurationScaffoldService();
-    for (const input of ['8.3.99', 'Version8_3_99', 'Unknown', '']) {
+    for (const input of ['8.3.99', 'Version8_3_99', 'Unknown', '<invalid>', '']) {
       const cfRoot = path.join(os.tmpdir(), `onecdev-cf-invalid-${Math.random().toString(36).slice(2)}`);
       assert.throws(
         () => service.createConfiguration({ name: 'Конфигурация', outputDir: cfRoot, compatibilityMode: input }),
-        /Неизвестный режим совместимости.*8\.3\.27.*Version8_3_27/
+        /Неизвестный режим совместимости compatibilityMode.*8\.3\.27.*Version8_3_27.*DontUse/
       );
-      assert.strictEqual(fs.existsSync(path.join(cfRoot, 'Configuration.xml')), false);
+      assert.strictEqual(fs.existsSync(cfRoot), false);
 
       const cfeRoot = path.join(os.tmpdir(), `onecdev-cfe-invalid-${Math.random().toString(36).slice(2)}`);
       assert.throws(
         () => service.createExtension({ name: 'Расширение', outputDir: cfeRoot, compatibilityMode: input, noRole: true }),
         /Неизвестный режим совместимости/
       );
-      assert.strictEqual(fs.existsSync(path.join(cfeRoot, 'Configuration.xml')), false);
+      assert.strictEqual(fs.existsSync(cfeRoot), false);
     }
   });
 
