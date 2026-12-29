@@ -194,6 +194,13 @@ suite('Comment метаданных — xs:string (#339)', () => {
     assert.strictEqual(service.getPropertyContract(node, 'Comment').currentValue, cdata);
     assert.strictEqual(service.setProperty(node, 'Comment', 'Комментарий подсистемы & <x>').success, true);
     assert.strictEqual(fs.readFileSync(created.subsystemPath, 'utf-8'), xml);
+    fs.writeFileSync(created.subsystemPath, xml.replace('<Comment>Комментарий подсистемы &amp; &lt;x&gt;</Comment>', ''));
+    assert.strictEqual(new SubsystemXmlService().updateProperty(created.subsystemPath, 'Comment', 'Текст'), true);
+    assert.ok(fs.readFileSync(created.subsystemPath, 'utf-8').includes('<Comment>Текст</Comment>'));
+    const broken = '<MetaDataObject><Subsystem/></MetaDataObject>';
+    fs.writeFileSync(created.subsystemPath, broken);
+    assert.strictEqual(new SubsystemXmlService().updateProperty(created.subsystemPath, 'Comment', 'Текст'), false);
+    assert.strictEqual(fs.readFileSync(created.subsystemPath, 'utf-8'), broken);
 
   });
 

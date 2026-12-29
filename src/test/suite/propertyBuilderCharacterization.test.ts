@@ -653,6 +653,7 @@ suite('PropertyBuilder — характеризация перед декомп�
 
     test('extractRootObjectPropertiesInnerXml возвращает null для XML без блока Properties', () => {
       assert.strictEqual(extractRootObjectPropertiesInnerXml('<MetaDataObject></MetaDataObject>'), null);
+      assert.strictEqual(extractRootObjectPropertiesInnerXml('<MetaDataObject><Catalog><Properties/></MetaDataObject>'), null);
     });
 
     test('extractLocalizedStringValue разбирает заполненную локализованную строку', () => {

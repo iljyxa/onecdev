@@ -1,4 +1,4 @@
-import { findNestingAwareElementRange } from '../XmlUtils';
+import { findNestingAwareElementRange, maskCdataForTagSearch } from '../XmlUtils';
 
 /**
  * Механика точечной правки блока `<Properties>` типизированного поля — БЕЗ
@@ -52,8 +52,9 @@ export function findPropertiesRange(elementXml: string): PropertiesRange | null 
 export function collectPropertyBlocks(propertiesInner: string): PropertyBlock[] {
   const blocks: PropertyBlock[] = [];
   let index = 0;
+  const searchable = maskCdataForTagSearch(propertiesInner);
   while (index < propertiesInner.length) {
-    const open = /<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?\/?>/.exec(propertiesInner.slice(index));
+    const open = /<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?\/?>/.exec(searchable.slice(index));
     if (!open) {
       break;
     }
@@ -66,7 +67,7 @@ export function collectPropertyBlocks(propertiesInner: string): PropertyBlock[] 
       continue;
     }
     const closeTag = `</${key}>`;
-    const closeStart = propertiesInner.indexOf(closeTag, openEnd);
+    const closeStart = searchable.indexOf(closeTag, openEnd);
     if (closeStart < 0) {
       // Незакрытый тег (испорченный файл): пропускаем, не пытаясь угадать конец.
       index = openEnd;

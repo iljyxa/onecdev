@@ -146,6 +146,15 @@ suite('McpPropertyService.setProperties', () => {
       assert.strictEqual(service.getPropertyContract(node, 'Comment').currentValue, cdataText);
       assert.strictEqual(service.setProperty(node, 'Comment', 'Справочник.Товары').success, true);
       assert.strictEqual(fs.readFileSync(xmlPath, 'utf-8'), xml);
+      const cdataBlock = '<Comment><![CDATA[</Comment><CompatibilityMode/>]]></Comment>';
+      fs.writeFileSync(xmlPath, xml.replace('<Comment>Справочник.Товары</Comment>', cdataBlock).replace('<DefaultLanguage>Language.Английский</DefaultLanguage>', ''));
+      const inserted = new ConfigurationXmlEditor().modifyConfigurationProperty(xmlPath, 'DefaultLanguage', 'Language.Английский', 'reference');
+      assert.strictEqual(inserted.success, true);
+      const afterInsert = fs.readFileSync(xmlPath, 'utf-8');
+      assert.ok(afterInsert.includes(cdataBlock));
+      assert.strictEqual(extractSimpleTag(afterInsert, 'DefaultLanguage'), 'Language.Английский');
+      assert.strictEqual(validateXml(afterInsert), true);
+      fs.writeFileSync(xmlPath, xml);
       fs.writeFileSync(xmlPath, fs.readFileSync(xmlPath, 'utf-8').replace('<Comment>Справочник.Товары</Comment>', '<Comment><Other/></Comment>'));
       assert.strictEqual(service.getPropertyContract(node, 'Comment').readonly, true);
     } finally {
