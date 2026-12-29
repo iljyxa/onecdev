@@ -58,6 +58,48 @@ suite('MxlTemplateService и DataCompositionSchemaService', () => {
     assert.strictEqual(dsl.areas[1].name, 'Строка');
   });
 
+  test('позиционные ячейки: строка — это text, без col колонка берётся по порядку, явный col приоритетен', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mxl-positional-'));
+    try {
+      const templatePath = path.join(root, 'Печать', 'Ext', 'Template.xml');
+      const service = new MxlTemplateService();
+      service.compile({
+        outputPath: templatePath,
+        definition: {
+          columns: 3,
+          areas: [
+            { name: 'Заголовок', rows: [{ cells: ['Товар', 'Артикул'] }] },
+            { name: 'Строка', rows: [{ cells: [{ param: 'Товар' }, { col: 3, param: 'Артикул' }] }] },
+            { name: 'Слияние', rows: [{ cells: [{ text: 'A', span: 2 }, 'B'] }] },
+          ],
+        },
+      });
+
+      const xml = fs.readFileSync(templatePath, 'utf-8');
+      assert.ok(!xml.includes('NaN'), xml);
+
+      const dsl = service.decompile({ templatePath });
+      assert.deepStrictEqual(
+        dsl.areas[0].rows[0].cells?.map((cell) => [(cell as { col?: number }).col, (cell as { text?: string }).text]),
+        [[1, 'Товар'], [2, 'Артикул']],
+      );
+      assert.deepStrictEqual(
+        dsl.areas[1].rows[0].cells?.map((cell) => [(cell as { col?: number }).col, (cell as { param?: string }).param]),
+        [[1, 'Товар'], [3, 'Артикул']],
+      );
+      assert.deepStrictEqual(
+        dsl.areas[2].rows[0].cells?.map((cell) => [(cell as { col?: number }).col, (cell as { text?: string }).text]),
+        [[1, 'A'], [2, 'B']],
+      );
+      assert.match(xml, /<merge>\s*<r>2<\/r>\s*<c>0<\/c>\s*<w>1<\/w>/);
+
+      const validation = service.validate({ templatePath, detailed: true });
+      assert.strictEqual(validation.errors, 0, validation.lines.join('\n'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('компилирует, редактирует, анализирует и валидирует СКД', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-skd-'));
     const templatePath = path.join(root, 'ОсновнаяСхема', 'Ext', 'Template.xml');

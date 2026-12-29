@@ -46,15 +46,17 @@ export interface MxlAreaDefinition {
   readonly rows: readonly MxlRowDefinition[];
 }
 
+export type MxlCellInput = string | MxlCellDefinition;
+
 export interface MxlRowDefinition {
   readonly height?: number;
   readonly rowStyle?: string;
   readonly empty?: number;
-  readonly cells?: readonly MxlCellDefinition[];
+  readonly cells?: readonly MxlCellInput[];
 }
 
 export interface MxlCellDefinition {
-  readonly col: number;
+  readonly col?: number;
   readonly span?: number;
   readonly rowspan?: number;
   readonly style?: string;
@@ -257,7 +259,24 @@ function resolveTemplateContentPath(inputPath: string): string {
   return target;
 }
 
-function normalizeDefinition(definition: MxlDefinition): MxlDefinition {
+interface NormalizedMxlCellDefinition extends Omit<MxlCellDefinition, 'col'> {
+  readonly col: number;
+}
+
+interface NormalizedMxlRowDefinition extends Omit<MxlRowDefinition, 'cells'> {
+  readonly cells?: readonly NormalizedMxlCellDefinition[];
+}
+
+interface NormalizedMxlAreaDefinition {
+  readonly name: string;
+  readonly rows: readonly NormalizedMxlRowDefinition[];
+}
+
+interface NormalizedMxlDefinition extends Omit<MxlDefinition, 'areas'> {
+  readonly areas: readonly NormalizedMxlAreaDefinition[];
+}
+
+function normalizeDefinition(definition: MxlDefinition): NormalizedMxlDefinition {
   if (!definition.columns || definition.columns < 1) {
     throw new Error('MXL DSL: поле columns обязательно и должно быть больше 0.');
   }
@@ -265,7 +284,31 @@ function normalizeDefinition(definition: MxlDefinition): MxlDefinition {
     throw new Error('MXL DSL: поле areas обязательно.');
   }
   const defaultWidth = calculateDefaultWidth(definition);
-  return { ...definition, defaultWidth };
+  return { ...definition, defaultWidth, areas: normalizeAreas(definition.areas) };
+}
+
+function normalizeAreas(areas: readonly MxlAreaDefinition[]): NormalizedMxlAreaDefinition[] {
+  return areas.map((area) => ({
+    name: area.name,
+    rows: area.rows.map((row) => normalizeRow(row)),
+  }));
+}
+
+function normalizeRow(row: MxlRowDefinition): NormalizedMxlRowDefinition {
+  const { cells, ...rest } = row;
+  if (!cells) {
+    return rest;
+  }
+  return { ...rest, cells: cells.map((cell, index) => normalizeCell(cell, index)) };
+}
+
+// Позиционная ячейка получает колонку по порядку в строке; явный col приоритетен,
+// а span/rowspan считаются уже от вычисленной колонки и не сдвигают следующие.
+function normalizeCell(cell: MxlCellInput, index: number): NormalizedMxlCellDefinition {
+  if (typeof cell === 'string') {
+    return { col: index + 1, text: cell };
+  }
+  return { ...cell, col: cell.col ?? index + 1 };
 }
 
 function calculateDefaultWidth(definition: MxlDefinition): number {
@@ -300,7 +343,7 @@ function calculateDefaultWidth(definition: MxlDefinition): number {
   return units > 0 ? Math.round((target - absolute) / units) : explicit;
 }
 
-function buildSpreadsheetXml(definition: MxlDefinition): string {
+function buildSpreadsheetXml(definition: NormalizedMxlDefinition): string {
   const fonts = buildFontPalette(definition.fonts);
   const formats = new FormatRegistry(definition.defaultWidth ?? 10);
   const columnFormats = buildColumnFormats(definition, formats);
@@ -472,7 +515,7 @@ function buildColumnFormats(definition: MxlDefinition, formats: FormatRegistry):
   return lines;
 }
 
-function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly MxlCellDefinition[], formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
+function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly NormalizedMxlCellDefinition[], formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
   const parts = ['\t<rowsItem>', `\t\t<index>${String(rowIndex)}</index>`, '\t\t<row>'];
   if (row.height) {
     parts.push(`\t\t\t<formatIndex>${String(formats.height(row.height))}</formatIndex>`);
