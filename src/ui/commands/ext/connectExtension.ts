@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { planExtensionChoices } from '../../../infra/environment';
+import { planExtensionChoices, readConnectedExtensionFolderNames } from '../../../infra/environment';
 import { isPathInsideRoot, pathKey } from '../../../infra/fs/PathKey';
 import { describeFsError, removePathWithRetries } from '../../../infra/fs/PathRemoval';
 import type { CommandServices } from '../_shared';
@@ -145,25 +145,6 @@ async function resolveExtensionNameToConnect(
   return picked;
 }
 
-function readConnectedExtensionFolderNames(workspaceRoot: string): string[] {
-  const cfeRoot = path.join(workspaceRoot, 'src', 'cfe');
-  try {
-    return fs
-      .readdirSync(cfeRoot)
-      .filter((name) => isDirectory(path.join(cfeRoot, name)));
-  } catch {
-    return [];
-  }
-}
-
 function isPathInside(filePath: string, rootPath: string): boolean {
   return pathKey(filePath) !== pathKey(rootPath) && isPathInsideRoot(rootPath, filePath);
-}
-
-function isDirectory(directoryPath: string): boolean {
-  try {
-    return fs.statSync(directoryPath).isDirectory();
-  } catch {
-    return false;
-  }
 }

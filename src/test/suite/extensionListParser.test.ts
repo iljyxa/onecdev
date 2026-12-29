@@ -7,6 +7,7 @@ import {
   parseExtensionList,
   readExtensionListFromDumpFile,
   planExtensionChoices,
+  readConnectedExtensionFolderNames,
   type ExtensionChoicePlan,
 } from '../../infra/environment/ExtensionListParser';
 
@@ -213,5 +214,32 @@ suite('planExtensionChoices', () => {
     const plan = planExtensionChoices(['CamelCase'], []);
     assert.deepStrictEqual(plan.selectable, ['CamelCase']);
     assert.strictEqual(plan.allConnected, false);
+  });
+});
+
+suite('readConnectedExtensionFolderNames', () => {
+  let tempDir: string;
+
+  setup(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ext-folders-'));
+  });
+
+  teardown(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test('Каталога src/cfe нет — пустой список без исключения', () => {
+    assert.deepStrictEqual(readConnectedExtensionFolderNames(tempDir), []);
+  });
+
+  test('Возвращает только каталоги расширений: файлы и битые ссылки пропускаются', () => {
+    const cfeRoot = path.join(tempDir, 'src', 'cfe');
+    fs.mkdirSync(path.join(cfeRoot, 'EVOLC'), { recursive: true });
+    fs.mkdirSync(path.join(cfeRoot, 'ТестРасш'), { recursive: true });
+    fs.writeFileSync(path.join(cfeRoot, 'not-a-dir.txt'), 'x', 'utf-8');
+    fs.symlinkSync(path.join(tempDir, 'missing-target'), path.join(cfeRoot, 'broken-link'), 'junction');
+
+    const names = readConnectedExtensionFolderNames(tempDir).sort();
+    assert.deepStrictEqual(names, ['EVOLC', 'ТестРасш'].sort());
   });
 });

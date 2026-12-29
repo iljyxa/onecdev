@@ -25,8 +25,13 @@
  * `jsonBytes = 79 595`, `totalDescriptionChars = 14 026`,
  * `maxDescriptionChars = 293`.
  *
+ * #354 добавил 100-й инструмент `onecdev_list_database_extensions` и сократил
+ * формулировки описаний; фактический результат: 100 инструментов,
+ * `jsonBytes = 79 956`, `totalDescriptionChars = 13 990`,
+ * `maxDescriptionChars = 293`.
+ *
  * Жёсткий финальный бюджет этапа 4: `jsonBytes <= 80 000`,
- * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 99.
+ * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 100.
  */
 import * as assert from 'assert';
 import { MCP_GUIDE_RESOURCE_URI, MCP_SERVER_INSTRUCTIONS } from '../../infra/mcp/McpToolGuide';
@@ -54,16 +59,16 @@ const STAGE_2_FACT = {
   maxDescriptionChars: 1_224,
 } as const;
 
-/** Ожидаемый итог этапа 3/4 + #351 (сжатие описаний + guide-ресурс + DSL) рядом с baseline. */
+/** Ожидаемый итог этапа 3/4 + #351/#354 (сжатие описаний + guide-ресурс + DSL + расширения базы) рядом с baseline. */
 const FINAL_FACT = {
-  toolCount: 99,
-  jsonBytes: 79_595,
-  totalDescriptionChars: 14_026,
+  toolCount: 100,
+  jsonBytes: 79_956,
+  totalDescriptionChars: 13_990,
   maxDescriptionChars: 293,
 } as const;
 
 /** Финальные жёсткие пороги каталога. */
-const EXPECTED_TOOL_COUNT = 99;
+const EXPECTED_TOOL_COUNT = 100;
 const MAX_TOOLS_LIST_BYTES = 80_000;
 const MAX_TOTAL_DESCRIPTION_CHARS = 18_000;
 const MAX_DESCRIPTION_CHARS = 300;
@@ -117,13 +122,14 @@ const OLD_ROOT_ADD_TOOL_NAMES = [
   'onecdev_add_external_data_source',
 ] as const;
 
-/** 5 инструментов #356/#357, входящих в общий бюджет каталога. */
-const NEW_356_357_TOOL_NAMES = [
+/** Инструменты #356/#357/#354, входящие в общий бюджет каталога. */
+const NEW_TOOL_NAMES = [
   'onecdev_get_environment',
   'onecdev_set_environment',
   'onecdev_set_db_password',
   'onecdev_list_metadata_files',
   'onecdev_read_metadata_file',
+  'onecdev_list_database_extensions',
 ] as const;
 
 suite('MCP tools/list — бюджет каталога (#352, этап 4)', () => {
@@ -134,7 +140,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
     measurement = await measureToolsList();
   });
 
-  test('этап 4 + #351: 99 инструментов и финальный бюджет 80 КБ / 18 000 / 300', () => {
+  test('этап 4 + #351/#354: 100 инструментов и финальный бюджет 80 КБ / 18 000 / 300', () => {
     assert.strictEqual(
       EXPECTED_TOOL_COUNT,
       FINAL_FACT.toolCount,
@@ -144,7 +150,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
       measurement.toolCount,
       EXPECTED_TOOL_COUNT,
       `${String(EXPECTED_TOOL_COUNT)} инструментов после этапа 2 и #351 ` +
-      `(73 прямых + 1 корневой add + 11 дочерних add + 14 debug), ` +
+      `(74 прямых + 1 корневой add + 11 дочерних add + 14 debug), ` +
       `фактически ${String(measurement.toolCount)}`,
     );
     assert.ok(measurement.jsonBytes > 0, 'сериализованный tools/list должен быть непустым');
@@ -187,7 +193,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
     );
   });
 
-  test('имена уникальны, 45 старых root-tools удалены, add_metadata и #356/#357 присутствуют', () => {
+  test('имена уникальны, 45 старых root-tools удалены, add_metadata и #356/#357/#354 присутствуют', () => {
     const names = measurement.tools.map((tool) => tool.name);
     assert.strictEqual(
       new Set(names).size,
@@ -208,7 +214,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
       assert.ok(name.startsWith('onecdev_add_'), `неожиданное имя удалённого tool "${name}"`);
       assert.ok(!names.includes(name), `удалённый корневой tool "${name}" не должен быть в каталоге`);
     }
-    for (const name of ['onecdev_add_metadata', ...NEW_356_357_TOOL_NAMES]) {
+    for (const name of ['onecdev_add_metadata', ...NEW_TOOL_NAMES]) {
       assert.ok(names.includes(name), `в каталоге должен присутствовать инструмент "${name}"`);
     }
   });

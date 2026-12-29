@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import { decode } from 'iconv-lite';
 
 /**
@@ -62,4 +63,28 @@ export function planExtensionChoices(dbNames: string[], connectedNames: string[]
     selectable,
     allConnected: dbNames.length > 0 && selectable.length === 0,
   };
+}
+
+/**
+ * Имена каталогов расширений, уже подключённых в проекте (`src/cfe/<имя>`).
+ * Общий источник и для QuickPick `connectExtension`, и для MCP-инструмента
+ * списка расширений базы.
+ */
+export function readConnectedExtensionFolderNames(workspaceRoot: string): string[] {
+  const cfeRoot = path.join(workspaceRoot, 'src', 'cfe');
+  try {
+    return fs
+      .readdirSync(cfeRoot)
+      .filter((name) => isDirectory(path.join(cfeRoot, name)));
+  } catch {
+    return [];
+  }
+}
+
+function isDirectory(directoryPath: string): boolean {
+  try {
+    return fs.statSync(directoryPath).isDirectory();
+  } catch {
+    return false;
+  }
 }

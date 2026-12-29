@@ -30,7 +30,7 @@ export function registerRepositoryTools(server: McpServer, deps: McpRegistration
     'onecdev_repository_history',
     {
       title: 'История хранилища',
-      description: 'История хранилища (версии, автор, дата, комментарий, метка, изменения) для корня, объекта, формы, макета или подсистемы; beforeVersion — следующая страница. Только чтение.',
+      description: 'История хранилища (версии, автор, дата, комментарий, метка, изменения) для корня, объекта, формы, макета или подсистемы; beforeVersion — следующая страница.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
