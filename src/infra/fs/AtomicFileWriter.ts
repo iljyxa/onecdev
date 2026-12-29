@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { renamePathWithRetries } from './PathRename';
 
 /**
  * Атомарная запись текстового файла: запись во временный файл рядом с целью и
@@ -65,7 +66,7 @@ export function writeFileAtomic(targetPath: string, data: string): void {
       // файл после первой же правки получил бы режим по умолчанию.
       fs.chmodSync(tempPath, mode);
     }
-    fs.renameSync(tempPath, target);
+    renamePathWithRetries(tempPath, target);
   } catch (error) {
     // Мусор убирается безусловно (`force` гасит ENOENT, если временный файл так
     // и не создался), а исходная причина отказа пробрасывается наружу: тихий
