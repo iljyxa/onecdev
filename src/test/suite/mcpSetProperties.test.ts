@@ -91,6 +91,32 @@ suite('McpPropertyService.setProperties', () => {
     }
   });
 
+  test('Comment с CDATA и пустым старым v8:content можно прочитать и перезаписать', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-comment-cdata-'));
+    try {
+      const xmlPath = setupCatalog(root, 'Товары');
+      const original = fs.readFileSync(xmlPath, 'utf-8');
+      const node = createCatalogNode(xmlPath, 'Товары');
+      const service = new McpPropertyService(new ConfigurationXmlEditor());
+      const cases = [
+        ['<![CDATA[ A &lt; & B ]]>', ' A &lt; & B '],
+        ['A<![CDATA[ B ]]>C&#10;&#x41; &amp;#39;', 'A B C\nA &#39;'],
+        ['<v8:item><v8:lang>ru</v8:lang><v8:content/></v8:item>', ''],
+      ];
+      for (const [inner, expected] of cases) {
+        fs.writeFileSync(xmlPath, original.replace('<Comment/>', `<Comment>${inner}</Comment>`));
+        const contract = service.getPropertyContract(node, 'Comment');
+        assert.strictEqual(contract.kind, 'string');
+        assert.strictEqual(contract.currentValue, expected);
+        assert.strictEqual(contract.readonly, false);
+        assert.strictEqual(service.setProperty(node, 'Comment', '').success, true);
+        assert.ok(fs.readFileSync(xmlPath, 'utf-8').includes('<Comment/>'));
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('Comment сохраняет строковое значение в Configuration.xml', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mcp-config-comment-'));
     try {

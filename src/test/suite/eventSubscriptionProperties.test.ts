@@ -9,6 +9,7 @@ import {
 } from '../../ui/views/properties/EventSubscriptionPropertyService';
 import { parseMetadataType } from '../../ui/views/properties/MetadataTypeService';
 import type { EnumPropertyValue, MetadataTypeValue } from '../../ui/views/properties/_types';
+import { skipWithoutCorpus } from './support/corpus';
 
 suite('eventSubscriptionProperties', () => {
   test('показывает Source как состав типов, а Event как зависимый список', () => {
@@ -32,19 +33,29 @@ suite('eventSubscriptionProperties', () => {
     assert.ok(value.allowedValues.some((option) => option.value === 'Posting'));
   });
 
-  test('Comment подписки имеет строковый контракт, включая пустой тег', () => {
-    const service = new EventSubscriptionPropertyService();
-    const xml = buildEventSubscriptionXml('<v8:Type>cfg:DocumentObject.ЗаказПокупателя</v8:Type>', 'BeforeWrite');
-    for (const [tag, value] of [
-      ['<Comment/>', ''],
-      ['<Comment>Комментарий &amp; текст</Comment>', 'Комментарий & текст'],
-      ['<Comment>true</Comment>', 'true'],
-      ['<Comment><v8:item><v8:lang>ru</v8:lang><v8:content>Старый</v8:content></v8:item></Comment>', 'Старый'],
-    ]) {
-      const props = service.buildProperties(xml.replace('<Source>', `${tag}<Source>`), undefined);
-      const comment = props.find((item) => item.key === 'Comment');
-      assert.strictEqual(comment?.kind, 'string');
-      assert.strictEqual(comment.value, value);
+  test('Comment подписки имеет строковый контракт, включая пустой тег', function () {
+    skipWithoutCorpus(this);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-event-comment-'));
+    try {
+      const fixture = path.resolve(__dirname, '../../../example/2.21/src/cf/EventSubscriptions/ПриЗаписиКонтрагента.xml');
+      const xmlPath = path.join(root, path.basename(fixture));
+      fs.copyFileSync(fixture, xmlPath);
+      const xml = fs.readFileSync(xmlPath, 'utf-8');
+      const service = new EventSubscriptionPropertyService();
+      for (const [tag, value] of [
+        ['<Comment/>', ''],
+        ['<Comment>Комментарий &amp; текст</Comment>', 'Комментарий & текст'],
+        ['<Comment>true</Comment>', 'true'],
+        ['<Comment><v8:item><v8:lang>ru</v8:lang><v8:content>Старый</v8:content></v8:item></Comment>', 'Старый'],
+      ]) {
+        fs.writeFileSync(xmlPath, xml.replace(/<Comment(?:\s*\/>|>[\s\S]*?<\/Comment>)/, tag));
+        const props = service.buildProperties(fs.readFileSync(xmlPath, 'utf-8'), xmlPath);
+        const comment = props.find((item) => item.key === 'Comment');
+        assert.strictEqual(comment?.kind, 'string');
+        assert.strictEqual(comment.value, value);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 

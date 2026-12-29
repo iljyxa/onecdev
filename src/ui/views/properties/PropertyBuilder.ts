@@ -11,6 +11,7 @@ import type {
 } from './_types';
 import {
   escapeXmlText,
+  extractDirectTextTag,
   extractElementInnerXml,
   extractFirstBalancedBlock,
   extractRepeatedSimpleTagValues,
@@ -18,7 +19,6 @@ import {
   extractTopLevelPropertiesChildren,
   extractXmlAttribute,
   stripXmlTagNamespacePrefixes,
-  unescapeXml,
 } from '../../../infra/xml';
 import { isTypedFieldControlledPropertyKey, type TypeAwarePropertyOwnerKind } from '../../../infra/xml/TypedFieldPropertyRules';
 import {
@@ -148,9 +148,9 @@ function tryBuildScalarStringPropertyItem(params: {
   // v8:item читаем из исходного v8:content, чтобы восстановить его без потерь.
   if (key === 'Comment') {
     const inner = complexInner ?? '';
-    const text = inner.includes('<') ? extractFirstBalancedBlock(inner, 'v8:content') : inner;
-    if (text !== null) {
-      return { key, title: propertyTitle(key), kind: 'string', value: unescapeXml(text), readonly: false };
+    const text = extractDirectTextTag(`<Comment>${inner}</Comment>`, 'Comment') ?? extractDirectTextTag(inner, 'v8:content');
+    if (text !== undefined) {
+      return { key, title: propertyTitle(key), kind: 'string', value: text, readonly: false };
     }
   }
   return {
