@@ -52,8 +52,10 @@ import * as vscode from 'vscode';
 import { V8McpServer } from '../../ui/mcp/V8McpServer';
 import { workspaceWritePathHint } from '../../ui/mcp/registration/McpMutationGate';
 import type { DebugProtocolObservation } from '../../ui/debug/DebugSessionController';
+import { removePathWithRetries } from '../../infra/fs/PathRemoval';
 import { ConfigurationXmlEditor } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
+import { MetadataXmlRemover } from '../../infra/xml/MetadataXmlRemover';
 import { FormToolsService } from '../../infra/xml/form/FormToolsService';
 import { MetadataNode } from '../../ui/tree/TreeNode';
 import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
@@ -865,6 +867,79 @@ suite('V8McpServer — единый post-mutation гейт на репрезен
     fs.rmSync(configRoot, { recursive: true, force: true });
   });
 
+  test('issue #344: onecdev_remove_metadata удаляет пустой вложенный каталог и возвращает success:true', async () => {
+    const configRoot = mkTmpDir('onecdev-remove-empty-');
+    try {
+      fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildEmptyConfigXml(), 'utf-8');
+      const name = 'ВременныйСправочник';
+      const creator = new MetadataXmlCreator();
+      assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name }).success, true);
+      const objectDir = path.join(configRoot, 'Catalogs', name);
+      fs.mkdirSync(path.join(objectDir, 'Ext'), { recursive: true });
+      const xmlPath = path.join(configRoot, 'Catalogs', `${name}.xml`);
+      const node = new MetadataNode({
+        label: name, nodeKind: 'Catalog', xmlPath, canRemoveMetadata: true,
+      }, vscode.TreeItemCollapsibleState.None);
+      const spy = createSpy();
+      const { tools } = registerAllTools(withSpiedGate(spy, {
+        treeProvider: createNodeResolvingTreeProvider({ objectNodes: [node] }),
+      }));
+      const remove = must(tools.get('onecdev_remove_metadata'), 'onecdev_remove_metadata');
+
+      const result = await Promise.resolve(remove.handler({ path: `Справочники.${name}` }));
+
+      assert.ok(!isErrorResult(result), extractText(result));
+      const parsed = JSON.parse(extractText(result)) as { success: boolean; changedFiles: string[] };
+      assert.strictEqual(parsed.success, true, extractText(result));
+      assert.ok(!fs.existsSync(objectDir), 'каталог объекта с пустым Ext не должен оставаться');
+      assert.ok(!fs.readFileSync(path.join(configRoot, 'Configuration.xml'), 'utf-8').includes(`<Catalog>${name}</Catalog>`));
+      assertGateFired(spy, parsed.changedFiles, 'remove_metadata issue #344');
+    } finally {
+      fs.rmSync(configRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  test('issue #344: сбой удаления каталога после снятия регистрации — не isError, success:true и предупреждение', async () => {
+    const configRoot = mkTmpDir('onecdev-remove-busy-');
+    try {
+      fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildEmptyConfigXml(), 'utf-8');
+      const name = 'ЗанятыйСправочник';
+      const creator = new MetadataXmlCreator();
+      assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name }).success, true);
+      const objectDir = path.join(configRoot, 'Catalogs', name);
+      fs.mkdirSync(path.join(objectDir, 'Ext'), { recursive: true });
+      const xmlPath = path.join(configRoot, 'Catalogs', `${name}.xml`);
+      const node = new MetadataNode({
+        label: name, nodeKind: 'Catalog', xmlPath, canRemoveMetadata: true,
+      }, vscode.TreeItemCollapsibleState.None);
+      const busyRemover = new MetadataXmlRemover((targetPath) => {
+        if (targetPath === objectDir) {
+          throw Object.assign(new Error('ENOTEMPTY: Directory not empty'), { code: 'ENOTEMPTY' });
+        }
+        removePathWithRetries(targetPath);
+      });
+      const spy = createSpy();
+      const { tools } = registerAllTools(withSpiedGate(spy, {
+        metadataXmlRemover: busyRemover,
+        treeProvider: createNodeResolvingTreeProvider({ objectNodes: [node] }),
+      }));
+      const remove = must(tools.get('onecdev_remove_metadata'), 'onecdev_remove_metadata');
+
+      const result = await Promise.resolve(remove.handler({ path: `Справочники.${name}` }));
+
+      assert.ok(!isErrorResult(result), extractText(result));
+      const parsed = JSON.parse(extractText(result)) as { success: boolean; warnings: string[]; changedFiles: string[] };
+      assert.strictEqual(parsed.success, true, extractText(result));
+      assert.ok(parsed.warnings.some((warning) => warning.includes('ENOTEMPTY')), parsed.warnings.join('\n'));
+      assert.ok(!fs.readFileSync(path.join(configRoot, 'Configuration.xml'), 'utf-8').includes(`<Catalog>${name}</Catalog>`));
+      assert.ok(!fs.existsSync(xmlPath));
+      assert.ok(!parsed.changedFiles.includes(objectDir), 'неудалённый каталог не должен числиться изменённым');
+      assertGateFired(spy, parsed.changedFiles, 'remove_metadata issue #344 при сбое каталога');
+    } finally {
+      fs.rmSync(configRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
   test('домен «метаданные»: onecdev_set_type — реальная смена запускает гейт, повтор без изменений и неподдерживаемый тип — нет', async () => {
     const root = mkTmpDir('onecdev-catalog-settype-');
     const xmlPath = path.join(root, 'Параметр.xml');
@@ -1307,6 +1382,8 @@ suite('V8McpServer — регистрация отладки в двух реа�
         const subscription=emitter.event(listener,thisArgs,disposables);
         return new vscode.Disposable(()=>{subscribers--;subscription.dispose();});
       },
+      getManualSession:()=>undefined,
+      handoff:{register:()=>({request:()=>({code:'TEST2345',expiresInSeconds:300}),release:()=>undefined,dispose:()=>undefined})},
     };
     const server=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
     const start=await server.start({host:'127.0.0.1',port:0});assert.strictEqual(start.kind,'started');
@@ -1332,6 +1409,8 @@ suite('V8McpServer — регистрация отладки в двух реа�
     const controller: ConstructorParameters<typeof V8McpServer>[4] = {
       start:()=>Promise.resolve(undefined),stop:()=>Promise.resolve(),hasSourceChanged:()=>false,
       onDidProtocolMessage:()=>new vscode.Disposable(()=>{released=true;}),
+      getManualSession:()=>undefined,
+      handoff:{register:()=>({request:()=>({code:'TEST2345',expiresInSeconds:300}),release:()=>undefined,dispose:()=>undefined})},
     };
     const server=new V8McpServer(createCatalogBaselineServices(),new ConfigurationXmlEditor(),'/tmp/onecdev-fixture','0.0.0-test',controller);
     const internals=server as unknown as {createSession():Promise<unknown>};

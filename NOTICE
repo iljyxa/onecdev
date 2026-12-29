@@ -32,8 +32,12 @@ GNU General Public License версии 3 (GPL-3.0-only), полный текс�
     (https://github.com/yellow-hammer/onec-debug-adapter), исходный проект akpaevj/onec-debug-adapter
     (https://github.com/akpaevj/onec-debug-adapter), лицензия MIT
     (https://github.com/yellow-hammer/onec-debug-adapter/blob/0debd4004c8886290607ae51d4405e7dc287632f/LICENSE.txt).
-  - Для опытного Linux-стенда проверен коммит 0debd4004c8886290607ae51d4405e7dc287632f
-    из https://github.com/yellow-hammer/onec-debug-adapter/pull/19.
+  - Для стендов Linux x64 и Windows x64 проверен коммит 0debd4004c8886290607ae51d4405e7dc287632f
+    из https://github.com/yellow-hammer/onec-debug-adapter/pull/19. Официального релиза
+    upstream с этим коммитом на момент проверки нет (последний v0.4.1 содержит дефект
+    команд шага). Архив Windows x64 — стендовая self-contained сборка из этого коммита
+    (.NET SDK 8.0.428), не официальный релиз onecdev; в VSIX он не входит, импортируется
+    вручную и проверяется по SHA-256 из манифеста расширения.
     Microsoft.VisualStudio.Shared.VSCodeDebugProtocol имеет отдельную лицензию
     (https://go.microsoft.com/fwlink/?linkid=832965). Самостоятельная перепоставка
     компонентов требует выполнения применимых условий и включения уведомлений.

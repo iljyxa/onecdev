@@ -11,6 +11,8 @@ import { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistr
 import { registerDbCommands } from '../../ui/commands/db/DbCommands';
 import type { CommandServices } from '../../ui/commands/_shared';
 import type { ConfigEntry } from '../../domain/Configuration';
+import { projectCommandTargetFor } from '../../ui/commands/ProjectCommandRegistry';
+import type { ManualDebugSession } from '../../ui/debug/DebugHandoffCoordinator';
 
 suite('DebugSessionController: подготовка и владение', function () {
   this.timeout(15000);
@@ -40,9 +42,12 @@ suite('DebugSessionController: подготовка и владение', functi
   setup(()=>{
     root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'onec-debug-controller-')));cf=path.join(root,'cf');db=path.join(root,'db');env=path.join(root,'env.json');
     fs.cpSync(path.resolve(__dirname,'../../../src/test/fixtures/debug-probe'),cf,{recursive:true});fs.mkdirSync(db);
-    const bin=path.join(root,'8.3.27.2342');fs.mkdirSync(bin);for(const n of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,n),'',{mode:0o700});}
-    fs.writeFileSync(env,JSON.stringify({default:{'--ibconnection':`/F${db}`,'--path':path.join(bin,'1cv8')}}));
-    const adapter=path.join(root,'adapter');fs.writeFileSync(adapter,"#!/usr/bin/env node\nprocess.stdin.once('data',()=>process.exit(0));\n",{mode:0o700});
+    const versionDir=path.join(root,'8.3.27.2342');
+    const bin=process.platform==='win32'?path.join(versionDir,'bin'):versionDir;
+    const suffix=process.platform==='win32'?'.exe':'';
+    fs.mkdirSync(bin,{recursive:true});for(const n of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,n+suffix),'',{mode:0o700});}
+    fs.writeFileSync(env,JSON.stringify({default:{'--ibconnection':`/F${db}`,'--path':path.join(bin,'1cv8'+suffix)}}));
+    const adapter=platformAdapter();
     folder={uri:vscode.Uri.file(root),name:'test',index:0};entries=[{rootPath:cf,kind:'cf'}];changed=false;ensureHook=()=>undefined;importCount=stopCount=warningCount=0;importError=undefined;importSignal=undefined;warningAnswer=undefined;pickIndex=undefined;subscriptions=[];
     registry=new DebugSessionRegistry(path.join(root,'sessions'));
     infoBases=new InfoBaseRegistryService();
@@ -67,6 +72,12 @@ suite('DebugSessionController: подготовка и владение', functi
     vscode.debug.stopDebugging=()=>{stopCount++;return Promise.resolve();};
   });
   teardown(async()=>{restore();for(const d of subscriptions){d.dispose();}await controller.closeAll();fs.rmSync(root,{recursive:true,force:true});});
+  function platformAdapter():string{
+    if(process.platform==='win32'){return process.env.ComSpec??'cmd.exe';}
+    const adapter=path.join(root,'adapter');
+    fs.writeFileSync(adapter,"#!/usr/bin/env node\nprocess.stdin.once('data',()=>process.exit(0));\n",{mode:0o700});
+    return adapter;
+  }
   function resolve(config:vscode.DebugConfiguration,workspace:vscode.WorkspaceFolder|undefined=folder,token?:vscode.CancellationToken) {
     const inner=controller as unknown as {resolve(f:vscode.WorkspaceFolder|undefined,c:vscode.DebugConfiguration,t:vscode.CancellationToken):Promise<vscode.DebugConfiguration|undefined>};
     return inner.resolve(workspace,config,token??new vscode.CancellationTokenSource().token);
@@ -106,9 +117,10 @@ suite('DebugSessionController: подготовка и владение', functi
     fs.rmSync(env);installStart();assert.equal(await controller.start({interactive:false}),undefined);
   });
   supportedTest('изменившийся алиас базы отменяет запуск до аренды',async function(){
-    if(process.platform==='win32'){this.skip();return;}const target=path.join(root,'other');fs.mkdirSync(target);const alias=path.join(root,'alias');fs.symlinkSync(db,alias);
+    const linkType=process.platform==='win32'?'junction':'dir';
+    const target=path.join(root,'other');fs.mkdirSync(target);const alias=path.join(root,'alias');fs.symlinkSync(db,alias,linkType);
     const parsed=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,string>};parsed.default['--ibconnection']=`/F${alias}`;fs.writeFileSync(env,JSON.stringify(parsed));
-    const prepared=await resolve(debugProfile());assert.ok(prepared);ensureHook=()=>{fs.unlinkSync(alias);fs.symlinkSync(target,alias);};await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/Путь к базе изменился/);assert.equal(registry.get('id'),undefined);
+    const prepared=await resolve(debugProfile());assert.ok(prepared);ensureHook=()=>{if(process.platform==='win32'){fs.rmdirSync(alias);}else{fs.unlinkSync(alias);}fs.symlinkSync(target,alias,linkType);};await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/Путь к базе изменился/);assert.equal(registry.get('id'),undefined);
   });
 
   supportedTest('импорт, команды запуска и отказ в диалоге',async()=>{
@@ -153,9 +165,11 @@ suite('DebugSessionController: подготовка и владение', functi
     infoBases.scan=()=>({bases:[{id:'s',name:'server',kind:'server',connection:'',sourcePath:root},{id:'empty',name:'empty',kind:'file',connection:'',sourcePath:root},{id:'b',name:'base',kind:'file',connection:'',sourcePath:root,filePath:db}],sources:[],warnings:[]});
     assert.equal(await resolve(debugProfile()),undefined);
     pickIndex=0;
-    const bin=path.join(root,'999.999.999.999');
-    fs.mkdirSync(bin);
-    for(const name of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,name),'',{mode:0o700});}
+    const versionDir=path.join(root,'999.999.999.999');
+    const bin=process.platform==='win32'?path.join(versionDir,'bin'):versionDir;
+    const suffix=process.platform==='win32'?'.exe':'';
+    fs.mkdirSync(bin,{recursive:true});
+    for(const name of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,name+suffix),'',{mode:0o700});}
     const previous=process.env.PATH;
     process.env.PATH=bin;
     try {assert.ok(await resolve(debugProfile()));}
@@ -251,7 +265,7 @@ suite('DebugSessionController: подготовка и владение', functi
   supportedTest('подмена канонического каталога после аренды отклоняется',async()=>{
     const target=path.join(root,'alternate');fs.mkdirSync(target);
     const acquire=registry.acquire.bind(registry);
-    registry.acquire=async(...args)=>{const lease=await acquire(...args);fs.renameSync(db,path.join(root,'old'));fs.symlinkSync(target,db);return lease;};
+    registry.acquire=async(...args)=>{const lease=await acquire(...args);fs.renameSync(db,path.join(root,'old'));fs.symlinkSync(target,db,process.platform==='win32'?'junction':'dir');return lease;};
     const prepared=await resolve(debugProfile());assert.ok(prepared);
     await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared)),/Путь к базе изменился/);
     assert.equal(registry.get('id'),undefined);
@@ -343,7 +357,6 @@ suite('DebugSessionController: подготовка и владение', functi
     let source:vscode.TextDocument|undefined;
     try {
       trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
-      if(process.platform==='win32'){installer.ensure=()=>Promise.resolve(process.env.ComSpec??'cmd.exe');}
       controller.register({subscriptions});
       installStart();
       started=await controller.start({interactive:true});assert.ok(started,errors.join('\n'));
@@ -379,7 +392,6 @@ suite('DebugSessionController: подготовка и владение', functi
     let source:vscode.TextDocument|undefined;
     try {
       trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
-      if(process.platform==='win32'){installer.ensure=()=>Promise.resolve(process.env.ComSpec??'cmd.exe');}
       controller.register({subscriptions});
       installStart();
       started=await controller.start({interactive:false});assert.ok(started,errors.join('\n'));
@@ -411,5 +423,214 @@ suite('DebugSessionController: подготовка и владение', functi
       await controller.importAdapterArchive('archive');
       assert.ok(importSignal?.aborted);
     } finally {cancelled.dispose();}
+  });
+
+  test('resolveManualSession выбирает активный или единственный ручной сеанс', () => {
+    const manualMap = (controller as unknown as { manual: Map<string, ManualDebugSession> }).manual;
+    const fakeManual = (id: string): ManualDebugSession => ({
+      session: { id, type: DEBUG_TYPE } as vscode.DebugSession,
+    } as unknown as ManualDebugSession);
+    assert.equal(controller.resolveManualSession(undefined), undefined);
+    const first = fakeManual('manual-1');
+    manualMap.set(first.session.id, first);
+    assert.strictEqual(controller.getManualSession('manual-1'), first);
+    assert.strictEqual(controller.resolveManualSession(undefined), first);
+    assert.strictEqual(controller.resolveManualSession(first.session), first);
+    assert.equal(controller.resolveManualSession({ id: 'foreign', type: DEBUG_TYPE } as vscode.DebugSession), undefined);
+    const second = fakeManual('manual-2');
+    manualMap.set(second.session.id, second);
+    assert.equal(controller.resolveManualSession(undefined), undefined);
+    assert.strictEqual(controller.resolveManualSession(second.session), second);
+    assert.equal(controller.resolveManualSession({ id: 'missing', type: DEBUG_TYPE } as vscode.DebugSession), undefined);
+  });
+
+  test('интерактивный сеанс создаёт ручной сеанс, прокси точек и обновляет состояние tracker; неинтерактивный не попадает', async () => {
+    const trustedController = controller as unknown as { trusted: (folder: vscode.WorkspaceFolder | undefined) => unknown };
+    const originalTrusted = trustedController.trusted;
+    const installer = (controller as unknown as { deps: { installer: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.installer;
+    const originalEnsure = installer.ensure;
+    const errors: string[] = [];
+    vscode.window.showErrorMessage = (message: string) => { errors.push(message); return Promise.resolve(undefined); };
+    prepareCurrentPlatform();
+    let started: vscode.DebugSession | undefined;
+    try {
+      trustedController.trusted = () => ({ version: 'test', rid: 'test', sha256: '0'.repeat(64), entry: 'adapter' });
+      controller.register({ subscriptions });
+      installStart();
+      started = await controller.start({ interactive: true });
+      assert.ok(started, errors.join('\n'));
+      const manual = controller.getManualSession(started.id);
+      assert.ok(manual);
+      assert.strictEqual(manual.session, started);
+      assert.ok(manual.sources);
+      assert.equal(manual.state.snapshot().debugId, started.id);
+      assert.equal(manual.state.snapshot().state, 'starting');
+      const tracker = controller.createDebugAdapterTracker(started);
+      tracker.onWillReceiveMessage?.({ type: 'request', command: 'launch', seq: 1 });
+      tracker.onDidSendMessage?.({ type: 'response', command: 'launch', request_seq: 1, success: true });
+      assert.equal(manual.state.snapshot().state, 'running');
+      tracker.onDidSendMessage?.({ type: 'event', event: 'stopped', body: { threadId: 1, reason: 'breakpoint' } });
+      const snapshot = manual.state.snapshot();
+      assert.equal(snapshot.state, 'stopped');
+      assert.ok(snapshot.threads[0]?.stopId);
+      assert.equal(snapshot.threads[0]?.reason, 'breakpoint');
+      tracker.onWillReceiveMessage?.({ type: 'request', command: 'next', seq: 2, arguments: { threadId: 1, singleThread: true } });
+      assert.equal(manual.state.snapshot().threads[0]?.stopId, undefined);
+      tracker.onDidSendMessage?.({ type: 'response', command: 'next', request_seq: 2, success: true });
+      tracker.onDidSendMessage?.({ type: 'event', event: 'continued', body: { threadId: 1, allThreadsContinued: true } });
+      assert.equal(manual.state.snapshot().state, 'running');
+      tracker.onDidSendMessage?.({ type: 'event', event: 'thread', body: { threadId: 2, reason: 'started' } });
+      assert.ok(manual.state.snapshot().threads.some(thread => thread.threadId === 2));
+      tracker.onDidSendMessage?.({ type: 'event', event: 'thread', body: { threadId: 2, reason: 'exited' } });
+      assert.equal(manual.state.snapshot().threads.some(thread => thread.threadId === 2), false);
+      const revision = manual.state.snapshot().revision;
+      manual.breakpoints.replace(started.id, {
+        configuration: 'Тест',
+        path: 'ОбщийМодуль',
+        file: path.join(cf, 'Ext', 'ManagedApplicationModule.bsl'),
+        lines: [1],
+      });
+      assert.ok(manual.state.snapshot().revision > revision);
+      assert.throws(() => manual.breakpoints.bind(manual.session.id, () => undefined), /уже привязан/);
+
+      const granted: vscode.DebugSession[] = [];
+      const revoked: string[] = [];
+      const owner = controller.handoff.register({
+        onGrant: session => { granted.push(session); },
+        onRevoke: sessionId => { revoked.push(sessionId); },
+      });
+      const pending = owner.request();
+      assert.match(pending.code, /^[A-HJ-NP-Z2-9]{8}$/);
+      registerDbCommands({ subscriptions } as vscode.ExtensionContext, {} as CommandServices, controller);
+      vscode.window.showQuickPick = ((items: readonly unknown[]) => Promise.resolve(items[0])) as typeof vscode.window.showQuickPick;
+      const infos: string[] = [];
+      vscode.window.showInformationMessage = (message: string) => { infos.push(message); return Promise.resolve(undefined); };
+      await vscode.commands.executeCommand('onecdev.debug.handoffToAgent');
+      assert.deepStrictEqual(granted, [started]);
+      const active = started;
+      started = undefined;
+      await controller.stop(active);
+      assert.equal(controller.getManualSession(active.id), undefined);
+      assert.deepStrictEqual(revoked, [active.id]);
+      assert.deepStrictEqual(manual.breakpoints.snapshot(active.id), []);
+      assert.equal(manual.state.snapshot().state, 'terminated');
+
+      installStart();
+      const nonInteractive = await controller.start({ interactive: false });
+      assert.ok(nonInteractive, errors.join('\n'));
+      assert.equal(controller.getManualSession(nonInteractive.id), undefined);
+      const nonInteractiveTracker = controller.createDebugAdapterTracker(nonInteractive);
+      nonInteractiveTracker.onWillReceiveMessage?.({ type: 'request', command: 'threads', seq: 1 });
+      nonInteractiveTracker.onDidSendMessage?.({ type: 'event', event: 'continued' });
+      await controller.stop(nonInteractive);
+      await vscode.commands.executeCommand('onecdev.debug.revokeHandoff');
+      assert.ok(infos.length >= 2);
+      owner.dispose();
+    } finally {
+      if (started) { try { await controller.stop(started); } catch { /* остановка уже могла завершиться */ } }
+      installer.ensure = originalEnsure;
+      trustedController.trusted = originalTrusted;
+    }
+  });
+
+  supportedTest('занятая база отвергает второй запуск без остановки первого и освобождает аренду после остановки', async function () {
+    this.timeout(40000);
+    let nextId = 0;
+    vscode.debug.startDebugging = (async (_folder: unknown, value: unknown) => {
+      const prepared = await resolve(value as vscode.DebugConfiguration);
+      if (!prepared) { return false; }
+      const current = session(prepared, `lease-${String(++nextId)}`);
+      try {
+        await controller.createDebugAdapterDescriptor(current);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const first = await controller.start({ interactive: false });
+    assert.ok(first);
+    assert.ok(registry.get(first.id));
+    assert.equal(stopCount, 0);
+    const blocked = await controller.start({ interactive: false });
+    assert.equal(blocked, undefined);
+    assert.equal(stopCount, 0);
+    assert.ok(registry.get(first.id));
+    assert.ok(controller.getSources(first));
+    assert.equal(registry.get('lease-2'), undefined);
+    await controller.stop(first);
+    assert.equal(stopCount, 1);
+    assert.equal(registry.get(first.id), undefined);
+    const third = await controller.start({ interactive: false });
+    assert.ok(third);
+    assert.ok(registry.get(third.id));
+    await controller.stop(third);
+    assert.equal(stopCount, 2);
+    assert.equal(registry.get(third.id), undefined);
+  });
+
+  test('debug-команды берут контроллер выбранного проекта из services с откатом на переданный primary', async () => {
+    const calls: string[] = [];
+    const stub = (name: string): DebugSessionController => ({
+      start: () => { calls.push(`${name}:start`); return Promise.resolve(undefined); },
+      importAdapter: () => { calls.push(`${name}:importAdapter`); return Promise.resolve(); },
+      handOffToAgent: () => { calls.push(`${name}:handOff`); return Promise.resolve(); },
+      revokeHandoff: () => { calls.push(`${name}:revoke`); return Promise.resolve(); },
+    }) as unknown as DebugSessionController;
+    const selected = stub('selected');
+    const primary = stub('primary');
+    const commands: [string, string][] = [
+      ['start', 'start'],
+      ['importAdapter', 'importAdapter'],
+      ['handoffToAgent', 'handOff'],
+      ['revokeHandoff', 'revoke'],
+    ];
+    const expected = (name: string): string[] => commands.map(([, method]) => `${name}:${method}`);
+    const selectedSubscriptions: vscode.Disposable[] = [];
+    try {
+      registerDbCommands(
+        { subscriptions: selectedSubscriptions } as vscode.ExtensionContext,
+        { debugSessionController: selected } as CommandServices,
+        primary,
+      );
+      for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
+      assert.deepStrictEqual(calls, expected('selected'));
+    } finally {
+      for (const disposable of selectedSubscriptions) { disposable.dispose(); }
+    }
+    calls.length = 0;
+    const fallbackSubscriptions: vscode.Disposable[] = [];
+    try {
+      registerDbCommands({ subscriptions: fallbackSubscriptions } as vscode.ExtensionContext, {} as CommandServices, primary);
+      for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
+      assert.deepStrictEqual(calls, expected('primary'));
+    } finally {
+      for (const disposable of fallbackSubscriptions) { disposable.dispose(); }
+    }
+  });
+
+  test('команды передачи отладки объявлены, маршрутизируются и освобождают координатор при closeAll', async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf-8')) as {
+      contributes: { commands: { command: string; title: string }[] };
+    };
+    const titles = new Map(manifest.contributes.commands.map(item => [item.command, item.title]));
+    assert.equal(titles.get('onecdev.debug.handoffToAgent'), '1С: Передать управление отладкой агенту');
+    assert.equal(titles.get('onecdev.debug.revokeHandoff'), '1С: Отозвать управление отладкой у агента');
+    assert.deepStrictEqual(projectCommandTargetFor('onecdev.debug.handoffToAgent', []), { kind: 'prompt' });
+    assert.deepStrictEqual(projectCommandTargetFor('onecdev.debug.revokeHandoff', []), { kind: 'prompt' });
+    const infos: string[] = [];
+    vscode.window.showInformationMessage = (message: string) => { infos.push(message); return Promise.resolve(undefined); };
+    registerDbCommands({ subscriptions } as vscode.ExtensionContext, {} as CommandServices, controller);
+    await vscode.commands.executeCommand('onecdev.debug.handoffToAgent');
+    await vscode.commands.executeCommand('onecdev.debug.revokeHandoff');
+    assert.equal(infos.length, 2);
+    const owner = controller.handoff.register({
+      onGrant: () => undefined,
+      onRevoke: () => undefined,
+    });
+    owner.request();
+    await controller.closeAll();
+    const coordinator = controller.handoff as unknown as { listPending(): readonly unknown[] };
+    assert.deepStrictEqual(coordinator.listPending(), []);
+    assert.throws(() => owner.request(), /закрыт/);
   });
 });

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { writeFileAtomic } from '../fs/AtomicFileWriter';
 import type { Logger } from '../support/Logger';
 
 export type AiRolePlatformFormat =
@@ -57,6 +58,12 @@ interface AiRoleDefinition {
 interface AiRoleFile {
   readonly relativePath: string;
   readonly content: string;
+}
+
+interface AiRoleTargetFile {
+  readonly file: AiRoleFile;
+  readonly targetPath: string;
+  readonly relativePath: string;
 }
 
 const GENERATED_MARKER = '<!-- onecdev:generated-role -->';
@@ -215,16 +222,25 @@ export class AiSkillsInstaller {
     }
 
     this.logger.appendLine(`[ai-roles] Установка ролей onecdev в ${options.platform.targetPrefix}/`);
+    const writableFiles: AiRoleTargetFile[] = [];
     for (const file of files) {
       const targetPath = path.join(targetDir, ...file.relativePath.split('/'));
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      const relativePath = path.join(options.platform.targetPrefix, file.relativePath);
 
+      // Проверяем все цели до первой записи: пользовательский файл без маркера не трогаем.
       if (fs.existsSync(targetPath) && !isGeneratedRoleFile(targetPath)) {
-        warnings.push(`${path.join(options.platform.targetPrefix, file.relativePath)} уже существует и будет перезаписан`);
+        warnings.push(`${relativePath} уже существует и не создан onecdev — пропущен, содержимое сохранено`);
+        this.logger.appendLine(`[ai-roles] [SKIP] ${relativePath}`);
+        continue;
       }
 
-      fs.writeFileSync(targetPath, file.content, 'utf-8');
-      this.logger.appendLine(`[ai-roles] [OK] ${path.join(options.platform.targetPrefix, file.relativePath)}`);
+      writableFiles.push({ file, targetPath, relativePath });
+    }
+
+    for (const item of writableFiles) {
+      fs.mkdirSync(path.dirname(item.targetPath), { recursive: true });
+      writeFileAtomic(item.targetPath, item.file.content);
+      this.logger.appendLine(`[ai-roles] [OK] ${item.relativePath}`);
       installedCount += 1;
     }
 

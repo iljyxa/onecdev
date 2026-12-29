@@ -128,6 +128,14 @@
         "title": "1С: Импортировать архив адаптера отладки"
       },
       {
+        "command": "onecdev.debug.handoffToAgent",
+        "title": "1С: Передать управление отладкой агенту"
+      },
+      {
+        "command": "onecdev.debug.revokeHandoff",
+        "title": "1С: Отозвать управление отладкой у агента"
+      },
+      {
         "command": "onecdev.formatQuery",
         "title": "1С: Форматировать текущий запрос",
         "enablement": "editorLangId == bsl && !editorReadonly"

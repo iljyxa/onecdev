@@ -369,6 +369,44 @@ suite('Валидатор MXL Template.xml (XDTO и допустимые зна�
     }
   });
 
+  test('сгенерированный из позиционных ячеек макет структурно валиден, а выход за колонки и NaN ловятся', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-mxl-positional-validate-'));
+    try {
+      const service = new MxlTemplateService();
+      const templatePath = path.join(root, 'Печать', 'Ext', 'Template.xml');
+      service.compile({
+        outputPath: templatePath,
+        definition: {
+          columns: 2,
+          areas: [
+            { name: 'Заголовок', rows: [{ cells: ['Товар', 'Артикул'] }] },
+            { name: 'Строка', rows: [{ cells: ['{Товар}', '{Артикул}'] }] },
+          ],
+        },
+      });
+      const xml = fs.readFileSync(templatePath, 'utf-8');
+      assert.deepStrictEqual(errorsOf(xml), []);
+      assert.strictEqual(service.validate({ templatePath, detailed: true }).errors, 0);
+
+      const nanErrors = errorsOf(xml.replace('<i>1</i>', '<i>NaN</i>'));
+      assert.ok(nanErrors.some((message) => message.includes('NaN')), nanErrors.join(' | '));
+
+      const overflowingPath = path.join(root, 'Широкий', 'Ext', 'Template.xml');
+      service.compile({
+        outputPath: overflowingPath,
+        definition: {
+          columns: 1,
+          areas: [{ name: 'Строка', rows: [{ cells: ['Один', 'Два'] }] }],
+        },
+      });
+      const overflow = service.validate({ templatePath: overflowingPath });
+      assert.ok(overflow.errors > 0, overflow.lines.join('\n'));
+      assert.ok(overflow.lines.join('\n').includes('вне диапазона'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('сервис MxlTemplateService: эталон example/ и подмена NaN', () => {
     const service = new MxlTemplateService();
     const examplePath = path.resolve(__dirname, '../../../example/2.21/src/cf/Catalogs/Контрагенты/Templates/ЗагрузкаИзФайла/Ext/Template.xml');

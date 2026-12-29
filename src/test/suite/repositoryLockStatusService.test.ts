@@ -161,7 +161,7 @@ suite('RepositoryLockStatusService — файловое хранилище (issu
     const ws = await workspace('Admin');
     const source = recordingFileSource(() => {
       const file = ws.service.getEnvJsonPath();
-      fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('"Admin"', '"Petrov"'));
+      writeFileShiftingMtime(file, fs.readFileSync(file, 'utf-8').replace('"Admin"', '"Petrov"'));
     });
     const service = serviceWith(ws, [source]);
     assert.deepStrictEqual(await service.syncTarget(ws.target), { status: 'stale' });

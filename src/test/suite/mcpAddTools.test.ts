@@ -150,6 +150,46 @@ const NEW_356_357_TOOL_NAMES = [
   'onecdev_read_metadata_file',
 ] as const;
 
+/** Принимаемые значения `templateType`: вход и канонический тип макета в XML. */
+const TEMPLATE_TYPE_CASES: readonly (readonly [string, StubTemplateType])[] = [
+  ['SpreadsheetDocument', 'SpreadsheetDocument'],
+  ['spreadsheetdocument', 'SpreadsheetDocument'],
+  ['Табличный документ', 'SpreadsheetDocument'],
+  ['  ТАБЛИЧНЫЙ  ДОКУМЕНТ  ', 'SpreadsheetDocument'],
+  ['Табличный_документ', 'SpreadsheetDocument'],
+  ['Табличный-документ', 'SpreadsheetDocument'],
+  ['mxl', 'SpreadsheetDocument'],
+  ['TextDocument', 'TextDocument'],
+  ['Текстовый документ', 'TextDocument'],
+  ['текст', 'TextDocument'],
+  ['HTMLDocument', 'HTMLDocument'],
+  ['HTML', 'HTMLDocument'],
+  ['html', 'HTMLDocument'],
+  ['HTML-документ', 'HTMLDocument'],
+  ['html-документ', 'HTMLDocument'],
+  ['htmlдокумент', 'HTMLDocument'],
+  ['BinaryData', 'BinaryData'],
+  ['Двоичные данные', 'BinaryData'],
+  ['DataCompositionSchema', 'DataCompositionSchema'],
+  ['Схема компоновки данных', 'DataCompositionSchema'],
+  ['скд', 'DataCompositionSchema'],
+  ['DataCompositionAppearanceTemplate', 'DataCompositionAppearanceTemplate'],
+  ['Макет оформления компоновки данных', 'DataCompositionAppearanceTemplate'],
+  ['GraphicalSchema', 'GraphicalSchema'],
+  ['Графическая схема', 'GraphicalSchema'],
+  ['AddIn', 'AddIn'],
+  ['Внешняя компонента', 'AddIn'],
+];
+
+/** Ожидаемый перечень допустимых типов в тексте ошибки (все значения есть в TEMPLATE_TYPE_CASES). */
+const TEMPLATE_TYPE_ALLOWED_TEXT =
+  'Табличный документ (SpreadsheetDocument), Текстовый документ (TextDocument), ' +
+  'HTML-документ (HTMLDocument), Двоичные данные (BinaryData), ' +
+  'Схема компоновки данных (DataCompositionSchema), ' +
+  'Макет оформления компоновки данных (DataCompositionAppearanceTemplate), ' +
+  'Графическая схема (GraphicalSchema), Внешняя компонента (AddIn); ' +
+  'алиасы: mxl, скд, текст, html.';
+
 suite('McpAddToolsRegistration', () => {
   test('rootAddKindOptions содержит ровно 45 ROOT_ADD_KINDS и берёт label/pathSegment из META_TYPES', () => {
     const options = rootAddKindOptions();
@@ -826,6 +866,111 @@ suite('McpAddToolsRegistration', () => {
         `${objectName}: объект не должен быть создан`,
       );
     }
+  });
+
+  test('templateType: onecdev_add_metadata (kind="Общий макет") принимает канонические имена, подписи и алиасы', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-metadata-template-types-');
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({ configRoot }));
+    const tool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(tool);
+
+    let index = 0;
+    for (const [input, expected] of TEMPLATE_TYPE_CASES) {
+      index += 1;
+      const name = `МакетТип${String(index)}`;
+      const result = await tool.handler({ kind: META_TYPES.CommonTemplate.label, name, templateType: input });
+      assertOk(result);
+      const xml = fs.readFileSync(path.join(configRoot, 'CommonTemplates', `${name}.xml`), 'utf-8');
+      assert.ok(
+        xml.includes(`<TemplateType>${expected}</TemplateType>`),
+        `templateType="${input}" должен записать <TemplateType>${expected}</TemplateType>`,
+      );
+      if (expected === 'HTMLDocument') {
+        assert.ok(
+          fs.existsSync(path.join(configRoot, 'CommonTemplates', name, 'Ext', 'Template', 'ru.html')),
+          `templateType="${input}" должен создать HTML-страницу Ext/Template/ru.html`,
+        );
+      }
+    }
+  });
+
+  test('templateType: onecdev_add_template принимает канонические имена, подписи и алиасы', async () => {
+    const configRoot = createEmptyConfigRoot('onecdev-add-template-template-types-');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Контрагенты' }).success, true);
+    const catalogXmlPath = path.join(configRoot, 'Catalogs', 'Контрагенты.xml');
+    const catalogNode = createObjectNode('Контрагенты', 'Catalog', catalogXmlPath);
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({
+      configRoot,
+      nodes: { 'Справочники.Контрагенты': catalogNode },
+    }));
+    const tool = server.tools.get('onecdev_add_template');
+    assert.ok(tool);
+
+    let index = 0;
+    for (const [input, expected] of TEMPLATE_TYPE_CASES) {
+      index += 1;
+      const name = `МакетТип${String(index)}`;
+      const result = await tool.handler({ path: 'Справочники.Контрагенты', name, templateType: input });
+      assertOk(result);
+      const templateXmlPath = path.join(configRoot, 'Catalogs', 'Контрагенты', 'Templates', `${name}.xml`);
+      const xml = fs.readFileSync(templateXmlPath, 'utf-8');
+      assert.ok(
+        xml.includes(`<TemplateType>${expected}</TemplateType>`),
+        `templateType="${input}" должен записать <TemplateType>${expected}</TemplateType>`,
+      );
+      if (expected === 'HTMLDocument') {
+        assert.ok(
+          fs.existsSync(path.join(configRoot, 'Catalogs', 'Контрагенты', 'Templates', name, 'Ext', 'Template', 'ru.html')),
+          `templateType="${input}" должен создать HTML-страницу Ext/Template/ru.html`,
+        );
+      }
+    }
+  });
+
+  test('templateType: неизвестный тип отклоняется с актуальным перечнем допустимых (add_metadata и add_template)', async () => {
+    const expectedError = `Неподдерживаемый тип макета "НеизвестныйТип". Допустимы: ${TEMPLATE_TYPE_ALLOWED_TEXT}`;
+
+    const configRoot = createEmptyConfigRoot('onecdev-template-type-unknown-');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Контрагенты' }).success, true);
+    const catalogXmlPath = path.join(configRoot, 'Catalogs', 'Контрагенты.xml');
+    const catalogNode = createObjectNode('Контрагенты', 'Catalog', catalogXmlPath);
+    const server = createMockServer();
+    registerAllAddTools(server as never, createRegistrationContext({
+      configRoot,
+      nodes: { 'Справочники.Контрагенты': catalogNode },
+    }));
+
+    const rootTool = server.tools.get(ROOT_ADD_TOOL_NAME);
+    assert.ok(rootTool);
+    const rootResult = await rootTool.handler({
+      kind: META_TYPES.CommonTemplate.label,
+      name: 'ПлохойМакет',
+      templateType: 'НеизвестныйТип',
+    });
+    assert.strictEqual(rootResult.isError, true, 'add_metadata должен вернуть ошибку типа макета');
+    assert.strictEqual(extractText(rootResult), expectedError);
+    assert.ok(
+      !fs.existsSync(path.join(configRoot, 'CommonTemplates', 'ПлохойМакет.xml')),
+      'общий макет с неизвестным типом не должен создаваться',
+    );
+
+    const templateTool = server.tools.get('onecdev_add_template');
+    assert.ok(templateTool);
+    const templateResult = await templateTool.handler({
+      path: 'Справочники.Контрагенты',
+      name: 'ПлохойМакет',
+      templateType: 'НеизвестныйТип',
+    });
+    assert.strictEqual(templateResult.isError, true, 'add_template должен вернуть ошибку типа макета');
+    assert.strictEqual(extractText(templateResult), expectedError);
+    assert.ok(
+      !fs.existsSync(path.join(configRoot, 'Catalogs', 'Контрагенты', 'Templates', 'ПлохойМакет.xml')),
+      'макет с неизвестным типом не должен создаваться',
+    );
   });
 });
 

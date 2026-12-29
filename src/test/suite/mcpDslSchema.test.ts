@@ -217,6 +217,30 @@ suite('MCP DSL: JSON Schema в tools/list, справка и ошибки вал
     assert.match(formatDslError('skd', invalidEmail.error, 'value'), /поле "value" — недопустимый формат: email/);
   });
 
+  test('MXL DSL: позиционные ячейки-строки и ячейки без col допустимы, невалидный col отклоняется', () => {
+    assert.doesNotThrow(() => assertValidDsl(mxlDefinitionSchema, {
+      columns: 3,
+      areas: [{
+        name: 'Заголовок',
+        rows: [{ cells: ['Товар', { text: 'Артикул' }, { col: 1, param: 'Номер' }] }],
+      }],
+    }, 'mxl'));
+    assert.throws(
+      () => assertValidDsl(mxlDefinitionSchema, {
+        columns: 2,
+        areas: [{ name: 'A', rows: [{ cells: [{ col: 0, text: 'X' }] }] }],
+      }, 'mxl'),
+      /MXL DSL: поле "definition\.areas\[0\]\.rows\[0\]\.cells\[0\].*"|MXL DSL: поле "definition\.areas\[0\]\.rows\[0\]\.cells\[0\]" — недопустимое значение.*значение должно быть >= 1/,
+    );
+    assert.throws(
+      () => assertValidDsl(mxlDefinitionSchema, {
+        columns: 2,
+        areas: [{ name: 'A', rows: [{ cells: [{ col: 1.5, text: 'X' }] }] }],
+      }, 'mxl'),
+      /cells\[0\]/,
+    );
+  });
+
   test('Form DSL: совместимость с синонимами и русскими ключами choiceList, проверка name у маркера', () => {
     assert.doesNotThrow(() => assertValidDsl(formCompileDefinitionSchema, {
       elements: [

@@ -239,3 +239,102 @@ suite('DebugBreakpoints: передача управления', () => {
     points.dispose();
   });
 });
+
+suite('DebugBreakpoints: ручная передача', () => {
+  test('addOnChanged уведомляет дополнительного слушателя и отписывается', () => {
+    const constructorChanges: string[] = [];
+    const points = new DebugBreakpoints(id => constructorChanges.push(id));
+    const listenerChanges: string[] = [];
+    const unsubscribe = points.addOnChanged(id => listenerChanges.push(id));
+    points.replace('a', location);
+    assert.deepStrictEqual(constructorChanges, ['a']);
+    assert.deepStrictEqual(listenerChanges, ['a']);
+    unsubscribe();
+    points.replace('a', { ...location, lines: [3] });
+    assert.deepStrictEqual(constructorChanges, ['a', 'a']);
+    assert.deepStrictEqual(listenerChanges, ['a']);
+    points.dispose();
+  });
+
+  test('clearAndRestore очищает точки агента, восстанавливает пользовательские и оставляет прокси привязанным', async () => {
+    const changes: string[] = [];
+    const points = new DebugBreakpoints(id => changes.push(id));
+    const sent: Request[] = [];
+    points.replace('a', location);
+    const proxy = points.bind('a', packet => sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq, [{ id: 1, verified: true }, { id: 2, verified: true }]));
+    const forwarded = proxy.request(request(2, [{ line: 8 }])) as Request;
+    assert.deepStrictEqual(forwarded.arguments.breakpoints, [{ line: 8 }, { line: 2 }, { line: 4 }]);
+    proxy.response(response(2, [{ id: 10, verified: true }, { id: 11, verified: true }, { id: 12, verified: true }]));
+    const changeCount = changes.length;
+    const restoring = points.clearAndRestore('a');
+    assert.deepStrictEqual(points.snapshot('a'), []);
+    assert.ok(changes.length > changeCount);
+    assert.strictEqual(sent.length, 2);
+    assert.deepStrictEqual(sent[1].arguments.breakpoints, [{ line: 8 }]);
+    proxy.response(response(sent[1].seq, [{ id: 20, verified: true }]));
+    await restoring;
+    points.replace('a', { ...location, lines: [5] });
+    assert.strictEqual(sent.length, 3);
+    assert.deepStrictEqual(sent[2].arguments.breakpoints, [{ line: 8 }, { line: 5 }]);
+    proxy.response(response(sent[2].seq, [{ id: 21, verified: true }, { id: 22, verified: true }]));
+    const second = points.clearAndRestore('a');
+    assert.strictEqual(sent.length, 4);
+    assert.deepStrictEqual(sent[3].arguments.breakpoints, [{ line: 8 }]);
+    proxy.response(response(sent[3].seq, []));
+    await second;
+    points.dispose();
+  });
+
+  test('clearAndRestore без сеанса, без прокси и без точек агента', async () => {
+    const points = new DebugBreakpoints();
+    await points.clearAndRestore('missing');
+    points.replace('unbound', location);
+    await points.clearAndRestore('unbound');
+    assert.deepStrictEqual(points.snapshot('unbound'), []);
+    const proxy = points.bind('unbound', () => undefined);
+    proxy.dispose();
+    const bound = points.bind('plain', () => undefined);
+    await points.clearAndRestore('plain');
+    assert.throws(() => points.bind('plain', () => undefined), /уже привязан/);
+    bound.dispose();
+    points.dispose();
+  });
+
+  test('ошибка восстановления clearAndRestore пробрасывается, прокси остаётся привязанным и повтор работает', async () => {
+    const points = new DebugBreakpoints();
+    const sent: Request[] = [];
+    points.replace('a', location);
+    const proxy = points.bind('a', packet => sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq, [{ id: 1, verified: true }, { id: 2, verified: true }]));
+    const first = points.clearAndRestore('a');
+    assert.strictEqual(sent.length, 2);
+    proxy.response(response(sent[1].seq, [], false));
+    await assert.rejects(first, /отклонил/);
+    assert.deepStrictEqual(points.snapshot('a'), []);
+    const retry = points.clearAndRestore('a');
+    assert.strictEqual(sent.length, 3);
+    proxy.response(response(sent[2].seq, []));
+    await retry;
+    points.replace('a', { ...location, lines: [9] });
+    assert.strictEqual(sent.length, 4);
+    assert.deepStrictEqual(sent[3].arguments.breakpoints, [{ line: 9 }]);
+    proxy.dispose();
+    points.dispose();
+  });
+
+  test('таймаут восстановления clearAndRestore пробрасывается', async function () {
+    this.timeout(10000);
+    const points = new DebugBreakpoints();
+    const sent: Request[] = [];
+    points.replace('a', location);
+    const proxy = points.bind('a', packet => sent.push(packet as Request));
+    proxy.response(initialized);
+    proxy.response(response(sent[0].seq, [{ id: 1, verified: true }, { id: 2, verified: true }]));
+    await assert.rejects(points.clearAndRestore('a'), /не подтвердил/);
+    proxy.dispose();
+    points.dispose();
+  });
+});

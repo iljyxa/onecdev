@@ -692,6 +692,7 @@ export class ProjectContextRuntime implements ProjectContext {
       roleRightsService: this.roleRightsService,
       reloadEntries: (report) => this.reloadEntries(report),
       outputChannel: this.deps.outputChannel,
+      debugSessionController: this.debugSessionController,
       supportService: this.supportService,
       repositoryService: this.repositoryService,
       projectSecretStorage: this.projectSecretStorage,

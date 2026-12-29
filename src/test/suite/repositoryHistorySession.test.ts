@@ -16,7 +16,7 @@ import { escapeRegExp } from './support/configDumpInfoFixture';
 import { tcpRawProbeBodies } from './support/crsFixtures';
 import { callRejection, STAND_VERSION } from './support/crsMethods';
 import { RecordedTransport } from './support/crsRecordedTransport';
-import { createLockWorkspace, type LockWorkspace } from './support/repositoryLockFixtures';
+import { createLockWorkspace, writeFileShiftingMtime, type LockWorkspace } from './support/repositoryLockFixtures';
 
 /**
  * Сессия истории хранилища (#117): привязка цели → адрес сервера, учётные данные (хеш пароля только
@@ -41,7 +41,7 @@ function sessionOf(result: Awaited<ReturnType<typeof resolveRepositoryHistorySes
 function writeEnvDefaults(ws: LockWorkspace, defaults: Record<string, string>): void {
   const file = ws.service.getEnvJsonPath();
   const env = JSON.parse(fs.readFileSync(file, 'utf-8')) as { default?: Record<string, unknown> };
-  fs.writeFileSync(file, JSON.stringify({ ...env, default: { ...env.default, ...defaults } }));
+  writeFileShiftingMtime(file, JSON.stringify({ ...env, default: { ...env.default, ...defaults } }));
 }
 
 suite('RepositoryHistorySession (#117)', () => {

@@ -46,11 +46,13 @@ export interface MxlAreaDefinition {
   readonly rows: readonly MxlRowDefinition[];
 }
 
+export type MxlCellInput = string | MxlCellDefinition;
+
 export interface MxlRowDefinition {
   readonly height?: number;
   readonly rowStyle?: string;
   readonly empty?: number;
-  readonly cells?: readonly (MxlCellDefinition | string)[];
+  readonly cells?: readonly MxlCellInput[];
 }
 
 export interface MxlCellDefinition {
@@ -213,8 +215,7 @@ export class MxlTemplateService {
     const maxErrors = options.maxErrors ?? 20;
     const issues: MxlValidationIssue[] = [];
     const push = (severity: MxlValidationIssue['severity'], message: string) => {
-      issues.push({ severity, message });
-    };
+      issues.push({ severity, message });    };
     const syntax = validateXml(xml);
     if (syntax !== true) {
       push('error', `XML не разобран: ${syntax.err.msg}`);
@@ -255,7 +256,24 @@ function resolveTemplateContentPath(inputPath: string): string {
   return target;
 }
 
-function normalizeDefinition(definition: MxlDefinition): MxlDefinition {
+interface NormalizedMxlCellDefinition extends Omit<MxlCellDefinition, 'col'> {
+  readonly col: number;
+}
+
+interface NormalizedMxlRowDefinition extends Omit<MxlRowDefinition, 'cells'> {
+  readonly cells?: readonly NormalizedMxlCellDefinition[];
+}
+
+interface NormalizedMxlAreaDefinition {
+  readonly name: string;
+  readonly rows: readonly NormalizedMxlRowDefinition[];
+}
+
+interface NormalizedMxlDefinition extends Omit<MxlDefinition, 'areas'> {
+  readonly areas: readonly NormalizedMxlAreaDefinition[];
+}
+
+function normalizeDefinition(definition: MxlDefinition): NormalizedMxlDefinition {
   if (!definition.columns || definition.columns < 1) {
     throw new Error('MXL DSL: поле columns обязательно и должно быть больше 0.');
   }
@@ -263,7 +281,31 @@ function normalizeDefinition(definition: MxlDefinition): MxlDefinition {
     throw new Error('MXL DSL: поле areas обязательно.');
   }
   const defaultWidth = calculateDefaultWidth(definition);
-  return { ...definition, defaultWidth };
+  return { ...definition, defaultWidth, areas: normalizeAreas(definition.areas) };
+}
+
+function normalizeAreas(areas: readonly MxlAreaDefinition[]): NormalizedMxlAreaDefinition[] {
+  return areas.map((area) => ({
+    name: area.name,
+    rows: area.rows.map((row) => normalizeRow(row)),
+  }));
+}
+
+function normalizeRow(row: MxlRowDefinition): NormalizedMxlRowDefinition {
+  const { cells, ...rest } = row;
+  if (!cells) {
+    return rest;
+  }
+  return { ...rest, cells: cells.map((cell, index) => normalizeCell(cell, index)) };
+}
+
+// Позиционная ячейка получает колонку по порядку в строке; явный col приоритетен,
+// а span/rowspan считаются уже от вычисленной колонки и не сдвигают следующие.
+function normalizeCell(cell: MxlCellInput, index: number): NormalizedMxlCellDefinition {
+  if (typeof cell === 'string') {
+    return { col: index + 1, text: cell };
+  }
+  return { ...cell, col: cell.col ?? index + 1 };
 }
 
 function calculateDefaultWidth(definition: MxlDefinition): number {
@@ -298,7 +340,7 @@ function calculateDefaultWidth(definition: MxlDefinition): number {
   return units > 0 ? Math.round((target - absolute) / units) : explicit;
 }
 
-function buildSpreadsheetXml(definition: MxlDefinition): string {
+function buildSpreadsheetXml(definition: NormalizedMxlDefinition): string {
   const fonts = buildFontPalette(definition.fonts);
   const formats = new FormatRegistry(definition.defaultWidth ?? 10);
   const columnFormats = buildColumnFormats(definition, formats);
@@ -470,7 +512,7 @@ function buildColumnFormats(definition: MxlDefinition, formats: FormatRegistry):
   return lines;
 }
 
-function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: NonNullable<MxlRowDefinition['cells']>, formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
+function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly NormalizedMxlCellDefinition[], formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
   const parts = ['\t<rowsItem>', `\t\t<index>${String(rowIndex)}</index>`, '\t\t<row>'];
   if (row.height) {
     parts.push(`\t\t\t<formatIndex>${String(formats.height(row.height))}</formatIndex>`);
@@ -480,13 +522,11 @@ function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: NonNullable
   } else if (cells.length === 0) {
     parts.push('\t\t\t<empty>true</empty>');
   } else {
-    for (const [index, input] of cells.entries()) {
-      const cell = typeof input === 'string' ? parsePositionalCell(input) : input;
-      const col = cell.col ?? index + 1;
+    for (const cell of cells) {
       const fillType = cell.param ? 'Parameter' : cell.template ? 'Template' : cell.text ? 'Text' : '';
       const formatIndex = formats.cell(cell.style ?? row.rowStyle ?? 'default', fillType, styles);
       parts.push('\t\t\t<c>');
-      parts.push(`\t\t\t\t<i>${String(col - 1)}</i>`);
+      parts.push(`\t\t\t\t<i>${String(cell.col - 1)}</i>`);
       parts.push('\t\t\t\t<c>');
       parts.push(`\t\t\t\t\t<f>${String(formatIndex)}</f>`);
       if (cell.param) {
@@ -504,17 +544,12 @@ function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: NonNullable
       const span = cell.span ?? 1;
       const rowspan = cell.rowspan ?? 1;
       if (span > 1 || rowspan > 1) {
-        merges.push(buildMerge(rowIndex, col - 1, span - 1, rowspan - 1));
+        merges.push(buildMerge(rowIndex, cell.col - 1, span - 1, rowspan - 1));
       }
     }
   }
   parts.push('\t\t</row>', '\t</rowsItem>');
   return parts.join('\n');
-}
-
-function parsePositionalCell(input: string): MxlCellDefinition {
-  const parameter = /^\{([^{}]+)\}$/.exec(input);
-  return parameter ? { param: parameter[1] } : { text: input };
 }
 
 function buildMerge(row: number, col: number, width: number, height: number): string {

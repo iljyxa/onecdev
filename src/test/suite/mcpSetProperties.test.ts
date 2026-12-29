@@ -175,6 +175,7 @@ suite('McpPropertyService.setProperties', () => {
         mxl.compile({ outputPath: templatePath, definition: { columns: 2, areas: [
           { name: 'Шапка', rows: [{ cells: ['Товар', 'Артикул'] }] },
           { name: 'Строка', rows: [{ cells: ['{Товар}', '{Артикул}'] }] },
+          { name: 'Параметры', rows: [{ cells: [{ param: 'Товар' }, { param: 'Артикул' }] }] },
         ] } });
         assert.strictEqual(mxl.validate({ templatePath }).errors, 0);
         scaffold.createExtension({ name: 'Расширение', outputDir: cfeRoot, configPath: cfRoot, compatibilityMode, noRole: true });

@@ -188,7 +188,7 @@ export const mxlStyleSchema = z.object({
 }).strict().describe('Стиль ячейки, на который ссылается cell.style.');
 
 export const mxlCellSchema = z.object({
-  col: z.number().int().min(1).describe('Номер колонки (с 1); при отсутствии определяется позицией в cells.').optional(),
+  col: z.number().int().min(1).describe('Номер колонки (нумерация с 1). Не задан — позиция ячейки в строке; явный col приоритетен.').optional(),
   span: z.number().int().min(1).describe('Объединение по горизонтали, число колонок.').optional(),
   rowspan: z.number().int().min(1).describe('Объединение по вертикали, число строк.').optional(),
   style: text('Имя стиля из styles.').optional(),
@@ -196,13 +196,13 @@ export const mxlCellSchema = z.object({
   detail: text('Имя поля детальной записи.').optional(),
   text: text('Фиксированный текст ячейки.').optional(),
   template: text('Имя шаблона заполнения ячейки.').optional(),
-}).strict().describe('Ячейка строки MXL: text/param/detail/template — вариант заполнения.');
+}).strict().describe('Ячейка строки MXL: col необязателен (по умолчанию позиция в строке); text/param/detail/template — вариант заполнения.');
 
 export const mxlRowSchema = z.object({
   height: z.number().positive().describe('Высота строки.').optional(),
   rowStyle: text('Имя стиля строки.').optional(),
   empty: z.number().int().min(1).describe('Количество пустых строк вместо одной.').optional(),
-  cells: z.array(z.union([mxlCellSchema, z.string().describe('Позиционная ячейка: текст или параметр в фигурных скобках, например {Товар}.')])).describe('Ячейки строки; без col индекс определяется позицией в массиве.').optional(),
+  cells: z.array(z.union([z.string(), mxlCellSchema])).describe('Ячейки строки: строка — текст ячейки; объект без col получает колонку по позиции в списке.').optional(),
 }).strict().describe('Строка табличного документа.');
 
 export const mxlAreaSchema = z.object({
@@ -591,18 +591,12 @@ export const DSL_HELP: Record<DslKind, DslHelp> = {
   mxl: helpEntry(
     'mxl',
     mxlDefinitionSchema,
-    'Схема MXL DSL для onecdev_compile_mxl: обязательны columns ≥ 1 и areas; ячейка задаётся строкой (текст или параметр {Имя}) либо объектом с необязательным col ≥ 1 и text, param, detail или template.',
+    'Схема MXL DSL для onecdev_compile_mxl: обязательны columns ≥ 1 и areas; ячейка — строка (текст) или объект с необязательным col (по умолчанию позиция в строке) и text, param, detail или template.',
     [{
       columns: 4,
       page: 'A4-landscape',
       styles: { header: { align: 'center', border: 'all', borderWidth: 'thin', wrap: true } },
-      areas: [{ name: 'Шапка', rows: [{ cells: [{ col: 1, span: 4, style: 'header', text: 'Счёт' }] }] }],
-    }, {
-      columns: 2,
-      areas: [
-        { name: 'Шапка', rows: [{ cells: ['Товар', 'Артикул'] }] },
-        { name: 'Строка', rows: [{ cells: ['{Товар}', '{Артикул}'] }] },
-      ],
+      areas: [{ name: 'Шапка', rows: [{ cells: [{ span: 4, style: 'header', text: 'Счёт' }] }, { cells: ['Товар', 'Артикул'] }] }],
     }],
   ),
   skd: helpEntry(

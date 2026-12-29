@@ -146,3 +146,26 @@ function isIgnoredDirectoryName(name: string): boolean {
 export function findConfigurations(rootDir: string, options?: ConfigLocatorOptions): ConfigEntry[] {
   return new ConfigLocator().find(rootDir, options);
 }
+
+/**
+ * Признак XML корня конфигурации в штатной раскладке проекта
+ * (`src/cf/Configuration.xml` или `src/cfe/<имя>/Configuration.xml`).
+ * Используется post-mutation путём, чтобы отличить появление/смену корня
+ * выгрузки от правки обычного XML внутри уже известного корня.
+ */
+export function isConfigurationRootXmlPath(projectRoot: string, filePath: string): boolean {
+  if (path.basename(filePath).toLowerCase() !== 'configuration.xml') {
+    return false;
+  }
+  const relativeDir = path.relative(projectRoot, path.dirname(filePath));
+  const segments = relativeDir.split(path.sep);
+  return (
+    (segments.length === 2 && segments[0] === 'src' && segments[1] === 'cf')
+    || (
+      segments.length === 3
+      && segments[0] === 'src'
+      && segments[1] === 'cfe'
+      && !isIgnoredDirectoryName(segments[2])
+    )
+  );
+}

@@ -62,10 +62,7 @@ suite('ConfigurationProgress #282', () => {
   });
 });
 
-suite('ConfigurationProgress #282 — Конфигуратор', function () {
-  // Тесты запускают реальные процессы CLI. Под нагрузкой c8 короткий таймаут
-  // обрывает ожидание, пока finally ещё не восстановил переопределённые методы VS Code.
-  this.timeout(30000);
+suite('ConfigurationProgress #282 — Конфигуратор', () => {
   let project: string;
   let workspace: vscode.WorkspaceFolder;
   let secrets: ReturnType<typeof createTestProjectSecretStorage>;
@@ -415,7 +412,8 @@ suite('ConfigurationProgress #282 — Конфигуратор', function () {
     }
   });
 
-  test('silent-хуки подавляют уведомления в командах обновления и компиляции', async () => {
+  test('silent-хуки подавляют уведомления в командах обновления и компиляции', async function () {
+    this.timeout(15_000);
     const originalInfo = vscode.window.showInformationMessage;
     const info: string[] = [];
     vscode.window.showInformationMessage = ((message: string) => {
@@ -437,7 +435,8 @@ suite('ConfigurationProgress #282 — Конфигуратор', function () {
     }
   });
 
-  test('применение к базе: options.silent и hooks.silent управляют уведомлением об успехе', async () => {
+  test('применение к базе: options.silent и hooks.silent управляют уведомлением об успехе', async function () {
+    this.timeout(15_000);
     const originalInfo = vscode.window.showInformationMessage;
     const info: string[] = [];
     vscode.window.showInformationMessage = ((message: string) => {

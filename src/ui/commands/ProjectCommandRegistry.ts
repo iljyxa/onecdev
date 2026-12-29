@@ -236,6 +236,8 @@ const ALWAYS_PROMPT_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.runConfigurator',
   'onecdev.debug.start',
   'onecdev.debug.importAdapter',
+  'onecdev.debug.handoffToAgent',
+  'onecdev.debug.revokeHandoff',
   'onecdev.query.format',
 ]);
 

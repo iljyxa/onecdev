@@ -126,25 +126,6 @@ suite('MCP-инструменты записи — только внутри wor
     });
   }
 
-  for (const [tool, tag] of [
-    ['onecdev_create_configuration', 'CompatibilityMode'],
-    ['onecdev_create_extension', 'ConfigurationExtensionCompatibilityMode'],
-  ]) {
-    test(`${tool}: нормализует compatibilityMode и отклоняет неизвестную версию (#341)`, async () => {
-      const args = { name: 'Тест', noRole: true };
-      const rejected = await call(harness, tool, { ...args, outputDir: 'invalid', compatibilityMode: '8.3.99' });
-      assert.strictEqual(rejected.isError, true);
-      assert.match(text(rejected), /compatibilityMode/);
-      assert.deepStrictEqual(listFiles(workspace), []);
-      assert.deepStrictEqual(harness.mutatedFiles, []);
-      const created = await call(harness, tool, { ...args, outputDir: 'valid', compatibilityMode: '8.3.27' });
-      assert.notStrictEqual(created.isError, true, text(created));
-      const xml = fs.readFileSync(path.join(workspace, 'valid', 'Configuration.xml'), 'utf-8');
-      assert.ok(xml.includes(`<${tag}>Version8_3_27</${tag}>`));
-      assert.ok(harness.mutatedFiles.length > 0);
-    });
-  }
-
   test('onecdev_create_epf: выход из workspace через «..» — отказ', async () => {
     assertRejectedOutside(await call(harness, 'onecdev_create_epf', { name: 'Обработка1', outputDir: path.join('..', 'outside') }));
     assert.deepStrictEqual(listFiles(outside), []);

@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { removePathWithRetries } from '../../infra/fs/PathRemoval';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { MetadataXmlRemover } from '../../infra/xml/MetadataXmlRemover';
 
@@ -49,6 +50,77 @@ suite('metadataXmlRemover', () => {
     assert.ok(!fs.existsSync(path.join(configRoot, 'Catalogs', 'Товары')));
     assert.ok(!fs.readFileSync(path.join(configRoot, 'Configuration.xml'), 'utf-8').includes('<Catalog>Товары</Catalog>'));
     assert.ok(!fs.readFileSync(subsystemPath, 'utf-8').includes('Catalog.Товары'));
+  });
+
+  test('удаляет корневой объект вместе с пустыми вложенными каталогами (issue #344)', () => {
+    const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-remove-cf-'));
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml(), 'utf-8');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
+    const nestedEmptyDir = path.join(configRoot, 'Catalogs', 'Товары', 'Ext', 'Вложенный');
+    fs.mkdirSync(nestedEmptyDir, { recursive: true });
+
+    const result = new MetadataXmlRemover().removeRootObject({ configRoot, kind: 'Catalog', name: 'Товары' });
+
+    assert.strictEqual(result.success, true);
+    assert.ok(!fs.existsSync(path.join(configRoot, 'Catalogs', 'Товары')), 'каталог объекта не должен оставаться пустым');
+    assert.ok(result.changedFiles.includes(path.join(configRoot, 'Catalogs', 'Товары')));
+  });
+
+  test('сбой удаления каталога после снятия регистрации — предупреждение и success, повтор очищает остаток (issue #344)', () => {
+    const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-remove-cf-'));
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml(), 'utf-8');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
+    const objectDir = path.join(configRoot, 'Catalogs', 'Товары');
+    fs.mkdirSync(path.join(objectDir, 'Ext'), { recursive: true });
+    const busyRemove = (targetPath: string): void => {
+      if (targetPath === objectDir) {
+        throw Object.assign(new Error('ENOTEMPTY: Directory not empty'), { code: 'ENOTEMPTY' });
+      }
+      removePathWithRetries(targetPath);
+    };
+
+    const result = new MetadataXmlRemover(busyRemove).removeRootObject({ configRoot, kind: 'Catalog', name: 'Товары' });
+
+    assert.strictEqual(result.success, true, result.errors.join('\n'));
+    assert.ok(result.warnings.some((warning) => warning.includes('ENOTEMPTY')), result.warnings.join('\n'));
+    assert.ok(!result.changedFiles.includes(objectDir), 'неудалённый каталог не должен числиться изменённым');
+    assert.ok(!fs.readFileSync(path.join(configRoot, 'Configuration.xml'), 'utf-8').includes('<Catalog>Товары</Catalog>'));
+    assert.ok(!fs.existsSync(path.join(configRoot, 'Catalogs', 'Товары.xml')));
+    assert.ok(fs.existsSync(path.join(objectDir, 'Ext')));
+
+    const retry = new MetadataXmlRemover().removeRootObject({ configRoot, kind: 'Catalog', name: 'Товары' });
+
+    assert.strictEqual(retry.success, true, retry.errors.join('\n'));
+    assert.ok(!fs.existsSync(objectDir), 'повторное удаление должно убрать оставшийся пустой каталог');
+  });
+
+  test('сбой удаления вспомогательного каталога дочернего элемента — предупреждение и success (issue #344)', () => {
+    const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-remove-cf-'));
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml(), 'utf-8');
+    const creator = new MetadataXmlCreator();
+    assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
+    const xmlPath = path.join(configRoot, 'Catalogs', 'Товары.xml');
+    assert.strictEqual(creator.addChildElement({ ownerObjectXmlPath: xmlPath, childTag: 'Command', name: 'Открыть' }).success, true);
+    const commandDir = path.join(configRoot, 'Catalogs', 'Товары', 'Commands', 'Открыть');
+    const busyRemove = (targetPath: string): void => {
+      if (targetPath === commandDir) {
+        throw Object.assign(new Error('ENOTEMPTY: Directory not empty'), { code: 'ENOTEMPTY' });
+      }
+      removePathWithRetries(targetPath);
+    };
+
+    const result = new MetadataXmlRemover(busyRemove).removeChildElement({
+      ownerObjectXmlPath: xmlPath,
+      childTag: 'Command',
+      name: 'Открыть',
+    });
+
+    assert.strictEqual(result.success, true, result.errors.join('\n'));
+    assert.ok(result.warnings.some((warning) => warning.includes('ENOTEMPTY')), result.warnings.join('\n'));
+    assert.ok(!fs.readFileSync(xmlPath, 'utf-8').includes('<Name>Открыть</Name>'));
+    assert.ok(fs.existsSync(commandDir));
   });
 
   test('удаляет дочерний элемент и вспомогательные файлы формы', () => {

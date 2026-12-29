@@ -12,8 +12,11 @@ import { buildAdapterConfiguration, resolveFileDebugTarget, type AdapterConfigur
 import type { AdapterInstaller } from '../../infra/debug/AdapterInstaller';
 import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
 import type { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
+import { DebugSessionState } from '../../infra/debug/DebugSessionState';
 import { debugProfile, DEBUG_TYPE, isOwnLaunchProfile, LAUNCH_TOKEN, DebugConfigurationProvider } from './DebugConfigurationProvider';
 import { DebugAdapterProcess, type DebugBreakpointFactory } from './DebugAdapterProcess';
+import { DebugBreakpoints } from './DebugBreakpoints';
+import { DebugHandoffCoordinator, type DebugHandoffHost, type ManualDebugSession } from './DebugHandoffCoordinator';
 
 export interface DebugStartOptions {
   sourcePath?: string;
@@ -58,11 +61,40 @@ const PENDING_TIMEOUT = 120000;
 export class DebugSessionController implements vscode.DebugAdapterDescriptorFactory, vscode.DebugAdapterTrackerFactory {
   private readonly pending = new Map<string, PendingLaunch>();
   private readonly running = new Map<string, { sources: DebugSources; transport: DebugAdapterProcess; stopped: boolean; sourceChanged: boolean; interactive: boolean }>();
+  private readonly manual = new Map<string, ManualDebugSession>();
   private readonly observations = new vscode.EventEmitter<DebugProtocolObservation>();
   readonly onDidProtocolMessage = this.observations.event;
   private readonly provider = new DebugConfigurationProvider((folder, config, token) => this.resolve(folder, config, token));
+  private readonly handoffCoordinator: DebugHandoffCoordinator;
+  readonly handoff: DebugHandoffHost;
 
-  constructor(private readonly deps: DebugControllerDeps) {}
+  constructor(private readonly deps: DebugControllerDeps) {
+    this.handoffCoordinator = new DebugHandoffCoordinator(
+      sessionId => this.getManualSession(sessionId),
+      active => this.resolveManualSession(active),
+    );
+    this.handoff = this.handoffCoordinator;
+  }
+
+  getManualSession(sessionId: string): ManualDebugSession | undefined {
+    return this.manual.get(sessionId);
+  }
+
+  resolveManualSession(active: vscode.DebugSession | undefined): ManualDebugSession | undefined {
+    if (active) {
+      return this.manual.get(active.id);
+    }
+    const sessions = [...this.manual.values()];
+    return sessions.length === 1 ? sessions[0] : undefined;
+  }
+
+  handOffToAgent(): Promise<void> {
+    return this.handoffCoordinator.handOffCurrent();
+  }
+
+  revokeHandoff(): Promise<void> {
+    return this.handoffCoordinator.revokeCurrent();
+  }
 
   register(scope: { readonly subscriptions: vscode.Disposable[] }): void {
     scope.subscriptions.push(
@@ -125,6 +157,7 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
 
   async closeAll(): Promise<void> {
     for (const id of this.pending.keys()) { this.removePending(id); }
+    this.handoffCoordinator.dispose();
     await this.deps.registry.closeAll();
   }
 
@@ -242,9 +275,19 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
       try {
         if (await resolveFileDebugTarget(canonicalTarget) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
         if (signal.aborted) { throw new Error('Запуск отменён'); }
-        const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.running.delete(session.id), pending.options.breakpoints, pending.options.onRequest);
+        const interactive = pending.options.interactive !== false;
+        let manual: ManualDebugSession | undefined;
+        let breakpoints = pending.options.breakpoints;
+        if (interactive) {
+          const state = new DebugSessionState(session.id);
+          const points = new DebugBreakpoints(() => state.touch());
+          manual = { session, sources, state, breakpoints: points };
+          breakpoints = send => points.bind(session.id, send);
+        }
+        const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.endSession(session.id), breakpoints, pending.options.onRequest);
         lease.registerStop(() => this.stop(session));
-        this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false, interactive: pending.options.interactive !== false });
+        if (manual) { this.manual.set(session.id, manual); }
+        this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false, interactive });
         return new vscode.DebugAdapterInlineImplementation(transport);
       } catch (error) { await lease.close(); throw error; }
     }, pending.options.signal);
@@ -252,16 +295,35 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
 
   createDebugAdapterTracker(session: vscode.DebugSession): vscode.DebugAdapterTracker {
     return {
-      onWillReceiveMessage: (message: unknown) => this.observations.fire({ session, direction: 'request', message }),
+      onWillReceiveMessage: (message: unknown) => {
+        this.manual.get(session.id)?.state.observe('request', message);
+        this.observations.fire({ session, direction: 'request', message });
+      },
       onDidSendMessage: (message: unknown) => {
         const active = this.running.get(session.id);
         if (active && typeof message === 'object' && message !== null && 'event' in message) {
           if (message.event === 'stopped') { active.stopped = true; }
           if (message.event === 'continued') { active.stopped = false; }
         }
+        const manual = this.manual.get(session.id);
+        if (manual) {
+          manual.state.observe('response', message);
+          manual.state.markRunning();
+        }
         this.observations.fire({ session, direction: 'response', message });
       },
     };
+  }
+
+  private endSession(sessionId: string): void {
+    this.running.delete(sessionId);
+    const manual = this.manual.get(sessionId);
+    if (manual) {
+      this.manual.delete(sessionId);
+      manual.state.finish();
+      manual.breakpoints.dispose();
+    }
+    void this.handoffCoordinator.handleSessionTerminated(sessionId);
   }
 
   private warnSourceChanged(file: string): void {

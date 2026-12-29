@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { removePathWithRetries } from './PathRemoval';
+import { renamePathWithRetries } from './PathRename';
 
 /**
  * Атомарная запись текстового файла: запись во временный файл рядом с целью и
@@ -65,13 +67,16 @@ export function writeFileAtomic(targetPath: string, data: string): void {
       // файл после первой же правки получил бы режим по умолчанию.
       fs.chmodSync(tempPath, mode);
     }
-    fs.renameSync(tempPath, target);
+    // На Windows rename поверх только что записанного файла может временно
+    // падать EPERM/EBUSY из-за антивируса/индексатора/watcher'а — общий примитив
+    // повторов снимает блокировку без потери атомарности подмены.
+    renamePathWithRetries(tempPath, target);
   } catch (error) {
     // Мусор убирается безусловно (`force` гасит ENOENT, если временный файл так
-    // и не создался), а исходная причина отказа пробрасывается наружу: тихий
-    // откат на прямую запись вернул бы ровно тот дефект, ради которого написан
-    // этот модуль.
-    fs.rmSync(tempPath, { force: true });
+    // и не создался), с теми же повторами на Windows-блокировках, а исходная
+    // причина отказа пробрасывается наружу: тихий откат на прямую запись вернул
+    // бы ровно тот дефект, ради которого написан этот модуль.
+    removePathWithRetries(tempPath);
     throw error;
   }
 }

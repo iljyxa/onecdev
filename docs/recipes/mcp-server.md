@@ -39,21 +39,34 @@
   BOM/EOL, запреты), `docs/change-recipes.md`, `docs/architecture.md` (`McpSourceFileTools`,
   `infra/fs/MetadataSourceFiles`).
 
-- **Изменение MCP-отладки BSL**: `ui/mcp/registration/McpDebugTools.ts` (строгие схемы, публичные вызовы)
-  → `ui/mcp/McpDebugService.ts` (владение сеансом, проверка доступа по machine-настройке
-  `onecdev.mcp.debugVariablesAccess`, оркестрация)
+- **Изменение MCP-отладки BSL**: `ui/mcp/registration/McpDebugTools.ts` (строгие схемы, публичные вызовы;
+  схемы уже принимают `mode: "attach"`, `targetId`, `scope: "thread"` и `requestHandoff` — менять описания
+  только вместе с golden-каталогом `mcpToolsCatalogBaseline.ts`)
+  → `ui/mcp/McpDebugService.ts` (владение сеансом, `origin: "launch" | "handoff"`, проверка доступа по
+  machine-настройке `onecdev.mcp.debugVariablesAccess`, фиксация доступа при создании и передаче,
+  `requestHandoff` в `capabilities` с заявкой `handoffRequest`, явный отказ attach `UNSUPPORTED`,
+  `continue scope: "thread"`, освобождение переданного сеанса без `controller.stop`)
   → `ui/mcp/McpDebugSources.ts` (канон путей, `McpMetadataPathService`/`MetaPathResolver`)
-  → общий `ui/debug/DebugSessionController.ts`, ограниченный `DebugProtocolClient.ts`,
-  `ui/debug/DebugBreakpoints.ts` и `infra/debug/DebugSessionState.ts`. Владельца MCP задаёт
-  `V8McpServer` для конкретного транспорта, не аргумент инструмента. MCP-отладка не показывает диалогов и
-  уведомлений VS Code; отказ доступа — `isError` с кодом `ACCESS_DENIED`, диагностика закрытия — в
-  `outputChannel`. Обновлять контракты в
-  [mcp-paths.md](../mcp-paths.md#67-отладка-bsl), сценарии доступа/завершения в
+  → общий `ui/debug/DebugSessionController.ts` (пассивные ручные сеансы и прокси точек, `handoff`),
+  `ui/debug/DebugHandoffCoordinator.ts`, `infra/debug/DebugHandoffRegistry.ts`,
+  `ui/debug/DebugBreakpoints.ts` (`addOnChanged`/`clearAndRestore`), ограниченный `DebugProtocolClient.ts`
+  и `infra/debug/DebugSessionState.ts` (`capture`/`restore`). Владельца MCP задаёт `V8McpServer` для
+  конкретного транспорта, не аргумент инструмента. Ручной сеанс передаётся только командами пользователя
+  `onecdev.debug.handoffToAgent`/`revokeHandoff` (`ui/commands/db/DbCommands.ts`,
+  `ProjectCommandRegistry.ts`, `package.json`); MCP-отладка не показывает диалогов и уведомлений VS Code,
+  отказ доступа — `isError` с кодом `ACCESS_DENIED`, диагностика закрытия — в `outputChannel` без секретов и
+  кодов заявок. Обновлять контракты в [mcp-paths.md](../mcp-paths.md#67-отладка-bsl), сценарии
+  доступа/передачи/завершения в
   [mcp-server-lifecycle.md](../mcp-server-lifecycle.md#сеанс-отладки-bsl-и-владелец-mcp) и
-  [инструкцию отладки](../bsl-debugging.md). Тесты `mcpDebug*.test.ts`, `debugSessionState.test.ts`,
-  `debugSessionController.test.ts`, `debugBreakpoints.test.ts`, `debugProtocolClient.test.ts` и сквозная
-  матрица `mcpNoUiAudit.test.ts`. Сквозная проверка `mcpDebug.integration.test.ts`
-  использует отдельную стендовую ИБ и проверенный архив через `ONEC_DEBUG_UI_ARCHIVE`.
+  [инструкцию отладки](../bsl-debugging.md). Тесты `mcpDebugService.test.ts`, `mcpDebugTools.test.ts`,
+  `mcpDebugSessions.test.ts`, `mcpDebug.integration.test.ts`, `debugSessionState.test.ts`,
+  `debugHandoffRegistry.test.ts`, `debugHandoffCoordinator.test.ts`, `debugSessionController.test.ts`,
+  `debugBreakpoints.test.ts`, `debugProtocolClient.test.ts` и сквозная матрица `mcpNoUiAudit.test.ts`.
+  Сквозная проверка `mcpDebug.integration.test.ts` использует отдельную стендовую ИБ (`support/oneCStand.ts`),
+  проверенный архив через `ONEC_DEBUG_UI_ARCHIVE` и каталог платформы через `ONEC_DEBUG_PLATFORM`; на Windows
+  она также проверяет занятую базу, handoff, закрытие MCP и ручной Stop. Остальные opt-in переменные стендов
+  (`ONEC_DEBUG_ADAPTER`, `ONEC_DEBUG_WIN_ARCHIVE`, `ONEC_DEBUG_ATTACH_PROBE`) — в
+  [database.md](./database.md).
 
 - **Изменение MCP-инструментов окружения проекта** (`ui/mcp/registration/McpEnvironmentTools.ts`): схемы и
   ответы `onecdev_get_environment`, `onecdev_set_environment`, `onecdev_set_db_password` → запись `env.json` и
