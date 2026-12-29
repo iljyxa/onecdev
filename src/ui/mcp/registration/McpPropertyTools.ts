@@ -34,7 +34,7 @@ export function registerPropertyTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_set_property_by_path',
     {
       title: 'Изменить свойство по пути',
-      description: 'Меняет одно простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.',
+      description: 'Меняет простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),
