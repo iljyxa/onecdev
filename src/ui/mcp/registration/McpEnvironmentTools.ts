@@ -46,7 +46,7 @@ export function registerEnvironmentTools(server: McpServer, deps: McpRegistratio
     'onecdev_set_environment',
     {
       title: 'Настроить окружение проекта',
-      description: 'Пишет ibConnection, dbUser, platformPath, v8Version в env.json (формат сохраняется; платформы — установленные). Смена ibConnection/dbUser сбрасывает пароль.',
+      description: 'Записывает ibConnection, dbUser, platformPath, v8Version в env.json (прочие поля и формат сохраняются; платформы — только установленные). Смена ibConnection/dbUser сбрасывает пароль; пароль — onecdev_set_db_password.',
       inputSchema: z.object({
         ibConnection: z.string().optional(),
         dbUser: z.string().optional(),

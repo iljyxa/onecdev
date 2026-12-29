@@ -342,10 +342,12 @@ suite('McpAddToolsRegistration', () => {
       [],
       `эти зарегистрированные add-tools отсутствуют в EXTENSION_MCP_TOOLS: ${missing.join(', ')}`
     );
-    assert.strictEqual(EXTENSION_MCP_TOOLS.length, 81,
-      'в EXTENSION_MCP_TOOLS должно быть 81 запись (45 root заменены одной onecdev_add_metadata, добавлены справка DSL #351 и сборка внешнего объекта #355)');
+    assert.strictEqual(EXTENSION_MCP_TOOLS.length, 82,
+      'в EXTENSION_MCP_TOOLS должно быть 82 записи (45 root заменены одной onecdev_add_metadata, добавлены справка DSL #351, расширения базы #354 и сборка внешнего объекта #355)');
     assert.ok(catalogued.has(ROOT_ADD_TOOL_NAME), 'в каталоге должна быть запись onecdev_add_metadata');
     assert.ok(catalogued.has('onecdev_get_dsl_schema'), 'в каталоге должна быть запись onecdev_get_dsl_schema');
+    assert.ok(catalogued.has('onecdev_list_database_extensions'), 'в каталоге должна быть запись onecdev_list_database_extensions');
+    assert.ok(catalogued.has('onecdev_build_external_object'), 'в каталоге должна быть запись onecdev_build_external_object');
     for (const name of NEW_356_357_TOOL_NAMES) {
       assert.ok(catalogued.has(name), `в каталоге должна сохраниться запись ${name}`);
     }

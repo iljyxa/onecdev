@@ -71,6 +71,8 @@ export const MCP_GUIDE_TEXT: string = [
     + '(`ibConnection`, `dbUser`, `platformPath`, `v8Version`); смена `ibConnection`/`dbUser` сбрасывает сохранённый пароль.',
   '- `onecdev_set_db_password` сохраняет пароль базы в SecretStorage; пароль не возвращается, не логируется и не '
     + 'пишется в `env.json` — в ответе только `dbPasswordSet`.',
+  '- `onecdev_list_database_extensions` читает список расширений, подключённых к базе проекта, и отмечает '
+    + '`connectedToProject` для уже выгруженных в `src/cfe`; инструмент только читает и не показывает UI.',
 ].join('\n');
 
 export const MCP_SERVER_INSTRUCTIONS: string =

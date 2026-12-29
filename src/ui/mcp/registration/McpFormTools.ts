@@ -72,7 +72,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_add_form',
     {
       title: 'Добавить форму',
-      description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы; synonym и comment сразу в дескриптор.',
+      description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name; synonym и comment в дескриптор.',
 
       inputSchema: z.object({
         parentPath: z.string(),
@@ -106,7 +106,7 @@ export function registerFormTools(server: McpServer, deps: McpRegistrationDeps):
     'onecdev_remove_form',
     {
       title: 'Удалить форму',
-      description: 'Удаляет форму: каталог, Forms/<Имя>.xml, ChildObjects и DefaultForm. path: Справочники.Контрагенты.Форма.ФормаСписка.',
+      description: 'Удаляет форму (каталог, Forms/<Имя>.xml, ChildObjects, DefaultForm) по path формы.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

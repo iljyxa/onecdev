@@ -12,7 +12,7 @@
  * провалить именно этот тест.
  *
  * Зафиксировано:
- *  1) Полный каталог из 74 прямых tool, регистрируемых через
+ *  1) Полный каталог из 75 прямых tool, регистрируемых через
  *     `registerTools` (`server.registerTool(...)` в V8McpServer.ts и registration/*),
  *     включая 5 инструментов #356/#357 и справку DSL #351. Для каждого — имя, title, description
  *     (построчно, дословно; после сжатия описаний #352) и набор ключей
@@ -22,7 +22,7 @@
  *     onecdev_repository_history (#117); ещё четыре операции хранилища добавлены в #191;
  *     +1 — onecdev_repository_commit (#353); +3 — окружение проекта (#356);
  *     +2 — файлы исходных метаданных (#357); +1 — onecdev_get_dsl_schema (#351);
- *     +1 — onecdev_build_external_object (#355).
+ *     +1 — onecdev_list_database_extensions (#354); +1 — onecdev_build_external_object (#355).
  *     Отдельно вызываемые `registerAllAddTools` (1 корневой `onecdev_add_metadata`
  *     + 11 дочерних = 12 tools) сюда не входят — они уже застрахованы
  *     `mcpAddTools.test.ts` как самостоятельный декомпозированный модуль.
@@ -346,7 +346,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_add_form',
     title: 'Добавить форму',
-    description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name формы; synonym и comment сразу в дескриптор.',
+    description: 'Создаёт управляемую форму (Forms/<Имя>.xml, Form.xml, Module.bsl) и регистрирует в ChildObjects. parentPath объекта, name; synonym и comment в дескриптор.',
     schemaKeys: {
       parentPath: false, name: false, configuration: true, purpose: true,
       synonym: true, comment: true, setDefault: true, autoFill: true,
@@ -355,7 +355,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_remove_form',
     title: 'Удалить форму',
-    description: "Удаляет форму: каталог, Forms/<Имя>.xml, ChildObjects и DefaultForm. path: Справочники.Контрагенты.Форма.ФормаСписка.",
+    description: "Удаляет форму (каталог, Forms/<Имя>.xml, ChildObjects, DefaultForm) по path формы.",
     schemaKeys: { path: false, configuration: true },
   },
   {
@@ -481,7 +481,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_load_all_cfe',
     title: 'Загрузить все расширения базы из CFE-файлов',
-    description: "Загрузка всех .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие расширения; applyToDatabase; XML проекта устаревает.",
+    description: "Загрузка .cfe из inputDir (имена по cfe-dump.json) необратима и требует confirm: true. Отказ останавливает загрузку; createMissing создаёт отсутствующие; applyToDatabase; XML проекта устаревает.",
     schemaKeys: { inputDir: false, confirm: false, createMissing: true, applyToDatabase: true },
   },
   {
@@ -493,7 +493,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_set_property_by_path',
     title: 'Изменить свойство по пути',
-    description: "Меняет одно простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.",
+    description: "Меняет простое свойство по каноническому path (propertyKey, value) с проверками enum/boolean/readonly; допустим путь Конфигурация/Расширение. Для DefaultRoles — onecdev_add_default_role/set_default_roles.",
     schemaKeys: { path: false, configuration: true, propertyKey: false, value: false },
   },
   {
@@ -542,7 +542,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_cfe_patch_method',
     title: 'Добавить перехватчик метода CFE',
-    description: "Создаёт или дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.",
+    description: "Создаёт/дописывает BSL-модуль расширения перехватчиком &Перед/&После/&ИзменениеИКонтроль. path: Справочники.X.МодульОбъекта, Справочники.X.Форма.Y.МодульФормы, ОбщиеМодули.X.",
     schemaKeys: { extensionPath: false, path: false, methodName: false, interceptorType: false, context: true, isFunction: true },
   },
   {
@@ -568,7 +568,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_set_environment',
     title: 'Настроить окружение проекта',
-    description: "Пишет ibConnection, dbUser, platformPath, v8Version в env.json (формат сохраняется; платформы — установленные). Смена ibConnection/dbUser сбрасывает пароль.",
+    description: "Записывает ibConnection, dbUser, platformPath, v8Version в env.json (прочие поля и формат сохраняются; платформы — только установленные). Смена ibConnection/dbUser сбрасывает пароль; пароль — onecdev_set_db_password.",
     schemaKeys: { ibConnection: true, dbUser: true, platformPath: true, v8Version: true },
   },
   {
@@ -576,6 +576,12 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
     title: 'Сохранить пароль базы в SecretStorage',
     description: "Пароль базы в SecretStorage; пустая строка очищает и удаляет legacy --db-pwd. Не возвращается и не логируется; в env.json не пишется.",
     schemaKeys: { password: false },
+  },
+  {
+    name: 'onecdev_list_database_extensions',
+    title: 'Расширения базы',
+    description: "Расширения базы проекта: имя и connectedToProject (наличие в src/cfe). Только чтение.",
+    schemaKeys: {},
   },
   {
     name: 'onecdev_repository_history',
@@ -628,21 +634,21 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 74 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 75 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createCatalogBaselineServices());
     // registerAllAddTools добавляет ещё 1 корневой onecdev_add_metadata + 11 дочерних
-    // = 12 tool-ов поверх этих 74 — их каталог отдельно застрахован mcpAddTools.test.ts.
+    // = 12 tool-ов поверх этих 75 — их каталог отдельно застрахован mcpAddTools.test.ts.
     // Здесь фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 12,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (74 прямых + 12 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (75 прямых + 12 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 74 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 74);
+  test('ровно 75 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 75);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });

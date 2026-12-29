@@ -201,6 +201,12 @@ src/
 `ExtensionPickItem` в коде больше нет — подключение расширения возможно
 только выбором из списка базы.
 
+Тот же путь переиспользует read-only MCP-инструмент `onecdev_list_database_extensions`
+(`ui/mcp/registration/McpDatabaseExtensionTools.ts`): он вызывает
+`listConnectedDatabaseExtensions` и общие чистые хелперы `readConnectedExtensionFolderNames`/
+`planExtensionChoices` из `infra/environment/ExtensionListParser.ts`, а при недоступности списка
+возвращает общее санитизированное сообщение без секретов, путей, логов и UI.
+
 ### Паттерн: бинарный обмен CF/CFE через пакетный Конфигуратор (`/DumpCfg`/`/LoadCfg`)
 
 Выгрузка/загрузка конфигурации и расширений в бинарные файлы `.cf`/`.cfe` (в
