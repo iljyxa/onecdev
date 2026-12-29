@@ -694,8 +694,8 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_add_default_role` | Добавляет роль в `<DefaultRoles>`. | `Конфигурация` / `Расширение` |
 | `onecdev_remove_default_role` | Удаляет роль из `<DefaultRoles>`. | `Конфигурация` / `Расширение` |
 | `onecdev_set_default_roles` | Полностью заменяет `<DefaultRoles>`. | `Конфигурация` / `Расширение` |
-| `onecdev_create_configuration` | Создаёт scaffold CF (Configuration.xml + язык). | — (использует `outputDir`) |
-| `onecdev_create_extension` | Создаёт scaffold CFE. | — (использует `outputDir`) |
+| `onecdev_create_configuration` | Создаёт scaffold CF (Configuration.xml + язык). `compatibilityMode` — версия (`8.3.27`) или значение перечисления (`Version8_3_27`); неизвестное значение отклоняется, по умолчанию `Version8_3_24`. | — (использует `outputDir`) |
+| `onecdev_create_extension` | Создаёт scaffold CFE. `compatibilityMode` — версия (`8.3.27`) или значение перечисления (`Version8_3_27`); неизвестное значение отклоняется, по умолчанию наследуется из основной конфигурации или `Version8_3_24`. | — (использует `outputDir`) |
 | `onecdev_dump_cf` | Выгружает конфигурацию/расширение базы в бинарный `.cf`/`.cfe`-файл через пакетный Конфигуратор. | — (`outputFile` FS, см. §6.2) |
 | `onecdev_load_cf` | Загружает `.cf`/`.cfe`-файл в конфигурацию/расширение базы; базу НЕ обновляет. | — (`inputFile` FS, см. §6.2) |
 | `onecdev_dump_all_cfe` | Выгружает ВСЕ расширения базы в каталог, по `.cfe` на расширение, плюс манифест `cfe-dump.json`. | — (`outputDir` FS, см. §6.2) |
