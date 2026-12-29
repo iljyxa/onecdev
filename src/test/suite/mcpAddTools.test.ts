@@ -342,8 +342,8 @@ suite('McpAddToolsRegistration', () => {
       [],
       `эти зарегистрированные add-tools отсутствуют в EXTENSION_MCP_TOOLS: ${missing.join(', ')}`
     );
-    assert.strictEqual(EXTENSION_MCP_TOOLS.length, 80,
-      'в EXTENSION_MCP_TOOLS должно быть 80 записей (45 root заменены одной onecdev_add_metadata, добавлена справка DSL #351)');
+    assert.strictEqual(EXTENSION_MCP_TOOLS.length, 81,
+      'в EXTENSION_MCP_TOOLS должно быть 81 запись (45 root заменены одной onecdev_add_metadata, добавлены справка DSL #351 и сборка внешнего объекта #355)');
     assert.ok(catalogued.has(ROOT_ADD_TOOL_NAME), 'в каталоге должна быть запись onecdev_add_metadata');
     assert.ok(catalogued.has('onecdev_get_dsl_schema'), 'в каталоге должна быть запись onecdev_get_dsl_schema');
     for (const name of NEW_356_357_TOOL_NAMES) {

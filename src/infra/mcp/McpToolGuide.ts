@@ -46,7 +46,9 @@ export const MCP_GUIDE_TEXT: string = [
   '- MCP никогда не показывает диалоги, QuickPick и уведомления редактора; ошибки возвращаются как `isError` с '
     + 'понятным текстом.',
   '- `confirm: true` обязателен для необратимых операций (`onecdev_load_cf`, `onecdev_load_all_cfe`) и запуска '
-    + 'Конфигуратора. В `onecdev_execute_command` `refresh` выполняется сразу без `confirm`; '
+    + 'Конфигуратора с подключением к базе проекта. Сборка внешнего объекта (`onecdev_build_external_object`) '
+    + 'запускает Конфигуратор во временной файловой ИБ и `confirm` не требует. '
+    + 'В `onecdev_execute_command` `refresh` выполняется сразу без `confirm`; '
     + '`updateChangedConfigurations` загружает изменения проекта в базу; сначала вызывайте без `confirm` — если нужна полная загрузка с перезаписью '
     + 'конфигурации базы, вернётся `decision-required` с `continueWith`. `confirm: true` действует на весь исходный '
     + 'выбор целей (включая `all: true`), поэтому перед подтверждением сузьте выбор до `configurations` с точным именем '

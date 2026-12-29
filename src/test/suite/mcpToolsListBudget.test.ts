@@ -25,8 +25,13 @@
  * `jsonBytes = 79 595`, `totalDescriptionChars = 14 026`,
  * `maxDescriptionChars = 293`.
  *
+ * #355 добавил 100-й инструмент `onecdev_build_external_object`; описания
+ * сокращены, чтобы уложиться в прежний лимит: 100 инструментов,
+ * `jsonBytes = 79 994`, `totalDescriptionChars = 13 924`,
+ * `maxDescriptionChars = 293`.
+ *
  * Жёсткий финальный бюджет этапа 4: `jsonBytes <= 80 000`,
- * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 99.
+ * сумма описаний `<= 18 000`, одно описание `<= 300` символов, count = 100.
  */
 import * as assert from 'assert';
 import { MCP_GUIDE_RESOURCE_URI, MCP_SERVER_INSTRUCTIONS } from '../../infra/mcp/McpToolGuide';
@@ -54,16 +59,16 @@ const STAGE_2_FACT = {
   maxDescriptionChars: 1_224,
 } as const;
 
-/** Ожидаемый итог этапа 3/4 + #351 (сжатие описаний + guide-ресурс + DSL) рядом с baseline. */
+/** Ожидаемый итог этапа 3/4 + #351 + #355 (сжатие описаний + guide-ресурс + DSL + сборка EPF/ERF). */
 const FINAL_FACT = {
-  toolCount: 99,
-  jsonBytes: 79_595,
-  totalDescriptionChars: 14_026,
+  toolCount: 100,
+  jsonBytes: 79_994,
+  totalDescriptionChars: 13_924,
   maxDescriptionChars: 293,
 } as const;
 
 /** Финальные жёсткие пороги каталога. */
-const EXPECTED_TOOL_COUNT = 99;
+const EXPECTED_TOOL_COUNT = 100;
 const MAX_TOOLS_LIST_BYTES = 80_000;
 const MAX_TOTAL_DESCRIPTION_CHARS = 18_000;
 const MAX_DESCRIPTION_CHARS = 300;
@@ -134,7 +139,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
     measurement = await measureToolsList();
   });
 
-  test('этап 4 + #351: 99 инструментов и финальный бюджет 80 КБ / 18 000 / 300', () => {
+  test('этап 4 + #351 + #355: 100 инструментов и финальный бюджет 80 КБ / 18 000 / 300', () => {
     assert.strictEqual(
       EXPECTED_TOOL_COUNT,
       FINAL_FACT.toolCount,
@@ -144,7 +149,7 @@ suite('MCP tools/list — бюджет каталога (#352, этап 4)', () 
       measurement.toolCount,
       EXPECTED_TOOL_COUNT,
       `${String(EXPECTED_TOOL_COUNT)} инструментов после этапа 2 и #351 ` +
-      `(73 прямых + 1 корневой add + 11 дочерних add + 14 debug), ` +
+      `(74 прямых + 1 корневой add + 11 дочерних add + 14 debug), ` +
       `фактически ${String(measurement.toolCount)}`,
     );
     assert.ok(measurement.jsonBytes > 0, 'сериализованный tools/list должен быть непустым');

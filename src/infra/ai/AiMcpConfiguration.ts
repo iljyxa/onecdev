@@ -227,6 +227,12 @@ export const EXTENSION_MCP_TOOLS: readonly AiMcpToolInfo[] = [
   },
   {
     profile: 'extension',
+    name: 'onecdev_build_external_object',
+    description: 'Сборка EPF/ERF из XML-исходников через Конфигуратор 1С.',
+    requirement: 'Путь к корневому XML или каталогу исходников, outputFile и флаг overwrite при необходимости',
+  },
+  {
+    profile: 'extension',
     name: 'onecdev_epf_bsp_init',
     description: 'Добавление функции СведенияОВнешнейОбработке для регистрации в БСП.',
     requirement: 'Путь к внешней обработке/отчёту, вид обработки и назначение для назначаемых видов',

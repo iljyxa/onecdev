@@ -51,6 +51,8 @@ const GUIDE_KEYWORDS = [
   'onecdev_set_environment',
   'onecdev_set_db_password',
   'не возвращается',
+  'onecdev_build_external_object',
+  'временной файловой ИБ',
 ] as const;
 
 suite('MCP guide-ресурс onecdev://guide/mcp-tools (#352)', () => {

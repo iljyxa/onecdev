@@ -58,6 +58,7 @@ import type { DebugStartOptions, DebugProtocolObservation } from '../../../ui/de
 import { MetadataTreeProvider } from '../../../ui/tree/MetadataTreeProvider';
 import { MetadataNode } from '../../../ui/tree/TreeNode';
 import { createTestProjectSecretStorage } from './projectSecrets';
+import { installFakeBuildPlatform } from './fakeExternalBuildPlatform';
 import { createPartialDumpFixture } from './partialDumpFixture';
 import { createLockWorkspace, EXAMPLE_CF_221, lockFixturePath } from './repositoryLockFixtures';
 import { createTempDir, removeTempDir } from './tempDirectory';
@@ -196,7 +197,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 73 прямых + 12 add-tools.
+ * вызываются. Без debug-контроллера возвращает 74 прямых + 12 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -1145,7 +1146,7 @@ for (const tool of ADD_CHILD_TOOL_NAMES) {
   });
 }
 
-// Явный перечень 73 прямых инструментов registerTools.
+// Явный перечень 74 прямых инструментов registerTools.
 export const DIRECT_TOOL_NAMES = [
   'onecdev_workspace_overview',
   'onecdev_search_metadata',
@@ -1172,6 +1173,7 @@ export const DIRECT_TOOL_NAMES = [
   'onecdev_create_epf',
   'onecdev_create_erf',
   'onecdev_validate_external_object',
+  'onecdev_build_external_object',
   'onecdev_epf_bsp_init',
   'onecdev_epf_bsp_add_command',
   'onecdev_form_info',
@@ -1463,6 +1465,40 @@ directAudit('onecdev_validate_external_object', 'cf', [
       objectPath: path.join(ctx.workspaceRoot, 'нет-такого.xml'),
     }) as { errors?: number };
     assert.strictEqual(data.errors, 1);
+  }),
+]);
+directAudit('onecdev_build_external_object', 'cf', [
+  success('build_external_object: сборка EPF через фейковый 1cv8', async (ctx) => {
+    const sourceDir = path.join(ctx.workspaceRoot, 'external-build-src');
+    fs.mkdirSync(sourceDir, { recursive: true });
+    const created = ctx.services.externalObjectService.createExternalDataProcessor({
+      name: 'АудитСборка',
+      outputDir: sourceDir,
+    });
+    const envPath = path.join(ctx.workspaceRoot, 'env.json');
+    const previousEnv = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf-8') : undefined;
+    installFakeBuildPlatform(ctx.workspaceRoot);
+    try {
+      const outputFile = path.join(ctx.workspaceRoot, 'external-build', 'АудитСборка.epf');
+      const data = await callOk(ctx, 'onecdev_build_external_object', {
+        objectPath: created.rootPath,
+        outputFile,
+      }) as { outcome?: string; changedFiles?: string[] };
+      assert.strictEqual(data.outcome, 'done');
+      assert.deepStrictEqual(data.changedFiles, [outputFile]);
+    } finally {
+      if (previousEnv === undefined) {
+        fs.rmSync(envPath, { force: true });
+      } else {
+        fs.writeFileSync(envPath, previousEnv, 'utf-8');
+      }
+    }
+  }),
+  error('build_external_object: отсутствующий объект', async (ctx) => {
+    await callError(ctx, 'onecdev_build_external_object', {
+      objectPath: path.join(ctx.workspaceRoot, 'нет-сборки.xml'),
+      outputFile: path.join(ctx.workspaceRoot, 'нет-сборки.epf'),
+    });
   }),
 ]);
 directAudit('onecdev_epf_bsp_init', 'cf', [

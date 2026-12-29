@@ -32,8 +32,8 @@
   содержимому в объём не входят — новые инструменты не пишут файлы, не вызывают post-mutation и не
   показывают UI. Тесты: `metadataSourceFiles.test.ts` (infra + резолвер, фикстуры CF/CFE и временные
   каталоги), `mcpSourceFileTools.test.ts` (MCP через `InMemoryTransport`, отказы, read-only/без UI),
-  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 73 прямых), `mcpNoUiAudit.test.ts`
-  и `support/mcpNoUiScenarios.ts` (матрица 99 = 73 прямых + 12 add + 14 debug, `DIRECT_TOOL_NAMES`, success/error сценарии),
+  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 74 прямых), `mcpNoUiAudit.test.ts`
+  и `support/mcpNoUiScenarios.ts` (матрица 100 = 74 прямых + 12 add + 14 debug, `DIRECT_TOOL_NAMES`, success/error сценарии),
   `configurationOperationGuardCommands.test.ts` (литерал `deps` с `sourceFiles`). Документация:
   [mcp-paths.md](../mcp-paths.md#68-файлы-исходных-метаданных) (§6, §6.8 — матрица, области, лимиты,
   BOM/EOL, запреты), `docs/change-recipes.md`, `docs/architecture.md` (`McpSourceFileTools`,
@@ -105,22 +105,22 @@
     подключение `instructions` и ресурса только в `V8McpServer.createSession()` (не в `registerTools()`,
     чтобы не менять мок-контракт тестов) — `ui/mcp/V8McpServer.ts`;
   - зеркало AI-каталога для webview — `infra/ai/AiMcpConfiguration.ts` (`EXTENSION_MCP_TOOLS`, сейчас
-    80 записей: одна `onecdev_add_metadata` вместо 45 корневых + дочерние и прямые, включая #351, #356 и #357;
+    81 запись: одна `onecdev_add_metadata` вместо 45 корневых + дочерние и прямые, включая #351, #355, #356 и #357;
     форма `AiMcpToolInfo` не меняется), тексты ролей — `infra/skills/AiSkillsInstaller.ts`
     (`onecdev_add_metadata` + `kind`, без «отдельного инструмента на каждый тип»);
   - бюджет каталога — жёсткий, проверяется тестом `mcpToolsListBudget.test.ts` на реальном
-    `@modelcontextprotocol/sdk` (`Client` + `InMemoryTransport`): **99 инструментов** в `tools/list`
-    (73 прямых + 1 корневой add `onecdev_add_metadata` + 11 дочерних + 14 debug), сериализованный
+    `@modelcontextprotocol/sdk` (`Client` + `InMemoryTransport`): **100 инструментов** в `tools/list`
+    (74 прямых + 1 корневой add `onecdev_add_metadata` + 11 дочерних + 14 debug), сериализованный
     `JSON.stringify(listTools)` в UTF-8 ≤ **80 000 байт**, сумма длин `description` ≤ **18 000**
     символов, одно `description` ≤ **300** символов; старых 45 имён `onecdev_add_<root>` в каталоге
     нет, `kind` в JSON Schema содержит все 45 значений `ROOT_ADD_KINDS`, guide-ресурс и `instructions`
     не входят в `tools/list` и не увеличивают его размер. Описания инструментов краткие и не дублируют
     общие правила; при превышении бюджета сокращаются формулировки, а не лимиты;
   - тесты при любом изменении каталога/описаний: `mcpToolsCatalog.test.ts` (golden `title`/`description`/
-    `schemaKeys` 73 прямых tools, дословно), `mcpToolsListBudget.test.ts` (99/80 КБ/18 000/300, enum,
+    `schemaKeys` 74 прямых tools, дословно), `mcpToolsListBudget.test.ts` (100/80 КБ/18 000/300, enum,
     отсутствие старых root-имён, детерминизм), `mcpGuideResource.test.ts` (`listResources`/`readResource`/
     `instructions` через реальный SDK), `mcpNoUiAudit.test.ts` + `support/mcpNoUiScenarios.ts` (матрица
-    99 = 73/12/14, новый инструмент без сценария роняет тест), `mcpAddTools.test.ts` (1 root + 11 дочерних,
+    100 = 74/12/14, новый инструмент без сценария роняет тест), `mcpAddTools.test.ts` (1 root + 11 дочерних,
     паритет с `EXTENSION_MCP_TOOLS`), а при правке текстов — `mcpSourceFileTools.test.ts` (точные
     `description`), `aiMcpConfiguration.test.ts`, `aiSkillsInstaller.test.ts`;
   - документация: [mcp-paths.md](../mcp-paths.md) (§6, §6.3 — `kind`/миграция со старых

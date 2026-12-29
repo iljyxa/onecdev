@@ -363,17 +363,25 @@ http://127.0.0.1:38481/mcp
 - `onecdev_workspace_overview` — быстрый обзор основной конфигурации и расширений: корни, имена, версии и счётчики объектов.
 - `onecdev_search_metadata` — поиск по части строки в предметных путях метаданных выбранной конфигурации; параметр `configuration` обязателен при нескольких корнях.
 - `onecdev_list_metadata` — список объектов группы или дочерних элементов по пути без `nodeId`.
-- `onecdev_get_properties` — все свойства объекта по предметному пути: текущие значения, `readonly`, допустимые enum/multiEnum-значения.
-- `onecdev_set_property_by_path` — безопасное изменение простого свойства по предметному пути.
+- `onecdev_get_properties` — все свойства узла (включая `readonly`) с enum/multiEnum и `notes`: `propertyKey`, `title`, `kind`, `currentValue`, `supportedBySetProperty`; типы меняются через `onecdev_list_available_types`/`onecdev_set_type`.
+- `onecdev_set_property_by_path` — безопасное изменение простого свойства по предметному пути с проверками enum/boolean/`readonly`; для `DefaultRoles` используйте `onecdev_add_default_role`/`onecdev_set_default_roles`.
 - `onecdev_list_available_types` — стандартные и конфигурационные типы для свойств `Тип`, `Источник`, `Тип параметра команды`; возвращает русское поле `value`, а для CFE показывает только собственные и заимствованные объекты.
 - `onecdev_set_type` — изменение типа реквизита, измерения, ресурса, колонки, константы, общего реквизита или параметра команды; принимает русские значения типа, длину и точность.
 - `onecdev_rename_metadata` — переименование объекта или дочернего элемента через общий XML-сервис.
 - `onecdev_add_metadata` — добавление корневого объекта метаданных; `kind` — русское название типа из enum (`Справочник`, `Документ`, `Общий макет`, …), `name`, при нескольких корнях `configuration`, для общего макета — `templateType`. Дочерние элементы добавляют отдельные `onecdev_add_*` (`attribute`, `tabular_section`, `column`, `command`, `template`, `dimension`, `resource`, `enum_value`, `addressing_attribute`, `url_template`, `method`); форма — `onecdev_add_form`. Полный каталог и правила — [docs/mcp-paths.md](./docs/mcp-paths.md#6-полный-список-mcp-инструментов), краткая справка для агента — MCP-ресурс `onecdev://guide/mcp-tools`.
 - `onecdev_remove_metadata` — удаление объекта или дочернего элемента по предметному пути.
 - `onecdev_execute_command` — ограниченный запуск разрешённых команд расширения (`onecdev.refresh`, `onecdev.importConfigurations`, `onecdev.updateChangedConfigurations`). `importConfigurations` выгружает конфигурации из базы в проект с перезаписью локальных исходников и требует `confirm: true`. `updateChangedConfigurations` загружает изменения проекта в базу. Обе команды принимают `configurations` (массив имён из `onecdev_workspace_overview`) или `all: true` (все кандидаты, для обновления — изменённые). Без них единственный кандидат выбирается автоматически, а при нескольких возвращается `invalid-selection` со списком `available`. После выбора целей импорт без подтверждения возвращает `decision-required` с готовым вызовом `decision.continueWith`, сохраняя исходники. Ответ содержит явный исход `outcome` (`done`/`no-changes`/`no-targets`/`busy`/`failed`/`invalid-selection`/`decision-required`) и `result` (успех при `done`/`no-changes`). При `busy` возвращается `heldBy` с именем выполняемой операции. Окно выбора из MCP не открывается.
-- `onecdev_get_environment` — настройки подключения проекта из `env.json` (`--ibconnection`, `--db-user`, `--path`, `--v8version`) и признак сохранённого пароля `dbPasswordSet`; сам пароль не возвращается.
-- `onecdev_set_environment` — запись несекретных настроек подключения в `env.json` (`ibConnection`, `dbUser`, `platformPath`, `v8Version`); чужие ключи и формат файла сохраняются, пароль сюда не пишется. Смена `ibConnection`/`dbUser` сбрасывает сохранённый пароль, `platformPath` и `v8Version` допустимы только из установленных платформ 1С.
-- `onecdev_set_db_password` — сохранение пароля подключения к базе в `SecretStorage` проекта; пустая строка очищает пароль (и legacy `--db-pwd`), значение не возвращается и не попадает в журнал.
+- `onecdev_get_environment` — настройки `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version` и `dbPasswordSet`; сам пароль не возвращается.
+- `onecdev_set_environment` — запись `ibConnection`, `dbUser`, `platformPath`, `v8Version` в `env.json` (прочие ключи и формат сохраняются; платформы — только установленные). Смена `ibConnection`/`dbUser` сбрасывает сохранённый пароль; пароль задаётся через `onecdev_set_db_password`.
+- `onecdev_set_db_password` — сохранение пароля базы в `SecretStorage` проекта; пустая строка очищает пароль и удаляет legacy `--db-pwd`; значение не возвращается, не логируется и в `env.json` не пишется.
+- `onecdev_repository_history` — история хранилища (версии, автор, дата, комментарий, метка, изменения) для корня, объекта, формы, макета или подсистемы; `beforeVersion` — следующая страница; только чтение.
+- `onecdev_create_epf` — создание XML-исходников внешней обработки EPF: корневой XML, `Ext` и `ObjectModule.bsl`.
+- `onecdev_create_erf` — создание XML-исходников внешнего отчёта ERF; `withSkd` добавляет основную СКД.
+- `onecdev_validate_external_object` — проверка XML внешней обработки/отчёта: `InternalInfo`, `Properties`, `ChildObjects`, ссылки и файлы.
+- `onecdev_build_external_object` — сборка `.epf`/`.erf` из XML-исходников через Конфигуратор 1С во временной файловой ИБ; `objectPath` — корневой XML или каталог, `outputFile`, `overwrite` разрешает замену. Возвращает `outcome: 'done'` и `changedFiles`; подключение к базе и `confirm` не требуются, пути — внутри workspace и одного проекта.
+- `onecdev_epf_bsp_init` — добавление регистрации БСП `СведенияОВнешнейОбработке` в `ObjectModule.bsl` и обработчика команды.
+- `onecdev_epf_bsp_add_command` — добавление команды БСП в `СведенияОВнешнейОбработке` и обработчик (серверный/клиентский/печатный).
+- `onecdev_add_help` — создание `Ext/Help.xml`, `Ext/Help/<lang>.html` и `IncludeHelpInContents` у форм.
 
 Предметные пути принимают русские группы и технические имена типов. Примеры:
 
