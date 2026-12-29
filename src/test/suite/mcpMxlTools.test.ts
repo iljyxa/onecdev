@@ -141,11 +141,30 @@ suite('MCP-инструменты MXL (#285)', () => {
         assert.ok(result.lines.join('\n').includes('NaN'));
       });
 
+      test('compile с позиционными ячейками даёт Template.xml без NaN и проходит validate', async () => {
+        const result = await read<MxlCompileResult>('onecdev_compile_mxl', {
+          definition: {
+            columns: 2,
+            areas: [
+              { name: 'Заголовок', rows: [{ cells: ['Товар', 'Артикул'] }] },
+              { name: 'Строка', rows: [{ cells: ['{Товар}', '{Артикул}'] }] },
+            ],
+          },
+        });
+        assert.deepStrictEqual(result.areas, ['Заголовок', 'Строка']);
+        const xml = fs.readFileSync(body, 'utf-8');
+        assert.ok(!xml.includes('NaN'), xml);
+        const indices = [...xml.matchAll(/<i>([^<]*)<\/i>/g)].map((match) => match[1]);
+        assert.deepStrictEqual(indices, ['0', '1', '0', '1']);
+        const validation = await read<MxlValidationResult>('onecdev_validate_mxl');
+        assert.strictEqual(validation.errors, 0, validation.lines.join('\n'));
+      });
+
       test('decompile возвращает DSL с данными тела макета', async () => {
         const result = await read<MxlDefinition>('onecdev_decompile_mxl');
         assert.strictEqual(result.columns, 5);
         assert.strictEqual(result.areas[0].name, 'Шапка');
-        assert.strictEqual(result.areas[0].rows[0].cells?.[0].param, 'Номер');
+        assert.strictEqual((result.areas[0].rows[0].cells?.[0] as { param?: string }).param, 'Номер');
       });
 
       test('compile меняет только Ext/Template.xml и передаёт этот путь шлюзу', async () => {

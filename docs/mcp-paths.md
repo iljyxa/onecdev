@@ -663,7 +663,7 @@ SDK): **99 инструментов** (73 прямых + 1 корневой add 
 | `onecdev_validate_subsystem` | Валидирует XML подсистемы и CommandInterface.xml. | `Подсистема.X.Y` |
 | `onecdev_mxl_info` | Сводка по `Ext/Template.xml`: области, параметры, текст, статистика. При отсутствии файла инструменты MXL возвращают ошибку с ожидаемым путём. | `Справочники.X.Макет.Y` / `ОбщиеМакеты.X` |
 | `onecdev_validate_mxl` | Валидирует `Ext/Template.xml` табличного документа: индексы (NaN/null/пустые), диапазоны строк и колонок, палитры, формулы, именованные области. | как `mxl_info` |
-| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="mxl")`; ошибка валидации указывает поле и ожидание. | как `mxl_info` |
+| `onecdev_compile_mxl` | Перезаписывает существующий `Ext/Template.xml` из JSON DSL. Компактная JSON Schema — в `tools/list`, полная схема с описаниями и примерами — в `onecdev_get_dsl_schema(kind="mxl")`; ошибка валидации указывает поле и ожидание. Ячейка строки — строка (текст) или объект с необязательным `col`: без явного `col` колонка берётся по позиции в списке `cells` (с 1), строка — `text`; `span`/`rowspan` считаются от вычисленной колонки и не сдвигают следующие ячейки. | как `mxl_info` |
 | `onecdev_decompile_mxl` | Возвращает JSON DSL по существующему MXL. | как `mxl_info` |
 | `onecdev_skd_info` | Сводка СКД: наборы, поля, итоги, параметры, варианты. | `Отчеты.X.Макет.ОсновнаяСхема` |
 | `onecdev_validate_skd` | Валидирует СКД Template.xml; вариант без `dcsset:settings` — ошибка. | как `skd_info` |
