@@ -415,7 +415,7 @@ suite('PropertyBuilder — характеризация перед декомп�
           value: { presentation: 'Push уведомления', values: [{ lang: 'ru', content: 'Push уведомления' }] },
           source: 'local', presentInXml: true,
         },
-        { key: 'Comment', title: 'Комментарий', kind: 'localizedString', value: { presentation: '', values: [] }, source: 'local', presentInXml: true },
+        { key: 'Comment', title: 'Комментарий', kind: 'string', value: '', readonly: false, source: 'local', presentInXml: true },
         { key: 'ObjectBelonging', title: 'Владение объектом', kind: 'string', value: '', readonly: true, source: 'local', presentInXml: false },
         { key: 'ExtendedConfigurationObject', title: 'Расширенный объект конфигурации', kind: 'string', value: '', readonly: true, source: 'local', presentInXml: false },
         { key: 'UseStandardCommands', title: 'Использовать стандартные команды', kind: 'boolean', value: false, source: 'local', presentInXml: true },
@@ -470,7 +470,7 @@ suite('PropertyBuilder — характеризация перед декомп�
       assert.deepStrictEqual(shallow, [
         { key: 'Name', kind: 'string', section: 'Основные' },
         { key: 'Synonym', kind: 'localizedString', section: 'Основные' },
-        { key: 'Comment', kind: 'localizedString', section: 'Основные' },
+        { key: 'Comment', kind: 'string', section: 'Основные' },
         { key: 'ObjectPresentation', kind: 'localizedString', section: 'Основные' },
         { key: 'ExtendedObjectPresentation', kind: 'localizedString', section: 'Основные' },
         { key: 'ListPresentation', kind: 'localizedString', section: 'Основные' },
@@ -547,7 +547,7 @@ suite('PropertyBuilder — характеризация перед декомп�
       assert.deepStrictEqual(shallow, [
         { key: 'Name', kind: 'string', section: 'Основные' },
         { key: 'Synonym', kind: 'localizedString', section: 'Основные' },
-        { key: 'Comment', kind: 'localizedString', section: 'Основные' },
+        { key: 'Comment', kind: 'string', section: 'Основные' },
         { key: 'ObjectPresentation', kind: 'localizedString', section: 'Основные' },
         { key: 'ExtendedObjectPresentation', kind: 'localizedString', section: 'Основные' },
         { key: 'ListPresentation', kind: 'localizedString', section: 'Основные' },
@@ -603,7 +603,7 @@ suite('PropertyBuilder — характеризация перед декомп�
       assert.deepStrictEqual(shallow, [
         { key: 'Name', kind: 'string', section: null },
         { key: 'Synonym', kind: 'localizedString', section: null },
-        { key: 'Comment', kind: 'localizedString', section: null },
+        { key: 'Comment', kind: 'string', section: null },
         { key: 'UseStandardCommands', kind: 'boolean', section: null },
         { key: 'EditType', kind: 'enum', section: null },
         // Секция «Формы» появилась у всех видов, а не только у справочника и

@@ -40,7 +40,7 @@ export function validateMetadataPropertyValues(xml: string): PropertyValueIssue[
         continue;
       }
 
-      if (containsLocalizedItem(inner) && !isLocalizedPropertyTag(tag)) {
+      if (containsLocalizedItem(inner) && !LOCALIZED_PROPERTY_TAGS.has(tag)) {
         issues.push({
           severity: 'error',
           code: 'localized-string-not-allowed',
@@ -85,12 +85,6 @@ function collectPropertiesBlocks(xml: string): string[] {
 
 function containsLocalizedItem(inner: string): boolean {
   return /<v8:item\b|<v8:content\b/.test(inner);
-}
-
-function isLocalizedPropertyTag(tag: string): boolean {
-  // Comment в XDTO — xs:string; в UI-реестре он ещё числится локализованным
-  // до исправления писателя (#339), поэтому валидатор не наследует эту ошибку.
-  return tag !== 'Comment' && LOCALIZED_PROPERTY_TAGS.has(tag);
 }
 
 function stripNamespace(tag: string): string {
