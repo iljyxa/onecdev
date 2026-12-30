@@ -10,13 +10,14 @@ export function registerDbCommands(
   services: CommandServices,
   debugController?: DebugSessionController,
 ): void {
-  const controller = services.debugSessionController ?? debugController;
-  if (controller) {
+  const resolveController = (): DebugSessionController | undefined =>
+    services.debugSessionController ?? debugController;
+  if (resolveController()) {
     context.subscriptions.push(
-      vscode.commands.registerCommand('onecdev.debug.start', () => controller.start()),
-      vscode.commands.registerCommand('onecdev.debug.importAdapter', () => controller.importAdapter()),
-      vscode.commands.registerCommand('onecdev.debug.handoffToAgent', () => controller.handOffToAgent()),
-      vscode.commands.registerCommand('onecdev.debug.revokeHandoff', () => controller.revokeHandoff()),
+      vscode.commands.registerCommand('onecdev.debug.start', () => resolveController()?.start()),
+      vscode.commands.registerCommand('onecdev.debug.importAdapter', () => resolveController()?.importAdapter()),
+      vscode.commands.registerCommand('onecdev.debug.handoffToAgent', () => resolveController()?.handOffToAgent()),
+      vscode.commands.registerCommand('onecdev.debug.revokeHandoff', () => resolveController()?.revokeHandoff()),
     );
   }
   context.subscriptions.push(

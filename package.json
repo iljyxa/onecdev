@@ -1048,7 +1048,7 @@
         },
         {
           "command": "onecdev.revealActiveModule",
-          "when": "editorLangId == bsl && resourceScheme == file",
+          "when": "editorLangId == bsl && resourceScheme == file && workspaceFolderCount > 0",
           "group": "1_modification@7"
         },
         {

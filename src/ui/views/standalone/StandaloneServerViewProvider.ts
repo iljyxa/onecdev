@@ -19,15 +19,24 @@ export class StandaloneServerViewProvider implements vscode.Disposable {
   static readonly viewType = 'onecdevStandaloneServerPanel';
 
   private panel: vscode.WebviewPanel | undefined;
+  private service: StandaloneServerService;
 
   constructor(
-    private readonly service: StandaloneServerService,
+    service: StandaloneServerService,
     private readonly outputChannel: vscode.OutputChannel,
     private readonly onDidSave: () => void,
     private readonly extensionUri: vscode.Uri
-  ) {}
+  ) {
+    this.service = service;
+  }
 
-  show(): void {
+  /**
+   * Открывает форму для сервиса выбранного проекта. Сервис фиксируется на всё
+   * время работы панели до следующего открытия, чтобы сохранение не ушло в
+   * проект, который был первым при активации окна.
+   */
+  show(service: StandaloneServerService = this.service): void {
+    this.service = service;
     if (this.panel) {
       this.panel.reveal(vscode.ViewColumn.Active);
       this.postState(this.service.getSettingsSnapshot(false));

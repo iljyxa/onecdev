@@ -273,6 +273,7 @@ export class ProjectContextRuntime implements ProjectContext {
       registry: new DebugSessionRegistry(path.join(debugRoot, 'sessions')),
       infoBases: new InfoBaseRegistryService(),
     });
+    this.debugSessionController.registerEvents({ subscriptions: this.subscriptions });
 
     this.subsystemXmlService = new SubsystemXmlService();
     this.exchangePlanContentService = new ExchangePlanContentService();

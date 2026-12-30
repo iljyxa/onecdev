@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { isPathInsideRoot } from '../../infra/fs/PathKey';
+import { isPathInsideConfigurationRoot, isPathInsideRoot } from '../../infra/fs/PathKey';
 import { RepositoryService } from '../../infra/repository/RepositoryService';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 
@@ -52,6 +52,16 @@ suite('PathKey.isPathInsideRoot — границы пути проекта (issu
   test('платформа по умолчанию — текущая ОС', () => {
     const root = path.join(os.tmpdir(), 'onecdev-boundary');
     assert.strictEqual(isPathInsideRoot(root, path.join(root, 'src', 'cf')), true);
+  });
+
+  test('isPathInsideConfigurationRoot проверяет файл относительно каталога Configuration.xml', () => {
+    const configXml = '/a/project/src/cf/Configuration.xml';
+    assert.strictEqual(isPathInsideConfigurationRoot(configXml, '/a/project/src/cf/Catalogs/X.xml', 'linux'), true);
+    assert.strictEqual(isPathInsideConfigurationRoot(configXml, '/a/project/src/cfe/EVOLC/X.xml', 'linux'), false);
+    assert.strictEqual(
+      isPathInsideConfigurationRoot('C:\\project\\src\\cf\\Configuration.xml', 'c:\\project\\src\\cf\\Catalogs\\X.xml', 'win32'),
+      true
+    );
   });
 });
 

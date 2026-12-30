@@ -58,6 +58,10 @@ export function slashPathKey(filePath: string, platform: NodeJS.Platform = proce
 
 const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
+function pathImplementationFor(filePath: string, platform: NodeJS.Platform): typeof path.win32 {
+  return platform === 'win32' || WINDOWS_ABSOLUTE_PATH.test(filePath) ? path.win32 : path.posix;
+}
+
 /**
  * Принадлежит ли путь корню проекта: сам корень и его потомки. Сравнение по
  * сегментам, а не по строковому префиксу: `/a/project-other` не потомок `/a/project`.
@@ -68,7 +72,7 @@ export function isPathInsideRoot(
   candidate: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
-  const pathImpl = platform === 'win32' || WINDOWS_ABSOLUTE_PATH.test(root) ? path.win32 : path.posix;
+  const pathImpl = pathImplementationFor(root, platform);
   const rootKey = fileNameKey(pathImpl.resolve(root), platform);
   const candidateKey = fileNameKey(pathImpl.resolve(candidate), platform);
   if (rootKey === candidateKey) {
@@ -76,4 +80,14 @@ export function isPathInsideRoot(
   }
   const prefix = rootKey.endsWith(pathImpl.sep) ? rootKey : `${rootKey}${pathImpl.sep}`;
   return candidateKey.startsWith(prefix);
+}
+
+/** Принадлежит ли файл каталогу конфигурации, чей XML лежит в `configXmlPath`. */
+export function isPathInsideConfigurationRoot(
+  configXmlPath: string,
+  candidate: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const pathImpl = pathImplementationFor(configXmlPath, platform);
+  return isPathInsideRoot(pathImpl.dirname(configXmlPath), candidate, platform);
 }

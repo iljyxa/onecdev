@@ -4,11 +4,17 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DocumentSymbolRequest, State } from 'vscode-languageclient/node';
+import { BslDiagnosticsBaselineService } from '../../infra/bsl/BslDiagnosticsBaselineService';
+import { BslAnalyzerConfigService } from '../../infra/environment/BslAnalyzerConfigService';
 import {
   BSL_BASELINE_REFRESH_ATTEMPTS,
   refreshBaselineDiagnostics,
 } from '../../lsp/BslBaselineRefresh';
 import { LspManager } from '../../lsp/LspManager';
+import {
+  registerBslBaselineCommands,
+  type BslBaselineCommandServices,
+} from '../../ui/commands/bsl/BslBaselineCommands';
 
 suite('LspManager — обновление диагностик после изменения baseline BSL Analyzer', () => {
   const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-lsp-manager-'));
@@ -30,29 +36,69 @@ suite('LspManager — обновление диагностик после из�
     logs.length = 0;
   });
 
-  test('меню BSL Analyzer вызывает настройку baseline', async () => {
-    const calls: string[] = [];
-    const menuOutput = { ...output, show: () => { calls.push('log'); } };
+  test('меню BSL Analyzer вызывает реальную настройку baseline во временном проекте', async () => {
+    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-lsp-baseline-config-'));
+    const configPath = path.join(projectRoot, 'bsl-analyzer.toml');
+    fs.writeFileSync(configPath, '[source]\nroot = "src"\n');
+    let logShown = 0;
+    const menuOutput = { ...output, show: () => { logShown += 1; } };
     const manager = new LspManager(context, menuOutput);
     const originalPick = vscode.window.showQuickPick;
-    const originalExecute = vscode.commands.executeCommand;
+    const originalWarning = vscode.window.showWarningMessage;
+    const originalInformation = vscode.window.showInformationMessage;
+    const originalError = vscode.window.showErrorMessage;
+    const commandContext = { subscriptions: [] } as unknown as vscode.ExtensionContext;
+    const errors: string[] = [];
     let choice = 'baseline';
     try {
-      vscode.window.showQuickPick = ((items: readonly vscode.QuickPickItem[]) =>
-        Promise.resolve(items.find(item => item.label.includes(choice)))) as unknown as typeof vscode.window.showQuickPick;
-      vscode.commands.executeCommand = ((command: string) => {
-        calls.push(command);
+      const lspManager: BslBaselineCommandServices['lspManager'] = {
+        mode: 'bsl-analyzer',
+        isAnalyzerRunning: () => true,
+        notifyBaselineChanged: () => Promise.resolve(),
+        notifyConfigChanged: () => Promise.resolve(),
+      };
+      const services: BslBaselineCommandServices = {
+        bslBaselineService: new BslDiagnosticsBaselineService(projectRoot, output, {
+          describeBinary: () => ({ execPath: '', custom: false, installedVersion: undefined }),
+        }),
+        lspManager,
+        bslAnalyzerConfigService: new BslAnalyzerConfigService(projectRoot, output),
+        treeProvider: { getEntries: () => [] },
+        outputChannel: output,
+      };
+      registerBslBaselineCommands(commandContext, services);
+      vscode.window.showQuickPick = ((items: readonly vscode.QuickPickItem[], options?: vscode.QuickPickOptions) => {
+        if (options?.title === 'BSL Language Server') {
+          return Promise.resolve(items.find(item => item.label.includes(choice)));
+        }
+        return Promise.resolve(items[0]);
+      }) as unknown as typeof vscode.window.showQuickPick;
+      vscode.window.showWarningMessage = (...args: unknown[]) => Promise.resolve(args[2]);
+      vscode.window.showInformationMessage = () => Promise.resolve(undefined);
+      vscode.window.showErrorMessage = (message: unknown) => {
+        errors.push(String(message));
         return Promise.resolve(undefined);
-      }) as typeof vscode.commands.executeCommand;
+      };
+
       await (manager as unknown as { showMenu(): Promise<void> }).showMenu();
-      assert.deepStrictEqual(calls, ['onecdev.bslBaseline.configure']);
+      assert.deepStrictEqual(errors, []);
+      const configured = fs.readFileSync(configPath, 'utf8');
+      assert.ok(configured.startsWith('[source]\nroot = "src"\n'));
+      assert.ok(configured.includes('[diagnostics.baseline]\npath = "baseline.json"\n'));
+
       choice = 'лог';
       await (manager as unknown as { showMenu(): Promise<void> }).showMenu();
-      assert.deepStrictEqual(calls, ['onecdev.bslBaseline.configure', 'log']);
+      assert.strictEqual(logShown, 1);
     } finally {
       vscode.window.showQuickPick = originalPick;
-      vscode.commands.executeCommand = originalExecute;
+      vscode.window.showWarningMessage = originalWarning;
+      vscode.window.showInformationMessage = originalInformation;
+      vscode.window.showErrorMessage = originalError;
+      for (const disposable of commandContext.subscriptions) {
+        disposable.dispose();
+      }
       manager.dispose();
+      fs.rmSync(projectRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 

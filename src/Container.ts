@@ -52,6 +52,8 @@ import { OnecRepositoryContentProvider, ONEC_REPOSITORY_SCHEME } from './ui/git/
 import { FileCompareController } from './ui/commands/fileCompare/FileCompareController';
 import { pathKey } from './infra/fs/PathKey';
 import { BslAnalyzerRootTracker, formatServiceExcludeLog } from './infra/environment';
+import { DebugSessionRouter } from './ui/debug/DebugSessionRouter';
+import type { DebugSessionController } from './ui/debug/DebugSessionController';
 import {
   ProjectContextRuntime,
   createNoopProjectHooks,
@@ -293,7 +295,7 @@ export class Container {
     if (this.closed) {
       return;
     }
-    primary.debugSessionController.register(this.context);
+    new DebugSessionRouter((folder) => this.debugControllerForFolder(folder)).register(this.context);
     const pinned = this.mcpPinnedContext();
     if (pinned && pinned !== primary) {
       await pinned.ready;
@@ -842,6 +844,16 @@ export class Container {
       vscode.window.registerFileDecorationProvider(this.gitMetadataDecorationProvider),
       this.gitMetadataDecorationProvider
     );
+  }
+
+  private debugControllerForFolder(folder: vscode.WorkspaceFolder | undefined): DebugSessionController | undefined {
+    if (!folder) {
+      return this.primaryContext?.debugSessionController;
+    }
+    const owner = this.workspaceProjects.ownerOf(folder.uri);
+    return owner && !owner.closing
+      ? (owner as ProjectContextRuntime).debugSessionController
+      : undefined;
   }
 
   private requirePrimary(): ProjectContextRuntime {

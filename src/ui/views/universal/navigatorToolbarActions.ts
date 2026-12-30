@@ -1,6 +1,5 @@
-import * as path from 'path';
 import * as vscode from 'vscode';
-import { isPathInsideRoot } from '../../../infra/fs/PathKey';
+import { isPathInsideConfigurationRoot } from '../../../infra/fs/PathKey';
 import type { MetadataTreeProvider } from '../../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../tree/TreeNode';
 import { buildNodeKey } from './nodeDtoBuilder';
@@ -102,7 +101,7 @@ export async function pickToolbarConfigurationRoot(tree: MetadataTreeProvider, s
   }
   const active = vscode.window.activeTextEditor?.document.uri;
   if (active?.scheme === 'file') {
-    const matching = roots.filter(root => isPathInsideRoot(path.dirname(root.xmlPath), active.fsPath));
+    const matching = roots.filter(root => isPathInsideConfigurationRoot(root.xmlPath, active.fsPath));
     if (matching.length === 1) {
       return matching[0];
     }
