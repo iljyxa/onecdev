@@ -523,6 +523,37 @@ suite('ProjectPathGuard — владение путём и вложенная п
     );
   });
 
+  test('алиас родительского корня длиннее физического вложенного не перебивает владельца', async function () {
+    const actualParent = path.join(parent, 'actual-parent');
+    const nestedRoot = path.join(actualParent, 'nested');
+    fs.mkdirSync(nestedRoot, { recursive: true });
+    const aliasParent = path.join(parent, 'very-long-alias-to-parent-project');
+    try {
+      // На Windows junction не требует прав администратора, в отличие от symlink.
+      fs.symlinkSync(actualParent, aliasParent, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      this.skip();
+      return;
+    }
+    await projects.updateFolders([
+      workspaceFolderOf(aliasParent, 0),
+      workspaceFolderOf(nestedRoot, 1),
+    ]);
+    const [parentContext, nestedContext] = projects.list();
+    assert.match(
+      checkProjectWriteTarget(projects.list(), parentContext, path.join(aliasParent, 'nested', 'File.xml')) ?? '',
+      /принадлежит проекту/u
+    );
+    assert.match(
+      checkProjectWriteTarget(projects.list(), parentContext, path.join(nestedRoot, 'File.xml')) ?? '',
+      /принадлежит проекту/u
+    );
+    assert.strictEqual(
+      checkProjectWriteTarget(projects.list(), nestedContext, path.join(nestedRoot, 'File.xml')),
+      undefined
+    );
+  });
+
   test('вложенная папка, добавленная во время операции, обрывает замену каталога до записи', async () => {
     const contextA = projects.list()[0];
     const targetDir = path.join(rootA, 'src', 'cf');
