@@ -275,6 +275,60 @@ suite('WorkspaceProjects — владение, удаление и повтор�
     await projects.close();
   });
 
+  test('повторное открытие перенаправленного алиаса не создаёт второй контекст', async function () {
+    const alias = path.join(parent, 'redirected-alias');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    try {
+      // На Windows junction не требует прав администратора, в отличие от symlink.
+      fs.symlinkSync(projectA, alias, linkType);
+    } catch {
+      this.skip();
+      return;
+    }
+    const created: FakeContext[] = [];
+    const projects = new WorkspaceProjects((folder, id) => {
+      const context = createFakeContext(folder, id);
+      created.push(context);
+      return context;
+    });
+    try {
+      await projects.updateFolders([workspaceFolderOf(alias, 0)]);
+      assert.deepStrictEqual(projects.list().map((context) => context.folder.uri.fsPath), [alias]);
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml')))?.folder.uri.fsPath,
+        alias
+      );
+
+      await projects.updateFolders([]);
+      assert.deepStrictEqual(projects.list(), []);
+      assert.strictEqual(created[0].closeCalls(), 1);
+
+      fs.rmSync(alias, { recursive: true, force: true });
+      fs.symlinkSync(outsideC, alias, linkType);
+      await projects.updateFolders([workspaceFolderOf(alias, 0), workspaceFolderOf(outsideC, 1)]);
+      assert.deepStrictEqual(projects.list().map((context) => context.folder.uri.fsPath), [alias]);
+      assert.strictEqual(created.length, 2);
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(outsideC, 'file.xml')))?.folder.uri.fsPath,
+        alias
+      );
+      assert.strictEqual(projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml'))), undefined);
+
+      // Перенаправление уже открытого алиаса тоже не создаёт второй контекст.
+      fs.rmSync(alias, { recursive: true, force: true });
+      fs.symlinkSync(projectA, alias, linkType);
+      await projects.updateFolders([workspaceFolderOf(alias, 0), workspaceFolderOf(projectA, 1)]);
+      assert.deepStrictEqual(projects.list().map((context) => context.folder.uri.fsPath), [alias]);
+      assert.strictEqual(created.length, 2);
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml')))?.folder.uri.fsPath,
+        alias
+      );
+    } finally {
+      await projects.close();
+    }
+  });
+
   test('ownerOf выбирает владельца по физическим путям при alias и вложенном alias', async () => {
     const aliasParent = path.join(parent, 'alias-parent');
     const aliasNested = path.join(parent, 'alias-nested');
