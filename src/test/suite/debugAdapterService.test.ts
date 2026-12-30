@@ -80,7 +80,17 @@ function assetUrl(rid: string, tag: string): string {
   return `https://example.test/${rid}-${tag}.zip`;
 }
 
-type FakeRoutes = Record<string, Buffer | string | Error | undefined>;
+interface RawRejection { readonly raw: unknown }
+type FakeRoute = Buffer | string | Error | RawRejection | undefined;
+type FakeRoutes = Record<string, FakeRoute>;
+
+function rawReject(raw: unknown): RawRejection {
+  return { raw };
+}
+
+function isRawRejection(route: FakeRoute): route is RawRejection {
+  return typeof route === 'object' && 'raw' in route;
+}
 
 function fakeDownload(routes: FakeRoutes): { download: AdapterDownload; calls: string[] } {
   const calls: string[] = [];
@@ -89,6 +99,10 @@ function fakeDownload(routes: FakeRoutes): { download: AdapterDownload; calls: s
     const route = routes[url];
     if (route === undefined) { return Promise.reject(new Error(`Неожиданный URL: ${url}`)); }
     if (route instanceof Error) { return Promise.reject(route); }
+    if (isRawRejection(route)) {
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- проверяем ветку диагностики для не-Error.
+      return Promise.reject(route.raw);
+    }
     return Promise.resolve(Readable.from([Buffer.isBuffer(route) ? route : Buffer.from(route)]));
   };
   return { download, calls };
@@ -177,6 +191,9 @@ suite('DebugAdapterService: управляемая установка адапт
   }
 
   test('первый запуск ставит последний релиз, повторный использует кэш без сети', async () => {
+    const defaults = new DebugAdapterService({ storageDir: path.join(root, 'default-storage'), outputChannel });
+    assert.strictEqual(defaults.status().managed, true);
+    assert.strictEqual(defaults.status().custom, false);
     const linuxZip = adapterZip('OnecDebugAdapter', 'linux-apphost');
     const linuxRoutes = fakeDownload({
       [ADAPTER_RELEASE_API]: releasePayload('v0.4.1', { rid: 'linux-x64', zip: linuxZip }),
@@ -236,6 +253,11 @@ suite('DebugAdapterService: управляемая установка адапт
     const errorsBefore = errorMessages.length;
     assert.equal(await network.checkForUpdate(true), false);
     assert.ok(errorMessages.slice(errorsBefore).some(message => message.includes('Нет сети')));
+    const rawNetwork = service('linux', 'x64', fakeDownload({
+      [ADAPTER_RELEASE_API]: rawReject('сырой сбой сети'),
+    }).download, path.join(root, 'raw-network'));
+    assert.equal(await rawNetwork.checkForUpdate(true), false);
+    assert.ok(errorMessages.some(message => message.includes('сырой сбой сети')));
 
     const correctZip = adapterZip('OnecDebugAdapter', 'right');
     const wrongZip = adapterZip('OnecDebugAdapter', 'wrong');
@@ -252,6 +274,14 @@ suite('DebugAdapterService: управляемая установка адапт
     });
     const missingAsset = service('linux', 'x64', missingAssetRoutes.download, path.join(root, 'missing-asset'));
     await assert.rejects(missingAsset.ensure(signal(), noopReport), /нет сборки/);
+
+    const freshRoutes = fakeDownload({
+      [ADAPTER_RELEASE_API]: releasePayload('v0.5.0', { rid: 'linux-x64', zip: correctZip }),
+    });
+    const fresh = service('linux', 'x64', freshRoutes.download, path.join(root, 'fresh'));
+    infoAnswer = 'Пропустить';
+    assert.equal(await fresh.checkForUpdate(false), false);
+    assert.ok(infoMessages.some(message => message.includes('Доступна новая версия') && message.includes('не установлена')));
 
     const invalidJson = service('linux', 'x64', fakeDownload({ [ADAPTER_RELEASE_API]: '{bad' }).download, path.join(root, 'bad-json'));
     await assert.rejects(invalidJson.ensure(signal(), noopReport), /некорректный JSON/);
@@ -385,6 +415,12 @@ suite('DebugAdapterService: управляемая установка адапт
     const releasedTwice = adapter.beginSession();
     releasedTwice();
     releasedTwice();
+    const abortedWait = new AbortController();
+    abortedWait.abort();
+    await assert.rejects(
+      (adapter as unknown as { waitForNoActiveSessions(value: AbortSignal): Promise<void> }).waitForNoActiveSessions(abortedWait.signal),
+      /отменено/,
+    );
 
     const v3Zip = adapterZip('OnecDebugAdapter', 'v3');
     routes[ADAPTER_RELEASE_API] = releasePayload('v0.6.0', { rid: 'linux-x64', zip: v3Zip });
@@ -397,6 +433,13 @@ suite('DebugAdapterService: управляемая установка адапт
     routes[assetUrl('linux-x64', 'v0.6.0')] = adapterZip('OnecDebugAdapter', 'corrupt');
     assert.equal(await adapter.checkForUpdate(true), false);
     assert.strictEqual(adapter.installedVersion, '0.5.0');
+
+    const v4Zip = adapterZip('OnecDebugAdapter', 'v4');
+    routes[ADAPTER_RELEASE_API] = releasePayload('v0.7.0', { rid: 'linux-x64', zip: v4Zip });
+    routes[assetUrl('linux-x64', 'v0.7.0')] = rawReject('сырой сбой обновления');
+    assert.equal(await adapter.checkForUpdate(false), false);
+    assert.strictEqual(adapter.installedVersion, '0.5.0');
+    assert.ok(errorMessages.some(message => message.includes('сырой сбой обновления')));
 
     infoAnswer = 'Обновить';
     progressReports.length = 0;

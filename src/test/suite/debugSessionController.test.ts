@@ -301,6 +301,20 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(await resolve(debugProfile(),{...folder,uri:vscode.Uri.parse('untitled:other')}),undefined);
   });
 
+  test('сбой запуска процесса после аренды освобождает аренду и сессию', async () => {
+    const prepared = await resolve(debugProfile());
+    assert.ok(prepared);
+    const adapter = (controller as unknown as { deps: { adapter: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.adapter;
+    const originalEnsure = adapter.ensure;
+    adapter.ensure = () => Promise.resolve('\0');
+    try {
+      await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared, 'spawn-fail')));
+      assert.strictEqual(registry.get('spawn-fail'), undefined);
+    } finally {
+      adapter.ensure = originalEnsure;
+    }
+  });
+
   supportedTest('отмена после создания сессии прекращает процесс, чужой тип не останавливается',async()=>{
     const abort=new AbortController();
     let bound:vscode.DebugSession|undefined;

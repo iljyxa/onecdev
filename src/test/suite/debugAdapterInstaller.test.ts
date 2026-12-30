@@ -15,6 +15,7 @@ import {
   importedAdapterAsset,
   normalizeAdapterVersion,
   selectAdapterAsset,
+  validateAdapterAsset,
   type AdapterAsset,
 } from '../../infra/debug/AdapterManifest';
 import { parseAdapterRelease } from '../../infra/debug/AdapterRelease';
@@ -127,6 +128,22 @@ suite('Доставка отладчика BSL', () => {
     });
     assert.strictEqual(importedAdapterAsset('linux-x64', sha, '/tmp/archive.zip').version, `imported-${sha.slice(0, 12)}`);
     assert.strictEqual(importedAdapterAsset('linux-x64', sha, '/tmp/onec-debug-adapter-linux-x64-..zip').version, `imported-${sha.slice(0, 12)}`);
+
+    const noisyRelease = {
+      tag_name: 'v0.5.1',
+      assets: [
+        null, 'bad', [], { name: 42 }, { name: 'other.zip' },
+        { name: 'onec-debug-adapter-linux-x64-v0.5.1.tar' },
+        release.assets[1],
+      ],
+    };
+    assert.strictEqual(parseAdapterRelease(noisyRelease, 'linux', 'x64').version, '0.5.1');
+
+    assert.throws(() => validateAdapterAsset(null as unknown as AdapterAsset), /манифест/);
+    assert.throws(() => validateAdapterAsset([] as unknown as AdapterAsset), /манифест/);
+    assert.throws(() => validateAdapterAsset('bad' as unknown as AdapterAsset), /манифест/);
+    assert.throws(() => validateAdapterAsset({ ...asset(), url: 42 as unknown as string }), /манифест/);
+    assert.throws(() => validateAdapterAsset({ ...asset(), url: 'https://user@example.test/a.zip' }), /манифест/);
   });
 
   test('win-x64: импорт ZIP с .exe, проверка кэша и офлайн-переиспользование', async () => {
