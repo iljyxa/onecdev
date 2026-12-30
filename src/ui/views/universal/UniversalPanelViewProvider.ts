@@ -447,7 +447,9 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
 
     if (msg.type === 'command') {
-      await this.handleCommand(msg.command ?? '', msg.payload);
+      // Проект фиксируется до первого await: переключение во время проверки
+      // команды не должно переносить уже принятое действие в другой проект.
+      await this.handleCommand(msg.command ?? '', msg.payload, this.activeProjectId);
       return;
     }
 
@@ -467,28 +469,28 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (!node || !isNativeFormMenuNode(node)) {return;}
     const actions = collectNodeActions(node, { getEntries: () => this.services.treeProvider.getEntries() });
     if (actions.some((action) => action.command === actionId)) {
-      await this.executeNodeAction(node, actionId);
+      await this.executeNodeAction(node, actionId, this.activeProjectId);
     }
   }
 
-  private async executeNodeAction(node: MetadataNode, actionId: string): Promise<void> {
-    await this.executeCommand(actionId, node);
+  private async executeNodeAction(node: MetadataNode, actionId: string, projectId: string): Promise<void> {
+    await this.executeCommand(actionId, projectId, node);
     if (!PASSIVE_NODE_ACTIONS.has(actionId)) {
       this.services.refreshActionsView();
     }
   }
 
-  private async handleCommand(command: string, payload?: unknown): Promise<void> {
+  private async handleCommand(command: string, payload: unknown, projectId: string): Promise<void> {
     const p = payload as { nodeId?: string; actionId?: string } | undefined;
 
     // Выбор узла
     if (command === 'selectNode' && p?.nodeId) {
-      await this.selectNode(p.nodeId);
+      await this.selectNode(p.nodeId, projectId);
       return;
     }
 
     if (command === 'nodeDefault' && p?.nodeId) {
-      await this.executeNodeDefault(p.nodeId);
+      await this.executeNodeDefault(p.nodeId, projectId);
       return;
     }
 
@@ -501,14 +503,14 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (command === 'executeNodeAction' && p?.nodeId && p.actionId) {
       const node = this.nodeById.get(p.nodeId);
       if (node) {
-        await this.executeNodeAction(node, p.actionId);
+        await this.executeNodeAction(node, p.actionId, projectId);
       }
       return;
     }
 
     // Остальные команды — через единый guarded-gateway (S2)
     const node = p?.nodeId ? this.nodeById.get(p.nodeId) : undefined;
-    await this.executeCommand(command, node);
+    await this.executeCommand(command, projectId, node);
   }
 
   private async handleRequest(name: string, _requestId: string, payload?: unknown): Promise<void> {
@@ -666,7 +668,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
 
   // ── Выбор узла ──
 
-  private async selectNode(nodeId: string): Promise<void> {
+  private async selectNode(nodeId: string, projectId: string): Promise<void> {
     const nodeKey = this.nodeKeyById.get(nodeId);
     if (!nodeKey) {return;}
 
@@ -677,7 +679,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (!node) {return;}
     this.selectPropertiesNode(node);
     if (node.command) {
-      await this.executeCommand(node.command.command, node, { preserveFocus: true });
+      await this.executeCommand(node.command.command, projectId, node, { preserveFocus: true });
     }
   }
 
@@ -693,14 +695,14 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     void Promise.all(updates).then(undefined, () => undefined);
   }
 
-  private async executeNodeDefault(nodeId: string): Promise<void> {
+  private async executeNodeDefault(nodeId: string, projectId: string): Promise<void> {
     const node = this.nodeById.get(nodeId);
     if (!node?.xmlPath) {
       return;
     }
     // Двойной клик по подсистеме открывает полноценный редактор (состав, дочерние подсистемы).
     if (node.nodeKind === 'Subsystem') {
-      await this.executeCommand('onecdev.openSubsystemEditor', node);
+      await this.executeCommand('onecdev.openSubsystemEditor', projectId, node);
       return;
     }
     this.selectPropertiesNode(node);
@@ -711,15 +713,19 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.services.selectPropertiesNode(node.xmlPath && !node.hidePropertiesCommand ? node : undefined);
   }
 
-  private async executeCommand(command: string, node?: MetadataNode, options?: Record<string, unknown>): Promise<void> {
+  private async executeCommand(
+    command: string,
+    projectId: string,
+    node?: MetadataNode,
+    options?: Record<string, unknown>,
+  ): Promise<void> {
     if (!(await this.isWebviewCommandAllowed(command))) {
       this.services.log?.(`[webview][guard] Отклонена команда из webview: ${command}`);
       return;
     }
-    const projectId = this.activeProjectId;
     try {
       if (this.services.projects?.executeCommand) {
-        // Команда без узла выполняется в проекте, показанном в момент сообщения.
+        // Container сам отбрасывает устаревшее действие, если выбор проекта уже сменился.
         await this.services.projects.executeCommand(projectId, command, node, options);
         return;
       }
