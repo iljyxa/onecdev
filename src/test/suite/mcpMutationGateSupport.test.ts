@@ -142,7 +142,7 @@ suite('McpMutationGate.assertMetadataEditable — issue #22 (флаг «изме
   });
 });
 
-// Фикстура реальна (example/2.21 + example/support/changes-forbidden), поэтому
+// Фикстура реальна (example/2.20 + example/support/changes-forbidden), поэтому
 // файл не трогает XML на диске — sanity-проверка, что тесты выше не портят
 // исходные объекты example/ (mutable state исключён самим API assertMetadataEditable,
 // но явная проверка защищает от будущих регрессий сигнатуры метода).

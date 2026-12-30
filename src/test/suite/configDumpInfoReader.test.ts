@@ -32,11 +32,12 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
     assert.strictEqual(map.has('AccumulationRegister.БонусныеБаллы.Attribute.ВидОперации'), false);
   });
 
-  test('2.20 cf: 154 записи с configVersion, Catalog.Валюты присутствует', () => {
+  test('2.20 cf: 155 записей с configVersion, Catalog.Валюты присутствует', () => {
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'));
     assert.ok(map);
-    assert.strictEqual(map.size, 154);
-    assert.strictEqual(map.get('Catalog.Валюты'), 'bb71d1cc90d8644484433b5f58f0efb600000000');
+    assert.strictEqual(map.size, 155);
+    assert.strictEqual(map.get('Catalog.Валюты'), 'a243cc4565a7104ea1212b0c3bd185a600000000');
+    assert.strictEqual(map.has('Catalog.СобственныйСправочник'), true);
   });
 
   test('EVOLC (cfe): 23 записи с configVersion, Configuration.EVOLC и единицы справочника Склады присутствуют', () => {

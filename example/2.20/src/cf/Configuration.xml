@@ -308,6 +308,7 @@
 			<Catalog>Склады</Catalog>
 			<Catalog>Товары</Catalog>
 			<Catalog>УдалитьСотрудникиДляИнтеграцииБЗКБУНФ</Catalog>
+			<Catalog>СобственныйСправочник</Catalog>
 			<Document>АвансовыйОтчет</Document>
 			<Document>ВозвратТовара</Document>
 			<Document>Заказ</Document>
