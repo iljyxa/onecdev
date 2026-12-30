@@ -41,7 +41,7 @@ suite('Показ узла активного модуля', () => {
         } };
         assert.ok(message.state.selectedNodeId);
         assert.strictEqual(message.state.revealNodeId, message.state.selectedNodeId);
-        assert.ok(message.state.openNodeIds.includes(message.state.selectedNodeId.split('_').slice(0, -1).join('_')));
+        assert.ok(message.state.openNodeIds.includes(message.state.selectedNodeId.split('/').slice(0, -1).join('/')));
         assert.strictEqual(vscode.window.activeTextEditor, editor);
         assert.ok(editor.selection.active.isEqual(cursor));
       }

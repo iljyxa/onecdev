@@ -54,6 +54,7 @@ interface UniversalPanelState {
     readonly pid?: number;
     readonly name?: string;
   };
+  readonly treeGeneration?: number;
   readonly projectId?: string;
   readonly projects?: readonly UniversalProjectDto[];
 }
@@ -90,6 +91,7 @@ interface WebviewMessage {
   readonly name?: string;
   readonly payload?: unknown;
   readonly projectId?: string;
+  readonly treeGeneration?: number;
 }
 
 const FALLBACK_HTML =
@@ -405,6 +407,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       rootNodes: this.cachedRootNodes,
       ...this.toolbarState(standalone),
       standaloneStatus: this.toStatusDto(standalone),
+      treeGeneration: this.treeGeneration,
       projectId: this.activeProjectId,
       projects: this.services.projects?.list(),
     };
@@ -434,6 +437,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         rootNodes: this.cachedRootNodes,
         ...this.toolbarState(standalone),
         standaloneStatus: this.toStatusDto(standalone),
+        treeGeneration: this.treeGeneration,
         projectId: this.activeProjectId,
         projects: this.services.projects?.list(),
       },
@@ -463,6 +467,11 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         return;
       }
       if (this.services.projects && msg.projectId !== this.activeProjectId) {
+        return;
+      }
+      // Снимок дерева сменился: id и действия прежнего webview относятся к устаревшему состоянию.
+      if (msg.treeGeneration !== this.treeGeneration) {
+        this.services.log?.(`[webview] Отброшено устаревшее сообщение: ${msg.type} ${msg.command ?? msg.name ?? ''}`);
         return;
       }
     }
@@ -503,6 +512,9 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
 
   private async handleCommand(command: string, payload: unknown, projectId: string): Promise<void> {
     const p = payload as { nodeId?: string; actionId?: string } | undefined;
+    if (p?.nodeId && !this.nodeById.has(p.nodeId)) {
+      return;
+    }
 
     // Выбор узла
     if (command === 'selectNode' && p?.nodeId) {
@@ -607,9 +619,9 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       this.logError('Не удалось получить корневые узлы дерева', error);
       return [];
     }
-    return roots.flatMap((node, i) => {
+    return roots.flatMap((node) => {
       try {
-        return [this.buildTreeNode(node, `n${String(i)}`, '')];
+        return [this.buildTreeNode(node, '')];
       } catch (error) {
         // Сбой одного корня не должен ронять весь resolveWebviewView (иначе VS Code
         // показывает плейсхолдер «Ошибка при восстановлении представления»).
@@ -624,9 +636,11 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.services.log?.(`[universal] ${message}: ${detail}`);
   }
 
-  private buildTreeNode(node: MetadataNode, id: string, parentKey: string): TreeNodeDto {
+  private buildTreeNode(node: MetadataNode, parentKey: string): TreeNodeDto {
     this.services.treeProvider.getTreeItem(node);
+    // Стабильный ключ вместо позиционного id: после пересборки дерева прежний id не адресует другой узел.
     const nodeKey = buildNodeKey(node, parentKey);
+    const id = nodeKey;
     this.nodeById.set(id, node);
     this.nodeKeyById.set(id, nodeKey);
 
@@ -652,7 +666,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (open && hasChildren) {
       try {
         const raw = this.services.treeProvider.getChildren(node);
-        children = raw.map((child, i) => this.buildTreeNode(child, `${id}_${String(i)}`, nodeKey));
+        children = raw.map((child) => this.buildTreeNode(child, nodeKey));
         loaded = true;
       } catch (error) {
         this.logError(`Не удалось загрузить дочерние узлы: ${node.textLabel}`, error);
@@ -678,6 +692,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.rememberNodeState(nodeId, true);
     const raw = this.services.treeProvider.getChildren(node);
     const parentKey = this.nodeKeyById.get(nodeId) ?? '';
+    const generation = this.treeGeneration;
     if (raw.length === 0) {
       await this.view.webview.postMessage({
         type: 'childrenLoaded',
@@ -685,24 +700,25 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         children: [],
         append: false,
         done: true,
+        treeGeneration: generation,
       });
       return;
     }
 
     const view = this.view;
-    const generation = this.treeGeneration;
     for (let offset = 0; offset < raw.length; offset += CHILDREN_CHUNK_SIZE) {
       // После полного снимка id относятся к другому состоянию дерева.
       if (generation !== this.treeGeneration) {return;}
       const chunk = raw
         .slice(offset, offset + CHILDREN_CHUNK_SIZE)
-        .map((child, index) => this.buildTreeNode(child, `${nodeId}_${String(offset + index)}`, parentKey));
+        .map((child) => this.buildTreeNode(child, parentKey));
       await view.webview.postMessage({
         type: 'childrenLoaded',
         nodeId,
         children: chunk,
         append: offset > 0,
         done: offset + CHILDREN_CHUNK_SIZE >= raw.length,
+        treeGeneration: generation,
       });
       if (offset + CHILDREN_CHUNK_SIZE < raw.length) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));

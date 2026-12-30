@@ -6,7 +6,7 @@ import * as ts from 'typescript';
 import { parse } from 'vue/compiler-sfc';
 
 suite('UniversalApp.vue — отправка сообщений', () => {
-  test('команды и запросы передаются в MessageBus с id выбранного проекта', () => {
+  test('команды и запросы передаются в MessageBus с id выбранного проекта и поколением снимка', () => {
     const source = fs.readFileSync(
       path.resolve(__dirname, '../../../src-ui/apps/universal/UniversalApp.vue'),
       'utf-8',
@@ -23,22 +23,25 @@ suite('UniversalApp.vue — отправка сообщений', () => {
     const sent: unknown[] = [];
     const props = { messageBus: { send: (message: unknown) => { sent.push(message); } } };
     const activeProjectId = { value: 'project-a' };
+    const treeGeneration = { value: 7 };
     // Исполняем функцию из настоящего компонента с наблюдаемой границей MessageBus.
-    const createPost = runInThisContext(`(function (props, activeProjectId) { ${outputText}\nreturn post; })`) as (
+    const createPost = runInThisContext(`(function (props, activeProjectId, treeGeneration) { ${outputText}\nreturn post; })`) as (
       props: { messageBus: { send(message: unknown): void } },
       activeProjectId: { value: string },
+      treeGeneration: { value: number },
     ) => (message: unknown) => void;
-    const send = createPost(props, activeProjectId);
+    const send = createPost(props, activeProjectId, treeGeneration);
 
     const command = { type: 'command', command: 'onecdev.importConfigurations' };
     const request = { type: 'request', requestId: 'load_n0', name: 'loadChildren', payload: { nodeId: 'n0' } };
     send(command);
     activeProjectId.value = 'project-b';
+    treeGeneration.value = 8;
     send(request);
 
     assert.deepStrictEqual(sent, [
-      { ...command, projectId: 'project-a' },
-      { ...request, projectId: 'project-b' },
+      { ...command, projectId: 'project-a', treeGeneration: 7 },
+      { ...request, projectId: 'project-b', treeGeneration: 8 },
     ]);
   });
 });

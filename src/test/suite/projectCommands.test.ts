@@ -1059,3 +1059,255 @@ suite('Панель навигатора — переключение проек
     assert.strictEqual(keyP2, keyP1);
   });
 });
+
+interface PanelStateMessageLike {
+  readonly type?: string;
+  readonly state?: {
+    readonly rootNodes: readonly TreeNodeDtoLike[];
+    readonly treeGeneration?: number;
+    readonly workingSetFilter?: { readonly active: boolean; readonly pending: boolean };
+    readonly projectId?: string;
+  };
+}
+
+suite('Панель навигатора — устаревшее поколение снимка дерева (#402)', () => {
+  const panelCommand = 'onecdev.test.panelStaleCommand';
+  const cfeEvolcRoot = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+  let registration: vscode.Disposable | undefined;
+
+  setup(() => {
+    registration = vscode.commands.registerCommand(panelCommand, () => undefined);
+  });
+
+  teardown(() => {
+    registration?.dispose();
+    registration = undefined;
+  });
+
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  function lastStateOf(panel: ReturnType<typeof createUniversalPanelFixture>): PanelStateMessageLike['state'] {
+    for (let index = panel.postedMessages.length - 1; index >= 0; index -= 1) {
+      const message = panel.postedMessages[index] as PanelStateMessageLike;
+      if (message.type === 'state' && message.state) {
+        return message.state;
+      }
+    }
+    throw new Error('панель не публиковала состояние');
+  }
+
+  function createPanel(projectIds: readonly string[] = ['p1']) {
+    let activeId = projectIds[0];
+    let projects = projectIds.map((id) => ({ id, name: id.toUpperCase(), path: `/workspace/${id}` }));
+    const listeners: (() => void)[] = [];
+    const calls: { projectId: string; command: string; node?: MetadataNode }[] = [];
+    const panel = createUniversalPanelFixture(createFakeMemento(), () => undefined, undefined, {
+      list: () => projects,
+      activeId: () => activeId,
+      select: (projectId) => {
+        if (!projects.some((project) => project.id === projectId)) {
+          return false;
+        }
+        activeId = projectId;
+        for (const listener of listeners) {
+          listener();
+        }
+        return true;
+      },
+      onDidChange: (listener) => {
+        listeners.push(listener);
+        return { dispose: () => undefined };
+      },
+      executeCommand: (projectId, command, node) => {
+        calls.push({ projectId, command, node });
+        return Promise.resolve();
+      },
+    });
+    return {
+      panel,
+      calls,
+      setProjects: (next: typeof projects) => { projects = next; for (const listener of listeners) { listener(); } },
+    };
+  }
+
+  test('отложенная команда со старым nodeId после обновления дерева не адресует новый узел', async () => {
+    const { panel, calls } = createPanel();
+    try {
+      const firstRoot = panel.rootNodes[0];
+      assert.ok(firstRoot);
+      assert.strictEqual(firstRoot.kind, 'configuration');
+      const oldNodeId = firstRoot.id;
+      const oldGeneration = panel.initialState.state.treeGeneration;
+      assert.ok(typeof oldGeneration === 'number');
+
+      panel.treeProvider.updateEntries([{ kind: 'cfe', rootPath: cfeEvolcRoot }]);
+      panel.provider.refresh();
+
+      const nextState = lastStateOf(panel);
+      assert.ok(nextState);
+      const nextRoot = nextState.rootNodes[0];
+      assert.ok(nextRoot);
+      assert.strictEqual(nextRoot.label, 'Расширения');
+      assert.strictEqual(nextRoot.kind, 'extensions-root');
+      assert.notStrictEqual(nextRoot.id, oldNodeId);
+      assert.ok(typeof nextState.treeGeneration === 'number');
+      assert.ok(nextState.treeGeneration > oldGeneration);
+
+      // Устаревшее поколение снимка и устаревший id (даже с актуальным поколением) отбрасываются.
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: oldGeneration, payload: { nodeId: oldNodeId },
+      });
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: nextState.treeGeneration, payload: { nodeId: oldNodeId },
+      });
+      panel.send({
+        type: 'request', requestId: 'stale-load', name: 'loadChildren', projectId: 'p1',
+        treeGeneration: oldGeneration, payload: { nodeId: oldNodeId },
+      });
+      panel.send({
+        type: 'request', requestId: 'stale-load-2', name: 'loadChildren', projectId: 'p1',
+        treeGeneration: nextState.treeGeneration, payload: { nodeId: oldNodeId },
+      });
+      await delay(100);
+      assert.strictEqual(calls.length, 0);
+      assert.ok(!panel.postedMessages.some((message) => (message as { type?: string; nodeId?: string }).type === 'childrenLoaded'
+        && (message as { nodeId?: string }).nodeId === oldNodeId));
+
+      // Свежее сообщение с новым id получает именно новый корень.
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: nextState.treeGeneration, payload: { nodeId: nextRoot.id },
+      });
+      await delay(100);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].projectId, 'p1');
+      assert.strictEqual(calls[0].command, panelCommand);
+      assert.strictEqual(calls[0].node?.textLabel, 'Расширения');
+    } finally {
+      panel.dispose();
+    }
+  });
+
+  test('смена поиска, фильтра и перезагрузка закрывают старое поколение сообщений', async () => {
+    const { panel, calls } = createPanel();
+    try {
+      const root = panel.rootNodes[0];
+      assert.ok(root);
+      const rootId = root.id;
+      const initialGeneration = panel.initialState.state.treeGeneration;
+      assert.ok(typeof initialGeneration === 'number');
+
+      panel.send({
+        type: 'request', requestId: 'search', name: 'search', projectId: 'p1',
+        payload: { query: 'Справочники' },
+      });
+      await delay(100);
+      const searchedState = lastStateOf(panel);
+      assert.ok(searchedState);
+      assert.ok(typeof searchedState.treeGeneration === 'number');
+      assert.ok(searchedState.treeGeneration > initialGeneration);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: initialGeneration, payload: { nodeId: rootId },
+      });
+      await delay(100);
+      assert.strictEqual(calls.length, 0);
+
+      await panel.toggleWorkingSetFilter();
+      await delay(100);
+      const filteredState = lastStateOf(panel);
+      assert.ok(filteredState);
+      assert.strictEqual(filteredState.workingSetFilter?.active, true);
+      assert.ok(typeof filteredState.treeGeneration === 'number');
+      assert.ok(filteredState.treeGeneration > searchedState.treeGeneration);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: searchedState.treeGeneration, payload: { nodeId: rootId },
+      });
+      await delay(100);
+      assert.strictEqual(calls.length, 0);
+
+      panel.provider.refresh();
+      const refreshedState = lastStateOf(panel);
+      assert.ok(refreshedState);
+      assert.ok(typeof refreshedState.treeGeneration === 'number');
+      assert.ok(refreshedState.treeGeneration > filteredState.treeGeneration);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: filteredState.treeGeneration, payload: { nodeId: rootId },
+      });
+      await delay(100);
+      assert.strictEqual(calls.length, 0);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: refreshedState.treeGeneration,
+      });
+      await delay(100);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].command, panelCommand);
+    } finally {
+      panel.dispose();
+    }
+  });
+
+  test('смена проекта туда-обратно делает старые поколения недействительными', async () => {
+    const { panel, calls } = createPanel(['p1', 'p2']);
+    try {
+      const initialRoot = panel.rootNodes[0];
+      assert.ok(initialRoot);
+      const generationP1 = panel.initialState.state.treeGeneration;
+      assert.ok(typeof generationP1 === 'number');
+
+      panel.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p2' } });
+      await delay(50);
+      const stateP2 = lastStateOf(panel);
+      assert.ok(stateP2);
+      assert.strictEqual(stateP2.projectId, 'p2');
+      assert.ok(typeof stateP2.treeGeneration === 'number');
+      assert.ok(stateP2.treeGeneration > generationP1);
+      const rootP2 = stateP2.rootNodes[0];
+      assert.ok(rootP2);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p2',
+        treeGeneration: generationP1, payload: { nodeId: rootP2.id },
+      });
+      await delay(50);
+      assert.strictEqual(calls.length, 0);
+
+      panel.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p1' } });
+      await delay(50);
+      const stateBack = lastStateOf(panel);
+      assert.ok(stateBack);
+      assert.strictEqual(stateBack.projectId, 'p1');
+      assert.ok(typeof stateBack.treeGeneration === 'number');
+      assert.ok(stateBack.treeGeneration > stateP2.treeGeneration);
+      const rootBack = stateBack.rootNodes[0];
+      assert.ok(rootBack);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: stateP2.treeGeneration, payload: { nodeId: rootBack.id },
+      });
+      await delay(50);
+      assert.strictEqual(calls.length, 0);
+
+      panel.send({
+        type: 'command', command: panelCommand, projectId: 'p1',
+        treeGeneration: stateBack.treeGeneration, payload: { nodeId: rootBack.id },
+      });
+      await delay(50);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].projectId, 'p1');
+      assert.strictEqual(calls[0].node?.textLabel, rootBack.label);
+    } finally {
+      panel.dispose();
+    }
+  });
+});
