@@ -7,6 +7,7 @@ import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
 import { BASELINE_RULESET } from '../../infra/xml/format/baselineRuleset';
 import { FORMAT_2_20_RULESET } from '../../infra/xml/format/format2_20Ruleset';
+import { FORMAT_2_21_RULESET } from '../../infra/xml/format/format2_21Ruleset';
 import { FORMAT_PRE_2_20_RULESET } from '../../infra/xml/format/formatPre2_20Ruleset';
 import { buildFormXmlFromDefinition } from '../../infra/xml/form/FormBuilders';
 import {
@@ -89,9 +90,10 @@ const SA_KINDS = Object.keys(STANDARD_ATTRIBUTES_BLOCKS) as MetaKind[];
 const STS_KINDS = Object.keys(STANDARD_TABULAR_SECTIONS_BLOCKS) as MetaKind[];
 
 suite('formatRegistry — резолвинг ruleset по версии', () => {
-  test('2.20 → ruleset format-2.20, 2.21 → baseline, 2.18 (DEFAULT) → format-pre-2.20', () => {
+  test('база 2.20 → format-2.20 (BASELINE), дельта 2.21 → format-2.21, 2.18 (DEFAULT) → format-pre-2.20', () => {
     assert.strictEqual(resolveFormatRuleset('2.20').id, FORMAT_2_20_RULESET.id);
-    assert.strictEqual(resolveFormatRuleset('2.21').id, BASELINE_RULESET.id);
+    assert.strictEqual(resolveFormatRuleset('2.20').id, BASELINE_RULESET.id);
+    assert.strictEqual(resolveFormatRuleset('2.21').id, FORMAT_2_21_RULESET.id);
     assert.strictEqual(resolveFormatRuleset(DEFAULT_FORMAT_VERSION).id, FORMAT_PRE_2_20_RULESET.id);
   });
 
@@ -113,7 +115,7 @@ suite('formatRegistry — резолвинг ruleset по версии', () => {
     setFormatRulesetWarning((message) => warnings.push(message));
     try {
       const ruleset = resolveFormatRuleset('9.99');
-      assert.strictEqual(ruleset.id, BASELINE_RULESET.id, 'baseline привязан к максимальной версии 2.21');
+      assert.strictEqual(ruleset.id, FORMAT_2_21_RULESET.id, 'самый свежий известный ruleset привязан к максимальной версии 2.21');
       assert.strictEqual(warnings.length, 1);
       assert.ok(warnings[0].includes('9.99'));
     } finally {
@@ -127,26 +129,27 @@ suite('formatRegistry — резолвинг ruleset по версии', () => {
   });
 });
 
-suite('format2_20Ruleset — дельта от baseline', () => {
-  test('namespace без xmlns:pal (в baseline есть)', () => {
-    assert.ok(BASELINE_RULESET.metaDataObjectXmlns.includes('xmlns:pal='));
-    assert.ok(!FORMAT_2_20_RULESET.metaDataObjectXmlns.includes('xmlns:pal='));
+suite('format2_21Ruleset — дельта от базы 2.20', () => {
+  test('namespace: база 2.20 без xmlns:pal, в дельте 2.21 есть', () => {
+    assert.ok(!BASELINE_RULESET.metaDataObjectXmlns.includes('xmlns:pal='));
+    assert.ok(FORMAT_2_21_RULESET.metaDataObjectXmlns.includes('xmlns:pal='));
+    assert.ok(FORMAT_2_21_RULESET.metaDataObjectXmlns.includes('xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette"'));
   });
 
-  test('AuxiliaryVariantForm отключён (в baseline включён)', () => {
-    assert.strictEqual(BASELINE_RULESET.includeReportAuxiliaryVariantForm, true);
-    assert.strictEqual(FORMAT_2_20_RULESET.includeReportAuxiliaryVariantForm, false);
+  test('AuxiliaryVariantForm включён в дельте 2.21 (в базе 2.20 отключён)', () => {
+    assert.strictEqual(BASELINE_RULESET.includeReportAuxiliaryVariantForm, false);
+    assert.strictEqual(FORMAT_2_21_RULESET.includeReportAuxiliaryVariantForm, true);
   });
 
   test('standardAttributes: блок для вида с SA и пустая строка для вида без SA', () => {
-    assert.ok(FORMAT_2_20_RULESET.standardAttributes('Catalog').includes('<StandardAttributes>'));
-    assert.strictEqual(FORMAT_2_20_RULESET.standardAttributes('Enum'), '');
+    assert.ok(FORMAT_2_21_RULESET.standardAttributes('Catalog').includes('<StandardAttributes>'));
+    assert.strictEqual(FORMAT_2_21_RULESET.standardAttributes('Enum'), '');
     assert.strictEqual(BASELINE_RULESET.standardAttributes('Enum'), '');
   });
 
   test('standardTabularSections: только план счетов', () => {
-    assert.ok(FORMAT_2_20_RULESET.standardTabularSections('ChartOfAccounts').includes('<StandardTabularSections>'));
-    assert.strictEqual(FORMAT_2_20_RULESET.standardTabularSections('Catalog'), '');
+    assert.ok(FORMAT_2_21_RULESET.standardTabularSections('ChartOfAccounts').includes('<StandardTabularSections>'));
+    assert.strictEqual(FORMAT_2_21_RULESET.standardTabularSections('Catalog'), '');
     assert.strictEqual(BASELINE_RULESET.standardTabularSections('Catalog'), '');
   });
 });
@@ -201,6 +204,7 @@ suite('Генерация объектов по версии формата', ()
   test('emitDefaultStandardBlocks: false у 2.20/2.21, true у pre-2.20', () => {
     assert.strictEqual(BASELINE_RULESET.emitDefaultStandardBlocks, false);
     assert.strictEqual(FORMAT_2_20_RULESET.emitDefaultStandardBlocks, false);
+    assert.strictEqual(FORMAT_2_21_RULESET.emitDefaultStandardBlocks, false);
     assert.strictEqual(FORMAT_PRE_2_20_RULESET.emitDefaultStandardBlocks, true);
   });
 
@@ -311,21 +315,21 @@ suite('Golden: порядок свойств совпадает с эталон�
   }
 });
 
-suite('formatPre2_20Ruleset — гибрид: объекты baseline, форма 2.20', () => {
-  test('данные объектов совпадают с baseline', () => {
-    assert.strictEqual(FORMAT_PRE_2_20_RULESET.metaDataObjectXmlns, BASELINE_RULESET.metaDataObjectXmlns);
-    assert.strictEqual(FORMAT_PRE_2_20_RULESET.graphicalSchemaXmlns, BASELINE_RULESET.graphicalSchemaXmlns);
-    assert.strictEqual(FORMAT_PRE_2_20_RULESET.generatedTypes, BASELINE_RULESET.generatedTypes);
+suite('formatPre2_20Ruleset — гибрид: объекты 2.21, форма базы 2.20', () => {
+  test('данные объектов совпадают с 2.21', () => {
+    assert.strictEqual(FORMAT_PRE_2_20_RULESET.metaDataObjectXmlns, FORMAT_2_21_RULESET.metaDataObjectXmlns);
+    assert.strictEqual(FORMAT_PRE_2_20_RULESET.graphicalSchemaXmlns, FORMAT_2_21_RULESET.graphicalSchemaXmlns);
+    assert.strictEqual(FORMAT_PRE_2_20_RULESET.generatedTypes, FORMAT_2_21_RULESET.generatedTypes);
     assert.strictEqual(
       FORMAT_PRE_2_20_RULESET.includeReportAuxiliaryVariantForm,
-      BASELINE_RULESET.includeReportAuxiliaryVariantForm
+      FORMAT_2_21_RULESET.includeReportAuxiliaryVariantForm
     );
     for (const kind of SA_KINDS) {
-      assert.strictEqual(FORMAT_PRE_2_20_RULESET.standardAttributes(kind), BASELINE_RULESET.standardAttributes(kind), kind);
+      assert.strictEqual(FORMAT_PRE_2_20_RULESET.standardAttributes(kind), FORMAT_2_21_RULESET.standardAttributes(kind), kind);
     }
   });
 
-  test('ось формы совпадает с 2.20', () => {
+  test('ось формы совпадает с базой 2.20', () => {
     assert.strictEqual(FORMAT_PRE_2_20_RULESET.managedFormXmlns, FORMAT_2_20_RULESET.managedFormXmlns);
     assert.deepStrictEqual(
       FORMAT_PRE_2_20_RULESET.managedFormPropertyValueAliases,
@@ -333,15 +337,15 @@ suite('formatPre2_20Ruleset — гибрид: объекты baseline, форм�
     );
     assert.strictEqual(FORMAT_PRE_2_20_RULESET.includeFormUseInInterfaceCompatibilityMode, false);
     assert.strictEqual(FORMAT_2_20_RULESET.includeFormUseInInterfaceCompatibilityMode, false);
-    assert.strictEqual(BASELINE_RULESET.includeFormUseInInterfaceCompatibilityMode, true);
+    assert.strictEqual(FORMAT_2_21_RULESET.includeFormUseInInterfaceCompatibilityMode, true);
   });
 
-  test('managedFormXmlns: pal только у baseline, dcssch у всех, без version', () => {
-    for (const ruleset of [BASELINE_RULESET, FORMAT_2_20_RULESET, FORMAT_PRE_2_20_RULESET]) {
+  test('managedFormXmlns: pal только у дельты 2.21, dcssch у всех, без version', () => {
+    for (const ruleset of [BASELINE_RULESET, FORMAT_2_20_RULESET, FORMAT_2_21_RULESET, FORMAT_PRE_2_20_RULESET]) {
       assert.ok(ruleset.managedFormXmlns.startsWith('xmlns="http://v8.1c.ru/8.3/xcf/logform" '), ruleset.id);
       assert.ok(ruleset.managedFormXmlns.includes(' xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema"'), ruleset.id);
       assert.ok(!ruleset.managedFormXmlns.includes('version='), ruleset.id);
-      assert.strictEqual(ruleset.managedFormXmlns.includes('xmlns:pal='), ruleset === BASELINE_RULESET, ruleset.id);
+      assert.strictEqual(ruleset.managedFormXmlns.includes('xmlns:pal='), ruleset === FORMAT_2_21_RULESET, ruleset.id);
     }
   });
 });

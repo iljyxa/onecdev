@@ -9,7 +9,7 @@ import type { FormDefinition } from '../../infra/xml/form/types';
  * Эталон 2.21 → эталон 2.17–2.20: в корне формы старых версий нет xmlns:pal,
  * а `version` — версия генерации (для 2.17–2.19 действует format-pre-2.20).
  */
-function downgradeHeaderFrom21(expected21: string, version: string = '2.20'): string {
+function downgradeHeaderFrom21(expected21: string, version = '2.20'): string {
   const lines = expected21.split('\n');
   assert.ok(lines[1]?.includes('version="2.21"'), 'в эталоне 2.21 ожидался корень формы версии 2.21');
   lines[1] = lines[1]

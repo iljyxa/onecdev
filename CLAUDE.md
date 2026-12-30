@@ -112,7 +112,7 @@ domain ← никто;  infra ← domain;  ui ← domain, infra;  lsp ← infra 
   контекстное меню — `ui/views/universal/nodeContextMenu.ts` (пункты — `collectNodeActions`, группы и
   подменю — `NODE_MENU_LAYOUT`, модули — `MODULE_SLOT_ACTIONS`). Для форм `package.json` объявляет
   представление в `webview/context` с доступностью из `collectNodeActions`.
-- Генерация XML привязана к версии формата через ruleset (`infra/xml/format/`, текущий — 2.21).
+- Генерация XML привязана к версии формата через ruleset (`infra/xml/format/`, база — 2.20, 2.21 — дельта).
 - Детали контрактов (поля `MetaTypeDef`, порядок bootstrap, webview) —
   [project-rules.md](./docs/project-rules.md#архитектура).
 

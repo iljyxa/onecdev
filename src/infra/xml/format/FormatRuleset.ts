@@ -30,7 +30,7 @@ export interface GeneratedTypeRef {
  * и вложенные элементы — проходит через один ruleset.
  */
 export interface FormatRuleset {
-  /** Технический идентификатор ruleset (например, `baseline`). */
+  /** Технический идентификатор ruleset (например, `format-2.20`). */
   readonly id: string;
 
   /**

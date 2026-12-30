@@ -44,7 +44,9 @@ src/
 │   │   │   └── CrsResponseReaders.ts # строгие читатели ответа, decodeReturn
 │   │   └── format/                   # ruleset формата сериализации (см. docs/xml-format-rulesets.md)
 │   │       ├── FormatRuleset.ts      # интерфейс правил генерации одного поколения формата
-│   │       ├── baselineRuleset.ts    # правила текущего формата (2.21)
+│   │       ├── baselineRuleset.ts    # база правил — формат 2.20 (8.3.27)
+│   │       ├── format2_21Ruleset.ts  # дельта 2.21 от базы 2.20 (xmlns:pal и др.)
+│   │       ├── formatPre2_20Ruleset.ts # гибрид 2.17–2.19 (объекты 2.21, форма 2.20)
 │   │       └── formatRegistry.ts     # реестр «версия → ruleset» + version-guard
 │   ├── fs/
 │   │   ├── ConfigLocator.ts          # рекурсивный поиск Configuration.xml (excludedRoots — вложенные папки)

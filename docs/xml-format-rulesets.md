@@ -21,7 +21,7 @@
 `PushУведомления` с `<Color>auto</Color>`, `Configuration.xml` расширения EVOLC и опорные объекты
 golden/заимствования). Полной копии 2.21 и патч-оверлея нет и не будет; синтетический XML в
 `example/` запрещён. Отличия зафиксированы в `formatDifferences221.test.ts`, правила — в
-`baselineRuleset.ts` / `format2_20Ruleset.ts`. Следующая версия формата (2.22+) добавляется так же:
+`baselineRuleset.ts` (база 2.20) / `format2_21Ruleset.ts` (дельта 2.21). Следующая версия формата (2.22+) добавляется так же:
 компактный набор реальных файлов отличий + тест отличий + новый ruleset-дельта; полный корпус
 остаётся 2.20. Числа в исторических разделах ниже — замеры по полному корпусу на момент написания
 соответствующей задачи; после сокращения 2.21 сканы идут по базовым корням 2.20 (cf и cfe), а
@@ -51,24 +51,34 @@ golden/заимствования). Полной копии 2.21 и патч-о�
     вроде `constructor` не вытянуло член прототипа;
   - `includeFormUseInInterfaceCompatibilityMode` — `<UseInInterfaceCompatibilityMode>`
     в дескрипторе формы и общей формы: только 2.21.
-- **`baselineRuleset.ts`** — `BASELINE_RULESET`: формат 2.21 (namespace с
-  `xmlns:pal`, у отчёта есть `<AuxiliaryVariantForm/>`, форма — `pal`, `LockOwner`,
-  UIC). К baseline относится только версия 2.21.
-- **`format2_20Ruleset.ts`** — `FORMAT_2_20_RULESET`: дельта от baseline для
-  формата 2.20. Отличия, снятые с эталона `example/2.20`: у корневого
-  `<MetaDataObject>`, корня `<GraphicalSchema>` и корня `<Form>` нет `xmlns:pal`; у отчёта нет
-  `<AuxiliaryVariantForm/>`; `WindowOpeningMode` пишется `LockOwnerWindow`; нет
-  `UseInInterfaceCompatibilityMode` в дескрипторе формы/общей формы.
-  Всё остальное (SA-блоки, generatedTypes) наследуется из baseline, включая
-  `emitDefaultStandardBlocks: false` (в эталоне 2.20 блоков нет).
+- **`baselineRuleset.ts`** — `BASELINE_RULESET` (`id: 'format-2.20'`): **база
+  правил — формат 2.20**, основная платформа 8.3.27. Значения сняты с эталона
+  `example/2.20`: у корневого `<MetaDataObject>`, корня `<GraphicalSchema>` и
+  корня `<Form>` нет `xmlns:pal`; у отчёта нет `<AuxiliaryVariantForm/>`;
+  `WindowOpeningMode` пишется `LockOwnerWindow`; нет
+  `UseInInterfaceCompatibilityMode` в дескрипторе формы/общей формы;
+  `emitDefaultStandardBlocks: false` (в эталоне 2.20 блоков нет). К базе
+  относится версия 2.20 (и на ней же держится ось формы 2.17–2.19).
+- **`format2_20Ruleset.ts`** — `FORMAT_2_20_RULESET`: совместимый алиас
+  `BASELINE_RULESET` (тот же объект и `id: 'format-2.20'`), оставлен для
+  импортов; отдельных отличий от базы у 2.20 нет.
+- **`format2_21Ruleset.ts`** — `FORMAT_2_21_RULESET` (`id: 'format-2.21'`):
+  **дельта к базе 2.20** для формата 2.21. Отличия сняты с `example/2.21` и
+  родной формы 8.5.1 (`example/crs/config`): в корень `<MetaDataObject>`,
+  `<GraphicalSchema>` и `<Form>` добавлен `xmlns:pal`; у отчёта есть
+  `<AuxiliaryVariantForm/>`; `WindowOpeningMode` пишется `LockOwner`; в
+  дескрипторе формы/общей формы есть `UseInInterfaceCompatibilityMode`.
+  SA-блоки, generatedTypes и `emitDefaultStandardBlocks: false` наследуются из
+  базы 2.20.
 - **`formatPre2_20Ruleset.ts`** — `FORMAT_PRE_2_20_RULESET`: гибрид для 2.17–2.19.
-  Корни объектов (`MetaDataObject` и т.п.), generatedTypes, SA-блоки — от baseline
-  (так эти версии генерировались всегда: на этом держатся scaffold 2.17 и
-  `DEFAULT_FORMAT_VERSION` 2.18); всё про управляемую форму — от 2.20 (старая
-  платформа не знает ни `pal` в форме, ни `LockOwner`); блоки стандартных
-  реквизитов пишутся (`emitDefaultStandardBlocks: true`). Статус-кво для старых
-  платформ; точных доноров 2.17–2.19 в корпусе нет. 2.17 входит в
-  `SUPPORTED_FORMATS` и предупреждения о незнакомой версии не даёт.
+  Корни объектов (`MetaDataObject` и `GraphicalSchema`), `AuxiliaryVariantForm`,
+  generatedTypes, SA-блоки — как у 2.21 (так эти версии генерировались всегда:
+  на этом держатся scaffold 2.17 и `DEFAULT_FORMAT_VERSION` 2.18); всё про
+  управляемую форму — от базы 2.20 (старая платформа не знает ни `pal` в форме,
+  ни `LockOwner`); блоки стандартных реквизитов пишутся
+  (`emitDefaultStandardBlocks: true`). Статус-кво для старых платформ; точных
+  доноров 2.17–2.19 в корпусе нет. 2.17 входит в `SUPPORTED_FORMATS` и
+  предупреждения о незнакомой версии не даёт.
 - **`standardAttributes.ts`** — константные блоки `<StandardAttributes>` и
   `<StandardTabularSections>` по виду метаданных (сгенерированы из эталонных
   выгрузок). Блоки не зависят от имени объекта; по составу/порядку реквизитов
@@ -77,7 +87,7 @@ golden/заимствования). Полной копии 2.21 и патч-о�
   `ExchangePlan`, `CalculationRegister`, `ChartOfAccounts` вместе с
   `ExtDimensionTypes`), а не обязательный вывод генератора.
   Генератор пишет блоки только при `FormatRuleset.emitDefaultStandardBlocks`:
-  `false` у baseline (2.21) и 2.20, `true` у pre-2.20 (2.17–2.19). Сверено на
+  `false` у базы 2.20 и дельты 2.21, `true` у pre-2.20 (2.17–2.19). Сверено на
   платформе: 8.3.27/8.5 при выгрузке не пишут `<StandardAttributes>` и
   `<StandardTabularSections>`, если значения равны умолчаниям, а при загрузке
   достраивают их. `saBlock`/`stsBlock` в `infra/xml/creator/creatorShared.ts`
@@ -131,8 +141,9 @@ golden/заимствования). Полной копии 2.21 и патч-о�
 2. Сравнить с ближайшим известным форматом (diff):
    - **отличий в генерации нет** → добавить версию в `SUPPORTED_FORMATS`
      (`formatRegistry.ts`) на существующий ruleset. Кода не меняем.
-   - **есть отличия** → завести новый ruleset как дельту от baseline
-     (`{ ...BASELINE_RULESET, ...изменившиеся поля }`), зарегистрировать через
+   - **есть отличия** → завести новый ruleset как дельту от базы 2.20
+     (`{ ...BASELINE_RULESET, ...изменившиеся поля }`, образец —
+     `format2_21Ruleset.ts`), зарегистрировать через
      `registerFormatRuleset(newRuleset, ['2.xx', …])`.
 3. Закрепить golden-тестом: генерация объекта на новой версии == соответствующий
    файл из донора (байт-в-байт, с учётом BOM/EOL).
@@ -216,9 +227,9 @@ golden/заимствования). Полной копии 2.21 и патч-о�
 параметры сетки, `PrintParameters`, `<Items/>`): другой корневой элемент и другое пространство имён,
 а не «пустая версия того же». Исправлено в `infra/xml/creator/auxiliaryFileBuilders.ts`.
 
-- **Пространства имён** — поле ruleset `graphicalSchemaXmlns` (`FormatRuleset.ts`): baseline (2.21) —
-  набор с `xmlns:pal`, `FORMAT_2_20_RULESET` снимает `xmlns:pal` тем же приёмом, что и для
-  `metaDataObjectXmlns`. Ось версии здесь та же, что у корневых объектов.
+- **Пространства имён** — поле ruleset `graphicalSchemaXmlns` (`FormatRuleset.ts`): база 2.20 —
+  набор без `xmlns:pal`, дельта `FORMAT_2_21_RULESET` добавляет `xmlns:pal` тем же приёмом, что и
+  для `metaDataObjectXmlns`. Ось версии здесь та же, что у корневых объектов.
 - **Скелет** — один `buildGraphicalSchemaXml(version, ruleset, grid)`; им пользуются и схема
   бизнес-процесса, и макет типа «Графическая схема» (`buildGraphicalSchemaTemplateXml`).
 - **Профиль сетки — ЕДИНСТВЕННОЕ различие между ними**:

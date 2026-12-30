@@ -1,18 +1,19 @@
 import { BASELINE_RULESET } from './baselineRuleset';
-import { FORMAT_2_20_RULESET } from './format2_20Ruleset';
+import { FORMAT_2_21_RULESET } from './format2_21Ruleset';
 import type { FormatRuleset } from './FormatRuleset';
 
 /**
  * Ruleset версий формата до 2.20 (2.17–2.19) — гибрид по осям.
  *
- * Корни `MetaDataObject`, графические схемы, generatedTypes и прочие данные
- * объектов остаются baseline: так эти версии генерировались всегда, и на этом
- * выводе держатся эталоны scaffold (2.17) и `DEFAULT_FORMAT_VERSION` (2.18).
+ * Корни `MetaDataObject` и `GraphicalSchema`, а также `AuxiliaryVariantForm`
+ * у отчёта исторически остаются как у 2.21: так эти версии генерировались
+ * всегда, и на этом выводе держатся эталоны scaffold (2.17) и
+ * `DEFAULT_FORMAT_VERSION` (2.18).
  *
  * Ось формы (корень `Form.xml`, написание значений свойств формы,
- * `UseInInterfaceCompatibilityMode` в дескрипторе) берётся у 2.20: старая
- * платформа не знает ни префикса `pal` в форме, ни значения `LockOwner`, а
- * baseline выдал бы именно их.
+ * `UseInInterfaceCompatibilityMode` в дескрипторе) наследуется от базы 2.20:
+ * старая платформа не знает ни префикса `pal` в форме, ни значения `LockOwner`,
+ * а 2.21 выдал бы именно их.
  *
  * Блоки стандартных реквизитов пишутся (`emitDefaultStandardBlocks: true`) —
  * статус-кво: доноров 2.17–2.19 нет, и проверить, пишет ли их старая платформа,
@@ -21,8 +22,8 @@ import type { FormatRuleset } from './FormatRuleset';
 export const FORMAT_PRE_2_20_RULESET: FormatRuleset = {
   ...BASELINE_RULESET,
   id: 'format-pre-2.20',
-  managedFormXmlns: FORMAT_2_20_RULESET.managedFormXmlns,
-  managedFormPropertyValueAliases: FORMAT_2_20_RULESET.managedFormPropertyValueAliases,
-  includeFormUseInInterfaceCompatibilityMode: FORMAT_2_20_RULESET.includeFormUseInInterfaceCompatibilityMode,
+  metaDataObjectXmlns: FORMAT_2_21_RULESET.metaDataObjectXmlns,
+  graphicalSchemaXmlns: FORMAT_2_21_RULESET.graphicalSchemaXmlns,
+  includeReportAuxiliaryVariantForm: FORMAT_2_21_RULESET.includeReportAuxiliaryVariantForm,
   emitDefaultStandardBlocks: true,
 };

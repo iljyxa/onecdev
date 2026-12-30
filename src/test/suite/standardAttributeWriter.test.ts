@@ -7,6 +7,7 @@ import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
 import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
 import { BASELINE_RULESET } from '../../infra/xml/format/baselineRuleset';
 import { FORMAT_2_20_RULESET } from '../../infra/xml/format/format2_20Ruleset';
+import { FORMAT_2_21_RULESET } from '../../infra/xml/format/format2_21Ruleset';
 import type { FormatRuleset } from '../../infra/xml/format/FormatRuleset';
 import { resolveFormatRuleset, setFormatRulesetWarning } from '../../infra/xml/format/formatRegistry';
 import { ROOT_PROPERTY_ORDER } from '../../infra/xml/properties/PropertyOrder';
@@ -602,7 +603,7 @@ suite('Писатель стандартных реквизитов: преду�
     assert.strictEqual(countWarnings(() => {
       ruleset = resolveFormatRuleset('9.99', { warnOnUnknown: false });
     }), 0);
-    assert.strictEqual(ruleset?.id, BASELINE_RULESET.id);
+    assert.strictEqual(ruleset?.id, FORMAT_2_21_RULESET.id);
   });
 });
 

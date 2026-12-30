@@ -8,6 +8,7 @@ import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
 import { BASELINE_RULESET } from '../../infra/xml/format/baselineRuleset';
 import { FORMAT_2_20_RULESET } from '../../infra/xml/format/format2_20Ruleset';
+import { FORMAT_2_21_RULESET } from '../../infra/xml/format/format2_21Ruleset';
 import { FORMAT_PRE_2_20_RULESET } from '../../infra/xml/format/formatPre2_20Ruleset';
 import { STANDARD_ATTRIBUTES_BLOCKS, STANDARD_TABULAR_SECTIONS_BLOCKS } from '../../infra/xml/format/standardAttributes';
 import {
@@ -170,7 +171,7 @@ suite('StandardAttributesBlock — чтение без записи', () => {
 
   test('rulesetForObjectXml: по версии корня, без версии — DEFAULT_FORMAT_VERSION', () => {
     assert.strictEqual(rulesetForObjectXml(objectXml('Catalog', '', '2.20')).id, FORMAT_2_20_RULESET.id);
-    assert.strictEqual(rulesetForObjectXml(objectXml('Catalog', '', '2.21')).id, BASELINE_RULESET.id);
+    assert.strictEqual(rulesetForObjectXml(objectXml('Catalog', '', '2.21')).id, FORMAT_2_21_RULESET.id);
     assert.strictEqual(rulesetForObjectXml(objectXml('Catalog', '', null)).id, FORMAT_PRE_2_20_RULESET.id);
   });
 });
@@ -224,7 +225,7 @@ suite('standardAttributePropertyKeys — состав свойств из шаб
     'ChoiceParameterLinks', 'FillValue', 'Mask', 'ChoiceParameters',
   ];
 
-  for (const [label, ruleset] of [['baseline', BASELINE_RULESET], ['2.20', FORMAT_2_20_RULESET]] as const) {
+  for (const [label, ruleset] of [['2.20 (база)', BASELINE_RULESET], ['2.21 (дельта)', FORMAT_2_21_RULESET]] as const) {
     test(`${label}: ключи без префикса xr:, в порядке шаблона, без Name/Indexing/DenyIncompleteValues`, () => {
       assert.deepStrictEqual([...standardAttributePropertyKeys(ruleset)], EXPECTED);
     });
