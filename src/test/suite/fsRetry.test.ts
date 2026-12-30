@@ -7,6 +7,7 @@ import { writeFileAtomic } from '../../infra/fs/AtomicFileWriter';
 import {
   FS_RM_MAX_RETRIES,
   FS_RM_RETRY_DELAY_MS,
+  removeFileWithRetries,
   removePathWithRetries,
 } from '../../infra/fs/PathRemoval';
 import { FS_RENAME_MAX_RETRIES, renamePathWithRetries } from '../../infra/fs/PathRename';
@@ -203,6 +204,77 @@ suite('AtomicFileWriter: устойчивость к Windows-блокировк�
     removePathWithRetries(path.join(dir, 'a'));
     assert.ok(!fs.existsSync(path.join(dir, 'a')));
     assert.doesNotThrow(() => { removePathWithRetries(path.join(dir, 'нет-такого')); });
+  });
+});
+
+suite('PathRemoval.removeFileWithRetries: повторы удаления файла без рекурсии', function () {
+  this.timeout(30000);
+
+  test('EPERM на первых попытках — удаление файла повторяется и завершается успешно', () => {
+    const dir = tmpDir();
+    const file = path.join(dir, 'staging.part');
+    fs.writeFileSync(file, 'staging', 'utf-8');
+    const realRm = fs.rmSync;
+    let attempts = 0;
+    const context = mock.method(
+      fs,
+      'rmSync',
+      (targetPath: Parameters<typeof fs.rmSync>[0], options?: Parameters<typeof fs.rmSync>[1]): void => {
+        attempts += 1;
+        if (attempts <= 2) {
+          throw fsError('EPERM');
+        }
+        realRm(targetPath, options);
+      }
+    );
+    try {
+      removeFileWithRetries(file);
+    } finally {
+      context.mock.restore();
+    }
+    assert.strictEqual(attempts, 3);
+    assert.ok(!fs.existsSync(file));
+  });
+
+  test('исчерпание повторов EPERM: исходная ошибка пробрасывается, файл остаётся', () => {
+    const dir = tmpDir();
+    const file = path.join(dir, 'staging.part');
+    fs.writeFileSync(file, 'staging', 'utf-8');
+    let attempts = 0;
+    let thrown: unknown;
+    const context = mock.method(fs, 'rmSync', (): void => {
+      attempts += 1;
+      throw fsError('EPERM');
+    });
+    try {
+      removeFileWithRetries(file);
+    } catch (error) {
+      thrown = error;
+    } finally {
+      context.mock.restore();
+    }
+    assert.strictEqual(attempts, FS_RM_MAX_RETRIES + 1, 'должны быть исчерпаны все попытки');
+    assert.strictEqual((thrown as NodeJS.ErrnoException).code, 'EPERM');
+    assert.ok(fs.existsSync(file), 'файл остался на месте');
+  });
+
+  test('отсутствующий путь — не ошибка', () => {
+    const dir = tmpDir();
+    assert.doesNotThrow(() => { removeFileWithRetries(path.join(dir, 'нет-такого.epf')); });
+  });
+
+  test('каталог не удаляется рекурсивно и его содержимое остаётся целым', () => {
+    const dir = tmpDir();
+    const folder = path.join(dir, 'folder.epf');
+    const important = path.join(folder, 'important.txt');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(important, 'important', 'utf-8');
+    assert.throws(
+      () => { removeFileWithRetries(folder); },
+      (error: NodeJS.ErrnoException) => ['EISDIR', 'ERR_FS_EISDIR'].includes(error.code ?? '')
+    );
+    assert.ok(fs.lstatSync(folder).isDirectory());
+    assert.strictEqual(fs.readFileSync(important, 'utf-8'), 'important');
   });
 });
 
