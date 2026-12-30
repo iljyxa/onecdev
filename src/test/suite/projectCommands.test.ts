@@ -23,7 +23,11 @@ import {
 } from '../../ui/workspace/ProjectPathGuard';
 import { syncDirectorySnapshot, syncDirectorySnapshotAsync } from '../../infra/agent/DirectorySnapshot';
 import { configurationHooks } from '../../ui/commands/ext/configurationOperation';
-import { createUniversalPanelFixture, createFakeMemento } from './support/universalPanelHarness';
+import {
+  createUniversalPanelFixture,
+  createFakeMemento,
+  type TreeNodeDtoLike,
+} from './support/universalPanelHarness';
 import {
   createTempProject,
   createTestProjectRuntime,
@@ -712,6 +716,10 @@ suite('Панель навигатора — переключение проек
           return { dispose: () => undefined };
         },
         executeCommand: (projectId, command, node) => {
+          // Как Container: устаревшее действие для уже не выбранного проекта не выполняется.
+          if (projectId !== activeId) {
+            return Promise.resolve();
+          }
           executed.push(node ? { projectId, command, nodeId: 'node' } : { projectId, command });
           return Promise.resolve();
         },
@@ -776,6 +784,184 @@ suite('Панель навигатора — переключение проек
     fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p1' } });
     await flush();
     assert.deepStrictEqual(executed, []);
+  });
+
+  function setupProjectSwitchRace(): {
+    panel: NonNullable<typeof fixture>;
+    received: { projectId: string; command: string; nodeId?: string }[];
+    executed: { projectId: string; command: string; nodeId?: string }[];
+  } {
+    activeId = 'p1';
+    projects = [
+      { id: 'p1', name: 'A', path: '/workspace/A' },
+      { id: 'p2', name: 'B', path: '/workspace/B' },
+    ];
+    listeners = [];
+    const received: { projectId: string; command: string; nodeId?: string }[] = [];
+    const executed: { projectId: string; command: string; nodeId?: string }[] = [];
+    const panel = createUniversalPanelFixture(
+      createFakeMemento(),
+      () => undefined,
+      undefined,
+      {
+        list: () => projects,
+        activeId: () => activeId,
+        select: (projectId) => {
+          if (!projects.some((project) => project.id === projectId)) {
+            return false;
+          }
+          activeId = projectId;
+          for (const listener of listeners) {
+            listener();
+          }
+          return true;
+        },
+        onDidChange: (listener) => {
+          listeners.push(listener);
+          return { dispose: () => undefined };
+        },
+        executeCommand: (projectId, command, node) => {
+          const entry = node ? { projectId, command, nodeId: 'node' } : { projectId, command };
+          received.push(entry);
+          // Как Container: после смены выбранного проекта устаревшая команда не выполняется.
+          if (projectId !== activeId) {
+            return Promise.resolve();
+          }
+          executed.push(entry);
+          return Promise.resolve();
+        },
+      }
+    );
+    fixture = panel;
+    return { panel, received, executed };
+  }
+
+  async function waitForReceived(
+    received: readonly unknown[],
+    failureMessage: string,
+  ): Promise<void> {
+    const deadline = Date.now() + 5_000;
+    while (received.length === 0) {
+      if (Date.now() > deadline) {
+        throw new Error(failureMessage);
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+
+  test('переключение во время проверки принятой команды без узла не выполняет её в новом проекте', async () => {
+    const { panel, received, executed } = setupProjectSwitchRace();
+    panel.send({ type: 'command', command: panelCommand, projectId: 'p1' });
+    // Сообщение о переключении приходит до завершения проверки команды.
+    panel.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p2' } });
+    await waitForReceived(received, 'принятая команда не дошла до Container');
+    assert.strictEqual(activeId, 'p2');
+    assert.deepStrictEqual(received, [{ projectId: 'p1', command: panelCommand }]);
+    assert.deepStrictEqual(executed, []);
+  });
+
+  test('переключение во время проверки уже принятого действия узла не выполняет его в новом проекте', async () => {
+    const { panel, received, executed } = setupProjectSwitchRace();
+    const nodeId = panel.rootNodes[0]?.id;
+    assert.ok(nodeId);
+    panel.send({
+      type: 'command',
+      command: 'executeNodeAction',
+      projectId: 'p1',
+      payload: { nodeId, actionId: panelCommand },
+    });
+    panel.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p2' } });
+    await waitForReceived(received, 'действие узла не дошло до Container');
+    assert.strictEqual(activeId, 'p2');
+    assert.deepStrictEqual(received, [{ projectId: 'p1', command: panelCommand, nodeId: 'node' }]);
+    assert.deepStrictEqual(executed, []);
+  });
+
+  async function loadChildrenWithProject(
+    panel: NonNullable<typeof fixture>,
+    nodeId: string,
+  ): Promise<readonly TreeNodeDtoLike[]> {
+    panel.send({
+      type: 'request',
+      requestId: `load-${nodeId}`,
+      name: 'loadChildren',
+      projectId: 'p1',
+      payload: { nodeId },
+    });
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const messages = panel.postedMessages.filter(
+        (item): item is { type: 'childrenLoaded'; nodeId: string; children: readonly TreeNodeDtoLike[]; done: boolean } =>
+          typeof item === 'object' && item !== null
+          && (item as { type?: string }).type === 'childrenLoaded'
+          && (item as { nodeId?: string }).nodeId === nodeId,
+      );
+      const finalChunk = messages.find((message) => message.done);
+      if (finalChunk) {
+        return messages.flatMap((message) => [...message.children]);
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`не получено завершение loadChildren для узла ${nodeId}`);
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+
+  test('выбор узла с командой, двойной клик по подсистеме и команда без имени передают проект', async () => {
+    const { panel, received, executed } = setupProjectSwitchRace();
+    const openForm = 'onecdev.openFormModule';
+    const openSubsystem = 'onecdev.openSubsystemEditor';
+    const existing = new Set(await vscode.commands.getCommands(true));
+    const probes = [openForm, openSubsystem]
+      .filter((command) => !existing.has(command))
+      .map((command) => vscode.commands.registerCommand(command, () => undefined));
+    try {
+      const root = panel.rootNodes.find((node) => node.kind === 'configuration');
+      assert.ok(root);
+      const groups = await loadChildrenWithProject(panel, root.id);
+      const common = groups.find((node) => node.kind === 'group-common');
+      assert.ok(common);
+      const commonGroups = await loadChildrenWithProject(panel, common.id);
+
+      const subsystemsCollection = commonGroups.find((node) => node.label === 'Подсистемы');
+      assert.ok(subsystemsCollection);
+      const subsystem = (await loadChildrenWithProject(panel, subsystemsCollection.id))
+        .find((node) => node.kind === 'Subsystem');
+      assert.ok(subsystem);
+
+      const formsCollection = commonGroups.find((node) => node.label === 'Общие формы');
+      assert.ok(formsCollection);
+      const form = (await loadChildrenWithProject(panel, formsCollection.id))
+        .find((node) => node.kind === 'CommonForm');
+      assert.ok(form);
+
+      // Выбор узла с singleClickCommand выполняет команду в зафиксированном проекте.
+      panel.send({ type: 'command', command: 'selectNode', projectId: 'p1', payload: { nodeId: form.id } });
+      await waitForReceived(received, 'команда выбора узла не дошла до Container');
+      assert.deepStrictEqual(received, [{ projectId: 'p1', command: openForm, nodeId: 'node' }]);
+      assert.deepStrictEqual(executed, [{ projectId: 'p1', command: openForm, nodeId: 'node' }]);
+
+      // Двойной клик по подсистеме открывает редактор в зафиксированном проекте.
+      received.length = 0;
+      executed.length = 0;
+      panel.send({ type: 'command', command: 'nodeDefault', projectId: 'p1', payload: { nodeId: subsystem.id } });
+      await waitForReceived(received, 'команда открытия подсистемы не дошла до Container');
+      assert.deepStrictEqual(received, [{ projectId: 'p1', command: openSubsystem, nodeId: 'node' }]);
+      assert.deepStrictEqual(executed, [{ projectId: 'p1', command: openSubsystem, nodeId: 'node' }]);
+
+      // Сообщение command без имени не выполняет команду и не мешает следующей.
+      received.length = 0;
+      executed.length = 0;
+      panel.send({ type: 'command', projectId: 'p1' });
+      panel.send({ type: 'command', command: panelCommand, projectId: 'p1' });
+      await waitForReceived(received, 'команда без имени не пропустила следующую команду');
+      assert.deepStrictEqual(received, [{ projectId: 'p1', command: panelCommand }]);
+      assert.deepStrictEqual(executed, [{ projectId: 'p1', command: panelCommand }]);
+    } finally {
+      for (const probe of probes) {
+        probe.dispose();
+      }
+    }
   });
 
   test('старое сохранённое выделение принимается однократно для единственной папки', async () => {
