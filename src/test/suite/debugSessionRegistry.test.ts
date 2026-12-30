@@ -207,11 +207,22 @@ suite('Аренда сеанса отладки BSL', () => {
     await other.closeAll();
   });
 
-  test('отказ подготовки и внешняя цель не блокируют следующую попытку', async () => {
+  test('отказ подготовки и некорректная серверная цель не блокируют следующую попытку', async () => {
     await assert.rejects(registry.acquire('a', { kind: 'file', path: path.join(root, 'missing') }, signal()), /баз/);
-    await assert.rejects(registry.acquire('a', { kind: 'server', server: '127.0.0.1:1550', ref: 'db' }, signal()), /файлов/);
+    await assert.rejects(registry.acquire('a', { kind: 'server', server: 'bad host', ref: 'db' }, signal()), /баз/);
     const lease = await registry.acquire('a', target, signal());
     await lease.close();
+  });
+
+  test('серверная база арендуется по канонической цели и блокирует алиасы регистра', async () => {
+    const first = await registry.acquire('a', { kind: 'server', server: 'srv', ref: 'Base' }, signal());
+    await assert.rejects(registry.acquire('b', { kind: 'server', server: 'SRV', ref: 'base' }, signal()), /занята/);
+    const second = await registry.acquire('c', { kind: 'server', server: 'srv', ref: 'other' }, signal());
+    assert.notStrictEqual(first.cwd, second.cwd);
+    await first.close();
+    await second.close();
+    const again = await registry.acquire('d', { kind: 'server', server: 'srv', ref: 'base' }, signal());
+    await again.close();
   });
 
 

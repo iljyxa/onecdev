@@ -2,9 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-import * as net from 'net';
-import { once } from 'events';
-import { buildAdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
+import { buildAdapterConfiguration, resolveDebugTarget } from '../../infra/debug/AdapterConfiguration';
 import type { DbLaunchContext } from '../../infra/environment/DbLaunchContext';
 import type { DebugSources } from '../../infra/debug/DebugSources';
 
@@ -32,7 +30,7 @@ suite('Конфигурация адаптера BSL', () => {
   teardown(async () => { await fs.rm(root, { force: true, recursive: true }); });
 
   test('переводит проверенный launch с пробелами и кириллицей без аутентификации', async () => {
-    const accidental = { ...context, password: 'secret', debugServerPort: 9999, trace: true };
+    const accidental = { ...context, password: 'secret', debugServerPort: 9999, debugServer: { host: 'evil', port: 9999 }, trace: true };
     assert.deepStrictEqual(await buildAdapterConfiguration(accidental, sources), {
       request: 'launch',
       connectionString: `/F${path.join(root, 'Моя база')}`,
@@ -45,27 +43,73 @@ suite('Конфигурация адаптера BSL', () => {
     });
   });
 
+  test('строит launch серверной ИБ с канонической /S и адресом сервера отладки', async () => {
+    const base = { ...context, target: { kind: 'server' as const, server: 'srv:1541', ref: 'МояБаза' } };
+    assert.deepStrictEqual(await buildAdapterConfiguration(base, sources), {
+      request: 'launch',
+      connectionString: '/Ssrv:1541\\МояБаза',
+      rootProject: sources.cfRoot,
+      extensions: [...sources.cfeRoots],
+      platformPath,
+      platformVersion: '8.3.27.2342',
+      debugServerHost: 'srv',
+      debugServerPort: 1550,
+      autoAttachTypes: ['ManagedClient', 'Server'],
+    });
+    const override = await buildAdapterConfiguration({ ...base, debugServer: { host: 'debug.local', port: 1600 } }, sources);
+    assert.strictEqual(override.debugServerHost, 'debug.local');
+    assert.strictEqual(override.debugServerPort, 1600);
+    assert.deepStrictEqual(await resolveDebugTarget({ kind: 'server', server: 'srv', ref: 'base' }), {
+      connectionString: '/Ssrv\\base',
+      identity: 'server\nsrv\nbase',
+      debugServerHost: 'srv',
+      debugServerPort: 1550,
+    });
+    assert.strictEqual((await resolveDebugTarget({ kind: 'server', server: '[::1]:1541', ref: 'base' })).debugServerHost, '[::1]');
+    assert.strictEqual((await resolveDebugTarget({ kind: 'server', server: '[::1]', ref: 'base' })).debugServerHost, '[::1]');
+    assert.strictEqual((await resolveDebugTarget({ kind: 'server', server: 'srv', ref: 'base' }, { port: 1650 })).debugServerPort, 1650);
+  });
+
+  test('отвергает некорректные параметры серверной ИБ и сервера отладки', async () => {
+    const invalidTargets = [
+      { kind: 'server' as const, server: '', ref: 'db' },
+      { kind: 'server' as const, server: ' srv', ref: 'db' },
+      { kind: 'server' as const, server: 'srv ', ref: 'db' },
+      { kind: 'server' as const, server: 'bad host', ref: 'db' },
+      { kind: 'server' as const, server: 'srv:0', ref: 'db' },
+      { kind: 'server' as const, server: 'srv:65536', ref: 'db' },
+      { kind: 'server' as const, server: 'srv:abc', ref: 'db' },
+      { kind: 'server' as const, server: 'srv:1:2', ref: 'db' },
+      { kind: 'server' as const, server: '[::1]:0', ref: 'db' },
+      { kind: 'server' as const, server: 'srv\\x', ref: 'db' },
+      { kind: 'server' as const, server: 'srv/x', ref: 'db' },
+      { kind: 'server' as const, server: '"srv"', ref: 'db' },
+      { kind: 'server' as const, server: 'srv\n', ref: 'db' },
+      { kind: 'server' as const, server: 'srv', ref: '' },
+      { kind: 'server' as const, server: 'srv', ref: ' bad' },
+      { kind: 'server' as const, server: 'srv', ref: 'bad ' },
+      { kind: 'server' as const, server: 'srv', ref: 'a\\b' },
+      { kind: 'server' as const, server: 'srv', ref: 'a/b' },
+      { kind: 'server' as const, server: 'srv', ref: 'a"b' },
+      { kind: 'server' as const, server: 'srv', ref: 'a\nb' },
+    ];
+    for (const target of invalidTargets) {
+      await assert.rejects(buildAdapterConfiguration({ ...context, target }, sources), (error: Error) => {
+        assert.match(error.message, /серверной баз/);
+        assert.ok(!error.message.includes('secret'));
+        return true;
+      });
+    }
+    await assert.rejects(buildAdapterConfiguration({ ...context, target: { kind: 'server', server: 'srv', ref: 'db' }, debugServer: { host: 'bad host' } }, sources), /серверной баз/);
+    await assert.rejects(resolveDebugTarget({ kind: 'server', server: 'srv', ref: 'db' }, { port: 0 }), /серверной баз/);
+  });
+
   test('принимает тонкий клиент, отсутствие расширений и не выбирает LATEST', async () => {
     context.executable = path.join(bin, `1cv8c${suffix}`);
     await fs.mkdir(path.join(platformPath, '9.9.9.9'));
     const result = await buildAdapterConfiguration(context, { ...sources, cfeRoots: [] });
     assert.strictEqual(result.platformVersion, '8.3.27.2342');
     assert.deepStrictEqual(result.extensions, []);
-  });
-
-  test('отвергает серверную ИБ до подключения к внешней цели', async () => {
-    const server = net.createServer(() => assert.fail('Отладчик обратился к чужому серверу'));
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    try {
-      const address = server.address();
-      assert.ok(address && typeof address !== 'string');
-      await assert.rejects(buildAdapterConfiguration({ ...context, target: { kind: 'server', server: `127.0.0.1:${String(address.port)}`, ref: 'db' } }, sources), /файлов/);
-      assert.ok(server.listening);
-    } finally {
-      server.close();
-      await once(server, 'close');
-    }
   });
 
   test('отвергает несуществующую, относительную базу, файл и кавычки без раскрытия секрета', async () => {
@@ -85,6 +129,8 @@ suite('Конфигурация адаптера BSL', () => {
     await assert.rejects(buildAdapterConfiguration({ ...context, executable: path.join(root, `1cv8${suffix}`) }, sources), /платформ/);
     await fs.rm(path.join(bin, `dbgs${suffix}`));
     await assert.rejects(buildAdapterConfiguration(context, sources), /платформ/);
+    const server = await buildAdapterConfiguration({ ...context, target: { kind: 'server', server: 'srv', ref: 'db' } }, sources);
+    assert.strictEqual(server.connectionString, '/Ssrv\\db');
   });
 
   test('отвергает недоступный корень исходников', async () => {

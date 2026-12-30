@@ -47,7 +47,11 @@
   `requestHandoff` в `capabilities` с заявкой `handoffRequest`, явный отказ attach `UNSUPPORTED`,
   `continue scope: "thread"`, освобождение переданного сеанса без `controller.stop`)
   → `ui/mcp/McpDebugSources.ts` (канон путей, `McpMetadataPathService`/`MetaPathResolver`)
-  → общий `ui/debug/DebugSessionController.ts` (пассивные ручные сеансы и прокси точек, `handoff`),
+  → `infra/debug/DebugServerProbe.ts` (проверка HTTP-сервера отладки перед `start`, код
+  `DEBUG_SERVER_UNAVAILABLE`), `infra/environment/DbLaunchContext.ts` и `AdapterConfiguration.ts` (`/F` и `/S`,
+  `--debugServerHost`/`--debugServerPort`)
+  → общий `ui/debug/DebugSessionController.ts` (пассивные ручные сеансы и прокси точек, `handoff`, выбор
+  серверных баз),
   `ui/debug/DebugHandoffCoordinator.ts`, `infra/debug/DebugHandoffRegistry.ts`,
   `ui/debug/DebugBreakpoints.ts` (`addOnChanged`/`clearAndRestore`), ограниченный `DebugProtocolClient.ts`
   и `infra/debug/DebugSessionState.ts` (`capture`/`restore`). Владельца MCP задаёт `V8McpServer` для

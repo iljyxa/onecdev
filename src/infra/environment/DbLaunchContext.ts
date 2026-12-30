@@ -7,10 +7,23 @@ import type { ProjectSecretStorage } from './ProjectSecretStorage';
 
 export type DbTarget = { kind: 'file'; path: string } | { kind: 'server'; server: string; ref: string };
 
+export interface DebugServerOptions {
+  host?: string;
+  port?: number;
+}
+
 export interface DbLaunchContext {
   target: DbTarget;
   userName: string;
   executable: string;
+  debugServer?: DebugServerOptions;
+}
+
+/** Хост HTTP-сервера отладки: имя, IPv4 или IPv6 в квадратных скобках, без схемы и порта. */
+export function isValidDebugServerHost(value: string): boolean {
+  if (value === '' || value.trim() !== value) { return false; }
+  if (/^\[[0-9A-Fa-f:.]+\]$/.test(value)) { return true; }
+  return !/[\s"\\/\p{Cc}:]/u.test(value);
 }
 
 /** Чтение без миграции профиля и обращения к хранилищу секретов. */
@@ -68,7 +81,36 @@ function resolveContext(defaults: Record<string, unknown>, file: string): DbLaun
   }
   const target = parseDbTarget(connection);
   const hint = asString(defaults['--path']) ?? resolveV8PathHintFromVersion(asString(defaults['--v8version']) ?? '');
-  return { target, userName: asString(defaults['--db-user']) ?? '', executable: resolveV8ExecutablePath(hint) };
+  const debugServer = readDebugServerOptions(defaults, file);
+  return {
+    target,
+    userName: asString(defaults['--db-user']) ?? '',
+    executable: resolveV8ExecutablePath(hint),
+    ...(debugServer ? { debugServer } : {}),
+  };
+}
+
+function readDebugServerOptions(defaults: Record<string, unknown>, file: string): DebugServerOptions | undefined {
+  const rawHost = defaults['--debugServerHost'];
+  const rawPort = defaults['--debugServerPort'];
+  let host: string | undefined;
+  if (rawHost !== undefined && rawHost !== null && rawHost !== '') {
+    if (typeof rawHost !== 'string' || !isValidDebugServerHost(rawHost.trim())) {
+      throw new Error(`Некорректный "--debugServerHost" в env.json: ${file}`);
+    }
+    host = rawHost.trim();
+  }
+  let port: number | undefined;
+  if (rawPort !== undefined && rawPort !== null && rawPort !== '') {
+    const text = typeof rawPort === 'number' ? String(rawPort) : typeof rawPort === 'string' ? rawPort.trim() : '';
+    const value = /^\d+$/.test(text) ? Number(text) : NaN;
+    if (!Number.isInteger(value) || value < 1 || value > 65535) {
+      throw new Error(`Некорректный "--debugServerPort" в env.json: ${file}`);
+    }
+    port = value;
+  }
+  if (host === undefined && port === undefined) { return undefined; }
+  return { ...(host === undefined ? {} : { host }), ...(port === undefined ? {} : { port }) };
 }
 
 export function parseDbTarget(rawValue: string): DbTarget {

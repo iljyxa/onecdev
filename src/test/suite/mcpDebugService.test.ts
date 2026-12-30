@@ -2,6 +2,9 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as http from 'http';
+import type * as net from 'net';
+import { once } from 'events';
 import * as vscode from 'vscode';
 import type { DebugStartOptions, DebugProtocolObservation } from '../../ui/debug/DebugSessionController';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
@@ -260,6 +263,52 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
     const extensionName=new McpMetadataPathService(tree).getWorkspaceOverview().extensions[0].configuration;
     await assert.rejects(service.capabilities({configuration:extensionName}),errorCode('AMBIGUOUS_TARGET'));
     fs.rmSync(path.join(root,'env.json')); await assert.rejects(service.capabilities({configuration}),errorCode('AMBIGUOUS_TARGET'));
+  });
+
+  test('серверная ИБ: проверка сервера отладки перед MCP-запуском и код недоступности', async () => {
+    const requests: { method?: string; url?: string }[] = [];
+    const sockets = new Set<net.Socket>();
+    const server = http.createServer((request, response) => {
+      requests.push({ method: request.method, url: request.url });
+      response.statusCode = 200;
+      response.end('<xml/>');
+    });
+    server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const port = address.port;
+    let closed = false;
+    const closeServer = async (): Promise<void> => {
+      if (closed) { return; }
+      closed = true;
+      for (const socket of sockets) { socket.destroy(); }
+      server.close();
+      await once(server, 'close');
+    };
+    const envPath = path.join(root, 'env.json');
+    const envData = JSON.parse(fs.readFileSync(envPath, 'utf8')) as { default: Record<string, string> };
+    envData.default['--ibconnection'] = '/S127.0.0.1\\base';
+    envData.default['--debugServerHost'] = '127.0.0.1';
+    envData.default['--debugServerPort'] = String(port);
+    fs.writeFileSync(envPath, JSON.stringify(envData));
+    try {
+      const started = await start('server-start');
+      assert.equal(started.state, 'running');
+      assert.deepStrictEqual(requests, [{ method: 'POST', url: '/e1crdbg/rdbgTest?cmd=test' }]);
+      await service.stop({ debugId: started.debugId, requestId: 'server-stop' });
+      await new Promise(resolve => setImmediate(resolve));
+      await closeServer();
+      envData.default['--debugServerPort'] = String(port);
+      fs.writeFileSync(envPath, JSON.stringify(envData));
+      await assert.rejects(service.start({ ...initial, requestId: 'server-unavailable' }), (error: unknown) => error instanceof McpDebugError
+        && error.code === 'DEBUG_SERVER_UNAVAILABLE'
+        && error.retryable
+        && error.message.includes(`127.0.0.1:${String(port)}`)
+        && error.message.includes('-debug -http'));
+      assert.equal(starts, 1);
+    } finally { await closeServer(); }
   });
 
   test('уникальность запросов всего подключения и проверка групп до запуска', async () => {

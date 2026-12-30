@@ -690,7 +690,7 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
 
         assert.strictEqual(second, undefined);
         assert.ok(
-          infoCalls.some((call) => call.message === 'Не найдена зарегистрированная файловая база'),
+          infoCalls.some((call) => call.message === 'Не найдена зарегистрированная база 1С'),
           'интерактивный выбор базы должен показать информационное сообщение',
         );
         assert.deepStrictEqual(executed, ['onecdev.configureEnvironment']);

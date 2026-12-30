@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
-import { readDbLaunchContext } from '../../infra/environment/DbLaunchContext';
+import { isValidDebugServerHost, readDbLaunchContext } from '../../infra/environment/DbLaunchContext';
 
 suite('DbLaunchContext', () => {
   let root: string;
@@ -64,6 +64,54 @@ suite('DbLaunchContext', () => {
       return;
     }
     assert.equal((await readDbLaunchContext(root))?.executable, expected);
+  });
+
+  test('серверные параметры отладки читаются частично и полностью', async () => {
+    const env = path.join(root, 'env.json');
+    const base = { '--ibconnection': '/Sserver/base', '--path': executable };
+    const target = { target: { kind: 'server', server: 'server', ref: 'base' }, userName: '', executable };
+    fs.writeFileSync(env, JSON.stringify({ default: { ...base, '--debugServerHost': '  srv.local  ', '--debugServerPort': ' 1551 ' } }));
+    assert.deepStrictEqual(await readDbLaunchContext(root), { ...target, debugServer: { host: 'srv.local', port: 1551 } });
+    fs.writeFileSync(env, JSON.stringify({ default: { ...base, '--debugServerHost': '[::1]' } }));
+    assert.deepStrictEqual(await readDbLaunchContext(root), { ...target, debugServer: { host: '[::1]' } });
+    fs.writeFileSync(env, JSON.stringify({ default: { ...base, '--debugServerPort': 1551 } }));
+    assert.deepStrictEqual(await readDbLaunchContext(root), { ...target, debugServer: { port: 1551 } });
+    fs.writeFileSync(env, JSON.stringify({ default: { ...base, '--debugServerHost': '', '--debugServerPort': '' } }));
+    assert.deepStrictEqual(await readDbLaunchContext(root), target);
+    fs.writeFileSync(env, JSON.stringify({ default: { ...base, '--debugServerHost': null, '--debugServerPort': null } }));
+    assert.deepStrictEqual(await readDbLaunchContext(root), target);
+  });
+
+  test('некорректные параметры сервера отладки отклоняются с именем файла', async () => {
+    const env = path.join(root, 'env.json');
+    const base = { '--ibconnection': '/Sserver/base', '--path': executable };
+    const invalid: [string, unknown, string][] = [
+      ['--debugServerHost', 42, 'debugServerHost'],
+      ['--debugServerHost', 'http://srv', 'debugServerHost'],
+      ['--debugServerHost', 'bad host', 'debugServerHost'],
+      ['--debugServerHost', 'bad"', 'debugServerHost'],
+      ['--debugServerHost', 'srv:1550', 'debugServerHost'],
+      ['--debugServerHost', 'srv\\x', 'debugServerHost'],
+      ['--debugServerPort', '0', 'debugServerPort'],
+      ['--debugServerPort', '65536', 'debugServerPort'],
+      ['--debugServerPort', 'abc', 'debugServerPort'],
+      ['--debugServerPort', ' ', 'debugServerPort'],
+      ['--debugServerPort', 1.5, 'debugServerPort'],
+      ['--debugServerPort', true, 'debugServerPort'],
+    ];
+    for (const [key, value, expected] of invalid) {
+      fs.writeFileSync(env, JSON.stringify({ default: { ...base, [key]: value } }));
+      await assert.rejects(readDbLaunchContext(root), (error: Error) => error.message.includes(expected) && error.message.includes('env.json') && !error.message.includes('secret'));
+    }
+  });
+
+  test('проверка хоста сервера отладки', () => {
+    for (const valid of ['localhost', '127.0.0.1', 'srv.local', '[::1]']) {
+      assert.strictEqual(isValidDebugServerHost(valid), true, valid);
+    }
+    for (const invalid of ['', ' srv', 'srv ', 'http://srv', 'srv:1541', 'bad host', 'bad"', 'bad\\x', 'bad/x', '\u0001']) {
+      assert.strictEqual(isValidDebugServerHost(invalid), false, invalid);
+    }
   });
 
   test('некорректный профиль не приводит к fallback и не раскрывает данные', async () => {
