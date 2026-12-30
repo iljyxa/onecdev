@@ -291,8 +291,9 @@ export function resourceFromArg(arg: unknown): vscode.Uri | undefined {
     metaContext?: { ownerObjectXmlPath?: unknown };
     decorationPath?: unknown;
   };
-  if (candidate.resourceUri instanceof vscode.Uri) {
-    return candidate.resourceUri.scheme === 'file' ? candidate.resourceUri : undefined;
+  // Виртуальный URI Git-декорации узла не указывает на файл проекта.
+  if (candidate.resourceUri instanceof vscode.Uri && candidate.resourceUri.scheme === 'file') {
+    return candidate.resourceUri;
   }
   if (candidate.uri instanceof vscode.Uri) {
     return candidate.uri.scheme === 'file' ? candidate.uri : undefined;

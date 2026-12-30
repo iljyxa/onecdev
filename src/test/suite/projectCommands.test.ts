@@ -14,6 +14,9 @@ import {
 } from '../../ui/commands/ProjectCommandRegistry';
 import type { ProjectContext } from '../../ui/workspace/ProjectContext';
 import { WorkspaceProjects } from '../../ui/workspace/WorkspaceProjects';
+import { MetadataNode } from '../../ui/tree/TreeNode';
+import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
+import { GIT_METADATA_DECORATION_SCHEME } from '../../ui/tree/decorations/GitMetadataDecorationProvider';
 import {
   assertProjectWriteTarget,
   checkProjectWriteTarget,
@@ -220,6 +223,45 @@ suite('ProjectCommandRegistry — выбор проекта, отмена и ч�
     const entity = await vscode.commands.executeCommand(command, { nodeKind: 'Catalog' });
     assert.strictEqual(entity, undefined);
     assert.ok(errors.some((message) => message.includes('нет пути в проекте')));
+  });
+
+  test('команды открытия и свойств находят проект по XML узла с виртуальной Git-декорацией', async () => {
+    const xmlPath = path.join(rootB, 'src', 'cf', 'CommonModules', 'ОбщийМодуль.xml');
+    fs.mkdirSync(path.dirname(xmlPath), { recursive: true });
+    fs.writeFileSync(xmlPath, '<CommonModule/>');
+    const tree = new MetadataTreeProvider([], vscode.Uri.file(rootB), rootB);
+    disposables.push(tree);
+    const node = new MetadataNode({
+      label: 'ОбщийМодуль', nodeKind: 'CommonModule', xmlPath,
+      gitDecorationTarget: { kind: 'paths', ownerXmlPath: xmlPath, childKind: 'CommonModule', paths: [xmlPath] },
+    }, vscode.TreeItemCollapsibleState.None);
+    tree.getTreeItem(node);
+    assert.strictEqual(node.resourceUri?.scheme, GIT_METADATA_DECORATION_SCHEME);
+
+    const commands = ['onecdev.openCommonModuleCode', 'onecdev.openXmlFile', 'onecdev.showProperties'];
+    withProjectCommandRegistry(registry, () => {
+      for (const command of commands) {
+        disposables.push(vscode.commands.registerCommand(command, (arg: MetadataNode) => {
+          assert.strictEqual(arg, node);
+          return registry.currentProject?.id;
+        }));
+      }
+    });
+    const [contextA, contextB] = projects.list();
+    for (const command of commands) {
+      const result = await registry.runInProject(contextA, () => vscode.commands.executeCommand(command, node));
+      assert.strictEqual(result, contextB.id, command);
+    }
+    assert.strictEqual(errors.length, 0);
+    assert.strictEqual(pickCalls, 0);
+
+    const externalNode = new MetadataNode({
+      label: 'ЧужойОбъект', nodeKind: 'Catalog', xmlPath: path.join(outside, 'ЧужойОбъект.xml'),
+    }, vscode.TreeItemCollapsibleState.None);
+    externalNode.resourceUri = node.resourceUri;
+    assert.strictEqual(await registry.runInProject(contextB, () =>
+      vscode.commands.executeCommand('onecdev.showProperties', externalNode)), undefined);
+    assert.ok(errors.some((message) => message.includes('вне открытого проекта')));
   });
 
   test('перехват vscode.commands.registerCommand, явная цель и команды без проекта', async () => {
