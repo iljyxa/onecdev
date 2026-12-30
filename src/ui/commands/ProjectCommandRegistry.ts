@@ -222,6 +222,9 @@ const ALWAYS_PROMPT_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.openPropertiesView',
   'onecdev.importConfigurations',
   'onecdev.updateChangedConfigurations',
+  // Команды с узла-контейнера расширений: у extensions-root нет пути файла,
+  // проект берётся из зафиксированного контекста панели или выбирается в палитре.
+  'onecdev.connectExtension',
   'onecdev.dumpAllExtensionsToCfe',
   'onecdev.loadAllExtensionsFromCfe',
   'onecdev.initializeProject',

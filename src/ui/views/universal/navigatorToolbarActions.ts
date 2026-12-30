@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { isPathInsideConfigurationRoot } from '../../../infra/fs/PathKey';
 import type { MetadataTreeProvider } from '../../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../tree/TreeNode';
+import { SELECTIVE_LOAD_TITLE } from '../../commands/ext/SelectiveLoadCommand';
 import { buildNodeKey } from './nodeDtoBuilder';
 
 export interface NavigatorToolbarItem {
@@ -47,7 +48,7 @@ export function buildNavigatorToolbarMenus(context: NavigatorToolbarContext): Na
     debug.push(action('debug.revokeHandoff', 'Отозвать управление отладкой у агента'));
   }
   return {
-    update: [action('loadSelectedObjects', 'Загрузить выбранные объекты в базу', !context.busy)],
+    update: [action('loadSelectedObjects', SELECTIVE_LOAD_TITLE, !context.busy)],
     run: [action('debug.start', 'Запустить отладку BSL', !context.busy)],
     more: [
       group('external', 'Внешние обработки и отчёты', [
