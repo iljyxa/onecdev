@@ -1256,6 +1256,25 @@ suite('Панель навигатора — устаревшее поколен
     }
   });
 
+  test('пустой ответ loadChildren несёт поколение снимка дерева', async () => {
+    const panel = createUniversalPanelFixture(undefined, undefined, []);
+    try {
+      const root = panel.rootNodes[0];
+      assert.ok(root);
+      const children = await panel.loadChildren(root.id);
+      assert.deepStrictEqual(children, []);
+      const loaded = panel.postedMessages.find((message) =>
+        (message as { type?: string; nodeId?: string; done?: boolean }).type === 'childrenLoaded'
+        && (message as { nodeId?: string }).nodeId === root.id
+        && (message as { done?: boolean }).done === true,
+      ) as { treeGeneration?: number } | undefined;
+      assert.ok(loaded);
+      assert.strictEqual(loaded.treeGeneration, panel.initialState.state.treeGeneration);
+    } finally {
+      panel.dispose();
+    }
+  });
+
   test('смена проекта туда-обратно делает старые поколения недействительными', async () => {
     const { panel, calls } = createPanel(['p1', 'p2']);
     try {

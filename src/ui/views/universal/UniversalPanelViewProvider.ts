@@ -471,7 +471,6 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       }
       // Снимок дерева сменился: id и действия прежнего webview относятся к устаревшему состоянию.
       if (msg.treeGeneration !== this.treeGeneration) {
-        this.services.log?.(`[webview] Отброшено устаревшее сообщение: ${msg.type} ${msg.command ?? msg.name ?? ''}`);
         return;
       }
     }
