@@ -706,6 +706,7 @@ suite('Панель навигатора — переключение проек
           }
           return true;
         },
+        selectForResource: (resource) => resource.fsPath.includes('workspace'),
         onDidChange: (listener) => {
           listeners.push(listener);
           return { dispose: () => undefined };
@@ -716,6 +717,8 @@ suite('Панель навигатора — переключение проек
         },
       }
     );
+    assert.equal(fixture.provider.selectProjectForResource(vscode.Uri.file('/workspace/A/Module.bsl')), true);
+    assert.equal(fixture.provider.selectProjectForResource(vscode.Uri.file('/outside/Module.bsl')), false);
     const nodeId = fixture.rootNodes[0]?.id;
     assert.ok(nodeId);
 
@@ -766,6 +769,13 @@ suite('Панель навигатора — переключение проек
     fixture.send({ type: 'command', command: panelCommand, projectId: 'p2' });
     await flush();
     assert.deepStrictEqual(executed, [{ projectId: 'p2', command: panelCommand }]);
+
+    // Переключение между проверкой команды и её исполнением отменяет старое действие.
+    executed.length = 0;
+    fixture.send({ type: 'command', command: panelCommand, projectId: 'p2' });
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p1' } });
+    await flush();
+    assert.deepStrictEqual(executed, []);
   });
 
   test('старое сохранённое выделение принимается однократно для единственной папки', async () => {

@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { nextTick, ref, shallowRef, watchEffect, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, ref, shallowRef, watchEffect, onMounted, onUnmounted } from 'vue';
 import { MessageBus } from '@ui-shared/api/messageBus';
 import type { HostToUiMessage } from '@ui-shared/protocol/hostMessages';
 import type { TreeNodeDto, TreeNodeActionDto } from '@ui-shared/types/tree';
-import type { UniversalPanelState, UniversalProjectDto, StandaloneServerStatusDto, WorkingSetFilterStatusDto } from './main';
+import type { UniversalPanelState, UniversalProjectDto, ToolbarMenus, WorkingSetFilterStatusDto } from './main';
 import type { UiToHostMessage } from '@ui-shared/protocol/uiMessages';
 import UniversalTree from '@ui-shared/components/tree/UniversalTree.vue';
 import UniversalSearchBox from './UniversalSearchBox.vue';
 import UniversalProcessingOverlay from './UniversalProcessingOverlay.vue';
-import UniversalStandaloneActions from './UniversalStandaloneActions.vue';
 import AppContextMenu, { type ContextMenuItem } from '@ui-shared/components/AppContextMenu.vue';
 
 type IdMap = Readonly<Record<string, true>>;
@@ -29,9 +28,12 @@ const workingSetFilter = ref<WorkingSetFilterStatusDto>(
 const openNodeIds = ref<IdMap>(toIdMap(props.initialState?.openNodeIds));
 const loadingNodeIds = ref<IdMap>(Object.freeze({}));
 const rootNodes = ref<TreeNodeDto[]>([...(props.initialState?.rootNodes ?? [])]);
-const standaloneStatus = ref<StandaloneServerStatusDto>(
-  props.initialState?.standaloneStatus ?? { configured: false, state: 'unconfigured' },
-);
+const toolbarMenus = ref<ToolbarMenus>(props.initialState?.toolbarMenus ?? { update: [], run: [], more: [] });
+const configurationBusy = ref(props.initialState?.configurationBusy ?? false);
+const toolbarMenu = ref<{ kind: keyof ToolbarMenus; x: number; y: number; trigger: HTMLElement } | null>(null);
+let toolbarRequestSerial = 0;
+let pendingToolbarMenu: { requestId: string; menu: NonNullable<typeof toolbarMenu.value> } | undefined;
+const toolbarItems = computed(() => toolbarMenu.value ? toolbarMenus.value[toolbarMenu.value.kind] : []);
 const activeProjectId = ref<string>(props.initialState?.projectId ?? '');
 const projects = ref<readonly UniversalProjectDto[]>([...(props.initialState?.projects ?? [])]);
 
@@ -138,6 +140,29 @@ function sendCommand(command: string): void {
   }
 }
 
+function openToolbarMenu(kind: keyof ToolbarMenus, event: MouseEvent): void {
+  const trigger = event.currentTarget as HTMLElement;
+  const rect = trigger.getBoundingClientRect();
+  closeContextMenu();
+  const requestId = `toolbarMenus_${++toolbarRequestSerial}`;
+  pendingToolbarMenu = { requestId, menu: { kind, x: rect.left, y: rect.bottom, trigger } };
+  post({ type: 'request', requestId, name: 'refreshToolbarMenus' });
+}
+
+function closeToolbarMenu(): void {
+  const trigger = toolbarMenu.value?.trigger;
+  toolbarMenu.value = null;
+  pendingToolbarMenu = undefined;
+  void nextTick(() => {
+    if (document.activeElement === document.body) trigger?.focus({ preventScroll: true });
+  });
+}
+
+function selectToolbarAction(item: ContextMenuItem): void {
+  closeToolbarMenu();
+  sendCommand(item.id);
+}
+
 function requestStandaloneStatus(): void {
   post({
     type: 'request',
@@ -241,6 +266,17 @@ function toIdMap(ids: readonly string[] | undefined): IdMap {
 }
 
 function handleHostMessage(msg: HostToUiMessage): void {
+  if (msg.type === 'reply' && pendingToolbarMenu?.requestId === msg.requestId) {
+    const pending = pendingToolbarMenu;
+    pendingToolbarMenu = undefined;
+    const state = msg.payload as Partial<UniversalPanelState>;
+    if (state.projectId === activeProjectId.value && state.toolbarMenus && document.activeElement === pending.menu.trigger) {
+      toolbarMenus.value = state.toolbarMenus;
+      configurationBusy.value = state.configurationBusy ?? false;
+      toolbarMenu.value = pending.menu;
+    }
+    return;
+  }
   if (msg.type === 'state' || msg.type === 'init') {
     const state = msg.state as Partial<UniversalPanelState>;
     if (state.initialized !== undefined) initialized.value = state.initialized;
@@ -266,8 +302,16 @@ function handleHostMessage(msg: HostToUiMessage): void {
         }
       });
     }
-    if (state.standaloneStatus) standaloneStatus.value = state.standaloneStatus as StandaloneServerStatusDto;
-    if (state.projectId) activeProjectId.value = state.projectId;
+    if (state.toolbarMenus) toolbarMenus.value = state.toolbarMenus;
+    if (state.configurationBusy !== undefined) {
+      if (configurationBusy.value !== state.configurationBusy && toolbarMenu.value) closeToolbarMenu();
+      configurationBusy.value = state.configurationBusy;
+    }
+    if (state.projectId && state.projectId !== activeProjectId.value) {
+      toolbarMenu.value = null;
+      pendingToolbarMenu = undefined;
+      activeProjectId.value = state.projectId;
+    }
     if (state.projects) projects.value = state.projects as readonly UniversalProjectDto[];
     return;
   }
@@ -290,9 +334,7 @@ function handleHostMessage(msg: HostToUiMessage): void {
     return;
   }
 
-  if (msg.type === 'standaloneStatus') {
-    standaloneStatus.value = msg.status as StandaloneServerStatusDto;
-  }
+
 }
 
 /** Заменяет children у узла по id, возвращает новый массив узлов (иммутабельно) */
@@ -326,20 +368,20 @@ function replaceNodeChildren(
 }
 
 onMounted(() => {
+  props.messageBus.on('reply', handleHostMessage);
   props.messageBus.on('state', handleHostMessage);
   props.messageBus.on('init', handleHostMessage);
   props.messageBus.on('childrenLoaded', handleHostMessage);
-  props.messageBus.on('standaloneStatus', handleHostMessage);
   // Однократный pull при монтировании — далее статус приходит push-ом в state
   // или burst-поллингом после команд автономного сервера.
   requestStandaloneStatus();
 });
 
 onUnmounted(() => {
+  props.messageBus.off('reply', handleHostMessage);
   props.messageBus.off('state', handleHostMessage);
   props.messageBus.off('init', handleHostMessage);
   props.messageBus.off('childrenLoaded', handleHostMessage);
-  props.messageBus.off('standaloneStatus', handleHostMessage);
   stopStandalonePollBurst();
 });
 </script>
@@ -396,29 +438,43 @@ onUnmounted(() => {
           >
             <span :class="['codicon', workingSetFilter.active ? 'codicon-filter-filled' : 'codicon-filter']" aria-hidden="true" />
           </button>
-          <button class="group-right" type="button" title="Обновить изменённые конфигурации" aria-label="Обновить изменённые конфигурации" @click="sendCommand('onecdev.updateChangedConfigurations')">
-            <span class="codicon codicon-database" aria-hidden="true" />
-          </button>
-          <button type="button" title="Запустить конфигуратор" aria-label="Запустить конфигуратор" @click="sendCommand('onecdev.runConfigurator')">
+          <div class="split-button group-right">
+            <button type="button" title="Обновить изменённые конфигурации" aria-label="Обновить изменённые конфигурации" :disabled="configurationBusy" @click="sendCommand('onecdev.updateChangedConfigurations')">
+              <span class="codicon codicon-database" aria-hidden="true" />
+            </button>
+            <button class="split-arrow" type="button" title="Варианты обновления базы" aria-label="Варианты обновления базы" aria-haspopup="menu" :aria-expanded="toolbarMenu?.kind === 'update'" @click="openToolbarMenu('update', $event)">
+              <span class="codicon codicon-chevron-down" aria-hidden="true" />
+            </button>
+          </div>
+          <button type="button" title="Запустить конфигуратор" aria-label="Запустить конфигуратор" :disabled="configurationBusy" @click="sendCommand('onecdev.runConfigurator')">
             <span class="codicon codicon-code-oss" aria-hidden="true" />
           </button>
-          <button type="button" title="Запустить тонкий клиент" aria-label="Запустить тонкий клиент" @click="sendCommand('onecdev.runThinClient')">
-            <span class="codicon codicon-play" aria-hidden="true" />
+          <div class="split-button">
+            <button type="button" title="Запустить тонкий клиент" aria-label="Запустить тонкий клиент" :disabled="configurationBusy" @click="sendCommand('onecdev.runThinClient')">
+              <span class="codicon codicon-play" aria-hidden="true" />
+            </button>
+            <button class="split-arrow" type="button" title="Варианты запуска" aria-label="Варианты запуска" aria-haspopup="menu" :aria-expanded="toolbarMenu?.kind === 'run'" @click="openToolbarMenu('run', $event)">
+              <span class="codicon codicon-chevron-down" aria-hidden="true" />
+            </button>
+          </div>
+          <button type="button" title="Показать объект активного модуля в навигаторе" aria-label="Показать объект активного модуля в навигаторе" @click="sendCommand('onecdev.revealActiveModule')">
+            <span class="codicon codicon-target" aria-hidden="true" />
+          </button>
+          <button type="button" title="Другие действия" aria-label="Другие действия" aria-haspopup="menu" :aria-expanded="toolbarMenu?.kind === 'more'" @click="openToolbarMenu('more', $event)">
+            <span class="codicon codicon-ellipsis" aria-hidden="true" />
           </button>
         </div>
 
-        <!-- TODO: блок «Автономный сервер» временно скрыт — нужно переоформить (см. UniversalStandaloneActions.vue). -->
-        <UniversalStandaloneActions
-          v-if="false"
-          :status="standaloneStatus"
-          :message-bus="messageBus"
-        />
-
-        <UniversalSearchBox
-          :query="searchQuery"
-          @search="onSearch"
-          @clear="onClearSearch"
-        />
+        <div class="search-actions">
+          <UniversalSearchBox
+            :query="searchQuery"
+            @search="onSearch"
+            @clear="onClearSearch"
+          />
+          <button type="button" title="Обновить дерево" aria-label="Обновить дерево" @click="sendCommand('onecdev.refresh')">
+            <span class="codicon codicon-refresh" aria-hidden="true" />
+          </button>
+        </div>
         <div v-if="workingSetFilter.active && workingSetFilter.message" class="tree-message" role="status">
           {{ workingSetFilter.message }}
         </div>
@@ -445,6 +501,16 @@ onUnmounted(() => {
       <p class="empty-description">Откройте папку с XML-выгрузкой конфигурации 1С</p>
     </div>
 
+    <AppContextMenu
+      :visible="toolbarMenu !== null"
+      :x="toolbarMenu?.x ?? 0"
+      :y="toolbarMenu?.y ?? 0"
+      :items="toolbarItems"
+      inline-submenu-on-overflow
+      wrap-labels
+      @select="selectToolbarAction"
+      @close="closeToolbarMenu"
+    />
     <AppContextMenu
       :visible="contextMenu.visible"
       :x="contextMenu.x"
@@ -487,6 +553,30 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 3px;
+  flex-wrap: wrap;
+}
+.split-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.split-button .split-arrow {
+  width: 16px;
+  border-inline-start-color: var(--vscode-toolbar-hoverOutline, var(--vscode-panel-border));
+}
+.search-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 8px;
+}
+.search-actions > :first-child {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+button:disabled {
+  opacity: .5;
+  cursor: default;
 }
 /* Пустое место между левой группой (импорт/настройки/AI) и правой (обновление/конфигуратор/клиент). */
 .actions .group-right {

@@ -1037,6 +1037,21 @@
           "group": "1_modification@4"
         },
         {
+          "command": "onecdev.formatQuery",
+          "when": "editorLangId == bsl && !editorReadonly",
+          "group": "1_modification@5"
+        },
+        {
+          "command": "onecdev.bslTemplates.run",
+          "when": "editorLangId == bsl && !editorReadonly",
+          "group": "1_modification@6"
+        },
+        {
+          "command": "onecdev.revealActiveModule",
+          "when": "editorLangId == bsl && resourceScheme == file && workspaceFolderCount > 0",
+          "group": "1_modification@7"
+        },
+        {
           "command": "onecdev.bslBaseline.acceptFile",
           "when": "editorLangId == bsl && resourceScheme == file",
           "group": "3_analysis@1"

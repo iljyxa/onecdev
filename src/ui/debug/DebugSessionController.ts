@@ -88,6 +88,10 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     return sessions.length === 1 ? sessions[0] : undefined;
   }
 
+  currentHandoffAvailability(): 'none' | 'available' | 'granted' {
+    return this.handoffCoordinator.currentHandoffAvailability();
+  }
+
   handOffToAgent(): Promise<void> {
     return this.handoffCoordinator.handOffCurrent();
   }
@@ -102,11 +106,26 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
       vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, this.provider, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
       vscode.debug.registerDebugAdapterDescriptorFactory(DEBUG_TYPE, this),
       vscode.debug.registerDebugAdapterTrackerFactory(DEBUG_TYPE, this),
+    );
+    this.registerEvents(scope);
+  }
+
+  /** Локальные подписки контроллера, не зависящие от регистрации фабрик VS Code. */
+  registerEvents(scope: { readonly subscriptions: vscode.Disposable[] }): void {
+    scope.subscriptions.push(
       vscode.workspace.onDidChangeTextDocument(event => {
         if (event.contentChanges.length && event.document.uri.scheme === 'file') { this.warnSourceChanged(event.document.uri.fsPath); }
       }),
       this.observations,
     );
+  }
+
+  resolveConfiguration(
+    folder: vscode.WorkspaceFolder | undefined,
+    config: vscode.DebugConfiguration,
+    token: vscode.CancellationToken,
+  ): Promise<vscode.DebugConfiguration | undefined> {
+    return this.resolve(folder, config, token);
   }
 
   private trusted(folder: vscode.WorkspaceFolder | undefined) {

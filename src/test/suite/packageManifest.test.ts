@@ -66,6 +66,11 @@ suite('Package manifest', () => {
       editorMenu.some((item) => item.submenu === 'onecdev.bslSurroundMenu' && item.when?.includes('editorLangId == bsl')),
       'Подменю Окружить не добавлено в контекстное меню BSL-редактора'
     );
+    assert.ok(
+      editorMenu.some((item) => item.command === 'onecdev.revealActiveModule'
+        && item.when?.includes('workspaceFolderCount > 0')),
+      'Переход к активному модулю должен быть скрыт в окне без рабочей папки'
+    );
 
     const surroundItems = contributes?.menus?.['onecdev.bslSurroundMenu'] ?? [];
     assert.ok(surroundItems.length > 0, 'Подменю Окружить пустое');

@@ -24,6 +24,7 @@ import {
   type UniversalPanelProjectServices,
 } from '../../../ui/views/universal/UniversalPanelViewProvider';
 import { UnloadedChangesScanner } from '../../../infra/cache/UnloadedChangesScanner';
+import type { NavigatorToolbarContext } from '../../../ui/views/universal/navigatorToolbarActions';
 import { WorkingSetFilterController } from '../../../ui/tree/WorkingSetFilterController';
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../../');
@@ -132,6 +133,7 @@ export function createUniversalPanelFixture(
     { kind: 'cfe', rootPath: CFE_EVOLC_ROOT },
   ],
   projects?: UniversalPanelProjectServices,
+  getToolbarContext?: () => Omit<NavigatorToolbarContext, 'standalone'>,
 ): UniversalPanelFixture {
   const cacheRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-universal-panel-')));
   const treeProvider = new MetadataTreeProvider(entries, vscode.Uri.file(EXTENSION_ROOT), cacheRoot);
@@ -163,6 +165,7 @@ export function createUniversalPanelFixture(
     treeProvider,
     setTreeMessage: () => undefined,
     isProjectInitialized: () => true,
+    getToolbarContext,
     getStandaloneServerStatus: () => standaloneStatus,
     refreshStandaloneServerStatus: () => Promise.resolve(standaloneStatus),
     getProcessingState: () => ({ active: false }),

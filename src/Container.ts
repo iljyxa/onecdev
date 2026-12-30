@@ -52,6 +52,8 @@ import { OnecRepositoryContentProvider, ONEC_REPOSITORY_SCHEME } from './ui/git/
 import { FileCompareController } from './ui/commands/fileCompare/FileCompareController';
 import { pathKey } from './infra/fs/PathKey';
 import { BslAnalyzerRootTracker, formatServiceExcludeLog } from './infra/environment';
+import { DebugSessionRouter } from './ui/debug/DebugSessionRouter';
+import type { DebugSessionController } from './ui/debug/DebugSessionController';
 import {
   ProjectContextRuntime,
   createNoopProjectHooks,
@@ -293,7 +295,7 @@ export class Container {
     if (this.closed) {
       return;
     }
-    primary.debugSessionController.register(this.context);
+    new DebugSessionRouter((folder) => this.debugControllerForFolder(folder)).register(this.context);
     const pinned = this.mcpPinnedContext();
     if (pinned && pinned !== primary) {
       await pinned.ready;
@@ -758,6 +760,14 @@ export class Container {
       isProjectInitialized: () => activeRuntime().isProjectInitialized(),
       getStandaloneServerStatus: () => activeRuntime().standaloneServerService.getStatus(),
       refreshStandaloneServerStatus: () => activeRuntime().standaloneServerService.refreshHealth(),
+      getToolbarContext: () => {
+        const uri = vscode.window.activeTextEditor?.document.uri;
+        return {
+          busy: this.configurationOperationGuard.isBusy,
+          handoff: activeRuntime().debugSessionController.currentHandoffAvailability(),
+          catalogOpen: uri !== undefined && BslTemplateCatalogWatcher.isCatalogUri(this.context, uri),
+        };
+      },
       getProcessingState: () => activeRuntime().getProcessingState(),
       gitMetadataStatusService: activeGitStatus,
       refreshActionsView: () => this.refreshActionsView(),
@@ -774,6 +784,10 @@ export class Container {
           })),
         activeId: () => activeRuntime().id,
         select: (projectId) => this.selectProject(projectId),
+        selectForResource: (resource) => {
+          const owner = this.workspaceProjects.ownerOf(resource);
+          return owner !== undefined && this.selectProject(owner.id);
+        },
         onDidChange: (listener) => vscode.Disposable.from(
           this.selectedProjectChanged.event(listener),
           this.workspaceProjectsChanged.event(listener)
@@ -784,12 +798,19 @@ export class Container {
           if (!project || project.closing || this.selectedProject()?.id !== project.id) {
             return;
           }
+          if (command === 'onecdev.revealActiveModule') {
+            await vscode.commands.executeCommand(command);
+            return;
+          }
           const execute = (): Thenable<unknown> => {
             if (node && options !== undefined) {
               return vscode.commands.executeCommand(command, node, options);
             }
             if (node) {
               return vscode.commands.executeCommand(command, node);
+            }
+            if (command === 'onecdev.bslTemplates.openProject' || command === 'onecdev.bslTemplates.hide') {
+              return vscode.commands.executeCommand(command, project.folder.uri);
             }
             return vscode.commands.executeCommand(command);
           };
@@ -823,6 +844,16 @@ export class Container {
       vscode.window.registerFileDecorationProvider(this.gitMetadataDecorationProvider),
       this.gitMetadataDecorationProvider
     );
+  }
+
+  private debugControllerForFolder(folder: vscode.WorkspaceFolder | undefined): DebugSessionController | undefined {
+    if (!folder) {
+      return this.primaryContext?.debugSessionController;
+    }
+    const owner = this.workspaceProjects.ownerOf(folder.uri);
+    return owner && !owner.closing
+      ? (owner as ProjectContextRuntime).debugSessionController
+      : undefined;
   }
 
   private requirePrimary(): ProjectContextRuntime {
@@ -931,6 +962,7 @@ export class Container {
    */
   private wireConfigurationOperationContext(): void {
     const subscription = this.configurationOperationGuard.onDidChangeBusy((busy) => {
+      this.universalPanelViewProvider.refreshToolbar();
       // Отказ setContext асинхронный — onListenerError guard'а его не увидит,
       // поэтому логируем здесь, иначе рассинхрон enablement остался бы немым.
       vscode.commands.executeCommand('setContext', 'onecdev.isUpdatingConfigurations', busy).then(

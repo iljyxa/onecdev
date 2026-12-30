@@ -21,6 +21,7 @@ const props = defineProps<{
   y: number;
   items: readonly ContextMenuItem[];
   inlineSubmenuOnOverflow?: boolean;
+  wrapLabels?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -352,6 +353,7 @@ onUnmounted(removeListeners);
       v-if="visible"
       ref="menuRef"
       class="context-menu"
+      :class="{ 'context-menu--wrap-labels': wrapLabels }"
       role="menu"
       tabindex="-1"
       data-menu-panel="root"
@@ -432,7 +434,8 @@ onUnmounted(removeListeners);
 .context-menu {
   position: fixed;
   z-index: 10000;
-  min-width: 196px;
+  min-width: min(196px, calc(100vw - 16px));
+  box-sizing: border-box;
   max-width: min(360px, calc(100vw - 16px));
   padding: 4px;
   overflow: auto;
@@ -520,6 +523,11 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .context-menu-asset {
   justify-self: end;
   font-size: 12px;
   opacity: 0.8;
+}
+
+.context-menu--wrap-labels .context-menu-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .context-menu-label {

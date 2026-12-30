@@ -111,6 +111,7 @@ suite('DebugHandoffCoordinator', () => {
     const registration = coordinator.register({ onGrant: () => undefined, onRevoke: () => undefined });
     const request = registration.request();
     assert.equal(request.expiresInSeconds, 300);
+    assert.equal(coordinator.currentHandoffAvailability(), 'none');
     assert.equal(coordinator.listPending().length, 1);
     assert.deepStrictEqual(Object.keys(coordinator.listPending()[0]), ['code', 'expiresAt']);
     registration.dispose();
@@ -158,7 +159,9 @@ suite('DebugHandoffCoordinator', () => {
       onRevoke: sessionId => { events.push(`revoke-b:${sessionId}`); },
     });
     const code = ownerA.request().code;
+    assert.equal(coordinator.currentHandoffAvailability(), 'available');
     await coordinator.grant(manual.session, code);
+    assert.equal(coordinator.currentHandoffAvailability(), 'granted');
     assert.deepStrictEqual(events, ['grant-a:manual-1']);
     ownerB.release(manual.session.id);
     assert.ok(registry.grantForSession(manual.session.id));
@@ -305,6 +308,7 @@ suite('DebugHandoffCoordinator', () => {
     const retryCode = owner.request().code;
     const revoking = coordinator.revoke(manual.session.id);
     assert.equal(revokeStarted, true);
+    assert.equal(coordinator.currentHandoffAvailability(), 'none');
     let settled = false;
     const attempt = coordinator.grant(manual.session, retryCode).then(
       () => { settled = true; },
