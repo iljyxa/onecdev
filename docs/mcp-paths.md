@@ -1220,8 +1220,8 @@ post-mutation путём, что и прежние add-tools. Каноничес
 ### 6.7. Отладка BSL
 
 Инструменты действуют на собственных сеансах MCP-клиента и, после явной передачи пользователем, на переданном
-ручном сеансе. Подготовка окружения, офлайн-установка адаптера и проверенные платформы описаны в
-[bsl-debugging.md](./bsl-debugging.md). В `configuration` передаётся
+ручном сеансе. Подготовка окружения, автоустановка/обновление и локальный путь адаптера, офлайн-импорт и
+проверенные платформы описаны в [bsl-debugging.md](./bsl-debugging.md). В `configuration` передаётся
 имя из `onecdev_workspace_overview`. Для запуска указывается CF; в точке останова — имя CF или CFE,
 входящего в сеанс, с каноническим путём модуля. Например, `ОбщиеМодули.Расчеты` или
 `Справочники.Товары.Форма.Элемент.МодульФормы`. Номера строк положительные, с 1, дубли не допускаются.
@@ -1230,7 +1230,7 @@ post-mutation путём, что и прежние add-tools. Каноничес
 
 | Инструмент | Вход | Результат |
 | --- | --- | --- |
-| `onecdev_debug_capabilities` | `configuration`, опц. `requestHandoff` | Возможность запуска (`modes`), `attach: false`, `handoff: true`, доступность адаптера для платформы, необходимость офлайн-импорта и `nextActions`. С `requestHandoff: true` создаёт заявку на передачу ручного сеанса и возвращает `handoffRequest: { code, expiresInSeconds }` (код из 8 символов, срок 300 с) без UI и без чужого `debugId`. Без флага заявка не создаётся; повтор владельца заменяет его заявку; лимит (не более 8 ожидающих) или сбой — `TARGET_BUSY`. Отказы до создания заявки: `UNTRUSTED_WORKSPACE`, `AMBIGUOUS_TARGET`, `SOURCE_CHANGED`, `NOT_FOUND` для закрытого подключения. |
+| `onecdev_debug_capabilities` | `configuration`, опц. `requestHandoff` | Возможность запуска (`modes`), `attach: false`, `handoff: true`, доступность адаптера для платформы или локального пути (он же общий механизм подготовки с автоустановкой), `offlineImportRequired` (для управляемой автоустановки `false`) и `nextActions`. С `requestHandoff: true` создаёт заявку на передачу ручного сеанса и возвращает `handoffRequest: { code, expiresInSeconds }` (код из 8 символов, срок 300 с) без UI и без чужого `debugId`. Без флага заявка не создаётся; повтор владельца заменяет его заявку; лимит (не более 8 ожидающих) или сбой — `TARGET_BUSY`. Отказы до создания заявки: `UNTRUSTED_WORKSPACE`, `AMBIGUOUS_TARGET`, `SOURCE_CHANGED`, `NOT_FOUND` для закрытого подключения. |
 | `onecdev_debug_start` | `configuration`, `requestId`, опц. `mode` (`launch` по умолчанию), `breakpoints: [{configuration,path,lines}]` | `debugId`, состояние, `origin` и ревизия. Подготовка и запуск продолжаются асинхронно. `mode: "attach"` или `targetId` — `UNSUPPORTED` без запуска адаптера и аренды: attach не поддерживается, передача ручного сеанса оформляется отдельно через `requestHandoff` и команду пользователя. |
 | `onecdev_debug_status` | опц. `debugId` | Состояние собственного сеанса либо `sessions` текущего клиента; переданный ручной сеанс виден только владельцу заявки. |
 | `onecdev_debug_wait` | `debugId`, `afterRevision`, опц. `timeoutMs` (1–20000, по умолчанию 5000) | Текущий снимок и `timedOut`. |

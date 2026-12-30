@@ -7,7 +7,8 @@ import { DebugSessionController } from '../../ui/debug/DebugSessionController';
 import { DebugSessionRouter } from '../../ui/debug/DebugSessionRouter';
 import { debugProfile, DEBUG_TYPE } from '../../ui/debug/DebugConfigurationProvider';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
-import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
+import { adapterRid } from '../../infra/debug/AdapterManifest';
+import type { DebugAdapterStatus } from '../../ui/debug/DebugAdapterService';
 import { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { registerDbCommands } from '../../ui/commands/db/DbCommands';
 import type { CommandServices } from '../../ui/commands/_shared';
@@ -17,11 +18,11 @@ import type { ManualDebugSession } from '../../ui/debug/DebugHandoffCoordinator'
 
 suite('DebugSessionController: подготовка и владение', function () {
   this.timeout(15000);
-  const supportedTest=selectAdapterAsset(process.platform,process.arch)?test:test.skip;
+  const supportedTest=adapterRid(process.platform,process.arch)?test:test.skip;
   let root:string;let cf:string;let db:string;let env:string;let entries:ConfigEntry[];let folder:vscode.WorkspaceFolder;
   let controller:DebugSessionController;let registry:DebugSessionRegistry;let changed:boolean;let ensureHook:()=>void;
   let infoBases:InfoBaseRegistryService; let warningCount:number; let importError:unknown;
-  let importSignal:AbortSignal|undefined;
+  let importSignal:AbortSignal|undefined; let adapterAvailable:boolean; let adapterCustom:boolean;
   let subscriptions:vscode.Disposable[];
   const originalStart=vscode.debug.startDebugging;const originalStop=vscode.debug.stopDebugging;
   const originalWarn=vscode.window.showWarningMessage;const originalInfo=vscode.window.showInformationMessage;const originalError=vscode.window.showErrorMessage;const originalPick=vscode.window.showQuickPick;
@@ -49,14 +50,17 @@ suite('DebugSessionController: подготовка и владение', functi
     fs.mkdirSync(bin,{recursive:true});for(const n of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,n+suffix),'',{mode:0o700});}
     fs.writeFileSync(env,JSON.stringify({default:{'--ibconnection':`/F${db}`,'--path':path.join(bin,'1cv8'+suffix)}}));
     const adapter=platformAdapter();
-    folder={uri:vscode.Uri.file(root),name:'test',index:0};entries=[{rootPath:cf,kind:'cf'}];changed=false;ensureHook=()=>undefined;importCount=stopCount=warningCount=0;importError=undefined;importSignal=undefined;warningAnswer=undefined;pickIndex=undefined;subscriptions=[];
+    folder={uri:vscode.Uri.file(root),name:'test',index:0};entries=[{rootPath:cf,kind:'cf'}];changed=false;ensureHook=()=>undefined;importCount=stopCount=warningCount=0;importError=undefined;importSignal=undefined;warningAnswer=undefined;pickIndex=undefined;subscriptions=[];adapterAvailable=true;adapterCustom=false;
     registry=new DebugSessionRegistry(path.join(root,'sessions'));
     infoBases=new InfoBaseRegistryService();
+    const status=():DebugAdapterStatus=>({available:adapterAvailable,custom:adapterCustom,managed:!adapterCustom,installedVersion:undefined,offlineImportRequired:false});
     controller=new DebugSessionController({
       folder, entries:()=>entries, hasChanges:()=>changed,
-      installer:{
-        ensure:(_asset,_signal,report)=>{ensureHook();report('готов');return Promise.resolve(adapter);},
-        importArchive:(_asset,_archive,signal)=>{
+      adapter:{
+        status,
+        ensure:(_signal,report)=>{ensureHook();report('готов');return Promise.resolve(adapter);},
+        beginSession:()=>()=>undefined,
+        importArchive:(_archive,signal)=>{
           importCount++;
           importSignal=signal;
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- внешняя ошибка может не быть экземпляром Error.
@@ -99,6 +103,7 @@ suite('DebugSessionController: подготовка и владение', functi
   function installStart(reject=false){vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const resolved=await resolve(value as vscode.DebugConfiguration);if(!resolved){return false;}if(reject){return false;}await controller.createDebugAdapterDescriptor(session(resolved));return true;});}
   supportedTest('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
     controller.register({subscriptions});assert.ok(subscriptions.length>=5);
+    assert.equal(controller.adapterStatus().available,true);
     await controller.importAdapterArchive('archive');assert.equal(importCount,1);
     assert.equal(await resolve({...debugProfile(),password:'secret'}),undefined);
     assert.equal(await resolve(debugProfile('expired')),undefined);
@@ -281,9 +286,14 @@ suite('DebugSessionController: подготовка и владение', functi
       Object.defineProperty(vscode.env,'remoteName',{configurable:true,value:'ssh-remote'});
       assert.equal(await controller.start(),undefined);
       Object.defineProperty(vscode.env,'remoteName',remoteDescriptor);
+      adapterAvailable=false;
       Object.defineProperty(process,'arch',{configurable:true,value:'arm64'});
       assert.equal(await controller.start({interactive:false}),undefined);
+      adapterCustom=true;
+      assert.equal(await controller.start({interactive:false}),undefined);
+      adapterAvailable=true; adapterCustom=false;
     } finally {
+      adapterAvailable=true; adapterCustom=false;
       Object.defineProperty(vscode.workspace,'isTrusted',trustDescriptor);
       Object.defineProperty(vscode.env,'remoteName',remoteDescriptor);
       Object.defineProperty(process,'arch',archDescriptor);
@@ -350,7 +360,7 @@ suite('DebugSessionController: подготовка и владение', functi
   test('предупреждение об изменении исходника в интерактивном сеансе (переносимо, без платформенного skip)',async()=>{
     const trustedController=controller as unknown as {trusted:(folder:vscode.WorkspaceFolder|undefined)=>unknown};
     const originalTrusted=trustedController.trusted;
-    const installer=(controller as unknown as {deps:{installer:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.installer;
+    const installer=(controller as unknown as {deps:{adapter:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.adapter;
     const originalEnsure=installer.ensure;
     const errors:string[]=[];
     vscode.window.showErrorMessage=(message:string)=>{errors.push(message);return Promise.resolve(undefined);};
@@ -358,7 +368,7 @@ suite('DebugSessionController: подготовка и владение', functi
     let started:vscode.DebugSession|undefined;
     let source:vscode.TextDocument|undefined;
     try {
-      trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
+      trustedController.trusted=()=>undefined;
       controller.register({subscriptions});
       installStart();
       started=await controller.start({interactive:true});assert.ok(started,errors.join('\n'));
@@ -385,7 +395,7 @@ suite('DebugSessionController: подготовка и владение', functi
   test('неинтерактивный сеанс не показывает предупреждение об изменении исходника (переносимо)',async()=>{
     const trustedController=controller as unknown as {trusted:(folder:vscode.WorkspaceFolder|undefined)=>unknown};
     const originalTrusted=trustedController.trusted;
-    const installer=(controller as unknown as {deps:{installer:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.installer;
+    const installer=(controller as unknown as {deps:{adapter:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.adapter;
     const originalEnsure=installer.ensure;
     const errors:string[]=[];
     vscode.window.showErrorMessage=(message:string)=>{errors.push(message);return Promise.resolve(undefined);};
@@ -393,7 +403,7 @@ suite('DebugSessionController: подготовка и владение', functi
     let started:vscode.DebugSession|undefined;
     let source:vscode.TextDocument|undefined;
     try {
-      trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
+      trustedController.trusted=()=>undefined;
       controller.register({subscriptions});
       installStart();
       started=await controller.start({interactive:false});assert.ok(started,errors.join('\n'));
@@ -449,14 +459,14 @@ suite('DebugSessionController: подготовка и владение', functi
   test('интерактивный сеанс создаёт ручной сеанс, прокси точек и обновляет состояние tracker; неинтерактивный не попадает', async () => {
     const trustedController = controller as unknown as { trusted: (folder: vscode.WorkspaceFolder | undefined) => unknown };
     const originalTrusted = trustedController.trusted;
-    const installer = (controller as unknown as { deps: { installer: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.installer;
+    const installer = (controller as unknown as { deps: { adapter: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.adapter;
     const originalEnsure = installer.ensure;
     const errors: string[] = [];
     vscode.window.showErrorMessage = (message: string) => { errors.push(message); return Promise.resolve(undefined); };
     prepareCurrentPlatform();
     let started: vscode.DebugSession | undefined;
     try {
-      trustedController.trusted = () => ({ version: 'test', rid: 'test', sha256: '0'.repeat(64), entry: 'adapter' });
+      trustedController.trusted = () => undefined;
       controller.register({ subscriptions });
       installStart();
       started = await controller.start({ interactive: true });
@@ -645,8 +655,10 @@ suite('DebugSessionController: подготовка и владение', functi
       folder: folderB,
       entries: () => [{ rootPath: cfB, kind: 'cf' }],
       hasChanges: () => false,
-      installer: {
-        ensure: (_asset, _signal, report) => { report('готов'); return Promise.resolve(adapter); },
+      adapter: {
+        status: () => ({ available: true, custom: false, managed: true, installedVersion: undefined, offlineImportRequired: false }),
+        ensure: (_signal, report) => { report('готов'); return Promise.resolve(adapter); },
+        beginSession: () => () => undefined,
         importArchive: () => Promise.resolve(adapter),
       },
       registry: new DebugSessionRegistry(path.join(rootB, 'sessions')),
@@ -698,6 +710,7 @@ suite('DebugSessionController: подготовка и владение', functi
     const titles = new Map(manifest.contributes.commands.map(item => [item.command, item.title]));
     assert.equal(titles.get('onecdev.debug.handoffToAgent'), '1С: Передать управление отладкой агенту');
     assert.equal(titles.get('onecdev.debug.revokeHandoff'), '1С: Отозвать управление отладкой у агента');
+    assert.equal(titles.get('onecdev.debug.updateAdapter'), '1С: Проверить обновление адаптера отладки');
     assert.deepStrictEqual(projectCommandTargetFor('onecdev.debug.handoffToAgent', []), { kind: 'prompt' });
     assert.deepStrictEqual(projectCommandTargetFor('onecdev.debug.revokeHandoff', []), { kind: 'prompt' });
     const infos: string[] = [];

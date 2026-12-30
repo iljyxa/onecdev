@@ -194,6 +194,7 @@ const UNSCOPED_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.bslBaseline.acceptDiagnostic',
   'onecdev.bslBaseline.acceptFile',
   'onecdev.bslBaseline.restore',
+  'onecdev.debug.updateAdapter',
   'onecdev.formMenu.openFormModule',
   'onecdev.formMenu.openXmlFile',
   'onecdev.formMenu.addMetadata',

@@ -7,8 +7,8 @@ import { randomUUID } from 'crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AdapterInstaller } from '../../infra/debug/AdapterInstaller';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
+import { DebugAdapterService } from '../../ui/debug/DebugAdapterService';
 import { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
 import { ConfigurationXmlEditor } from '../../infra/xml';
@@ -209,11 +209,15 @@ suite('MCP BSL отладка Windows-стенд', function () {
       projectSecretStorage: secrets,
       outputChannel: { appendLine: (line: string) => { logs.push(line); } } as unknown as vscode.OutputChannel,
     });
+    const outputChannel = { appendLine: (line: string) => { logs.push(line); } } as unknown as vscode.OutputChannel;
     const controller = new DebugSessionController({
       folder,
       entries: () => tree.getEntries(),
       hasChanges: () => false,
-      installer: new AdapterInstaller(path.join(storage, 'debug')),
+      adapter: new DebugAdapterService({
+        storageDir: path.join(storage, 'debug'),
+        outputChannel,
+      }),
       registry: new DebugSessionRegistry(path.join(storage, 'debug', 'sessions')),
       infoBases: new InfoBaseRegistryService(),
     });
