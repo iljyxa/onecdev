@@ -9,11 +9,18 @@ import type { TreeNodeDto } from './_types';
 import { WebviewHtmlFactory } from '../webview/WebviewHtmlFactory';
 import { resolveWebviewLocalResourceRoots } from '../webview/webviewResourceRoots';
 import { isWebviewCommandAllowed } from '../webview/webviewCommandGuard';
-import type { MetadataTreeProvider } from '../../tree/MetadataTreeProvider';
+import type { MetadataNodeLookup, MetadataTreeProvider } from '../../tree/MetadataTreeProvider';
 import type { MetadataNode } from '../../tree/TreeNode';
 import type { WorkingSetFilterController, WorkingSetFilterStatus } from '../../tree/WorkingSetFilterController';
 
 export type RevealNodeResult = 'revealed' | 'filtered' | 'missing';
+
+interface CachedNodeDto {
+  readonly dto: TreeNodeDto;
+  readonly contextValue: MetadataNode['contextValue'];
+  readonly repositoryLock: MetadataNode['repositoryLock'];
+  readonly repositoryRemovalRestricted: MetadataNode['repositoryRemovalRestricted'];
+}
 
 export interface UniversalProjectDto {
   readonly id: string;
@@ -123,6 +130,12 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   private view: vscode.WebviewView | undefined;
   private readonly nodeById = new Map<string, MetadataNode>();
   private readonly nodeKeyById = new Map<string, string>();
+  /**
+   * Кэш неизменяемой части DTO на время между обновлениями дерева/webview:
+   * показ активного модуля перестраивает состояние, но не декодирует и не
+   * собирает меню/иконки уже открытых узлов заново.
+   */
+  private nodeDtoCache = new WeakMap<MetadataNode, CachedNodeDto>();
   private readonly openNodeKeys = new Set<string>();
   private readonly openNodeKeysByProject = new Map<string, Set<string>>();
   private readonly selectedNodeKeyByProject = new Map<string, string | undefined>();
@@ -207,6 +220,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.openNodeKeysByProject.set(this.activeProjectId, new Set(this.openNodeKeys));
     this.selectedNodeKeyByProject.set(this.activeProjectId, this.selectedNodeKey);
     this.activeProjectId = nextId;
+    this.invalidateNodeDtoCache();
     this.openNodeKeys.clear();
     for (const key of this.openNodeKeysByProject.get(nextId) ?? []) {
       this.openNodeKeys.add(key);
@@ -227,6 +241,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     // View может пересоздаваться (сворачивание/разворачивание контейнера),
     // поэтому освобождаем подписки прошлого экземпляра, чтобы они не накапливались.
     this.disposeViewSubscriptions();
+    // asWebviewUri уникален для экземпляра webview: старые DTO с URI прежнего webview негодны.
+    this.invalidateNodeDtoCache();
     this.view = webviewView;
     webviewView.webview.options = {
       enableScripts: true,
@@ -250,6 +266,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       webviewView.onDidDispose(() => {
         this.treeGeneration += 1;
         this.view = undefined;
+        this.invalidateNodeDtoCache();
         this.clearHealTimer();
         this.disposeViewSubscriptions();
       })
@@ -304,9 +321,16 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   }
 
   refresh(): void {
+    // Явный refresh (в том числе refreshActionsView) пересчитывает декорации и
+    // действия меню, поэтому прежние DTO невалидны даже без tree-события.
+    this.invalidateNodeDtoCache();
     if (this.view) {
       this.postState();
     }
+  }
+
+  private invalidateNodeDtoCache(): void {
+    this.nodeDtoCache = new WeakMap();
   }
 
   refreshToolbar(): void {
@@ -323,7 +347,16 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
 
   revealNode(predicate: (node: MetadataNode) => boolean, rootPath?: string): RevealNodeResult {
     const tree = this.services.treeProvider;
-    const node = tree.findNode(predicate, rootPath);
+    return this.revealFoundNode(tree.findNode(predicate, rootPath), tree);
+  }
+
+  /** Показывает объект по каноническому XML-пути без полного обхода дерева. */
+  revealNodeByLookup(lookup: MetadataNodeLookup, rootPath?: string): RevealNodeResult {
+    const tree = this.services.treeProvider;
+    return this.revealFoundNode(tree.findNodeByXmlPath(lookup, rootPath), tree);
+  }
+
+  private revealFoundNode(node: MetadataNode | undefined, tree: MetadataTreeProvider): RevealNodeResult {
     if (!node) {return 'missing';}
 
     const keys: string[] = [];
@@ -368,6 +401,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
 
   dispose(): void {
     this.treeGeneration += 1;
+    this.invalidateNodeDtoCache();
     this.treeListener.dispose();
     this.projectListener?.dispose();
     this.clearHealTimer();
@@ -636,15 +670,14 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   }
 
   private buildTreeNode(node: MetadataNode, parentKey: string): TreeNodeDto {
-    this.services.treeProvider.getTreeItem(node);
+    const cached = this.nodeDtoCache.get(node);
     // Стабильный ключ вместо позиционного id: после пересборки дерева прежний id не адресует другой узел.
-    const nodeKey = buildNodeKey(node, parentKey);
+    const nodeKey = cached ? cached.dto.key : buildNodeKey(node, parentKey);
     const id = nodeKey;
     this.nodeById.set(id, node);
     this.nodeKeyById.set(id, nodeKey);
 
     const hasChildren = Boolean(node.childrenLoader);
-    const contextValue = node.contextValue;
     const open = this.openNodeKeys.has(nodeKey) || this.isSelectedAncestor(nodeKey);
     const selected = this.selectedNodeKey === nodeKey;
     if (open) {
@@ -674,12 +707,31 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       }
     }
 
-    return buildNodeDto(node, { id, key: nodeKey, hasChildren, loaded, children, contextValue }, {
+    if (cached !== undefined && this.isCachedNodeDtoValid(cached, node)) {
+      return open ? { ...cached.dto, id, key: nodeKey, hasChildren, loaded, children } : cached.dto;
+    }
+
+    this.services.treeProvider.getTreeItem(node);
+    const dto = buildNodeDto(node, { id, key: nodeKey, hasChildren, loaded, children, contextValue: node.contextValue }, {
       extensionUri: this.extensionUri,
       webview: this.view?.webview,
       getEntries: () => this.services.treeProvider.getEntries(),
       gitMetadataStatusService: this.services.gitMetadataStatusService,
     });
+    this.nodeDtoCache.set(node, {
+      dto: { ...dto, loaded: false, children: undefined },
+      contextValue: node.contextValue,
+      repositoryLock: node.repositoryLock,
+      repositoryRemovalRestricted: node.repositoryRemovalRestricted,
+    });
+    return dto;
+  }
+
+  /** Декорации узла, из которых собираются меню, иконки и статусы DTO. */
+  private isCachedNodeDtoValid(cached: CachedNodeDto, node: MetadataNode): boolean {
+    return cached.contextValue === node.contextValue
+      && cached.repositoryLock === node.repositoryLock
+      && cached.repositoryRemovalRestricted === node.repositoryRemovalRestricted;
   }
 
   // ── Загрузка детей (ленивая — если не загружены при начальном рендере) ──
