@@ -5,13 +5,16 @@ import {
 } from '../../infra/xml/form/FormBuilders';
 import type { FormDefinition } from '../../infra/xml/form/types';
 
-/** Эталон 2.21 → эталон 2.20: у 2.20 в корне формы нет xmlns:pal и version="2.20". */
-function downgradeHeaderFrom21(expected21: string): string {
+/**
+ * Эталон 2.21 → эталон 2.17–2.20: в корне формы старых версий нет xmlns:pal,
+ * а `version` — версия генерации (для 2.17–2.19 действует format-pre-2.20).
+ */
+function downgradeHeaderFrom21(expected21: string, version: string = '2.20'): string {
   const lines = expected21.split('\n');
   assert.ok(lines[1]?.includes('version="2.21"'), 'в эталоне 2.21 ожидался корень формы версии 2.21');
   lines[1] = lines[1]
     .replace(' xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette"', '')
-    .replace('version="2.21"', 'version="2.20"');
+    .replace('version="2.21"', `version="${version}"`);
   return lines.join('\n');
 }
 
@@ -29,7 +32,7 @@ function downgradeHeaderFrom21(expected21: string): string {
  * `assert.strictEqual` без regex-плейсхолдеров.
  */
 suite('FormBuilders — golden byte-for-byte эталон', () => {
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.17', '2.18', '2.19', '2.20', '2.21'] as const) {
   test(`минимальная форма (только заголовок) — детерминированный полный XML (${version})`, () => {
     const definition: FormDefinition = { title: 'Простая форма' };
 
@@ -47,13 +50,13 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t<AutoTitle>false</AutoTitle>\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
       '</Form>\n';
-    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
+    const expected = version === '2.21' ? expected21 : downgradeHeaderFrom21(expected21, version);
 
     assert.strictEqual(actual, expected);
   });
   }
 
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.17', '2.18', '2.19', '2.20', '2.21'] as const) {
   test(`пустое определение (без заголовка) — только каркас Form + AutoCommandBar id=-1 (${version})`, () => {
     // Задевает ветку buildFormXmlFromDefinition, где title отсутствует вовсе:
     // тогда не эмитятся ни <Title>, ни <AutoTitle>, а AutoCommandBar остаётся
@@ -65,13 +68,13 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
       '</Form>\n';
-    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
+    const expected = version === '2.21' ? expected21 : downgradeHeaderFrom21(expected21, version);
 
     assert.strictEqual(actual, expected);
   });
   }
 
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.17', '2.18', '2.19', '2.20', '2.21'] as const) {
   test(`форма с атрибутами: основной реквизит, скалярные типы, ValueTable с колонками, DynamicList-настройки (${version})`, () => {
     // Задевает buildAttributeXml-ветки внутри emitAttributes: MainAttribute+SavedData
     // (объектный тип главного реквизита), string(N), decimal(N,M), date, boolean,
@@ -220,13 +223,13 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t</Attribute>\n' +
       '\t</Attributes>\n' +
       '</Form>\n';
-    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
+    const expected = version === '2.21' ? expected21 : downgradeHeaderFrom21(expected21, version);
 
     assert.strictEqual(actual, expected);
   });
   }
 
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.17', '2.18', '2.19', '2.20', '2.21'] as const) {
   test(`форма с командами (Action/Shortcut/Picture) и событиями формы (Events-блок) (${version})`, () => {
     // Задевает emitCommands (три ветки Command: action+shortcut, picture,
     // без action/title — авто-заголовок из имени) и Events-блок формы.
@@ -295,7 +298,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t</Command>\n' +
       '\t</Commands>\n' +
       '</Form>\n';
-    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
+    const expected = version === '2.21' ? expected21 : downgradeHeaderFrom21(expected21, version);
 
     assert.strictEqual(actual, expected);
   });
@@ -561,7 +564,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
 
   // Корни сняты со строки 2 эталона CommonForms/АЛКОВводРеквизитовОП/Ext/Form.xml
   // своей генерации: в 2.21 есть `xmlns:pal`, в 2.20 — нет.
-  function buildRichHeader(version: '2.20' | '2.21'): string {
+  function buildRichHeader(version: '2.17' | '2.18' | '2.19' | '2.20' | '2.21'): string {
     const xmlns = version === '2.21'
       ? `xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"`
       : `xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"`;
@@ -586,15 +589,17 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     assert.strictEqual(actual, expected);
   });
 
-  test('та же форма в формате 2.20 — отличаются только корень (version, без pal) и написание LockOwnerWindow', () => {
-    // Явно фиксирует: formatVersion не участвует в id-аллокации и структуре
-    // XML — от версии зависят лишь набор префиксов корня и написание значений
-    // по ruleset. Если это изменится при дроблении FormBuilders.ts — тест упадёт.
-    const actual = buildFormXmlFromDefinition(richElementsDefinition, '2.20');
-    const expected = buildRichHeader('2.20') + richElementsExpectedBody;
+  for (const version of ['2.17', '2.18', '2.19', '2.20'] as const) {
+    test(`та же форма в формате ${version} — отличаются только корень (version, без pal) и написание LockOwnerWindow`, () => {
+      // Явно фиксирует: formatVersion не участвует в id-аллокации и структуре
+      // XML — от версии зависят лишь набор префиксов корня и написание значений
+      // по ruleset. Если это изменится при дроблении FormBuilders.ts — тест упадёт.
+      const actual = buildFormXmlFromDefinition(richElementsDefinition, version);
+      const expected = buildRichHeader(version) + richElementsExpectedBody;
 
-    assert.strictEqual(actual, expected);
-  });
+      assert.strictEqual(actual, expected);
+    });
+  }
 
   test('withCollectedWarnings собирает предупреждения и изолирует WARN_SINK между вызовами', () => {
     // WARN_SINK — module-синглтон; при дроблении FormBuilders.ts на builders/*

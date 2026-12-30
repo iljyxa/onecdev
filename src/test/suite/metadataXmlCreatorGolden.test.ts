@@ -25,6 +25,28 @@ import {
   GOLDEN_Role20,
   GOLDEN_Role21,
 } from './support/metadataXmlCreatorGoldenFixtures';
+import {
+  GOLDEN_BusinessProcess218,
+  GOLDEN_BusinessProcess219,
+  GOLDEN_Catalog218,
+  GOLDEN_Catalog219,
+  GOLDEN_CHILD_218,
+  GOLDEN_CHILD_219,
+  GOLDEN_CommonForm218,
+  GOLDEN_CommonForm219,
+  GOLDEN_DataProcessor218,
+  GOLDEN_DataProcessor219,
+  GOLDEN_Document218,
+  GOLDEN_Document219,
+  GOLDEN_Enum218,
+  GOLDEN_Enum219,
+  GOLDEN_InformationRegister218,
+  GOLDEN_InformationRegister219,
+  GOLDEN_Report218,
+  GOLDEN_Report219,
+  GOLDEN_Role218,
+  GOLDEN_Role219,
+} from './support/metadataXmlCreatorLegacyGoldenFixtures';
 
 /**
  * Байт-в-байт характеризация `MetadataXmlCreator` ДО дробления God-класса
@@ -39,7 +61,8 @@ import {
  * НЕ преобразуется в таблицу в рамках этой задачи — дробление вербатим.
  *
  * База — формат 2.20 (основная платформа 8.3.27), для отличий формата
- * сохраняются эталоны 2.21.
+ * сохраняются эталоны 2.21. Вывод 2.18/2.19 (ruleset format-pre-2.20) снят
+ * отдельными эталонами до инверсии ruleset (#57) и обязан совпадать побайтово.
  *
  * Единственный источник недетерминизма — crypto.randomUUID() внутри newUuid()
  * (uuid корневого объекта, InternalInfo.GeneratedType.TypeId/ValueId, uuid
@@ -94,18 +117,25 @@ function assertMatchesGolden(
   }
 }
 
-type Version = '2.20' | '2.21';
+type Version = '2.18' | '2.19' | '2.20' | '2.21';
 
 const ROOT_GOLDENS: Record<string, Record<Version, Golden>> = {
-  Catalog: { '2.20': GOLDEN_Catalog20, '2.21': GOLDEN_Catalog21 },
-  Document: { '2.20': GOLDEN_Document20, '2.21': GOLDEN_Document21 },
-  InformationRegister: { '2.20': GOLDEN_InformationRegister20, '2.21': GOLDEN_InformationRegister21 },
-  Enum: { '2.20': GOLDEN_Enum20, '2.21': GOLDEN_Enum21 },
-  Report: { '2.20': GOLDEN_Report20, '2.21': GOLDEN_Report21 },
-  DataProcessor: { '2.20': GOLDEN_DataProcessor20, '2.21': GOLDEN_DataProcessor21 },
-  Role: { '2.20': GOLDEN_Role20, '2.21': GOLDEN_Role21 },
-  BusinessProcess: { '2.20': GOLDEN_BusinessProcess20, '2.21': GOLDEN_BusinessProcess21 },
-  CommonForm: { '2.20': GOLDEN_CommonForm20, '2.21': GOLDEN_CommonForm21 },
+  Catalog: { '2.18': GOLDEN_Catalog218, '2.19': GOLDEN_Catalog219, '2.20': GOLDEN_Catalog20, '2.21': GOLDEN_Catalog21 },
+  Document: { '2.18': GOLDEN_Document218, '2.19': GOLDEN_Document219, '2.20': GOLDEN_Document20, '2.21': GOLDEN_Document21 },
+  InformationRegister: { '2.18': GOLDEN_InformationRegister218, '2.19': GOLDEN_InformationRegister219, '2.20': GOLDEN_InformationRegister20, '2.21': GOLDEN_InformationRegister21 },
+  Enum: { '2.18': GOLDEN_Enum218, '2.19': GOLDEN_Enum219, '2.20': GOLDEN_Enum20, '2.21': GOLDEN_Enum21 },
+  Report: { '2.18': GOLDEN_Report218, '2.19': GOLDEN_Report219, '2.20': GOLDEN_Report20, '2.21': GOLDEN_Report21 },
+  DataProcessor: { '2.18': GOLDEN_DataProcessor218, '2.19': GOLDEN_DataProcessor219, '2.20': GOLDEN_DataProcessor20, '2.21': GOLDEN_DataProcessor21 },
+  Role: { '2.18': GOLDEN_Role218, '2.19': GOLDEN_Role219, '2.20': GOLDEN_Role20, '2.21': GOLDEN_Role21 },
+  BusinessProcess: { '2.18': GOLDEN_BusinessProcess218, '2.19': GOLDEN_BusinessProcess219, '2.20': GOLDEN_BusinessProcess20, '2.21': GOLDEN_BusinessProcess21 },
+  CommonForm: { '2.18': GOLDEN_CommonForm218, '2.19': GOLDEN_CommonForm219, '2.20': GOLDEN_CommonForm20, '2.21': GOLDEN_CommonForm21 },
+};
+
+const CHILD_GOLDENS: Record<Version, Golden> = {
+  '2.18': GOLDEN_CHILD_218,
+  '2.19': GOLDEN_CHILD_219,
+  '2.20': GOLDEN_CHILD_2_20,
+  '2.21': GOLDEN_CHILD_2_21,
 };
 
 const ROOT_CASES: readonly { readonly kind: string; readonly description: string }[] = [
@@ -113,7 +143,7 @@ const ROOT_CASES: readonly { readonly kind: string; readonly description: string
   { kind: 'Document', description: 'полный XML (Posting/RegisterRecords, без StandardAttributes) + Ext/ObjectModule.bsl' },
   { kind: 'InformationRegister', description: 'полный XML (без StandardAttributes, Dimension/Resource childTags) + Ext/RecordSetModule.bsl' },
   { kind: 'Enum', description: 'полный XML (без StandardAttributes, EnumValue childTag) + Ext/ManagerModule.bsl' },
-  { kind: 'Report', description: 'полный XML (MainDataCompositionSchema, AuxiliaryVariantForm только в 2.21) + Ext/ObjectModule.bsl + Ext/ManagerModule.bsl' },
+  { kind: 'Report', description: 'полный XML (MainDataCompositionSchema, AuxiliaryVariantForm в 2.18/2.19/2.21) + Ext/ObjectModule.bsl + Ext/ManagerModule.bsl' },
   { kind: 'DataProcessor', description: 'полный XML (DefaultForm/AuxiliaryForm) + Ext/ObjectModule.bsl + Ext/ManagerModule.bsl' },
   { kind: 'Role', description: 'полный XML роли (без модулей) + Ext/Rights.xml (buildEmptyRightsXml)' },
   { kind: 'BusinessProcess', description: 'полный XML (AddressingAttribute-совместимые свойства) + Ext/ObjectModule.bsl + Ext/Flowchart.xml (buildBusinessProcessFlowchartXml)' },
@@ -121,7 +151,7 @@ const ROOT_CASES: readonly { readonly kind: string; readonly description: string
 ];
 
 suite('MetadataXmlCreator — байт-golden характеризация (предусловие дробления на infra/xml/creator/*)', () => {
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.18', '2.19', '2.20', '2.21'] as const) {
     suite(`addRootObject: репрезентативный набор видов, версия ${version}`, () => {
       for (const { kind, description } of ROOT_CASES) {
         test(`${kind}: ${description}`, () => {
@@ -160,7 +190,7 @@ suite('MetadataXmlCreator — байт-golden характеризация (пр
         assertMatchesGolden(
           configRoot,
           [...allChanged].map((rel) => path.join(configRoot, ...rel.split('/'))),
-          version === '2.20' ? GOLDEN_CHILD_2_20 : GOLDEN_CHILD_2_21
+          CHILD_GOLDENS[version]
         );
       });
     });
