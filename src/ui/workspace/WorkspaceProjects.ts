@@ -1,6 +1,8 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import type * as vscode from 'vscode';
 import { isPathInsideRoot, pathKey, physicalPath } from '../../infra/fs/PathKey';
+import { realPathOfExistingPrefix } from '../../infra/fs/WorkspaceWritePath';
 import type { ProjectContext, ProjectId } from './ProjectContext';
 
 export type ProjectContextFactory = (folder: vscode.WorkspaceFolder, id: ProjectId) => ProjectContext;
@@ -9,6 +11,17 @@ interface PhysicalRootInfo {
   readonly path: string;
   readonly key: string;
   readonly keyLength: number;
+}
+
+interface ProjectScope {
+  readonly context: ProjectContext;
+  readonly root: string;
+  readonly physical: PhysicalRootInfo;
+}
+
+interface PhysicalLocation {
+  readonly base: string;
+  readonly path: string;
 }
 
 /**
@@ -35,9 +48,9 @@ export class WorkspaceProjects {
 
   /**
    * Владелец ресурса — самый глубокий открытый корень. Сравнение идёт по
-   * физическим путям, чтобы алиас/junction открытой папки совпадал с
-   * ресурсами, пришедшими уже разрешённым путём. Ресурсы вне `file:`-папок
-   * и вне зарегистрированных проектов ничьи.
+   * физическим путям, чтобы алиас/junction открытой папки и вложенный
+   * симлинк внутри проекта совпадали с фактическим местом ресурса. Ресурсы
+   * вне `file:`-папок и вне зарегистрированных проектов ничьи.
    */
   ownerOf(resource: vscode.Uri): ProjectContext | undefined {
     if (resource.scheme !== 'file') {
@@ -49,36 +62,14 @@ export class WorkspaceProjects {
         const root = context.folder.uri.fsPath;
         return { context, root, physical: this.physicalRootOf(root) };
       });
-    let resourcePhysical: string | undefined;
-    const physicalOfResource = (): string => resourcePhysical ??= physicalPath(resource.fsPath);
-    let mappedPhysical: string | undefined;
-    let mappedResolved = false;
-    const mappedResourcePhysical = (): string | undefined => {
-      if (!mappedResolved) {
-        mappedResolved = true;
-        for (const scope of scopes) {
-          if (isPathInsideRoot(scope.root, resource.fsPath)) {
-            mappedPhysical = path.join(scope.physical.path, path.relative(scope.root, resource.fsPath));
-            return mappedPhysical;
-          }
-        }
-        for (const scope of scopes) {
-          if (isPathInsideRoot(scope.physical.path, resource.fsPath)) {
-            mappedPhysical = resource.fsPath;
-            return mappedPhysical;
-          }
-        }
-      }
-      return mappedPhysical;
-    };
+    const physicalResource = resolvePhysicalResource(resource.fsPath, scopes);
+    if (!physicalResource) {
+      return undefined;
+    }
     let owner: ProjectContext | undefined;
     let ownerKeyLength = -1;
     for (const scope of scopes) {
-      const inside =
-        isPathInsideRoot(scope.root, resource.fsPath) ||
-        isPathInsideRoot(scope.physical.path, resource.fsPath) ||
-        isPathInsideRoot(scope.physical.path, mappedResourcePhysical() ?? physicalOfResource());
-      if (!inside) {
+      if (!isPathInsideRoot(scope.physical.path, physicalResource)) {
         continue;
       }
       if (scope.physical.keyLength > ownerKeyLength) {
@@ -206,4 +197,70 @@ export class WorkspaceProjects {
   private physicalKeyOf(rootPath: string): string {
     return this.physicalRootOf(rootPath).key;
   }
+}
+
+/**
+ * Физический путь ресурса для выбора владельца. Обычный путь внутри
+ * известного физического корня проверяется через lstat без realpath: так
+ * сохраняется быстрый путь, но вложенный симлинк/junction всё равно
+ * обнаруживается и разрешается. Несуществующий хвост новых файлов и путь
+ * вне корней разрешаются по ближайшему существующему предку — как в
+ * проверке записи `WorkspaceWritePath`.
+ */
+function resolvePhysicalResource(
+  resourcePath: string,
+  scopes: readonly ProjectScope[]
+): string | undefined {
+  const absolute = path.resolve(resourcePath);
+  try {
+    const mapped = mapResourceToPhysical(absolute, scopes);
+    if (!mapped) {
+      return realPathOfExistingPrefix(absolute);
+    }
+    return hasSymlinkOnPath(mapped.base, mapped.path)
+      ? realPathOfExistingPrefix(absolute)
+      : mapped.path;
+  } catch {
+    // Битый симлинк или гонка удаления: путь не должен назначаться проекту.
+    return undefined;
+  }
+}
+
+function mapResourceToPhysical(
+  absolute: string,
+  scopes: readonly ProjectScope[]
+): PhysicalLocation | undefined {
+  for (const scope of scopes) {
+    if (isPathInsideRoot(scope.physical.path, absolute)) {
+      return { base: scope.physical.path, path: absolute };
+    }
+  }
+  for (const scope of scopes) {
+    if (isPathInsideRoot(scope.root, absolute)) {
+      return {
+        base: scope.physical.path,
+        path: path.join(scope.physical.path, path.relative(scope.root, absolute)),
+      };
+    }
+  }
+  return undefined;
+}
+
+function hasSymlinkOnPath(base: string, target: string): boolean {
+  const relative = path.relative(base, target);
+  if (relative === '') {
+    return false;
+  }
+  let current = base;
+  for (const segment of relative.split(path.sep)) {
+    current = path.join(current, segment);
+    const stats = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stats) {
+      return false;
+    }
+    if (stats.isSymbolicLink()) {
+      return true;
+    }
+  }
+  return false;
 }
