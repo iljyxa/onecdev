@@ -394,7 +394,14 @@ suite('Показ узла активного модуля', () => {
         xmlPath: '/cf/Configuration.xml',
         children: [emptyGroup, commonGroup, catalogsGroup],
       });
-      (tree as unknown as { roots: MetadataNode[] }).roots = [root];
+      const extensionCatalog = create('Расш', 'Catalog', { xmlPath: '/cfe/Catalogs/Расш.xml' });
+      const extensionGroup = create('Справочники', 'group-type', { children: [extensionCatalog] });
+      const extensionRoot = create('Расширение', 'extension', {
+        xmlPath: '/cfe/Configuration.xml',
+        children: [extensionGroup],
+      });
+      const emptyRoot = create('Пустое расширение', 'extension');
+      (tree as unknown as { roots: MetadataNode[] }).roots = [root, extensionRoot, emptyRoot];
 
       assert.strictEqual(tree.findNodeByXmlPath({ xmlPath: '/cf/Catalogs/A.xml', nodeKind: 'Catalog' }), catalogA);
       assert.strictEqual(
@@ -431,6 +438,15 @@ suite('Показ узла активного модуля', () => {
       );
       assert.strictEqual(
         tree.findNodeByXmlPath({ xmlPath: '/cf/Configuration.xml', nodeKind: 'extension' }),
+        undefined,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({
+          xmlPath: '/cfe/Catalogs/Расш.xml',
+          nodeKind: 'Form',
+          label: 'Нет',
+          ownerNodeKind: 'Catalog',
+        }),
         undefined,
       );
     } finally {

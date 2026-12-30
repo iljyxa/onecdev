@@ -748,9 +748,6 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
   }
 
   private isSearchableContainer(node: MetadataNode, lookup: MetadataNodeLookup): boolean {
-    if (node.xmlPath === undefined) {
-      return true;
-    }
     if (node.nodeKind === 'configuration' || node.nodeKind === 'extension') {
       return true;
     }
