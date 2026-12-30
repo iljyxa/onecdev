@@ -23,6 +23,8 @@ import {
 } from '../../ui/workspace/ProjectPathGuard';
 import { syncDirectorySnapshot, syncDirectorySnapshotAsync } from '../../infra/agent/DirectorySnapshot';
 import { configurationHooks } from '../../ui/commands/ext/configurationOperation';
+import { connectExtension } from '../../ui/commands/ext/connectExtension';
+import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import {
   createUniversalPanelFixture,
   createFakeMemento,
@@ -397,6 +399,10 @@ suite('ProjectCommandRegistry — выбор проекта, отмена и ч�
     assert.strictEqual(resourceFromArg({ decorationPath: '', xmlPath: '' }), undefined);
 
     assert.deepStrictEqual(projectCommandTargetFor('onecdev.refresh', []), { kind: 'prompt' });
+    assert.deepStrictEqual(
+      projectCommandTargetFor('onecdev.connectExtension', [{ nodeKind: 'extensions-root', label: 'Расширения' }]),
+      { kind: 'prompt' }
+    );
     assert.deepStrictEqual(projectCommandTargetFor('unknown.cmd', []), { kind: 'prompt' });
     assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ xmlPath: filePath }]).kind, 'resource');
     assert.strictEqual(projectCommandTargetFor('unknown.cmd', [{ nodeKind: 'Catalog' }]).kind, 'invalid');
@@ -429,6 +435,169 @@ suite('ProjectCommandRegistry — выбор проекта, отмена и ч�
         Object.defineProperty(vscode.window, 'activeTextEditor', descriptor);
       }
     }
+  });
+});
+
+suite('ProjectCommandRegistry — подключение расширения из навигатора (#414)', () => {
+  let parent: string;
+  let rootA: string;
+  let rootB: string;
+  let projects: WorkspaceProjects;
+  let registry: ProjectCommandRegistry;
+  let errors: string[];
+  let errorMessages: string[];
+  let pickCalls: number;
+  let pickResult: ((items: readonly ProjectPickItem[]) => ProjectContext | undefined) | undefined;
+  let decompiledIn: string[];
+  const disposables: vscode.Disposable[] = [];
+  let originalShowQuickPick: typeof vscode.window.showQuickPick;
+  let originalShowErrorMessage: typeof vscode.window.showErrorMessage;
+  let originalShowInformationMessage: typeof vscode.window.showInformationMessage;
+
+  function createConnectServices(folder: vscode.WorkspaceFolder): CommandServices {
+    return {
+      workspaceFolder: folder,
+      configurationOperationGuard: new ConfigurationOperationGuard(),
+      standaloneServerService: {
+        refreshHealth: () => Promise.resolve({ configured: false, state: 'stopped' }),
+      },
+      setTreeProcessingState: () => undefined,
+      outputChannel: { appendLine: () => undefined },
+      treeProvider: { getEntries: () => [] },
+      markConfigurationsClean: () => undefined,
+      bslAnalyzerConfigService: { updateSource: () => undefined },
+      reloadEntries: () => Promise.resolve(),
+    } as unknown as CommandServices;
+  }
+
+  function createConnectContext(folder: vscode.WorkspaceFolder, id: string): ProjectContext {
+    return {
+      id,
+      folder,
+      services: createConnectServices(folder),
+      ready: Promise.resolve(),
+      closing: false,
+      close: () => Promise.resolve(),
+    };
+  }
+
+  function routingServices(): CommandServices {
+    return new Proxy({} as CommandServices, {
+      get(_target, property) {
+        const services = registry.currentProject?.services;
+        if (!services) {
+          throw new Error('Проект команды не зафиксирован');
+        }
+        const value = (services as unknown as Record<PropertyKey, unknown>)[property];
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(services)
+          : value;
+      },
+    });
+  }
+
+  setup(async () => {
+    parent = makeTempDir('onecdev-connect-extension-routing-');
+    rootA = path.join(parent, 'project-a');
+    rootB = path.join(parent, 'project-b');
+    fs.mkdirSync(rootA, { recursive: true });
+    fs.mkdirSync(rootB, { recursive: true });
+    projects = new WorkspaceProjects((folder, id) => createConnectContext(folder, id));
+    await projects.updateFolders([workspaceFolderOf(rootA, 0), workspaceFolderOf(rootB, 1)]);
+    errors = [];
+    errorMessages = [];
+    pickCalls = 0;
+    pickResult = undefined;
+    decompiledIn = [];
+    registry = new ProjectCommandRegistry({
+      projects,
+      pickProject: (_command, items) => {
+        pickCalls += 1;
+        return Promise.resolve(pickResult?.(items));
+      },
+      notifyError: (message) => { errors.push(message); },
+    });
+    originalShowQuickPick = vscode.window.showQuickPick;
+    originalShowErrorMessage = vscode.window.showErrorMessage;
+    originalShowInformationMessage = vscode.window.showInformationMessage;
+    vscode.window.showQuickPick = ((items: readonly unknown[]) =>
+      Promise.resolve(typeof items[0] === 'string' ? items[0] : undefined)) as typeof vscode.window.showQuickPick;
+    vscode.window.showErrorMessage = (message: string) => {
+      errorMessages.push(message);
+      return Promise.resolve(undefined);
+    };
+    vscode.window.showInformationMessage = () => Promise.resolve(undefined);
+
+    withProjectCommandRegistry(registry, () => {
+      disposables.push(vscode.commands.registerCommand('onecdev.connectExtension', () =>
+        connectExtension(routingServices(), {
+          listDatabaseExtensions: () => Promise.resolve(['EVOLC']),
+          decompileExtension: (name, extensionRoot) => {
+            decompiledIn.push(extensionRoot);
+            fs.writeFileSync(path.join(extensionRoot, 'Configuration.xml'), `<Configuration><Name>${name}</Name></Configuration>`);
+            return Promise.resolve(true);
+          },
+        })));
+    });
+  });
+
+  teardown(async () => {
+    for (const disposable of disposables.splice(0)) {
+      disposable.dispose();
+    }
+    vscode.window.showQuickPick = originalShowQuickPick;
+    vscode.window.showErrorMessage = originalShowErrorMessage;
+    vscode.window.showInformationMessage = originalShowInformationMessage;
+    await projects.close();
+    removeTempDir(parent);
+  });
+
+  function assertConnectedOnlyTo(root: string, otherRoot: string): void {
+    assert.strictEqual(fs.existsSync(path.join(root, 'src', 'cfe', 'EVOLC', 'Configuration.xml')), true);
+    assert.strictEqual(fs.existsSync(path.join(otherRoot, 'src', 'cfe', 'EVOLC')), false);
+    // Uri.file на Windows нормализует букву диска к нижнему регистру — как и команда.
+    const workspaceRoot = vscode.Uri.file(root).fsPath;
+    assert.deepStrictEqual(decompiledIn, [path.join(workspaceRoot, 'src', 'cfe', 'EVOLC')]);
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(errorMessages, []);
+  }
+
+  test('контекстное меню узла «Расширения»: подключение идёт в выбранный проект B', async () => {
+    const tree = new MetadataTreeProvider([], vscode.Uri.file(rootB), path.join(parent, 'cache-b'));
+    disposables.push(tree);
+    const extensionsRoot = tree.getChildren().find((node) => node.nodeKind === 'extensions-root');
+    assert.ok(extensionsRoot);
+    assert.strictEqual(extensionsRoot.xmlPath, undefined);
+    const contextB = projects.list()[1];
+
+    const outcome = await registry.runInProject(contextB, () =>
+      vscode.commands.executeCommand('onecdev.connectExtension', extensionsRoot));
+
+    assert.deepStrictEqual(outcome, { status: 'done', completed: ['EVOLC'] });
+    assertConnectedOnlyTo(rootB, rootA);
+    assert.strictEqual(pickCalls, 0);
+  });
+
+  test('меню дополнительных действий: команда без узла работает в выбранном проекте B', async () => {
+    const contextB = projects.list()[1];
+
+    const outcome = await registry.runInProject(contextB, () =>
+      vscode.commands.executeCommand('onecdev.connectExtension'));
+
+    assert.deepStrictEqual(outcome, { status: 'done', completed: ['EVOLC'] });
+    assertConnectedOnlyTo(rootB, rootA);
+    assert.strictEqual(pickCalls, 0);
+  });
+
+  test('палитра команд при двух проектах: выбор проекта направляет подключение в него', async () => {
+    const contextB = projects.list()[1];
+    pickResult = (items) => items.find((item) => item.context.id === contextB.id)?.context;
+
+    const outcome = await vscode.commands.executeCommand('onecdev.connectExtension');
+
+    assert.deepStrictEqual(outcome, { status: 'done', completed: ['EVOLC'] });
+    assertConnectedOnlyTo(rootB, rootA);
+    assert.strictEqual(pickCalls, 1);
   });
 });
 
