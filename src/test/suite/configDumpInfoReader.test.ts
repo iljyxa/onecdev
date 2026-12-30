@@ -19,6 +19,8 @@ import {
 
 const EXAMPLE_2_21_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const EXAMPLE_2_20_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_2_20_REPO_NEXT = path.resolve(__dirname, '../../../example/2.20/repo-next');
+const EXAMPLE_2_20_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
 
 suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () => {
@@ -32,12 +34,33 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
     assert.strictEqual(map.has('AccumulationRegister.БонусныеБаллы.Attribute.ВидОперации'), false);
   });
 
-  test('2.20 cf: 155 записей с configVersion, Catalog.Валюты присутствует', () => {
+  test('2.20 cf: 158 записей с configVersion, Catalog.Валюты, Configuration.*.SessionModule и вложенная подсистема присутствуют', () => {
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'));
     assert.ok(map);
-    assert.strictEqual(map.size, 155);
-    assert.strictEqual(map.get('Catalog.Валюты'), 'a243cc4565a7104ea1212b0c3bd185a600000000');
+    assert.strictEqual(map.size, 158);
+    assert.strictEqual(map.get('Catalog.Валюты'), '350b03c766059ffd5f0c6dd6d720347900000000');
+    assert.strictEqual(map.get('Configuration.ТорговыйУчет.SessionModule'), '92fe011721dca88a21b97d5ace33c0dd00000000');
     assert.strictEqual(map.has('Catalog.СобственныйСправочник'), true);
+    assert.strictEqual(map.has('Subsystem.Продажи.Subsystem.Розница.Subsystem.Интернет'), true);
+  });
+
+  test('2.20 EVOLC (cfe, F2): 24 записи с configVersion, собственная форма ев_РабочийПроцесс присутствует', () => {
+    const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_EVOLC, 'ConfigDumpInfo.xml'));
+    assert.ok(map);
+    assert.strictEqual(map.size, 24);
+    assert.strictEqual(map.get('Configuration.EVOLC'), 'f88a590e7f6443274698b86aa9e2724455292710');
+    assert.ok(map.has('Catalog.ев_РабочийПроцесс.Form.ФормаЭлемента'));
+    assert.ok(map.has('Catalog.ев_РабочийПроцесс.ObjectModule'));
+  });
+
+  test('2.20 repo-next (F4): ConfigDumpInfo следующей версии отражает удалённые и добавленные единицы', () => {
+    const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_REPO_NEXT, 'ConfigDumpInfo.xml'));
+    assert.ok(map);
+    assert.strictEqual(map.size, 157);
+    assert.ok(map.has('Catalog.Контрагенты.Form.ФормаВыбора'));
+    assert.strictEqual(map.has('Catalog.Контрагенты.Form.ФормаСписка'), false);
+    assert.ok(map.has('ExternalDataSource.ИнтернетМагазин.Table.Клиенты'));
+    assert.strictEqual(map.has('ExternalDataSource.ИнтернетМагазин.Cube.Продажи.DimensionTable.Регионы'), false);
   });
 
   test('EVOLC (cfe): 23 записи с configVersion, Configuration.EVOLC и единицы справочника Склады присутствуют', () => {

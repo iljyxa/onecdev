@@ -39,10 +39,10 @@ interface Harness {
 }
 
 /** Изолированная РЕАЛЬНАЯ копия example/2.21/src/cf — createObjectsFileForNode пишет файлы под workspaceRoot. */
-function createHarness(sourceRoot = EXAMPLE_CF_21): Harness {
+function createHarness(): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-repo-units-'));
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
-  fs.cpSync(sourceRoot, configRoot, { recursive: true });
+  fs.cpSync(EXAMPLE_CF_21, configRoot, { recursive: true });
   const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot));
   return { workspaceRoot, configRoot, service, dispose: () => fs.rmSync(workspaceRoot, { recursive: true, force: true }) };
 }
@@ -93,17 +93,16 @@ suite('RepositoryService.resolveFullName — единицы Form/Template (issue
     });
   }
 
-  const templateCases: readonly { readonly folder: string; readonly owner: string; readonly rootMetaKind: string; readonly template: string; readonly expected: string; readonly sourceRoot?: string }[] = [
+  const templateCases: readonly { readonly folder: string; readonly owner: string; readonly rootMetaKind: string; readonly template: string; readonly expected: string }[] = [
     { folder: 'Catalogs', owner: 'Контрагенты', rootMetaKind: 'Catalog', template: 'ЗагрузкаИзФайла', expected: 'Справочник.Контрагенты.Макет.ЗагрузкаИзФайла' },
-    { folder: 'DataProcessors', owner: 'Обработка1', rootMetaKind: 'DataProcessor', template: 'Макет', expected: 'Обработка.Обработка1.Макет.Макет', sourceRoot: path.resolve(EXAMPLE_CF_21, '../../../2.20/src/cf') },
     { folder: 'Documents', owner: 'АвансовыйОтчет', rootMetaKind: 'Document', template: 'Макет', expected: 'Документ.АвансовыйОтчет.Макет.Макет' },
     { folder: 'Reports', owner: 'Запасы', rootMetaKind: 'Report', template: 'ОсновнаяСхемаКомпоновкиДанных', expected: 'Отчет.Запасы.Макет.ОсновнаяСхемаКомпоновкиДанных' },
     { folder: 'Reports', owner: 'ПраваДоступа', rootMetaKind: 'Report', template: 'МакетПараметров', expected: 'Отчет.ПраваДоступа.Макет.МакетПараметров' },
   ];
 
-  for (const { folder, owner, rootMetaKind, template, expected, sourceRoot } of templateCases) {
+  for (const { folder, owner, rootMetaKind, template, expected } of templateCases) {
     test(`Template "${template}" на ${folder}/${owner} → "${expected}"`, () => {
-      const harness = createHarness(sourceRoot);
+      const harness = createHarness();
       try {
         const node = templateNode(harness, folder, owner, template, rootMetaKind);
         assert.strictEqual(harness.service.resolveFullName(node), expected);
@@ -143,6 +142,17 @@ suite('RepositoryService.resolveFullName — прочие CHILD_LIKE_KINDS ос�
       const xmlPath = ownerXmlPath(harness, 'Catalogs', 'Контрагенты');
       const node: RepositoryNodeRef = { nodeKind: 'Command', label: 'Покупатели', xmlPath, metaContext: { rootMetaKind: 'Catalog', ownerObjectXmlPath: xmlPath } };
       assert.strictEqual(harness.service.resolveFullName(node), 'Справочник.Контрагенты');
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  test('Command "УправлениеПользователями" на Обработка.УправлениеПользователями → fullName владельца', () => {
+    const harness = createHarness();
+    try {
+      const xmlPath = ownerXmlPath(harness, 'DataProcessors', 'УправлениеПользователями');
+      const node: RepositoryNodeRef = { nodeKind: 'Command', label: 'УправлениеПользователями', xmlPath, metaContext: { rootMetaKind: 'DataProcessor', ownerObjectXmlPath: xmlPath } };
+      assert.strictEqual(harness.service.resolveFullName(node), 'Обработка.УправлениеПользователями');
     } finally {
       harness.dispose();
     }

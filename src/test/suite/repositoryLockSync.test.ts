@@ -125,6 +125,8 @@ interface Harness {
 
 /** Корень реальной выгрузки-эталона (см. CLAUDE.md TDD п.3 — только реальные фикстуры). */
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+/** Реальная выгрузка 2.20 с F1: вложенные подсистемы Продажи → Розница → Интернет. */
+const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 /**
  * Рабочая область — РЕАЛЬНАЯ копия `example/2.21/src/cf` (displayName в
@@ -141,25 +143,15 @@ function createHarness(): Harness {
 }
 
 /**
- * ВРЕМЕННАЯ СИНТЕТИКА (issue #1, раздел 10.7, фикстура F1 — issue #48 форка):
- * реальной фикстуры вложенных подсистем (`Подсистема.A.Подсистема.B`) в `example/`
- * ещё нет — её должен добавить пользователь через Конфигуратор. До появления F1
- * механика раундов довыгрузки рекурсивной подсистемы (участники `<Content>`,
- * вложенные `<ChildObjects>`, предел `MAX_DUMP_ROUNDS`, D3-имя вложенной
- * подсистемы) проверяется на минимальном синтетическом дереве
- * подсистем/справочников — единственное узкое место, где правило «только
- * реальные фикстуры» временно не соблюдается (см. отчёт test-writer).
+ * Рабочая область — отдельная РЕАЛЬНАЯ копия `example/2.20/src/cf` с вложенными
+ * подсистемами F1 (`Продажи → Розница → Интернет`), их участниками `<Content>`
+ * и подчинёнными формами/макетами.
  */
-function createSyntheticSubsystemHarness(): Harness {
-  const workspaceRoot = createTempDir('v8-lock-sync-synthetic-');
+function createNestedSubsystemHarness(): Harness {
+  const workspaceRoot = createTempDir('v8-lock-sync-subsystem-');
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
-  fs.mkdirSync(configRoot, { recursive: true });
-  // <Name> обязателен: resolveTargetByConfigRoot() читает реальное имя из
-  // Configuration.xml (не из RepositoryTarget.displayName, задаваемого ниже
-  // отдельно только для isLocked/isRootLocked-проверок) — без тега displayName
-  // при резолве узла становится именем каталога ("cf"), а не "Тест".
-  fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), '<MetaDataObject><Name>Тест</Name></MetaDataObject>', 'utf-8');
-  return buildHarnessAround(workspaceRoot, configRoot, 'Тест');
+  fs.cpSync(EXAMPLE_CF_220, configRoot, { recursive: true });
+  return buildHarnessAround(workspaceRoot, configRoot, 'ТорговыйУчет');
 }
 
 function buildHarnessAround(workspaceRoot: string, configRoot: string, displayName: string): Harness {
@@ -971,22 +963,56 @@ function setupConflict(harness: Harness) {
   return { objectModulePath, dump };
 }
 
-function buildSubsystemXml(name: string, refs: string[], childSubsystems: string[]): string {
-  return `<?xml version="1.0" encoding="utf-8"?>
-<MetaDataObject>
-  <Subsystem>
-    <Properties>
-      <Name>${name}</Name>
-      <Synonym/>
-      ${refs.length > 0
-        ? `<Content>${refs.map((ref) => `<xr:Item xsi:type="xr:MDObjectRef">${ref}</xr:Item>`).join('')}</Content>`
-        : '<Content/>'}
-    </Properties>
-    ${childSubsystems.length > 0
-      ? `<ChildObjects>${childSubsystems.map((child) => `<Subsystem>${child}</Subsystem>`).join('')}</ChildObjects>`
-      : '<ChildObjects/>'}
-  </Subsystem>
-</MetaDataObject>`;
+function subsystemChainFullName(names: readonly string[]): string {
+  let fullName = `Подсистема.${names[0]}`;
+  for (const name of names.slice(1)) {
+    fullName = subordinateUnitFullName(fullName, 'Subsystem', name);
+  }
+  return fullName;
+}
+
+function subsystemChainNames(fullName: string): string[] | null {
+  const parts = fullName.split('.');
+  if (parts.length < 2 || parts.length % 2 !== 0) {
+    return null;
+  }
+  const names: string[] = [];
+  for (let index = 0; index < parts.length; index += 2) {
+    if (parts[index] !== 'Подсистема') {
+      return null;
+    }
+    names.push(parts[index + 1]);
+  }
+  return names;
+}
+
+/** Плоский путь XML вложенной подсистемы: Subsystems/A/Subsystems/B.xml → …/B.xml. */
+function subsystemFlatXmlRel(chain: readonly string[]): string {
+  const parts = ['Subsystems'];
+  chain.forEach((name, index) => {
+    if (index > 0) {
+      parts.push('Subsystems');
+    }
+    parts.push(name);
+  });
+  const dirRel = parts.join('/');
+  return `${path.posix.dirname(dirRel)}/${chain[chain.length - 1]}.xml`;
+}
+
+function createRealNestedSubsystemDump(): { dir: string; dispose(): void } {
+  const dir = createTempDir('v8-lock-sync-subsystem-dump-');
+  fs.cpSync(EXAMPLE_CF_220, dir, { recursive: true });
+  return { dir, dispose: () => removeTempDir(dir) };
+}
+
+function saveOnlySubsystemAnchorHash(harness: Harness): void {
+  const scopeKey = buildScopeKey('cf', harness.configRoot, '');
+  saveHashCache(harness.workspaceRoot, {
+    schemaVersion: 1,
+    scopeKey,
+    generatedAt: '',
+    files: { 'Subsystems/Продажи.xml': computeFileHash(path.join(harness.configRoot, 'Subsystems', 'Продажи.xml')) },
+  });
 }
 
 function subsystemNode(harness: Harness, name: string): RepositoryNodeRef {
@@ -994,101 +1020,75 @@ function subsystemNode(harness: Harness, name: string): RepositoryNodeRef {
   return { nodeKind: 'Subsystem', label: name, xmlPath };
 }
 
-// временно синтетика: ждёт фикстуру F1 (issue #48) — заменить на реальную вложенную подсистему
-suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная подсистема — довыгрузка недостающих участников (временно синтетика: ждёт фикстуру F1, issue #48)', () => {
-  test('несколько раундов довыгрузки до неподвижной точки: новый объект найден в раунде 1, раунд 2 ничего не находит — 2 вызова dumpToTemp', async () => {
-    const harness = createSyntheticSubsystemHarness();
-    fs.mkdirSync(path.join(harness.configRoot, 'Subsystems'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи.xml'),
-      buildSubsystemXml('Продажи', ['Catalog.Товары'], []),
-      'utf-8'
-    );
-    fs.mkdirSync(path.join(harness.configRoot, 'Catalogs'), { recursive: true });
-    fs.writeFileSync(path.join(harness.configRoot, 'Catalogs', 'Товары.xml'), '<MetaDataObject/>', 'utf-8');
-
+suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная подсистема — довыгрузка недостающих участников (реальные вложенные подсистемы F1)', () => {
+  test('несколько раундов довыгрузки до неподвижной точки: участники и вложенные подсистемы находятся по реальным XML до полного замыкания', async () => {
+    const harness = createNestedSubsystemHarness();
+    // Хеш-кэш знает только якорь → раунд 0 выгружает только его, остальное
+    // обнаруживается раскрытием реальных XML версии хранилища за несколько раундов.
+    saveOnlySubsystemAnchorHash(harness);
+    const requests: string[][] = [];
     let calls = 0;
-    // Версия хранилища подсистемы (Subsystems/Продажи.xml) отличается от локальной —
-    // это законный конфликт по её СОБСТВЕННОМУ XML (без хеш-кэша нет способа отличить
-    // «локально не менялось» от «изменилось»), поэтому choice="replace" — принять версию
-    // хранилища (в проекте правок не было, сценарий проверяет сам механизм довыгрузки).
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      chooseConflictResolution: () => Promise.resolve('replace'),
-      dumpToTemp: () => {
+      dumpToTemp: (_target, request) => {
         calls += 1;
-        if (calls === 1) {
-          // Первая (основная) выгрузка подсистемы: сервер уже содержит новый объект "Новый",
-          // ещё не известный локальному проекту.
-          const dump = makeTempDump({
-            'Subsystems/Продажи.xml': buildSubsystemXml('Продажи', ['Catalog.Товары', 'Catalog.Новый'], []),
-            'Catalogs/Товары.xml': '<MetaDataObject/>',
-          });
-          return Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose });
-        }
-        // Раунд довыгрузки: приходит только сам новый объект, без обновлённой подсистемы —
-        // следующий раунд не найдёт в нём ничего нового и завершит цикл.
-        const dump = makeTempDump({ 'Catalogs/Новый.xml': '<MetaDataObject/>' });
-        return Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose });
+        assert.strictEqual(request.mode, 'partial');
+        requests.push([...request.fullNames]);
+        return Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined });
       },
     });
 
     const outcome = await runRepositoryLockFlow(subsystemNode(harness, 'Продажи'), true, harness.services, deps);
 
+    const rozница = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Розница');
+    const internet = subordinateUnitFullName(rozница, 'Subsystem', 'Интернет');
     assert.strictEqual(outcome, 'done');
-    assert.strictEqual(calls, 2, 'основная выгрузка + ровно один продуктивный раунд довыгрузки.');
-    assert.strictEqual(fs.existsSync(path.join(harness.configRoot, 'Catalogs', 'Новый.xml')), true, 'найденный довыгрузкой объект должен быть слит в проект.');
-    assert.strictEqual(harness.repositoryService.isLocked(harness.target, 'Справочник.Новый'), true, 'найденный довыгрузкой участник должен попасть в состав захвата.');
+    assert.strictEqual(calls, 4, 'якорь → участники Продажи → участники Розницы и Интернет → форма ПричиныВозврата; затем неподвижная точка.');
+    assert.deepStrictEqual(requests[0], ['Подсистема.Продажи']);
+    assert.ok(requests[1].includes(rozница), 'раунд 1 обязан найти вложенную Розницу по XML Продажи.');
+    assert.ok(requests[2].includes(internet), 'раунд 2 обязан найти Интернет по XML Розницы.');
+    for (const unit of [
+      'Подсистема.Продажи',
+      rozница,
+      internet,
+      'РегистрНакопления.БонусныеБаллы',
+      'РегистрНакопления.Взаиморасчеты',
+      'РегистрНакопления.ТоварыНаСкладах',
+      'Документ.РасходТовара',
+      'Документ.ВозвратТовара',
+      'Документ.Заказ',
+      'Справочник.ПричиныВозврата',
+      'Справочник.АвтоматическиеСкидки',
+      'Справочник.СобственныйСправочник',
+      'Справочник.ПричиныВозврата.Форма.ФормаЭлемента',
+    ]) {
+      assert.strictEqual(harness.repositoryService.isLocked(harness.target, unit), true, `"${unit}" должен быть найден и захвачен.`);
+    }
   });
 
-  /**
-   * Р4.3: раунд N+1 раскрывается ТОЛЬКО по XML единиц, найденных именно в раунде N
-   * (из каталога ЭТОГО раунда), а не повторным перечитыванием owner'а — поэтому
-   * бесконечная цепочка строится не через повторные Content подсистемы-владельца
-   * (как было раньше), а через цепочку ВЛОЖЕННЫХ подсистем: XML каждого уровня,
-   * попавший в раунд, ссылается на следующий уровень в СВОИХ ChildObjects.
-   */
-  function nestedSubsystemXmlRel(chain: readonly string[]): string {
-    const tail = chain.slice(1).flatMap((name) => ['Subsystems', name]);
-    return `${['Subsystems', chain[0], ...tail].join('/')}/${chain[chain.length - 1]}.xml`;
-  }
-
   test(`лимит ${String(MAX_DUMP_ROUNDS)} раундов: цепочка вложенных подсистем длиннее лимита — довыгрузка останавливается на границе`, async () => {
-    const harness = createSyntheticSubsystemHarness();
-    fs.mkdirSync(path.join(harness.configRoot, 'Subsystems'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи.xml'),
-      buildSubsystemXml('Продажи', ['Catalog.Товары'], []),
-      'utf-8'
-    );
-    fs.mkdirSync(path.join(harness.configRoot, 'Catalogs'), { recursive: true });
-    fs.writeFileSync(path.join(harness.configRoot, 'Catalogs', 'Товары.xml'), '<MetaDataObject/>', 'utf-8');
-
-    // Уровней в цепочке заведомо больше лимита раундов, чтобы дойти до обрыва.
-    const levels = Array.from({ length: MAX_DUMP_ROUNDS + 1 }, (_v, i) => `Level${String(i + 1)}`);
+    const harness = createNestedSubsystemHarness();
+    saveOnlySubsystemAnchorHash(harness);
     let calls = 0;
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      // Собственный XML корневой подсистемы отличается от локального (в ChildObjects
-      // появляется первый уровень цепочки) — законный конфликт без хеш-кэша.
       chooseConflictResolution: () => Promise.resolve('replace'),
-      dumpToTemp: () => {
+      dumpToTemp: (_target, request) => {
         calls += 1;
-        if (calls === 1) {
-          const dump = makeTempDump({
-            'Subsystems/Продажи.xml': buildSubsystemXml('Продажи', ['Catalog.Товары'], [levels[0]]),
-            'Catalogs/Товары.xml': '<MetaDataObject/>',
-          });
-          return Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose });
+        const dump = createRealNestedSubsystemDump();
+        if (request.mode === 'partial') {
+          for (const fullName of request.fullNames) {
+            const chain = subsystemChainNames(fullName);
+            if (chain && chain.length >= 3 && chain[chain.length - 1] === 'Интернет') {
+              // Копия реального XML Розницы (у неё в ChildObjects есть Интернет)
+              // на вложенном уровне продолжает цепочку без ручной сборки XML.
+              const target = path.join(dump.dir, subsystemFlatXmlRel(chain));
+              fs.mkdirSync(path.dirname(target), { recursive: true });
+              fs.copyFileSync(path.join(EXAMPLE_CF_220, 'Subsystems', 'Продажи', 'Subsystems', 'Розница.xml'), target);
+            }
+          }
         }
-        // Раунд K находит уровень levels[K-1] и сразу выгружает его собственный XML
-        // со ссылкой на следующий уровень цепочки — раскрытие продолжается неограниченно.
-        const levelIndex = calls - 2;
-        const chain = ['Продажи', ...levels.slice(0, levelIndex + 1)];
-        const dump = makeTempDump({
-          [nestedSubsystemXmlRel(chain)]: buildSubsystemXml(levels[levelIndex], [], [levels[levelIndex + 1]]),
-        });
-        return Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose });
+        return Promise.resolve({ ok: true, dir: dump.dir, dispose: () => dump.dispose() });
       },
     });
 
@@ -1100,31 +1100,17 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
       harness.outputLines.some((line) => line.includes('достигнут предел') && line.includes(String(MAX_DUMP_ROUNDS))),
       'должен быть залогирован факт достижения предела раундов.'
     );
-    let fullName = 'Подсистема.Продажи';
-    // Найдены и слиты все уровни, кроме последнего (найденного бы только в раунде MAX_DUMP_ROUNDS+1).
-    for (let index = 0; index < MAX_DUMP_ROUNDS - 1; index += 1) {
-      fullName = subordinateUnitFullName(fullName, 'Subsystem', levels[index]);
-      assert.strictEqual(harness.repositoryService.isLocked(harness.target, fullName), true, `${levels[index]} должен быть найден в пределах лимита раундов.`);
-      const chain = ['Продажи', ...levels.slice(0, index + 1)];
-      assert.strictEqual(fs.existsSync(path.join(harness.configRoot, nestedSubsystemXmlRel(chain))), true, `${levels[index]} должен быть слит в проект.`);
-    }
-    const beyondLimit = subordinateUnitFullName(fullName, 'Subsystem', levels[MAX_DUMP_ROUNDS - 1]);
+    const withinLimit = subsystemChainFullName(['Продажи', 'Розница', 'Интернет', 'Интернет', 'Интернет']);
+    const beyondLimit = subordinateUnitFullName(withinLimit, 'Subsystem', 'Интернет');
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, withinLimit), true, 'уровень в пределах лимита обязан быть захвачен.');
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, beyondLimit), false, 'уровень за пределом лимита раундов не может быть найден.');
   });
 
   test('раунд довыгрузки провалился — цикл останавливается с предупреждением в журнале, ранее найденное сохраняется', async () => {
-    const harness = createSyntheticSubsystemHarness();
-    fs.mkdirSync(path.join(harness.configRoot, 'Subsystems'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи.xml'),
-      buildSubsystemXml('Продажи', ['Catalog.Товары'], []),
-      'utf-8'
-    );
-    fs.mkdirSync(path.join(harness.configRoot, 'Catalogs'), { recursive: true });
-    fs.writeFileSync(path.join(harness.configRoot, 'Catalogs', 'Товары.xml'), '<MetaDataObject/>', 'utf-8');
-
-    const level1 = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Level1');
-    const level2 = subordinateUnitFullName(level1, 'Subsystem', 'Level2');
+    const harness = createNestedSubsystemHarness();
+    saveOnlySubsystemAnchorHash(harness);
+    const level1 = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Розница');
+    const level2 = subordinateUnitFullName(level1, 'Subsystem', 'Интернет');
     let calls = 0;
     const notifyWarningCalls: { message: string; guardBusy: boolean }[] = [];
     const deps = baseDeps({
@@ -1134,21 +1120,8 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
       dumpToTemp: () => {
         calls += 1;
         if (calls === 1) {
-          const dump = makeTempDump({
-            'Subsystems/Продажи.xml': buildSubsystemXml('Продажи', ['Catalog.Товары'], ['Level1']),
-            'Catalogs/Товары.xml': '<MetaDataObject/>',
-          });
-          return Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose });
+          return Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined });
         }
-        if (calls === 2) {
-          // Раунд 1 успешен и находит Level1, чей собственный XML ссылается на Level2 —
-          // иначе цикл остановился бы после первого же раунда и сбой довыгрузки Level2 не был бы достигнут.
-          const dump = makeTempDump({
-            [nestedSubsystemXmlRel(['Продажи', 'Level1'])]: buildSubsystemXml('Level1', [], ['Level2']),
-          });
-          return Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose });
-        }
-        // Раунд 2 (довыгрузка Level2) — сбой выгрузки.
         return Promise.resolve({ ok: false, reason: 'сеть недоступна' });
       },
     });
@@ -1156,62 +1129,38 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
     const outcome = await runRepositoryLockFlow(subsystemNode(harness, 'Продажи'), true, harness.services, deps);
 
     assert.strictEqual(outcome, 'done', 'сбой довыгрузки НЕ отменяет уже выполненный захват.');
-    assert.strictEqual(calls, 3, 'основная выгрузка + успешный раунд Level1 + провалившийся раунд Level2.');
+    assert.strictEqual(calls, 2, 'основная выгрузка + провалившийся раунд довыгрузки участников и Розницы.');
     assert.ok(
       harness.outputLines.some((line) => line.includes('довыгрузка') && line.includes('не удалась') && line.includes('сеть недоступна')),
       'должен быть залогирован факт сбоя довыгрузки.'
     );
-    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level1), true, 'участник, найденный до сбоя, остаётся в составе захвата.');
-    assert.strictEqual(fs.existsSync(path.join(harness.configRoot, nestedSubsystemXmlRel(['Продажи', 'Level1']))), true, 'участник, найденный до сбоя, должен быть слит в проект.');
-    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level2), false, 'участник, обнаруженный только в провалившемся раунде, не может быть довыгружен.');
-    assert.strictEqual(notifyWarningCalls.length, 1, 'о недовыгруженном участнике должно быть выдано ровно одно предупреждение пользователю.');
-    assert.ok(notifyWarningCalls[0].message.includes('1'), 'сообщение должно называть число недовыгруженных единиц.');
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, 'Подсистема.Продажи'), true, 'якорь остаётся в составе захвата.');
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level1), false, 'участник, обнаруженный только в провалившемся раунде, не может быть довыгружен.');
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level2), false);
+    assert.strictEqual(notifyWarningCalls.length, 1, 'о недовыгруженных участниках должно быть выдано ровно одно предупреждение пользователю.');
+    assert.ok(notifyWarningCalls[0].message.includes('(4)'), 'сообщение должно называть число недовыгруженных единиц (Розница + 3 регистра из Content).');
     assert.strictEqual(notifyWarningCalls[0].guardBusy, false, 'предупреждение о missing показывается ПОСЛЕ освобождения аренды guard.');
   });
 
   test('вложенная дочерняя подсистема: единица с каноничным D3-именем находится и захватывается отдельно от корневой', async () => {
-    const harness = createSyntheticSubsystemHarness();
-    fs.mkdirSync(path.join(harness.configRoot, 'Subsystems', 'Продажи', 'Subsystems', 'Розница'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи.xml'),
-      buildSubsystemXml('Продажи', ['Catalog.Товары'], ['Розница']),
-      'utf-8'
-    );
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи', 'Subsystems', 'Розница', 'Розница.xml'),
-      buildSubsystemXml('Розница', ['Document.ЗаказПокупателя'], []),
-      'utf-8'
-    );
-    fs.mkdirSync(path.join(harness.configRoot, 'Catalogs'), { recursive: true });
-    fs.writeFileSync(path.join(harness.configRoot, 'Catalogs', 'Товары.xml'), '<MetaDataObject/>', 'utf-8');
-    fs.mkdirSync(path.join(harness.configRoot, 'Documents', 'ЗаказПокупателя'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Documents', 'ЗаказПокупателя', 'ЗаказПокупателя.xml'),
-      '<MetaDataObject/>',
-      'utf-8'
-    );
-
-    const dump = makeTempDump({
-      'Subsystems/Продажи.xml': buildSubsystemXml('Продажи', ['Catalog.Товары'], ['Розница']),
-      'Subsystems/Продажи/Subsystems/Розница/Розница.xml': buildSubsystemXml('Розница', ['Document.ЗаказПокупателя'], []),
-      'Catalogs/Товары.xml': '<MetaDataObject/>',
-      'Documents/ЗаказПокупателя/ЗаказПокупателя.xml': '<MetaDataObject/>',
-    });
+    const harness = createNestedSubsystemHarness();
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      dumpToTemp: () => Promise.resolve({ ok: true, dir: dump.dir, dispose: dump.dispose }),
+      dumpToTemp: () => Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined }),
     });
 
     const outcome = await runRepositoryLockFlow(subsystemNode(harness, 'Продажи'), true, harness.services, deps);
 
     assert.strictEqual(outcome, 'done');
     assert.ok(
-      !harness.outputLines.some((line) => line.includes('область файлов не определена') && line.includes('Розница')),
+      !harness.outputLines.some((line) => line.includes('область файлов не определена') && (line.includes('Розница') || line.includes('Интернет'))),
       'вложенная подсистема — обычная единица со своей областью (Р10/D3), резолв не должен падать.'
     );
     // D3: вложенная подсистема называется по цепочке предков, а не коротким именем.
     const nestedFullName = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Розница');
+    const internetFullName = subordinateUnitFullName(nestedFullName, 'Subsystem', 'Интернет');
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, nestedFullName), true, 'состав захвата (state) включает дочернюю подсистему под каноничным D3-именем.');
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, internetFullName), true, 'второй уровень вложенности также захвачен под D3-именем.');
   });
 });
 
