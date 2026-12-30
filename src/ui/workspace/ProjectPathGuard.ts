@@ -31,6 +31,9 @@ export function checkProjectWriteTarget(
   if (!isPathInsideRoot(physicalRoot, physicalTarget)) {
     return `Путь «${path.resolve(targetPath)}» вне проекта «${project.folder.name}».`;
   }
+  // Глубина корней — по физическим путям (как в WorkspaceWritePath): лексический
+  // алиас родителя длиннее реального пути вложенного проекта и перебивал владельца.
+  const physicalRootKeyLength = pathKey(physicalRoot).length;
 
   for (const other of projects) {
     if (other === project || other.closing) {
@@ -42,7 +45,7 @@ export function checkProjectWriteTarget(
         + 'Закройте вложенную папку или исключите её из операции.';
     }
     if (isPathInsideRoot(otherPhysical, physicalTarget)
-      && pathKey(other.folder.uri.fsPath).length > pathKey(project.folder.uri.fsPath).length) {
+      && pathKey(otherPhysical).length > physicalRootKeyLength) {
       return `Путь «${path.resolve(targetPath)}» принадлежит проекту «${other.folder.uri.fsPath}».`;
     }
   }
