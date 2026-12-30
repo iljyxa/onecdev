@@ -1,8 +1,10 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { createUniversalPanelFixture } from './support/universalPanelHarness';
 import type { MetadataNode } from '../../ui/tree/TreeNode';
+import { SELECTIVE_LOAD_TITLE } from '../../ui/commands/ext/SelectiveLoadCommand';
 import { buildNavigatorToolbarMenus } from '../../ui/views/universal/navigatorToolbarActions';
 
 suite('Быстрые действия навигатора', () => {
@@ -18,6 +20,17 @@ suite('Быстрые действия навигатора', () => {
     assert.ok(ids.includes('onecdev.externalObject.import'));
     assert.equal(ids.includes('onecdev.debug.handoffToAgent'), false);
     assert.equal(ids.includes('onecdev.standalone.start'), false);
+  });
+  test('#413 название загрузки изменённых объектов согласовано в меню, палитре и диалоге', () => {
+    const expected = 'Загрузить изменённые объекты в базу';
+    assert.strictEqual(SELECTIVE_LOAD_TITLE, expected);
+    const menus = buildNavigatorToolbarMenus(context);
+    assert.strictEqual(menus.update[0].id, 'onecdev.loadSelectedObjects');
+    assert.strictEqual(menus.update[0].label, expected);
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf-8')) as {
+      contributes: { commands: { command: string; title: string }[] };
+    };
+    assert.strictEqual(manifest.contributes.commands.find(item => item.command === 'onecdev.loadSelectedObjects')?.title, expected);
   });
   test('состояние сервера, отладки, каталога и замка учитывается при построении меню', () => {
     for (const state of ['running', 'busy', 'stopped', 'unresponsive', 'stale']) {

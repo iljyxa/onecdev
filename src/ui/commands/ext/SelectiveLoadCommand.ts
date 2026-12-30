@@ -12,7 +12,7 @@ interface ObjectItem extends vscode.QuickPickItem {
   name: string;
 }
 
-const TITLE = 'Загрузить выбранные объекты в базу';
+export const SELECTIVE_LOAD_TITLE = 'Загрузить изменённые объекты в базу';
 
 export async function loadSelectedObjects(services: CommandServices, deps: Pick<ExtensionCommandsDeps, 'updateMainConfiguration' | 'updateExtension'>): Promise<void> {
   if (services.configurationOperationGuard.heldBy !== undefined) {
@@ -38,10 +38,10 @@ export async function loadSelectedObjects(services: CommandServices, deps: Pick<
     void vscode.window.showInformationMessage('Объектов с незагруженными изменениями не обнаружено.');
     return;
   }
-  const selected = await vscode.window.showQuickPick(items, { title: TITLE, canPickMany: true, matchOnDescription: true });
+  const selected = await vscode.window.showQuickPick(items, { title: SELECTIVE_LOAD_TITLE, canPickMany: true, matchOnDescription: true });
   if (!selected?.length) { return; }
   await runExclusiveConfigurationOperation({
-    title: TITLE,
+    title: SELECTIVE_LOAD_TITLE,
     startMessage: 'Подготовка частичной загрузки',
     successMessage: 'Выборочная загрузка завершена.',
     services,
