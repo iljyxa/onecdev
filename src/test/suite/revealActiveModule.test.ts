@@ -3,13 +3,36 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { resolveModuleNavigatorTarget } from '../../infra/fs/ModuleNavigatorTarget';
 import { registerRevealActiveModuleCommand, revealActiveModule } from '../../ui/commands/search/RevealActiveModuleCommand';
-import type { MetadataNode } from '../../ui/tree/TreeNode';
+import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
+import { MetadataNode } from '../../ui/tree/TreeNode';
 import { UniversalPanelViewProvider } from '../../ui/views/universal/UniversalPanelViewProvider';
 import { createUniversalPanelFixture } from './support/universalPanelHarness';
 
 const extensionRoot = path.resolve(__dirname, '../../../');
 const fixtureRoot = path.join(extensionRoot, 'src/test/fixtures/cfe-interceptors');
 const exampleRoot = path.join(extensionRoot, 'example/2.20/src/cf');
+
+interface NodeDtoLike {
+  readonly label: string;
+  readonly kind?: string;
+  readonly icon?: { readonly kind: string; readonly lightUri?: string; readonly darkUri?: string };
+  readonly actions?: readonly { readonly command: string }[];
+  readonly stateIcons?: readonly unknown[];
+  readonly children?: readonly NodeDtoLike[];
+}
+
+function findDto(nodes: readonly NodeDtoLike[], label: string, kind?: string): NodeDtoLike | undefined {
+  for (const node of nodes) {
+    if (node.label === label && (kind === undefined || node.kind === kind)) {
+      return node;
+    }
+    const found = node.children ? findDto(node.children, label, kind) : undefined;
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
 
 suite('Показ узла активного модуля', () => {
   test('выбирает объект и форму в соответствующей выгрузке с одинаковыми именами', async () => {
@@ -140,6 +163,278 @@ suite('Показ узла активного модуля', () => {
       assert.notStrictEqual(nextState.state.revealNodeId, firstState.state.revealNodeId);
     } finally {
       fixture.dispose();
+    }
+  });
+
+  test('находит узел по каноническому XML-пути: CF, CFE, форма, команда и фильтр корня', () => {
+    const fixture = createUniversalPanelFixture();
+    try {
+      const tree = fixture.treeProvider;
+      const entries = tree.getEntries();
+      const cfRoot = entries.find((entry) => entry.kind === 'cf')?.rootPath;
+      const cfeRoot = entries.find((entry) => entry.kind === 'cfe')?.rootPath;
+      assert.ok(cfRoot && cfeRoot);
+      const catalogXml = path.join(cfRoot, 'Catalogs/Контрагенты.xml');
+
+      assert.strictEqual(tree.findNodeByXmlPath({ xmlPath: catalogXml, nodeKind: 'Catalog' }, cfRoot)?.textLabel, 'Контрагенты');
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: catalogXml, nodeKind: 'Form', label: 'ФормаЭлемента', ownerNodeKind: 'Catalog' }, cfRoot)?.nodeKind,
+        'Form',
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: catalogXml, nodeKind: 'Command', label: 'Покупатели', ownerNodeKind: 'Catalog' }, cfRoot)?.nodeKind,
+        'Command',
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: path.join(cfeRoot, 'Configuration.xml'), nodeKind: 'extension' }, cfeRoot)?.nodeKind,
+        'extension',
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: path.join(cfRoot, 'Configuration.xml'), nodeKind: 'configuration' }, cfRoot)?.nodeKind,
+        'configuration',
+      );
+      assert.strictEqual(tree.findNodeByXmlPath({ xmlPath: catalogXml, nodeKind: 'Catalog' }, path.join(cfRoot, 'missing')), undefined);
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: catalogXml, nodeKind: 'Form', label: 'НетТакой', ownerNodeKind: 'Catalog' }, cfRoot),
+        undefined,
+      );
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  test('не обходит посторонние объекты и переиспользует DTO при повторном показе', () => {
+    const fixture = createUniversalPanelFixture();
+    try {
+      const allNodes: MetadataNode[] = [];
+      const collect = (nodes: readonly MetadataNode[]): void => {
+        for (const node of nodes) {
+          allNodes.push(node);
+          const children = node.childrenLoader?.();
+          if (children) {collect(children);}
+        }
+      };
+      collect(fixture.treeProvider.getAutomationRoots());
+      const loadedNodes: MetadataNode[] = [];
+      for (const node of allNodes) {
+        const loader = node.model.childrenLoader;
+        if (!loader) {continue;}
+        node.model.childrenLoader = () => {
+          loadedNodes.push(node);
+          return loader();
+        };
+      }
+      let treeItemBuilds = 0;
+      const originalGetTreeItem = fixture.treeProvider.getTreeItem.bind(fixture.treeProvider);
+      fixture.treeProvider.getTreeItem = (node) => {
+        treeItemBuilds += 1;
+        return originalGetTreeItem(node);
+      };
+      const nestedObjectLoads = (): MetadataNode[] => loadedNodes.filter(
+        (node) => node.xmlPath !== undefined && node.nodeKind !== 'configuration' && node.nodeKind !== 'extension',
+      );
+      const catalogXml = path.join(exampleRoot, 'Catalogs/Контрагенты.xml');
+
+      fixture.send({ type: 'ready' });
+      loadedNodes.length = 0;
+      assert.strictEqual(fixture.provider.revealNodeByLookup({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot), 'revealed');
+      assert.deepStrictEqual(nestedObjectLoads(), []);
+
+      const buildsAfterFirstReveal = treeItemBuilds;
+      loadedNodes.length = 0;
+      assert.strictEqual(fixture.provider.revealNodeByLookup({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot), 'revealed');
+      assert.strictEqual(treeItemBuilds, buildsAfterFirstReveal, 'повторный показ не должен пересобирать DTO уже открытых узлов');
+      assert.deepStrictEqual(nestedObjectLoads(), []);
+
+      loadedNodes.length = 0;
+      assert.strictEqual(
+        fixture.provider.revealNodeByLookup(
+          { xmlPath: catalogXml, nodeKind: 'Form', label: 'ФормаЭлемента', ownerNodeKind: 'Catalog' },
+          exampleRoot,
+        ),
+        'revealed',
+      );
+      const ownerLoads = nestedObjectLoads();
+      assert.ok(ownerLoads.length >= 1, 'для поиска формы нужен владелец, но не посторонние объекты');
+      assert.ok(ownerLoads.every((node) => node.nodeKind === 'Catalog' && node.xmlPath === catalogXml));
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  test('сбрасывает кэш DTO при обновлении декораций и пересоздании webview', () => {
+    const fixture = createUniversalPanelFixture();
+    try {
+      fixture.send({ type: 'ready' });
+      let treeItemBuilds = 0;
+      const originalGetTreeItem = fixture.treeProvider.getTreeItem.bind(fixture.treeProvider);
+      fixture.treeProvider.getTreeItem = (node) => {
+        treeItemBuilds += 1;
+        return originalGetTreeItem(node);
+      };
+      const catalogXml = path.join(exampleRoot, 'Catalogs/Контрагенты.xml');
+      assert.strictEqual(fixture.provider.revealNodeByLookup({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot), 'revealed');
+      const latestRootNodes = (): readonly NodeDtoLike[] => (
+        fixture.postedMessages.at(-1) as { state: { rootNodes: readonly NodeDtoLike[] } }
+      ).state.rootNodes;
+      const afterReveal = treeItemBuilds;
+      assert.ok(findDto(latestRootNodes(), 'Контрагенты', 'Catalog'));
+
+      const targetNode = fixture.treeProvider.findNodeByXmlPath({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot);
+      assert.ok(targetNode);
+      let previousBuilds = afterReveal;
+      targetNode.contextValue = 'Catalog-hasXml-repoConnected';
+      assert.strictEqual(fixture.provider.revealNodeByLookup({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot), 'revealed');
+      assert.ok(treeItemBuilds > previousBuilds, 'изменение contextValue должно инвалидировать DTO');
+      const mutatedContextDto = findDto(latestRootNodes(), 'Контрагенты', 'Catalog');
+      assert.ok(mutatedContextDto?.actions?.some((action) => action.command === 'onecdev.repository.commit'));
+      previousBuilds = treeItemBuilds;
+
+      targetNode.repositoryLock = { state: 'own', user: 'Тест' };
+      assert.strictEqual(fixture.provider.revealNodeByLookup({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot), 'revealed');
+      assert.ok(treeItemBuilds > previousBuilds, 'изменение захвата должно инвалидировать DTO');
+      assert.ok((findDto(latestRootNodes(), 'Контрагенты', 'Catalog')?.stateIcons?.length ?? 0) > 0);
+      previousBuilds = treeItemBuilds;
+
+      targetNode.repositoryRemovalRestricted = true;
+      assert.strictEqual(fixture.provider.revealNodeByLookup({ xmlPath: catalogXml, nodeKind: 'Catalog' }, exampleRoot), 'revealed');
+      assert.ok(treeItemBuilds > previousBuilds, 'изменение ограничения удаления должно инвалидировать DTO');
+      previousBuilds = treeItemBuilds;
+
+      fixture.treeProvider.refreshDecorations();
+      assert.ok(treeItemBuilds > previousBuilds, 'refreshDecorations должен пересобрать DTO с новыми декорациями');
+      previousBuilds = treeItemBuilds;
+
+      targetNode.contextValue = 'Catalog-hasXml-support3';
+      fixture.provider.refresh();
+      assert.ok(treeItemBuilds > previousBuilds, 'явный refresh должен пересобрать DTO');
+      const refreshedDto = findDto(latestRootNodes(), 'Контрагенты', 'Catalog');
+      assert.ok(!refreshedDto?.actions?.some((action) => action.command === 'onecdev.repository.commit'));
+
+      const messageEmitter = new vscode.EventEmitter<unknown>();
+      const visibilityEmitter = new vscode.EventEmitter<void>();
+      const disposeEmitter = new vscode.EventEmitter<void>();
+      try {
+        const webview = {
+          options: {},
+          html: '',
+          cspSource: 'vscode-webview://recreated',
+          onDidReceiveMessage: messageEmitter.event,
+          postMessage: () => Promise.resolve(true),
+          asWebviewUri: (uri: vscode.Uri) =>
+            vscode.Uri.parse(`vscode-webview://recreated/${encodeURIComponent(uri.toString())}`),
+        };
+        fixture.provider.resolveWebviewView({
+          webview,
+          visible: true,
+          onDidChangeVisibility: visibilityEmitter.event,
+          onDidDispose: disposeEmitter.event,
+        } as unknown as vscode.WebviewView);
+
+        const match = /<script[^>]*id="onecdev-initial-state"[^>]*>([\s\S]*?)<\/script>/.exec(webview.html);
+        assert.ok(match);
+        const initial = JSON.parse(match[1]) as { state: { rootNodes: readonly NodeDtoLike[] } };
+        const rootIcon = initial.state.rootNodes[0]?.icon;
+        assert.ok(
+          rootIcon?.lightUri?.startsWith('vscode-webview://recreated/'),
+          `иконка должна использовать URI нового webview: ${String(rootIcon?.lightUri)}`,
+        );
+        assert.ok(rootIcon?.darkUri?.startsWith('vscode-webview://recreated/'));
+      } finally {
+        messageEmitter.dispose();
+        visibilityEmitter.dispose();
+        disposeEmitter.dispose();
+      }
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  test('находит узлы по XML-пути при несовпадении метки и во вложенных подсистемах', () => {
+    const tree = new MetadataTreeProvider([], vscode.Uri.file(extensionRoot), extensionRoot);
+    try {
+      const create = (
+        label: string,
+        nodeKind: MetadataNode['nodeKind'],
+        options: { xmlPath?: string; children?: MetadataNode[]; ownerXmlPath?: string } = {},
+      ): MetadataNode => {
+        const children = options.children;
+        return new MetadataNode({
+          label,
+          nodeKind,
+          xmlPath: options.xmlPath,
+          metaContext: options.ownerXmlPath
+            ? { rootMetaKind: 'Catalog', ownerObjectXmlPath: options.ownerXmlPath }
+            : undefined,
+          childrenLoader: children ? () => children : undefined,
+        }, children ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
+      };
+
+      const form = create('ФормаA', 'Form', { xmlPath: '/cf/Catalogs/A.xml', ownerXmlPath: '/cf/Catalogs/A.xml' });
+      const directForm = create('ПрямаяФорма', 'Form', { xmlPath: '/cf/Catalogs/A.xml', ownerXmlPath: '/cf/Catalogs/A.xml' });
+      const formsGroup = create('Формы', 'group-type', { children: [form] });
+      const catalogA = create('ДругоеИмя', 'Catalog', {
+        xmlPath: '/cf/Catalogs/A.xml',
+        children: [directForm, formsGroup],
+      });
+      const catalogB = create('B', 'Catalog', { xmlPath: '/cf/Catalogs/B.xml' });
+      const catalogC = create('A', 'Catalog', { xmlPath: '/cf/Catalogs/C.xml' });
+      const catalogsGroup = create('Справочники', 'group-type', { children: [catalogA, catalogB, catalogC] });
+      const nestedSubsystem = create('Вложенная', 'Subsystem', {
+        xmlPath: '/cf/Subsystems/Верхняя/Subsystems/Вложенная.xml',
+      });
+      const topSubsystem = create('Верхняя', 'Subsystem', {
+        xmlPath: '/cf/Subsystems/Верхняя/Верхняя.xml',
+        children: [nestedSubsystem],
+      });
+      const subsystemsGroup = create('Подсистемы', 'group-type', { children: [topSubsystem] });
+      const commonGroup = create('Общие', 'group-common', { children: [subsystemsGroup] });
+      const emptyGroup = create('Пустая группа', 'group-type');
+      const root = create('Конфигурация', 'configuration', {
+        xmlPath: '/cf/Configuration.xml',
+        children: [emptyGroup, commonGroup, catalogsGroup],
+      });
+      (tree as unknown as { roots: MetadataNode[] }).roots = [root];
+
+      assert.strictEqual(tree.findNodeByXmlPath({ xmlPath: '/cf/Catalogs/A.xml', nodeKind: 'Catalog' }), catalogA);
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: '/cf/Catalogs/B.xml', nodeKind: 'Catalog', label: 'НеB' }),
+        undefined,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: '/cf/Catalogs/A.xml', nodeKind: 'Form', label: 'ПрямаяФорма', ownerNodeKind: 'Catalog' }),
+        directForm,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: '/cf/Catalogs/A.xml', nodeKind: 'Form', label: 'ФормаA', ownerNodeKind: 'Catalog' }),
+        form,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: '/cf/Catalogs/A.xml', nodeKind: 'Form', label: 'Нет', ownerNodeKind: 'Catalog' }),
+        undefined,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({
+          xmlPath: '/cf/Subsystems/Верхняя/Subsystems/Вложенная.xml',
+          nodeKind: 'Subsystem',
+        }),
+        nestedSubsystem,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({
+          xmlPath: '/cf/Subsystems/Верхняя/Верхняя.xml',
+          nodeKind: 'Form',
+          label: 'Нет',
+          ownerNodeKind: 'Subsystem',
+        }),
+        undefined,
+      );
+      assert.strictEqual(
+        tree.findNodeByXmlPath({ xmlPath: '/cf/Configuration.xml', nodeKind: 'extension' }),
+        undefined,
+      );
+    } finally {
+      tree.dispose();
     }
   });
 

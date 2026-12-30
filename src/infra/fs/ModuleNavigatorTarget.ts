@@ -4,9 +4,15 @@ import { resolveFilePart } from '../git/MetadataChangeResolver';
 import { resolveConfigurationXmlByModule, resolveObjectXmlPath } from './MetaPathResolver';
 import { fileNameKey, isPathInsideRoot, pathKey } from './PathKey';
 
-interface ModuleNavigatorTarget {
+export interface ModuleNavigatorTarget {
   readonly rootPath: string;
   readonly kind: string;
+  /** Канонический XML-путь объекта метаданных (или Configuration.xml корня). */
+  readonly xmlPath: string;
+  /** Имя подчинённой формы/команды, если модуль принадлежит им. */
+  readonly childName?: string;
+  /** Вид объекта-владельца подчинённой формы/команды. */
+  readonly ownerKind?: string;
   readonly matchesNode: (xmlPath: string, label: string) => boolean;
 }
 
@@ -34,7 +40,14 @@ export function resolveModuleNavigatorTarget(
   if (!xmlPath) {return undefined;}
   if (part.slot === 'ChildForm' || part.slot === 'ChildCommand') {
     // Узлы подчинённых форм и команд ссылаются на XML объекта-владельца.
-    return target(rootPath, part.slot === 'ChildForm' ? 'Form' : 'Command', xmlPath, platform, part.childName);
+    return target(
+      rootPath,
+      part.slot === 'ChildForm' ? 'Form' : 'Command',
+      xmlPath,
+      platform,
+      part.childName,
+      part.rootKind,
+    );
   }
   return target(rootPath, part.rootKind, xmlPath, platform);
 }
@@ -45,11 +58,15 @@ function target(
   xmlPath: string,
   platform: NodeJS.Platform,
   childName?: string,
+  ownerKind?: string,
 ): ModuleNavigatorTarget {
   const xmlKey = pathKey(xmlPath, platform);
   return {
     rootPath,
     kind,
+    xmlPath,
+    childName,
+    ownerKind,
     matchesNode: (candidate, label) => pathKey(candidate, platform) === xmlKey
       && (childName === undefined || fileNameKey(label, platform) === fileNameKey(childName, platform)),
   };
