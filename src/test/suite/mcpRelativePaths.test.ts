@@ -11,10 +11,13 @@ import { CfeBorrowService } from '../../infra/cfe/CfeBorrowService';
 import { CfeDiffService } from '../../infra/cfe/CfeDiffService';
 import { ConfigurationOperationGuard } from '../../infra/process/ConfigurationOperationGuard';
 import { ConfigurationScaffoldService } from '../../infra/xml/ConfigurationScaffoldService';
+import { ExternalObjectService } from '../../infra/xml/ExternalObjectService';
 import { registerConfigLifecycleTools } from '../../ui/mcp/registration/McpConfigLifecycleTools';
+import { registerExternalObjectTools } from '../../ui/mcp/registration/McpExternalObjectTools';
 import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
 import type { McpRegistrationDeps } from '../../ui/mcp/registration/McpRegistrationDeps';
 import { pathKey } from '../../infra/fs/PathKey';
+import { installFakeBuildPlatform } from './support/fakeExternalBuildPlatform';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 
@@ -30,7 +33,7 @@ interface Harness {
   readonly gate: McpMutationGate;
 }
 
-function createHarness(workspaceRoot: string): Harness {
+function createHarness(workspaceRoot: string, additionalRoots: readonly string[] = []): Harness {
   const tools = new Map<string, ToolHandler>();
   const mutatedFiles: string[] = [];
   const server = {
@@ -50,6 +53,14 @@ function createHarness(workspaceRoot: string): Harness {
     cfeBorrowService: new CfeBorrowService(),
     cfeDiffService: new CfeDiffService(),
     configurationScaffoldService: new ConfigurationScaffoldService(),
+    externalObjectService: new ExternalObjectService(),
+    cfePatchMethodService: {
+      addMethodInterceptor: (options: Record<string, unknown>) => ({
+        ...options,
+        changedFiles: [],
+      }),
+    },
+    repositoryService: { isEditRestricted: () => false },
     projectSecretStorage: createTestProjectSecretStorage(workspaceRoot),
     suppressConfigurationReloadForFiles: () => undefined,
     markChangedConfigurationByFiles: (files: string[]) => {
@@ -63,9 +74,21 @@ function createHarness(workspaceRoot: string): Harness {
     },
     refreshActionsView: () => undefined,
   };
-  const gate = new McpMutationGate(services as never);
-  const deps = { services, gate } as unknown as McpRegistrationDeps;
+  const roots = [workspaceRoot, ...additionalRoots];
+  const gate = additionalRoots.length === 0
+    ? new McpMutationGate(services as never)
+    : new McpMutationGate(services as never, () => roots.map((rootPath) => ({ rootPath, services: services as never })));
+  const deps = {
+    services,
+    paths: {
+      resolveNode: (_canonical: string, extensionPath: string) => ({
+        xmlPath: path.join(extensionPath, 'Catalogs', 'Контрагенты', 'Контрагенты.xml'),
+      }),
+    },
+    gate,
+  } as unknown as McpRegistrationDeps;
   registerConfigLifecycleTools(server as never, deps);
+  registerExternalObjectTools(server as never, deps);
   return { tools, mutatedFiles, gate };
 }
 
@@ -358,5 +381,144 @@ suite('MCP-инструменты — относительные пути от �
     });
     assert.strictEqual(dumpAll.isError, true);
     assertContainsPath(text(dumpAll), path.join(workspace, 'no-such', 'cfe'));
+  });
+
+  test('create_configuration/create_epf/create_erf: относительные outputDir от корня workspace', async () => {
+    const configDir = path.join('src', 'cf');
+    parseResult(await call(harness, 'onecdev_create_configuration', { name: 'Конфигурация1', outputDir: configDir }));
+    assert.ok(fs.existsSync(path.join(workspace, configDir, 'Configuration.xml')));
+
+    const epfDir = path.join('src', 'epf');
+    const epf = parseResult(await call(harness, 'onecdev_create_epf', { name: 'Обработка1', outputDir: epfDir }));
+    assert.strictEqual(
+      pathKey(String(epf.rootPath)),
+      pathKey(path.join(workspace, epfDir, 'Обработка1.xml'))
+    );
+
+    const erf = parseResult(await call(harness, 'onecdev_create_erf', {
+      name: 'Отчет1',
+      outputDir: './src/erf',
+      withSkd: true,
+    }));
+    assert.strictEqual(
+      pathKey(String(erf.rootPath)),
+      pathKey(path.join(workspace, 'src', 'erf', 'Отчет1.xml'))
+    );
+  });
+
+  test('cfe_patch_method: относительный extensionPath разрешается от корня workspace', async () => {
+    const result = parseResult(await call(harness, 'onecdev_cfe_patch_method', {
+      extensionPath: path.join('src', 'cfe', 'EVOLC'),
+      path: 'Справочники.Контрагенты.МодульОбъекта',
+      methodName: 'ПередЗаписью',
+      interceptorType: 'Before',
+    }));
+    assert.strictEqual(
+      pathKey(String(result.extensionPath)),
+      pathKey(path.join(workspace, 'src', 'cfe', 'EVOLC'))
+    );
+  });
+
+  test('validate_external_object: относительный и абсолютный objectPath, cwd вне проекта', async () => {
+    const objectRoot = new ExternalObjectService().createExternalDataProcessor({
+      name: 'Тест',
+      outputDir: path.join(workspace, 'src'),
+    }).rootPath;
+    const outside = path.join(sandbox, 'outside-cwd');
+    fs.mkdirSync(outside);
+    const previousCwd = process.cwd();
+    process.chdir(outside);
+    try {
+      for (const [variant, objectPath] of [
+        ['без префикса', path.join('src', 'Тест.xml')],
+        ['./', './src/Тест.xml'],
+        ['каталог', path.join('src', 'Тест')],
+        ['абсолютный', objectRoot],
+      ] as const) {
+        const result = parseResult(await call(harness, 'onecdev_validate_external_object', { objectPath }));
+        assert.strictEqual(result.errors, 0, `${variant}: ${JSON.stringify(result)}`);
+        assert.strictEqual(result.type, 'ExternalDataProcessor', variant);
+        assert.strictEqual(pathKey(String(result.objectPath)), pathKey(objectRoot), variant);
+      }
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+
+  test('validate_external_object: многопапочное окно — относительный путь отклоняется, абсолютный работает', async () => {
+    const rootA = path.join(sandbox, 'multi-a');
+    const rootB = path.join(sandbox, 'multi-b');
+    fs.mkdirSync(rootA);
+    fs.mkdirSync(rootB);
+    const multi = createHarness(rootA, [rootB]);
+    const objectRoot = new ExternalObjectService().createExternalDataProcessor({
+      name: 'Тест',
+      outputDir: path.join(rootB, 'src'),
+    }).rootPath;
+
+    const ambiguous = await call(multi, 'onecdev_validate_external_object', {
+      objectPath: path.join('src', 'Тест.xml'),
+    });
+    assert.strictEqual(ambiguous.isError, true);
+    const message = text(ambiguous);
+    assert.match(message, /objectPath/);
+    assert.match(message, /неоднозначен/);
+    assert.ok(message.includes(rootA), message);
+    assert.ok(message.includes(rootB), message);
+
+    const absolute = parseResult(await call(multi, 'onecdev_validate_external_object', { objectPath: objectRoot }));
+    assert.strictEqual(absolute.errors, 0);
+    assert.strictEqual(pathKey(String(absolute.objectPath)), pathKey(objectRoot));
+  });
+
+  test('build_external_object: относительные objectPath и outputFile при cwd вне проекта', async () => {
+    const sourceDir = path.join('src', 'build-src');
+    parseResult(await call(harness, 'onecdev_create_epf', { name: 'Сборка', outputDir: sourceDir }));
+    installFakeBuildPlatform(workspace);
+    const outside = path.join(sandbox, 'outside-cwd-build');
+    fs.mkdirSync(outside);
+    const previousCwd = process.cwd();
+    process.chdir(outside);
+    try {
+      const data = parseResult(await call(harness, 'onecdev_build_external_object', {
+        objectPath: path.join('src', 'build-src', 'Сборка.xml'),
+        outputFile: path.join('build', 'Сборка.epf'),
+      }));
+      const outputFile = path.join(workspace, 'build', 'Сборка.epf');
+      assert.strictEqual(data.outcome, 'done');
+      assert.strictEqual(pathKey(String(data.outputFile)), pathKey(outputFile));
+      assert.ok(fs.existsSync(outputFile));
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+
+  test('epf_bsp_init/epf_bsp_add_command: относительные objectPath и formModulePath', async () => {
+    const outputDir = path.join('src', 'bsp');
+    parseResult(await call(harness, 'onecdev_create_epf', { name: 'БспОбработка', outputDir }));
+    const objectPath = path.join('src', 'bsp', 'БспОбработка.xml');
+    parseResult(await call(harness, 'onecdev_epf_bsp_init', {
+      objectPath,
+      kind: 'ДополнительнаяОбработка',
+    }));
+    const formModulePath = path.join('src', 'bsp', 'БспОбработка', 'Forms', 'Форма', 'Ext', 'Form', 'Module.bsl');
+    const formModuleAbsolute = path.join(workspace, formModulePath);
+    fs.mkdirSync(path.dirname(formModuleAbsolute), { recursive: true });
+    fs.writeFileSync(formModuleAbsolute, 'Процедура Форма() КонецПроцедуры\n', 'utf-8');
+    parseResult(await call(harness, 'onecdev_epf_bsp_add_command', {
+      objectPath,
+      identifier: 'Команда1',
+      commandType: 'ВызовКлиентскогоМетода',
+      formModulePath,
+    }));
+    const moduleText = fs.readFileSync(
+      path.join(workspace, 'src', 'bsp', 'БспОбработка', 'Ext', 'ObjectModule.bsl'),
+      'utf-8'
+    );
+    assert.ok(moduleText.includes('Команда1'));
+    const formModuleText = fs.readFileSync(formModuleAbsolute, 'utf-8');
+    assert.ok(formModuleText.includes('Процедура Форма() КонецПроцедуры'));
+    assert.ok(formModuleText.includes('ВыполнитьКоманду'));
+    assert.ok(formModuleText.includes('Команда1'));
   });
 });

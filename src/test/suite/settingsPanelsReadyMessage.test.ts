@@ -26,6 +26,7 @@ import { BslAnalyzerMcpService } from '../../ui/mcp/BslAnalyzerMcpService';
 import { V8McpServer } from '../../ui/mcp/V8McpServer';
 import { AiMcpViewProvider } from '../../ui/views/ai/AiMcpViewProvider';
 import { ProjectEnvironmentViewProvider } from '../../ui/views/environment/ProjectEnvironmentViewProvider';
+import { registerStandaloneServerCommands } from '../../ui/commands/standalone/StandaloneServerCommands';
 import { StandaloneServerViewProvider } from '../../ui/views/standalone/StandaloneServerViewProvider';
 import { type FakeWebviewPanelFactory, installFakeWebviewPanels } from './support/fakeWebviewPanel';
 
@@ -197,6 +198,95 @@ suite('Панели настроек — сообщение ready от webview (
         scheduleJobs: settings.scheduleJobs,
       });
       await waitFor(() => saves === 1, 'сохранение настроек сервера');
+    });
+
+    test('общая форма читает и сохраняет настройки выбранного проекта B, а не первого A', async () => {
+      const [panel] = panels.panels;
+      const rootB = path.join(workspaceRoot, 'project-b');
+      const rootC = path.join(workspaceRoot, 'project-c');
+      fs.mkdirSync(rootB, { recursive: true });
+      fs.mkdirSync(rootC, { recursive: true });
+      const logger: Logger = { appendLine: (line: string) => { logLines.push(line); } };
+      const serviceB = new StandaloneServerService(rootB, logger);
+      const serviceC = new StandaloneServerService(rootC, logger);
+      const saveSettings = (
+        target: StandaloneServerService,
+        name: string,
+        database: string
+      ): void => {
+        target.save({
+          ibsrvPath: '',
+          platformPath: '',
+          databasePath: database,
+          httpAddress: '127.0.0.1',
+          httpPort: 8080,
+          httpBase: 'base',
+          name,
+          distributeLicenses: 'deny',
+          scheduleJobs: 'deny',
+        });
+      };
+      saveSettings(service, 'A-server', path.join(workspaceRoot, 'db-a'));
+      saveSettings(serviceB, 'B-server', path.join(rootB, 'db-b'));
+      let selectedService = serviceB;
+      const commandContext = { subscriptions: [] } as unknown as vscode.ExtensionContext;
+      const commandServices = {
+        get standaloneServerService() { return selectedService; },
+        standaloneServerViewProvider: provider,
+        outputChannel: output.channel,
+        refreshActionsView: () => undefined,
+      } as unknown as CommandServices;
+      const lastState = (): { settings: { name: string } } => {
+        const state = panel.posted.filter((message): message is { type: 'state'; state: { settings: { name: string } } } =>
+          (message as { type?: unknown }).type === 'state').at(-1);
+        assert.ok(state);
+        return state.state;
+      };
+      const saveFromPanel = (name: string, database: string): void => {
+        panel.receive({
+          type: 'save',
+          ibsrvPath: '',
+          platformPath: '',
+          databasePath: database,
+          httpAddress: '127.0.0.1',
+          httpPort: 8080,
+          httpBase: 'base',
+          name,
+          distributeLicenses: 'deny',
+          scheduleJobs: 'deny',
+        });
+      };
+      try {
+        registerStandaloneServerCommands(commandContext, commandServices);
+        await vscode.commands.executeCommand('onecdev.standalone.configure');
+        assert.strictEqual(lastState().settings.name, 'B-server');
+        saves = 0;
+        saveFromPanel('B-updated', path.join(rootB, 'db-b'));
+        await waitFor(() => saves === 1, 'сохранение настроек проекта B');
+        assert.strictEqual(serviceB.getSettingsSnapshot().settings.name, 'B-updated');
+        assert.strictEqual(service.getSettingsSnapshot().settings.name, 'A-server');
+
+        // Повторное открытие общей формы переключает её на сервис текущего проекта.
+        selectedService = service;
+        await vscode.commands.executeCommand('onecdev.standalone.configure');
+        assert.ok(panel.revealCount() > 0);
+        assert.strictEqual(lastState().settings.name, 'A-server');
+        // Выбор проекта сменился после открытия формы — сохранение остаётся в A.
+        selectedService = serviceB;
+        saves = 0;
+        saveFromPanel('A-updated', path.join(workspaceRoot, 'db-a'));
+        await waitFor(() => saves === 1, 'сохранение настроек проекта A');
+        assert.strictEqual(service.getSettingsSnapshot().settings.name, 'A-updated');
+        assert.strictEqual(serviceB.getSettingsSnapshot().settings.name, 'B-updated');
+
+        selectedService = serviceC;
+        await vscode.commands.executeCommand('onecdev.standalone.openWebClient');
+        assert.strictEqual(lastState().settings.name, serviceC.getSettingsSnapshot().settings.name);
+      } finally {
+        for (const disposable of commandContext.subscriptions) {
+          disposable.dispose();
+        }
+      }
     });
   });
 

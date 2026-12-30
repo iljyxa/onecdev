@@ -138,6 +138,14 @@ export class DebugHandoffCoordinator implements DebugHandoffHost, vscode.Disposa
     this.log(`Управление отладкой передано владельцу ${grant.ownerId}`);
   }
 
+  currentHandoffAvailability(): 'none' | 'available' | 'granted' {
+    const manual = this.resolveManual(vscode.debug.activeDebugSession);
+    if (!manual || this.revoking.has(manual.session.id)) {
+      return 'none';
+    }
+    return this.registry.grantForSession(manual.session.id) ? 'granted' : 'available';
+  }
+
   async handOffCurrent(): Promise<void> {
     const manual = this.resolveManual(vscode.debug.activeDebugSession);
     if (!manual) {

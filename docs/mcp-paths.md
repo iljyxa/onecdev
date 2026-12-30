@@ -91,15 +91,15 @@ MCP-сервера — раздел «MCP-сервер для ИИ-агенто�
 - **несколько папок workspace**: относительный путь неоднозначен и отклоняется —
   передайте абсолютный путь внутри выбранного проекта;
 - **пути записи** (`outputDir`, `outputFile`, `extensionRoot`, `extensionPath` у
-  `cfe_patch_method`, `objectPath`, `formModulePath`) обязаны находиться внутри
-  workspace; выход через `..` или симлинк отклоняется;
+  `cfe_patch_method`, `objectPath` у `build_external_object`/`epf_bsp_*`, `formModulePath`)
+  обязаны находиться внутри workspace; выход через `..` или симлинк отклоняется;
 - **необязательные пути чтения** (`configPath` у `create_extension`/`cfe_diff`,
   `configRoot` у `cfe_borrow`) могут быть абсолютными вне workspace, но относительный
   путь тоже разрешается от корня workspace, а путь из другой открытой папки проекта
   отклоняется как неоднозначный;
 - **входные файлы операций** (`load_cf.inputFile`, `load_all_cfe.inputDir`,
-  `cfe_diff.extensionPath`) разрешаются так же: относительный — от корня workspace,
-  абсолютный — нормализуется.
+  `cfe_diff.extensionPath`, `validate_external_object.objectPath`) разрешаются так же:
+  относительный — от корня workspace, абсолютный — нормализуется.
 
 В ответах инструментов пути возвращаются абсолютными.
 

@@ -10,7 +10,7 @@ export function registerStandaloneServerCommands(
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.standalone.configure', () => {
-      services.standaloneServerViewProvider.show();
+      services.standaloneServerViewProvider.show(services.standaloneServerService);
     }),
 
     vscode.commands.registerCommand('onecdev.standalone.start', async () => {
@@ -42,7 +42,7 @@ export function registerStandaloneServerCommands(
         return;
       }
       if (result.kind === 'configure') {
-        services.standaloneServerViewProvider.show();
+        services.standaloneServerViewProvider.show(services.standaloneServerService);
         return;
       }
       if (!result.status.url) {

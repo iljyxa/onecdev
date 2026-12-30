@@ -26,6 +26,32 @@ export function removePathWithRetries(targetPath: string): void {
   });
 }
 
+const RETRYABLE_REMOVE_CODES: ReadonlySet<unknown> = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/**
+ * Удаление только файла, без рекурсии: если на месте файла появился каталог,
+ * `rmSync` вернёт EISDIR/ERR_FS_EISDIR и пользовательское содержимое останется целым.
+ * `maxRetries` у `rmSync` работает только при `recursive: true`, поэтому повторы явные.
+ */
+export function removeFileWithRetries(targetPath: string): void {
+  attemptRemoveFile(targetPath, 0);
+}
+
+function attemptRemoveFile(targetPath: string, attempt: number): void {
+  try {
+    fs.rmSync(targetPath, { force: true });
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (!RETRYABLE_REMOVE_CODES.has(code) || attempt >= FS_RM_MAX_RETRIES) {
+      throw error;
+    }
+    // Синхронный примитив вызывается в операциях удаления staging/backup:
+    // короткая пауза дешевле оставленного скрытого временного файла.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, FS_RM_RETRY_DELAY_MS);
+    attemptRemoveFile(targetPath, attempt + 1);
+  }
+}
+
 /**
  * Код ошибки ФС ('EPERM') вместо message: в message Node путь приходит в неверной кодировке
  * (`\\?\c:\Ïðîåêòû\…`), поэтому вызывающий подставляет свой путь. Error без строкового

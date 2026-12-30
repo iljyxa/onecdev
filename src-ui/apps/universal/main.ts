@@ -31,7 +31,18 @@ export interface UniversalProjectDto {
   readonly path: string;
 }
 
+export interface ToolbarMenuItem {
+  readonly id: string;
+  readonly label: string;
+  readonly enabled?: boolean;
+  readonly children?: readonly ToolbarMenuItem[];
+}
+
+export type ToolbarMenus = Record<'update' | 'run' | 'more', readonly ToolbarMenuItem[]>;
+
 export interface UniversalPanelState {
+  readonly toolbarMenus?: ToolbarMenus;
+  readonly configurationBusy?: boolean;
   readonly initialized: boolean;
   readonly processing: boolean;
   readonly processingTitle?: string;

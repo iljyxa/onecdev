@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DebugSessionController } from '../../ui/debug/DebugSessionController';
+import { DebugSessionRouter } from '../../ui/debug/DebugSessionRouter';
 import { debugProfile, DEBUG_TYPE } from '../../ui/debug/DebugConfigurationProvider';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
 import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
@@ -180,6 +181,7 @@ suite('DebugSessionController: подготовка и владение', functi
     controller.register({subscriptions});
     const prepared=await resolve(debugProfile());assert.ok(prepared);
     const debugSession=session(prepared);
+    assert.equal(controller.currentHandoffAvailability(), 'none');
     await controller.createDebugAdapterDescriptor(debugSession);
     assert.ok(controller.getSources(debugSession));
     const observed:unknown[]=[];subscriptions.push(controller.onDidProtocolMessage(event=>observed.push(event)));
@@ -568,7 +570,7 @@ suite('DebugSessionController: подготовка и владение', functi
     assert.equal(registry.get(third.id), undefined);
   });
 
-  test('debug-команды берут контроллер выбранного проекта из services с откатом на переданный primary', async () => {
+  test('debug-команды при переключении A→B запускают контроллер выбранного проекта и откатываются на primary', async () => {
     const calls: string[] = [];
     const stub = (name: string): DebugSessionController => ({
       start: () => { calls.push(`${name}:start`); return Promise.resolve(undefined); },
@@ -576,8 +578,13 @@ suite('DebugSessionController: подготовка и владение', functi
       handOffToAgent: () => { calls.push(`${name}:handOff`); return Promise.resolve(); },
       revokeHandoff: () => { calls.push(`${name}:revoke`); return Promise.resolve(); },
     }) as unknown as DebugSessionController;
-    const selected = stub('selected');
+    const projectA = stub('A');
+    const projectB = stub('B');
     const primary = stub('primary');
+    let selected: DebugSessionController | undefined = projectA;
+    const services = {
+      get debugSessionController(): DebugSessionController | undefined { return selected; },
+    } as unknown as CommandServices;
     const commands: [string, string][] = [
       ['start', 'start'],
       ['importAdapter', 'importAdapter'],
@@ -585,26 +592,102 @@ suite('DebugSessionController: подготовка и владение', functi
       ['revokeHandoff', 'revoke'],
     ];
     const expected = (name: string): string[] => commands.map(([, method]) => `${name}:${method}`);
-    const selectedSubscriptions: vscode.Disposable[] = [];
+    const subscriptions: vscode.Disposable[] = [];
     try {
-      registerDbCommands(
-        { subscriptions: selectedSubscriptions } as vscode.ExtensionContext,
-        { debugSessionController: selected } as CommandServices,
-        primary,
-      );
+      registerDbCommands({ subscriptions } as vscode.ExtensionContext, services, primary);
       for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
-      assert.deepStrictEqual(calls, expected('selected'));
+      assert.deepStrictEqual(calls, expected('A'));
+      calls.length = 0;
+      selected = projectB;
+      for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
+      assert.deepStrictEqual(calls, expected('B'));
+      calls.length = 0;
+      selected = undefined;
+      await vscode.commands.executeCommand('onecdev.debug.start');
+      assert.deepStrictEqual(calls, ['primary:start']);
     } finally {
-      for (const disposable of selectedSubscriptions) { disposable.dispose(); }
+      for (const disposable of subscriptions) { disposable.dispose(); }
     }
     calls.length = 0;
-    const fallbackSubscriptions: vscode.Disposable[] = [];
+    const noFallbackSubscriptions: vscode.Disposable[] = [];
+    let missing: DebugSessionController | undefined = projectA;
+    const noFallbackServices = {
+      get debugSessionController(): DebugSessionController | undefined { return missing; },
+    } as unknown as CommandServices;
     try {
-      registerDbCommands({ subscriptions: fallbackSubscriptions } as vscode.ExtensionContext, {} as CommandServices, primary);
-      for (const [command] of commands) { await vscode.commands.executeCommand(`onecdev.debug.${command}`); }
-      assert.deepStrictEqual(calls, expected('primary'));
+      registerDbCommands({ subscriptions: noFallbackSubscriptions } as vscode.ExtensionContext, noFallbackServices);
+      missing = undefined;
+      await vscode.commands.executeCommand('onecdev.debug.start');
+      assert.deepStrictEqual(calls, []);
     } finally {
-      for (const disposable of fallbackSubscriptions) { disposable.dispose(); }
+      for (const disposable of noFallbackSubscriptions) { disposable.dispose(); }
+    }
+  });
+
+  supportedTest('маршрутизатор отладки направляет провайдер, дескриптор и трекер к контроллеру папки сеанса', async () => {
+    const rootB = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'onec-debug-router-')));
+    const cfB = path.join(rootB, 'cf');
+    const dbB = path.join(rootB, 'db');
+    const envB = path.join(rootB, 'env.json');
+    fs.cpSync(path.resolve(__dirname, '../../../src/test/fixtures/debug-probe'), cfB, { recursive: true });
+    fs.mkdirSync(dbB);
+    const versionDir = path.join(rootB, '8.3.27.2342');
+    const bin = process.platform === 'win32' ? path.join(versionDir, 'bin') : versionDir;
+    const suffix = process.platform === 'win32' ? '.exe' : '';
+    fs.mkdirSync(bin, { recursive: true });
+    for (const name of ['1cv8', '1cv8c', 'dbgs']) {
+      fs.writeFileSync(path.join(bin, name + suffix), '', { mode: 0o700 });
+    }
+    fs.writeFileSync(envB, JSON.stringify({ default: { '--ibconnection': `/F${dbB}`, '--path': path.join(bin, '1cv8' + suffix) } }));
+    const folderB: vscode.WorkspaceFolder = { uri: vscode.Uri.file(rootB), name: 'test-b', index: 1 };
+    const adapter = platformAdapter();
+    const controllerB = new DebugSessionController({
+      folder: folderB,
+      entries: () => [{ rootPath: cfB, kind: 'cf' }],
+      hasChanges: () => false,
+      installer: {
+        ensure: (_asset, _signal, report) => { report('готов'); return Promise.resolve(adapter); },
+        importArchive: () => Promise.resolve(adapter),
+      },
+      registry: new DebugSessionRegistry(path.join(rootB, 'sessions')),
+      infoBases,
+    });
+    const router = new DebugSessionRouter((candidate) =>
+      candidate?.uri.fsPath === folderB.uri.fsPath
+        ? controllerB
+        : candidate?.uri.fsPath === folder.uri.fsPath
+          ? controller
+          : undefined);
+    const routerSubscriptions: vscode.Disposable[] = [];
+    const cancelled = new vscode.CancellationTokenSource();
+    let sessionB: vscode.DebugSession | undefined;
+    try {
+      router.register({ subscriptions: routerSubscriptions });
+      assert.ok(routerSubscriptions.length >= 4);
+      assert.deepStrictEqual(router.provideDebugConfigurations(), [debugProfile()]);
+      const configA = await router.resolveDebugConfiguration(folder, debugProfile(), cancelled.token);
+      assert.ok(configA);
+      const configB = await router.resolveDebugConfigurationWithSubstitutedVariables(folderB, debugProfile(), cancelled.token);
+      assert.ok(configB);
+      assert.notDeepStrictEqual(configA, configB);
+      const foreignFolder: vscode.WorkspaceFolder = { ...folderB, uri: vscode.Uri.file(path.join(rootB, 'foreign')) };
+      assert.strictEqual(await router.resolveDebugConfiguration(foreignFolder, debugProfile(), cancelled.token), undefined);
+      sessionB = { id: 'router-b', type: DEBUG_TYPE, workspaceFolder: folderB, configuration: configB } as vscode.DebugSession;
+      await router.createDebugAdapterDescriptor(sessionB);
+      assert.ok(controllerB.getSources(sessionB));
+      assert.strictEqual(controller.getSources(sessionB), undefined);
+      assert.ok(router.createDebugAdapterTracker(sessionB));
+      const foreignSession = { ...sessionB, id: 'router-foreign', workspaceFolder: foreignFolder } as vscode.DebugSession;
+      assert.strictEqual(router.createDebugAdapterTracker(foreignSession), undefined);
+      await assert.rejects(router.createDebugAdapterDescriptor(foreignSession), /Не найден контроллер/);
+    } finally {
+      if (sessionB && controllerB.getSources(sessionB)) {
+        await controllerB.stop(sessionB);
+      }
+      cancelled.dispose();
+      for (const disposable of routerSubscriptions) { disposable.dispose(); }
+      await controllerB.closeAll();
+      fs.rmSync(rootB, { recursive: true, force: true });
     }
   });
 

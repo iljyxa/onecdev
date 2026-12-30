@@ -97,7 +97,10 @@ export function registerExternalObjectTools(server: McpServer, deps: McpRegistra
         maxErrors: z.number().int().min(1).max(500).optional(),
       }),
     },
-    (args) => gate.wrap(() => services.externalObjectService.validate(args))
+    (args) => gate.wrap(() => {
+      const objectPath = gate.resolveWorkspaceInputPath(args.objectPath, 'objectPath');
+      return services.externalObjectService.validate({ ...args, objectPath });
+    })
   );
 
   server.registerTool(

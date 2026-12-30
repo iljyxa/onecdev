@@ -527,6 +527,37 @@ suite('ProjectPathGuard — владение путём и вложенная п
     );
   });
 
+  test('алиас родительского корня длиннее физического вложенного не перебивает владельца', async function () {
+    const actualParent = path.join(parent, 'actual-parent');
+    const nestedRoot = path.join(actualParent, 'nested');
+    fs.mkdirSync(nestedRoot, { recursive: true });
+    const aliasParent = path.join(parent, 'very-long-alias-to-parent-project');
+    try {
+      // На Windows junction не требует прав администратора, в отличие от symlink.
+      fs.symlinkSync(actualParent, aliasParent, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      this.skip();
+      return;
+    }
+    await projects.updateFolders([
+      workspaceFolderOf(aliasParent, 0),
+      workspaceFolderOf(nestedRoot, 1),
+    ]);
+    const [parentContext, nestedContext] = projects.list();
+    assert.match(
+      checkProjectWriteTarget(projects.list(), parentContext, path.join(aliasParent, 'nested', 'File.xml')) ?? '',
+      /принадлежит проекту/u
+    );
+    assert.match(
+      checkProjectWriteTarget(projects.list(), parentContext, path.join(nestedRoot, 'File.xml')) ?? '',
+      /принадлежит проекту/u
+    );
+    assert.strictEqual(
+      checkProjectWriteTarget(projects.list(), nestedContext, path.join(nestedRoot, 'File.xml')),
+      undefined
+    );
+  });
+
   test('вложенная папка, добавленная во время операции, обрывает замену каталога до записи', async () => {
     const contextA = projects.list()[0];
     const targetDir = path.join(rootA, 'src', 'cf');
@@ -679,16 +710,23 @@ suite('Панель навигатора — переключение проек
           }
           return true;
         },
+        selectForResource: (resource) => resource.fsPath.includes('workspace'),
         onDidChange: (listener) => {
           listeners.push(listener);
           return { dispose: () => undefined };
         },
         executeCommand: (projectId, command, node) => {
+          // Как Container: устаревшее действие для уже не выбранного проекта не выполняется.
+          if (projectId !== activeId) {
+            return Promise.resolve();
+          }
           executed.push(node ? { projectId, command, nodeId: 'node' } : { projectId, command });
           return Promise.resolve();
         },
       }
     );
+    assert.equal(fixture.provider.selectProjectForResource(vscode.Uri.file('/workspace/A/Module.bsl')), true);
+    assert.equal(fixture.provider.selectProjectForResource(vscode.Uri.file('/outside/Module.bsl')), false);
     const nodeId = fixture.rootNodes[0]?.id;
     assert.ok(nodeId);
 
@@ -739,6 +777,13 @@ suite('Панель навигатора — переключение проек
     fixture.send({ type: 'command', command: panelCommand, projectId: 'p2' });
     await flush();
     assert.deepStrictEqual(executed, [{ projectId: 'p2', command: panelCommand }]);
+
+    // Переключение между проверкой команды и её исполнением отменяет старое действие.
+    executed.length = 0;
+    fixture.send({ type: 'command', command: panelCommand, projectId: 'p2' });
+    fixture.send({ type: 'command', command: 'selectProject', payload: { projectId: 'p1' } });
+    await flush();
+    assert.deepStrictEqual(executed, []);
   });
 
   function setupProjectSwitchRace(): {

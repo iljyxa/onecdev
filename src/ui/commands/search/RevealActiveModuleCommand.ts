@@ -33,7 +33,10 @@ export function registerRevealActiveModuleCommand(
   };
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.revealActiveModule', async () => {
-      const result = revealActiveModule(vscode.window.activeTextEditor, tree, panel);
+      const resource = vscode.window.activeTextEditor?.document.uri;
+      const selected = resource?.scheme === 'file' && resource.path.toLowerCase().endsWith('.bsl')
+        && panel.selectProjectForResource(resource);
+      const result = selected ? revealActiveModule(vscode.window.activeTextEditor, panel.getActiveTreeProvider(), panel) : 'missing';
       if (result === 'revealed') {
         await panel.showNavigator();
       } else {

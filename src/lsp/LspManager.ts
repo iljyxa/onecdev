@@ -464,7 +464,7 @@ export class LspManager implements vscode.Disposable {
       items.splice(1, 0, {
         label: '$(cloud-download) Проверить обновления',
         description: `Текущая: ${this.analyzerService.installedVersion ?? '—'}`,
-      });
+      }, { label: '$(settings-gear) Настроить baseline' });
     }
     const pick = await vscode.window.showQuickPick(items, { title: 'BSL Language Server' });
     if (!pick) {
@@ -474,6 +474,8 @@ export class LspManager implements vscode.Disposable {
       await this.restart();
     } else if (pick.label.includes('обновления')) {
       await this.checkForUpdate();
+    } else if (pick.label.includes('baseline')) {
+      await vscode.commands.executeCommand('onecdev.bslBaseline.configure');
     } else if (pick.label.includes('лог')) {
       this.outputChannel.show();
     }
