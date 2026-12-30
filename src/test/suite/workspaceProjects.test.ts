@@ -293,10 +293,13 @@ suite('WorkspaceProjects — владение, удаление и повтор�
     });
     try {
       await projects.updateFolders([workspaceFolderOf(alias, 0)]);
-      assert.deepStrictEqual(projects.list().map((context) => context.folder.uri.fsPath), [alias]);
+      assert.deepStrictEqual(
+        projects.list().map((context) => pathKey(context.folder.uri.fsPath)),
+        [pathKey(alias)]
+      );
       assert.strictEqual(
-        projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml')))?.folder.uri.fsPath,
-        alias
+        pathKey(projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml')))?.folder.uri.fsPath ?? ''),
+        pathKey(alias)
       );
 
       await projects.updateFolders([]);
@@ -306,11 +309,14 @@ suite('WorkspaceProjects — владение, удаление и повтор�
       fs.rmSync(alias, { recursive: true, force: true });
       fs.symlinkSync(outsideC, alias, linkType);
       await projects.updateFolders([workspaceFolderOf(alias, 0), workspaceFolderOf(outsideC, 1)]);
-      assert.deepStrictEqual(projects.list().map((context) => context.folder.uri.fsPath), [alias]);
+      assert.deepStrictEqual(
+        projects.list().map((context) => pathKey(context.folder.uri.fsPath)),
+        [pathKey(alias)]
+      );
       assert.strictEqual(created.length, 2);
       assert.strictEqual(
-        projects.ownerOf(vscode.Uri.file(path.join(outsideC, 'file.xml')))?.folder.uri.fsPath,
-        alias
+        pathKey(projects.ownerOf(vscode.Uri.file(path.join(outsideC, 'file.xml')))?.folder.uri.fsPath ?? ''),
+        pathKey(alias)
       );
       assert.strictEqual(projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml'))), undefined);
 
@@ -318,11 +324,14 @@ suite('WorkspaceProjects — владение, удаление и повтор�
       fs.rmSync(alias, { recursive: true, force: true });
       fs.symlinkSync(projectA, alias, linkType);
       await projects.updateFolders([workspaceFolderOf(alias, 0), workspaceFolderOf(projectA, 1)]);
-      assert.deepStrictEqual(projects.list().map((context) => context.folder.uri.fsPath), [alias]);
+      assert.deepStrictEqual(
+        projects.list().map((context) => pathKey(context.folder.uri.fsPath)),
+        [pathKey(alias)]
+      );
       assert.strictEqual(created.length, 2);
       assert.strictEqual(
-        projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml')))?.folder.uri.fsPath,
-        alias
+        pathKey(projects.ownerOf(vscode.Uri.file(path.join(projectA, 'file.xml')))?.folder.uri.fsPath ?? ''),
+        pathKey(alias)
       );
     } finally {
       await projects.close();
@@ -393,6 +402,68 @@ suite('WorkspaceProjects — владение, удаление и повтор�
       } finally {
         mock.reset();
       }
+    } finally {
+      await projects.close();
+    }
+  });
+
+  test('ownerOf разрешает симлинк внутри проекта к другому открытому проекту, включая новые файлы', async function () {
+    const linked = path.join(projectA, 'linked');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    try {
+      // На Windows junction не требует прав администратора, в отличие от symlink.
+      fs.symlinkSync(outsideC, linked, linkType);
+    } catch {
+      this.skip();
+      return;
+    }
+    const projects = new WorkspaceProjects((folder, id) => createFakeContext(folder, id));
+    try {
+      await projects.updateFolders([workspaceFolderOf(projectA, 0)]);
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(linked, 'file.xml'))),
+        undefined,
+        'цель симлинка не принадлежит открытому проекту, пока вторая папка не открыта'
+      );
+
+      await projects.updateFolders([workspaceFolderOf(projectA, 0), workspaceFolderOf(outsideC, 1)]);
+      const [contextA, contextB] = projects.list();
+      assert.strictEqual(projects.list().length, 2);
+      fs.writeFileSync(path.join(outsideC, 'file.xml'), '<Configuration/>', 'utf-8');
+      fs.writeFileSync(path.join(projectA, 'local.xml'), '<Configuration/>', 'utf-8');
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(linked, 'file.xml'))),
+        contextB
+      );
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(linked, 'new', 'file.xml'))),
+        contextB
+      );
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(projectA, 'local.xml'))),
+        contextA
+      );
+    } finally {
+      await projects.close();
+    }
+  });
+
+  test('ownerOf не назначает владельца битому симлинку и пути через него', async function () {
+    const dangling = path.join(projectA, 'dangling');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    try {
+      fs.symlinkSync(path.join(outsideC, 'absent'), dangling, linkType);
+    } catch {
+      this.skip();
+      return;
+    }
+    const projects = new WorkspaceProjects((folder, id) => createFakeContext(folder, id));
+    try {
+      await projects.updateFolders([workspaceFolderOf(projectA, 0)]);
+      assert.strictEqual(
+        projects.ownerOf(vscode.Uri.file(path.join(dangling, 'file.xml'))),
+        undefined
+      );
     } finally {
       await projects.close();
     }

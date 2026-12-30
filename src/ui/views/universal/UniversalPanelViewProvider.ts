@@ -54,6 +54,7 @@ interface UniversalPanelState {
     readonly pid?: number;
     readonly name?: string;
   };
+  readonly treeGeneration?: number;
   readonly projectId?: string;
   readonly projects?: readonly UniversalProjectDto[];
 }
@@ -90,6 +91,7 @@ interface WebviewMessage {
   readonly name?: string;
   readonly payload?: unknown;
   readonly projectId?: string;
+  readonly treeGeneration?: number;
 }
 
 const FALLBACK_HTML =
@@ -405,6 +407,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       rootNodes: this.cachedRootNodes,
       ...this.toolbarState(standalone),
       standaloneStatus: this.toStatusDto(standalone),
+      treeGeneration: this.treeGeneration,
       projectId: this.activeProjectId,
       projects: this.services.projects?.list(),
     };
@@ -434,6 +437,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         rootNodes: this.cachedRootNodes,
         ...this.toolbarState(standalone),
         standaloneStatus: this.toStatusDto(standalone),
+        treeGeneration: this.treeGeneration,
         projectId: this.activeProjectId,
         projects: this.services.projects?.list(),
       },
@@ -465,10 +469,16 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       if (this.services.projects && msg.projectId !== this.activeProjectId) {
         return;
       }
+      // Снимок дерева сменился: id и действия прежнего webview относятся к устаревшему состоянию.
+      if (msg.treeGeneration !== this.treeGeneration) {
+        return;
+      }
     }
 
     if (msg.type === 'command') {
-      await this.handleCommand(msg.command ?? '', msg.payload);
+      // Проект фиксируется до первого await: переключение во время проверки
+      // команды не должно переносить уже принятое действие в другой проект.
+      await this.handleCommand(msg.command ?? '', msg.payload, this.activeProjectId);
       return;
     }
 
@@ -488,28 +498,31 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (!node || !isNativeFormMenuNode(node)) {return;}
     const actions = collectNodeActions(node, { getEntries: () => this.services.treeProvider.getEntries() });
     if (actions.some((action) => action.command === actionId)) {
-      await this.executeNodeAction(node, actionId);
+      await this.executeNodeAction(node, actionId, this.activeProjectId);
     }
   }
 
-  private async executeNodeAction(node: MetadataNode, actionId: string): Promise<void> {
-    await this.executeCommand(actionId, node);
+  private async executeNodeAction(node: MetadataNode, actionId: string, projectId: string): Promise<void> {
+    await this.executeCommand(actionId, projectId, node);
     if (!PASSIVE_NODE_ACTIONS.has(actionId)) {
       this.services.refreshActionsView();
     }
   }
 
-  private async handleCommand(command: string, payload?: unknown): Promise<void> {
+  private async handleCommand(command: string, payload: unknown, projectId: string): Promise<void> {
     const p = payload as { nodeId?: string; actionId?: string } | undefined;
+    if (p?.nodeId && !this.nodeById.has(p.nodeId)) {
+      return;
+    }
 
     // Выбор узла
     if (command === 'selectNode' && p?.nodeId) {
-      await this.selectNode(p.nodeId);
+      await this.selectNode(p.nodeId, projectId);
       return;
     }
 
     if (command === 'nodeDefault' && p?.nodeId) {
-      await this.executeNodeDefault(p.nodeId);
+      await this.executeNodeDefault(p.nodeId, projectId);
       return;
     }
 
@@ -522,7 +535,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (command === 'executeNodeAction' && p?.nodeId && p.actionId) {
       const node = this.nodeById.get(p.nodeId);
       if (node) {
-        await this.executeNodeAction(node, p.actionId);
+        await this.executeNodeAction(node, p.actionId, projectId);
       }
       return;
     }
@@ -530,14 +543,13 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     // Корневые команды используют выбранную конфигурацию, если она определена.
     const node = p?.nodeId ? this.nodeById.get(p.nodeId) : undefined;
     if (!node && TOOLBAR_ROOT_COMMANDS.has(command)) {
-      const projectId = this.activeProjectId;
       const target = await pickToolbarConfigurationRoot(this.services.treeProvider, this.selectedNodeKey);
       if (target && projectId === this.activeProjectId) {
-        await this.executeCommand(command, target);
+        await this.executeCommand(command, projectId, target);
       }
       return;
     }
-    await this.executeCommand(command, node);
+    await this.executeCommand(command, projectId, node);
   }
 
   private async handleRequest(name: string, requestId: string, payload?: unknown): Promise<void> {
@@ -606,9 +618,9 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       this.logError('Не удалось получить корневые узлы дерева', error);
       return [];
     }
-    return roots.flatMap((node, i) => {
+    return roots.flatMap((node) => {
       try {
-        return [this.buildTreeNode(node, `n${String(i)}`, '')];
+        return [this.buildTreeNode(node, '')];
       } catch (error) {
         // Сбой одного корня не должен ронять весь resolveWebviewView (иначе VS Code
         // показывает плейсхолдер «Ошибка при восстановлении представления»).
@@ -623,9 +635,11 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.services.log?.(`[universal] ${message}: ${detail}`);
   }
 
-  private buildTreeNode(node: MetadataNode, id: string, parentKey: string): TreeNodeDto {
+  private buildTreeNode(node: MetadataNode, parentKey: string): TreeNodeDto {
     this.services.treeProvider.getTreeItem(node);
+    // Стабильный ключ вместо позиционного id: после пересборки дерева прежний id не адресует другой узел.
     const nodeKey = buildNodeKey(node, parentKey);
+    const id = nodeKey;
     this.nodeById.set(id, node);
     this.nodeKeyById.set(id, nodeKey);
 
@@ -651,7 +665,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (open && hasChildren) {
       try {
         const raw = this.services.treeProvider.getChildren(node);
-        children = raw.map((child, i) => this.buildTreeNode(child, `${id}_${String(i)}`, nodeKey));
+        children = raw.map((child) => this.buildTreeNode(child, nodeKey));
         loaded = true;
       } catch (error) {
         this.logError(`Не удалось загрузить дочерние узлы: ${node.textLabel}`, error);
@@ -677,6 +691,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.rememberNodeState(nodeId, true);
     const raw = this.services.treeProvider.getChildren(node);
     const parentKey = this.nodeKeyById.get(nodeId) ?? '';
+    const generation = this.treeGeneration;
     if (raw.length === 0) {
       await this.view.webview.postMessage({
         type: 'childrenLoaded',
@@ -684,24 +699,25 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         children: [],
         append: false,
         done: true,
+        treeGeneration: generation,
       });
       return;
     }
 
     const view = this.view;
-    const generation = this.treeGeneration;
     for (let offset = 0; offset < raw.length; offset += CHILDREN_CHUNK_SIZE) {
       // После полного снимка id относятся к другому состоянию дерева.
       if (generation !== this.treeGeneration) {return;}
       const chunk = raw
         .slice(offset, offset + CHILDREN_CHUNK_SIZE)
-        .map((child, index) => this.buildTreeNode(child, `${nodeId}_${String(offset + index)}`, parentKey));
+        .map((child) => this.buildTreeNode(child, parentKey));
       await view.webview.postMessage({
         type: 'childrenLoaded',
         nodeId,
         children: chunk,
         append: offset > 0,
         done: offset + CHILDREN_CHUNK_SIZE >= raw.length,
+        treeGeneration: generation,
       });
       if (offset + CHILDREN_CHUNK_SIZE < raw.length) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -711,7 +727,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
 
   // ── Выбор узла ──
 
-  private async selectNode(nodeId: string): Promise<void> {
+  private async selectNode(nodeId: string, projectId: string): Promise<void> {
     const nodeKey = this.nodeKeyById.get(nodeId);
     if (!nodeKey) {return;}
 
@@ -722,7 +738,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     if (!node) {return;}
     this.selectPropertiesNode(node);
     if (node.command) {
-      await this.executeCommand(node.command.command, node, { preserveFocus: true });
+      await this.executeCommand(node.command.command, projectId, node, { preserveFocus: true });
     }
   }
 
@@ -738,14 +754,14 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     void Promise.all(updates).then(undefined, () => undefined);
   }
 
-  private async executeNodeDefault(nodeId: string): Promise<void> {
+  private async executeNodeDefault(nodeId: string, projectId: string): Promise<void> {
     const node = this.nodeById.get(nodeId);
     if (!node?.xmlPath) {
       return;
     }
     // Двойной клик по подсистеме открывает полноценный редактор (состав, дочерние подсистемы).
     if (node.nodeKind === 'Subsystem') {
-      await this.executeCommand('onecdev.openSubsystemEditor', node);
+      await this.executeCommand('onecdev.openSubsystemEditor', projectId, node);
       return;
     }
     this.selectPropertiesNode(node);
@@ -756,16 +772,19 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.services.selectPropertiesNode(node.xmlPath && !node.hidePropertiesCommand ? node : undefined);
   }
 
-  private async executeCommand(command: string, node?: MetadataNode, options?: Record<string, unknown>): Promise<void> {
-    const projectId = this.activeProjectId;
+  private async executeCommand(
+    command: string,
+    projectId: string,
+    node?: MetadataNode,
+    options?: Record<string, unknown>,
+  ): Promise<void> {
     if (!(await this.isWebviewCommandAllowed(command))) {
       this.services.log?.(`[webview][guard] Отклонена команда из webview: ${command}`);
       return;
     }
-    if (projectId !== this.activeProjectId) {return;}
     try {
       if (this.services.projects?.executeCommand) {
-        // Команда без узла выполняется в проекте, показанном в момент сообщения.
+        // Container сам отбрасывает устаревшее действие, если выбор проекта уже сменился.
         await this.services.projects.executeCommand(projectId, command, node, options);
         return;
       }

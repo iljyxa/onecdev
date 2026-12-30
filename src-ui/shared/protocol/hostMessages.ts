@@ -17,6 +17,7 @@ export type HostToUiMessage<TState = unknown> =
       readonly children: unknown[];
       readonly append?: boolean;
       readonly done?: boolean;
+      readonly treeGeneration?: number;
     }
   | { readonly type: 'status'; readonly kind: HostStatusKind; readonly message: string }
   | { readonly type: 'reply'; readonly requestId: string; readonly payload: unknown }
