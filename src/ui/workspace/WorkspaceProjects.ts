@@ -118,6 +118,11 @@ export class WorkspaceProjects {
     this.contexts = kept;
     const closes = removed.map((context) => this.startClose(context));
 
+    // Алиас мог быть перенаправлен, пока контекст открыт: физический ключ
+    // действующего контекста пересчитывается при каждой смене состава папок.
+    for (const context of kept) {
+      this.physicalRoots.delete(pathKey(context.folder.uri.fsPath));
+    }
     const byKey = new Map(kept.map((context) => [pathKey(context.folder.uri.fsPath), context]));
     const usedPhysicalKeys = new Set(kept.map((context) => this.physicalKeyOf(context.folder.uri.fsPath)));
     const created: ProjectContext[] = [];
@@ -128,7 +133,7 @@ export class WorkspaceProjects {
         if (byKey.has(key)) {
           continue;
         }
-        const physicalKey = this.physicalKeyOf(folder.uri.fsPath);
+        const physicalKey = this.resolvePhysicalRoot(folder.uri.fsPath).key;
         const previousClose = this.closingByKey.get(physicalKey);
         if (previousClose) {
           await previousClose;
@@ -167,7 +172,12 @@ export class WorkspaceProjects {
   }
 
   private startClose(context: ProjectContext): Promise<void> {
-    const key = this.physicalKeyOf(context.folder.uri.fsPath);
+    const cacheKey = pathKey(context.folder.uri.fsPath);
+    // Ключ закрытия — актуальный физический путь: алиас мог быть перенаправлен.
+    // Запись кеша удаляется вместе с контекстом, чтобы повторное открытие
+    // разрешало путь заново.
+    const key = this.resolvePhysicalRoot(context.folder.uri.fsPath).key;
+    this.physicalRoots.delete(cacheKey);
     const closing = context.close().catch(() => undefined);
     const tracked = closing.finally(() => {
       this.closingByKey.delete(key);
@@ -182,11 +192,15 @@ export class WorkspaceProjects {
     if (cached) {
       return cached;
     }
-    const resolved = physicalPath(rootPath);
-    const key = pathKey(resolved);
-    const info: PhysicalRootInfo = { path: resolved, key, keyLength: key.length };
+    const info = this.resolvePhysicalRoot(rootPath);
     this.physicalRoots.set(cacheKey, info);
     return info;
+  }
+
+  private resolvePhysicalRoot(rootPath: string): PhysicalRootInfo {
+    const resolved = physicalPath(rootPath);
+    const key = pathKey(resolved);
+    return { path: resolved, key, keyLength: key.length };
   }
 
   private physicalKeyOf(rootPath: string): string {
