@@ -72,7 +72,7 @@ export interface SupportFixtureRoot {
   readonly prihodTovaraXmlPath: string;
   /**
    * Реальный Catalog «СобственныйСправочник» вне поставки (issue #37): добавлен
-   * в `example/2.20/src/cf` через Конфигуратор после установки поддержки, его
+   * через Конфигуратор после установки поддержки, его
    * uuid отсутствует в `ParentConfigurations.bin`.
    */
   readonly ownCatalogXmlPath: string;
@@ -80,7 +80,7 @@ export interface SupportFixtureRoot {
 }
 
 /**
- * Временный корень конфигурации, собранный из реальных XML `example/2.20/src/cf`
+ * Временный корень конфигурации, собранный из реальных XML выбранного формата
  * (Configuration.xml + три объекта трёх разных кодов `.bin` + СобственныйСправочник
  * вне поставки) и реального `Ext/ParentConfigurations.bin` — обычного (`normal`,
  * `example/tools/support-rules.json`) или с флагом «изменения запрещены» в
@@ -88,10 +88,10 @@ export interface SupportFixtureRoot {
  * `support-rules-forbidden.json`). Используется тестами, которым нужен
  * полноценный корень с несколькими объектами разных кодов режима, а не единичный XML.
  */
-export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): SupportFixtureRoot {
+export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden', format: '2.20' | '2.21' = '2.20'): SupportFixtureRoot {
   const tempDir = createTempDir('onecdev-support-fixture-');
   const configRoot = path.join(tempDir, 'cf');
-  const source = EXAMPLE_CF_ROOTS['2.20'];
+  const source = EXAMPLE_CF_ROOTS[format];
 
   fs.mkdirSync(path.join(configRoot, 'Catalogs'), { recursive: true });
   fs.mkdirSync(path.join(configRoot, 'Documents'), { recursive: true });

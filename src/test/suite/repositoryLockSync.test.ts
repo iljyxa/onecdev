@@ -1027,14 +1027,15 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
     // обнаруживается раскрытием реальных XML версии хранилища за несколько раундов.
     saveOnlySubsystemAnchorHash(harness);
     const requests: string[][] = [];
+    const fixture = createPartialDumpFixture(EXAMPLE_CF_220, harness.target.displayName);
     let calls = 0;
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      dumpToTemp: (_target, request) => {
+      dumpToTemp: (target, request, services) => {
         calls += 1;
         assert.strictEqual(request.mode, 'partial');
         requests.push([...request.fullNames]);
-        return Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined });
+        return fixture.dumpToTemp(target, request, services);
       },
     });
 
@@ -1111,16 +1112,17 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
     saveOnlySubsystemAnchorHash(harness);
     const level1 = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Розница');
     const level2 = subordinateUnitFullName(level1, 'Subsystem', 'Интернет');
+    const fixture = createPartialDumpFixture(EXAMPLE_CF_220, harness.target.displayName);
     let calls = 0;
     const notifyWarningCalls: { message: string; guardBusy: boolean }[] = [];
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
       chooseConflictResolution: () => Promise.resolve('replace'),
       notifyWarning: (message: string) => { notifyWarningCalls.push({ message, guardBusy: harness.guard.isBusy }); },
-      dumpToTemp: () => {
+      dumpToTemp: (target, request, services) => {
         calls += 1;
         if (calls === 1) {
-          return Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined });
+          return fixture.dumpToTemp(target, request, services);
         }
         return Promise.resolve({ ok: false, reason: 'сеть недоступна' });
       },
@@ -1135,8 +1137,12 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
       'должен быть залогирован факт сбоя довыгрузки.'
     );
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, 'Подсистема.Продажи'), true, 'якорь остаётся в составе захвата.');
-    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level1), false, 'участник, обнаруженный только в провалившемся раунде, не может быть довыгружен.');
-    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level2), false);
+    // Захват уже выполнен сервером; файлы известных проекту единиц ждут довыгрузки.
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level1), true);
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level2), true);
+    assert.ok(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, 'Подсистема.Продажи'));
+    assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, level1), undefined);
+    assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, level2), undefined);
     assert.strictEqual(notifyWarningCalls.length, 1, 'о недовыгруженных участниках должно быть выдано ровно одно предупреждение пользователю.');
     assert.ok(notifyWarningCalls[0].message.includes('(4)'), 'сообщение должно называть число недовыгруженных единиц (Розница + 3 регистра из Content).');
     assert.strictEqual(notifyWarningCalls[0].guardBusy, false, 'предупреждение о missing показывается ПОСЛЕ освобождения аренды guard.');
@@ -1144,9 +1150,10 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
 
   test('вложенная дочерняя подсистема: единица с каноничным D3-именем находится и захватывается отдельно от корневой', async () => {
     const harness = createNestedSubsystemHarness();
+    const fixture = createPartialDumpFixture(EXAMPLE_CF_220, harness.target.displayName);
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      dumpToTemp: () => Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined }),
+      dumpToTemp: (target, request, services) => fixture.dumpToTemp(target, request, services),
     });
 
     const outcome = await runRepositoryLockFlow(subsystemNode(harness, 'Продажи'), true, harness.services, deps);

@@ -856,24 +856,26 @@ suite('SupportInfoService — строгость режима у несколь�
 
 /**
  * Issue #21/#37: реальный объект вне поставки (`ownCatalogXmlPath`,
- * `СобственныйСправочник` из `example/2.20/src/cf`), uuid которого отсутствует
+ * `СобственныйСправочник` из выгрузок 2.20 и 2.21), uuid которого отсутствует
  * в `ParentConfigurations.bin`, остаётся `SupportMode.None` («не на поддержке»
  * в буквальном смысле) — это НЕ то же самое, что «снят с поддержки»
  * (код `a=2`, теперь `Removed`).
  */
 suite('SupportInfoService — объект вне поставки (реальный корень normal, issue #21)', () => {
-  test('ownCatalogXmlPath → None, isLocked=false', () => {
-    const fixture = buildSupportFixtureRoot('normal');
-    try {
-      const service = new SupportInfoService(new TestLogger());
-      service.loadConfig(fixture.configRoot);
+  for (const format of ['2.20', '2.21'] as const) {
+    test(`${format}: ownCatalogXmlPath → None, isLocked=false`, () => {
+      const fixture = buildSupportFixtureRoot('normal', format);
+      try {
+        const service = new SupportInfoService(new TestLogger());
+        service.loadConfig(fixture.configRoot);
 
-      assert.strictEqual(service.getSupportMode(fixture.ownCatalogXmlPath), SupportMode.None);
-      assert.strictEqual(service.isLocked(fixture.ownCatalogXmlPath), false);
-    } finally {
-      fixture.dispose();
-    }
-  });
+        assert.strictEqual(service.getSupportMode(fixture.ownCatalogXmlPath), SupportMode.None);
+        assert.strictEqual(service.isLocked(fixture.ownCatalogXmlPath), false);
+      } finally {
+        fixture.dispose();
+      }
+    });
+  }
 });
 
 /**
