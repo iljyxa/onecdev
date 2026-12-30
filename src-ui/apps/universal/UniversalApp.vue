@@ -36,7 +36,7 @@ const activeProjectId = ref<string>(props.initialState?.projectId ?? '');
 const projects = ref<readonly UniversalProjectDto[]>([...(props.initialState?.projects ?? [])]);
 
 function post(message: UiToHostMessage): void {
-  post({ ...message, projectId: activeProjectId.value } as UiToHostMessage);
+  props.messageBus.send({ ...message, projectId: activeProjectId.value } as UiToHostMessage);
 }
 
 function onSelectProject(event: Event): void {
