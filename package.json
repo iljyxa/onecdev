@@ -316,7 +316,7 @@
       },
       {
         "command": "onecdev.loadSelectedObjects",
-        "title": "Загрузить выбранные объекты в базу",
+        "title": "Загрузить изменённые объекты в базу",
         "enablement": "!onecdev.isUpdatingConfigurations",
         "icon": "$(cloud-upload)"
       },
