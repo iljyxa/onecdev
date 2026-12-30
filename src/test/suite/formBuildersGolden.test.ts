@@ -5,6 +5,16 @@ import {
 } from '../../infra/xml/form/FormBuilders';
 import type { FormDefinition } from '../../infra/xml/form/types';
 
+/** Эталон 2.21 → эталон 2.20: у 2.20 в корне формы нет xmlns:pal и version="2.20". */
+function downgradeHeaderFrom21(expected21: string): string {
+  const lines = expected21.split('\n');
+  assert.ok(lines[1]?.includes('version="2.21"'), 'в эталоне 2.21 ожидался корень формы версии 2.21');
+  lines[1] = lines[1]
+    .replace(' xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette"', '')
+    .replace('version="2.21"', 'version="2.20"');
+  return lines.join('\n');
+}
+
 /**
  * Байт-в-байт golden-тест `buildFormXmlFromDefinition` — обязательный
  * предварительный шаг перед дроблением `FormBuilders.ts` (God-класс #7,
@@ -19,12 +29,13 @@ import type { FormDefinition } from '../../infra/xml/form/types';
  * `assert.strictEqual` без regex-плейсхолдеров.
  */
 suite('FormBuilders — golden byte-for-byte эталон', () => {
-  test('минимальная форма (только заголовок) — детерминированный полный XML', () => {
+  for (const version of ['2.20', '2.21'] as const) {
+  test(`минимальная форма (только заголовок) — детерминированный полный XML (${version})`, () => {
     const definition: FormDefinition = { title: 'Простая форма' };
 
-    const actual = buildFormXmlFromDefinition(definition, '2.21');
+    const actual = buildFormXmlFromDefinition(definition, version);
 
-    const expected =
+    const expected21 =
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">\n' +
       '\t<Title>\n' +
@@ -36,26 +47,32 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t<AutoTitle>false</AutoTitle>\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
       '</Form>\n';
+    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
   });
+  }
 
-  test('пустое определение (без заголовка) — только каркас Form + AutoCommandBar id=-1', () => {
+  for (const version of ['2.20', '2.21'] as const) {
+  test(`пустое определение (без заголовка) — только каркас Form + AutoCommandBar id=-1 (${version})`, () => {
     // Задевает ветку buildFormXmlFromDefinition, где title отсутствует вовсе:
     // тогда не эмитятся ни <Title>, ни <AutoTitle>, а AutoCommandBar остаётся
     // самозакрывающимся (hasInner=false).
-    const actual = buildFormXmlFromDefinition({}, '2.21');
+    const actual = buildFormXmlFromDefinition({}, version);
 
-    const expected =
+    const expected21 =
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
       '</Form>\n';
+    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
   });
+  }
 
-  test('форма с атрибутами: основной реквизит, скалярные типы, ValueTable с колонками, DynamicList-настройки', () => {
+  for (const version of ['2.20', '2.21'] as const) {
+  test(`форма с атрибутами: основной реквизит, скалярные типы, ValueTable с колонками, DynamicList-настройки (${version})`, () => {
     // Задевает buildAttributeXml-ветки внутри emitAttributes: MainAttribute+SavedData
     // (объектный тип главного реквизита), string(N), decimal(N,M), date, boolean,
     // ValueTable.Columns и Settings xsi:type="DynamicList".
@@ -80,9 +97,9 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       ],
     };
 
-    const actual = buildFormXmlFromDefinition(definition, '2.21');
+    const actual = buildFormXmlFromDefinition(definition, version);
 
-    const expected =
+    const expected21 =
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">\n' +
       '\t<Title>\n' +
@@ -203,11 +220,14 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t</Attribute>\n' +
       '\t</Attributes>\n' +
       '</Form>\n';
+    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
   });
+  }
 
-  test('форма с командами (Action/Shortcut/Picture) и событиями формы (Events-блок)', () => {
+  for (const version of ['2.20', '2.21'] as const) {
+  test(`форма с командами (Action/Shortcut/Picture) и событиями формы (Events-блок) (${version})`, () => {
     // Задевает emitCommands (три ветки Command: action+shortcut, picture,
     // без action/title — авто-заголовок из имени) и Events-блок формы.
     const definition: FormDefinition = {
@@ -224,9 +244,9 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       ],
     };
 
-    const actual = buildFormXmlFromDefinition(definition, '2.21');
+    const actual = buildFormXmlFromDefinition(definition, version);
 
-    const expected =
+    const expected21 =
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">\n' +
       '\t<Title>\n' +
@@ -275,9 +295,11 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t</Command>\n' +
       '\t</Commands>\n' +
       '</Form>\n';
+    const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
   });
+  }
 
   // Полная форма с максимальным ветвлением emitElement: главная авто-командная
   // панель с HorizontalAlign и дочерней кнопкой (stdCommand), группа (representation,
@@ -555,7 +577,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     // 1..46 для элементов и 1..5 для атрибутов/колонок).
     const actual = buildFormXmlFromDefinition(richElementsDefinition, '2.21');
     // В 2.21 «блокировать окно владельца» пишется LockOwner (эталон
-    // example/2.21/src/cf/Catalogs/ПричиныВозврата/Forms/ФормаЭлемента/Ext/Form.xml).
+    // example/2.20/src/cf/Catalogs/ПричиныВозврата/Forms/ФормаЭлемента/Ext/Form.xml).
     const expected = buildRichHeader('2.21') + richElementsExpectedBody.replace(
       '\t<WindowOpeningMode>LockOwnerWindow</WindowOpeningMode>\n',
       '\t<WindowOpeningMode>LockOwner</WindowOpeningMode>\n'

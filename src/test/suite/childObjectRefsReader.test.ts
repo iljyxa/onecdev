@@ -14,14 +14,14 @@ import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
  * читающий ТОЛЬКО прямых детей `<ChildObjects>` с текстовым содержимым
  * (`<Form>Имя</Form>`), без структурных элементов (`<Command uuid="…">…</Command>`).
  *
- * Все проверки — на реальных объектах `example/2.21/src/cf`: Контрагенты (Form/
+ * Все проверки — на реальных объектах `example/2.20/src/cf`: Контрагенты (Form/
  * Template/Command вперемешку — реальная проверка «только текстовые ссылки»),
  * Начисления (Recalculation), ИнтернетМагазин и её Куб «Продажи» (Table/Cube/
  * DimensionTable — двойная вложенность), ПараметрФункциональныхОпций (лист без
  * подчинённых).
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const KONTRAGENTY_XML = path.join(EXAMPLE_CF, 'Catalogs', 'Контрагенты.xml');
 const NACHISLENIYA_XML = path.join(EXAMPLE_CF, 'CalculationRegisters', 'Начисления.xml');
 const INTERNET_MAGAZIN_XML = path.join(EXAMPLE_CF, 'ExternalDataSources', 'ИнтернетМагазин.xml');
@@ -30,7 +30,7 @@ const FUNCTIONAL_OPTION_PARAM_XML = path.join(EXAMPLE_CF, 'FunctionalOptionsPara
 
 const SUBORDINATE_TAGS = new Set(['Form', 'Template', 'Recalculation', 'Table', 'Cube', 'DimensionTable', 'Subsystem']);
 
-suite('ChildObjectRefsReader — readChildObjectRefs: реальные объекты example/2.21/src/cf', () => {
+suite('ChildObjectRefsReader — readChildObjectRefs: реальные объекты example/2.20/src/cf', () => {
   test('Контрагенты: Form×2 + Template×1 в порядке появления в XML, Command НЕ попадает (не текстовая ссылка)', () => {
     const refs = readChildObjectRefs(KONTRAGENTY_XML, SUBORDINATE_TAGS);
     assert.deepStrictEqual(refs, [

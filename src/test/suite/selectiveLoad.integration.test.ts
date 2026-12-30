@@ -17,7 +17,7 @@ suite('#266 — выборочная загрузка в файловую баз
     const platform = '/opt/1cv8/x86_64/8.5.1.1529';
     const ibcmd = path.join(platform, 'ibcmd');
     const v8 = path.join(platform, '1cv8');
-    const example = path.resolve(__dirname, '../../../example/2.21/src/cf');
+    const example = path.resolve(__dirname, '../../../example/2.20/src/cf');
     if (!fs.existsSync(ibcmd) || !fs.existsSync(v8) || !fs.existsSync(example)) { this.skip(); }
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-selective-load-'));
     try {

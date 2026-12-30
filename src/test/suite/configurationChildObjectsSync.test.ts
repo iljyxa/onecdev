@@ -17,8 +17,8 @@ import type { RepositoryTarget } from '../../infra/repository/RepositoryService'
  * `ConfigurationXmlEditor`).
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 function copyConfigTree(sourceRoot: string, destRoot: string): void {
   fs.cpSync(sourceRoot, destRoot, { recursive: true });

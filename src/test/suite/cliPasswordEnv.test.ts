@@ -9,7 +9,7 @@ import { createFakeOnecExecutable } from './support/onecParamStub';
 
 const SECRET = 'Секрет-Без-Argv-1"23';
 const CLI_PATH = path.resolve(__dirname, '../../cli/onec-tools.js');
-const EXAMPLE_CONFIG_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/Configuration.xml');
+const EXAMPLE_CONFIG_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/Configuration.xml');
 
 interface CapturedDesignerRun {
   readonly args: string[];

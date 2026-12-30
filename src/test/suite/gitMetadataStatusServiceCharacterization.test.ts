@@ -16,10 +16,10 @@ import { createTempDir, removeTempDir } from './support/tempDirectory';
  * от регресса поведения при последующем рефакторе на общий парсер.
  *
  * Реальный временный git-репозиторий с реальными XML-фикстурами из
- * `example/2.21/src/cf/Catalogs` — никаких моков git-процесса.
+ * `example/2.20/src/cf/Catalogs` — никаких моков git-процесса.
  */
 
-const FIXTURES_DIR = path.resolve(__dirname, '../../../example/2.21/src/cf/Catalogs');
+const FIXTURES_DIR = path.resolve(__dirname, '../../../example/2.20/src/cf/Catalogs');
 
 function git(repo: string, args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf-8' });

@@ -5,9 +5,7 @@
  * `childrenLoaded` — то же самое, что делает `universalPanelCfFileMenu.test.ts`).
  *
  * Дерево строится РЕАЛЬНЫМ `MetadataTreeProvider` над двумя настоящими
- * фикстурами `example/` — основной конфигурацией 2.20 и расширением EVOLC 2.21
- * (полная 2.21-конфигурация — 44 000+ объектов, разбор которых несопоставим с
- * задачей теста). Единственная внешняя недоступная система — сам `WebviewView`:
+ * фикстурами `example/` — основной конфигурацией 2.20 и расширением EVOLC 2.20. Единственная внешняя недоступная система — сам `WebviewView`:
  * в headless-хосте видимой панели нет, поэтому `webview` реализован вручную с
  * настоящей семантикой (`postMessage` копит историю).
  */
@@ -29,7 +27,7 @@ import { WorkingSetFilterController } from '../../../ui/tree/WorkingSetFilterCon
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../../');
 const CF_ROOT = path.resolve(EXTENSION_ROOT, 'example/2.20/src/cf');
-const CFE_EVOLC_ROOT = path.resolve(EXTENSION_ROOT, 'example/2.21/src/cfe/EVOLC');
+const CFE_EVOLC_ROOT = path.resolve(EXTENSION_ROOT, 'example/2.20/src/cfe/EVOLC');
 
 export interface ActionDto {
   readonly id: string;

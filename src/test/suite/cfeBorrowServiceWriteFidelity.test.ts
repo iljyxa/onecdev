@@ -31,7 +31,7 @@ const STYLES: readonly { readonly label: string; readonly eol: '\n' | '\r\n'; re
   { label: 'CRLF с BOM', eol: '\r\n', bom: true },
 ];
 
-const NS = 'xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.21"';
+const NS = 'xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.20"';
 
 /** Текст с заданными переводами строк и (необязательным) BOM — так платформа выгружает файлы. */
 function styled(lf: string, style: { eol: string; bom: boolean }): string {
@@ -46,7 +46,7 @@ function newDirs(): { cfDir: string; extDir: string } {
   fs.mkdirSync(extDir, { recursive: true });
   fs.writeFileSync(path.join(extDir, 'Configuration.xml'), [
     '<?xml version="1.0" encoding="utf-8"?>',
-    '<MetaDataObject version="2.21">',
+    '<MetaDataObject version="2.20">',
     '\t<Configuration>',
     '\t\t<Properties><Name>Расширение</Name></Properties>',
     '\t\t<ChildObjects/>',
@@ -104,7 +104,7 @@ function writeSourceCatalog(cfDir: string, withFormExt = true): void {
   if (withFormExt) {
     const extDir = path.join(formsDir, 'ФормаСписка', 'Ext');
     fs.mkdirSync(extDir, { recursive: true });
-    fs.writeFileSync(path.join(extDir, 'Form.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<Form version="2.21"><Items/></Form>\n', 'utf-8');
+    fs.writeFileSync(path.join(extDir, 'Form.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<Form version="2.20"><Items/></Form>\n', 'utf-8');
   }
 }
 
@@ -286,7 +286,7 @@ suite('CfeBorrowService: создание НОВЫХ файлов не регр�
     assert.deepStrictEqual(directChildObjectsTagSequence(objectText, 'Catalog'), ['Form']);
     const metaText = fs.readFileSync(formMeta, 'utf-8');
     assert.ok(metaText.includes('<ExtendedConfigurationObject>55555555-5555-5555-5555-555555555555</ExtendedConfigurationObject>'));
-    assert.ok(fs.readFileSync(formXml, 'utf-8').includes('<BaseForm version="2.21">'));
+    assert.ok(fs.readFileSync(formXml, 'utf-8').includes('<BaseForm version="2.20">'));
     assert.ok(fs.readFileSync(path.join(extDir, 'Configuration.xml'), 'utf-8').includes('<Catalog>Клиенты</Catalog>'));
   });
 
@@ -373,7 +373,7 @@ suite('CfeBorrowService: ветки ошибок сохранили прежни
 
 suite('CfeBorrowService: регистрация макета текстовой ссылкой', () => {
   const relative = path.join('InformationRegisters', 'КурсыВалют', 'Templates', 'Макет.xml');
-  const templateFixture = path.resolve(__dirname, '../../../example/2.21/src/cf/DocumentJournals/ДокументыСклада/Templates/Макет.xml');
+  const templateFixture = path.resolve(__dirname, '../../../example/2.20/src/cf/DocumentJournals/ДокументыСклада/Templates/Макет.xml');
 
   function copyTemplate(root: string): void {
     const destination = path.join(root, relative);

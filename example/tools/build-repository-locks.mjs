@@ -22,9 +22,9 @@
 //   --http:    http/<обмен>.{request,response}.bin + .meta.json.
 //
 // Конвейер:
-//   1. база A ← XML конфигурации (8.5 — example/2.21/src/cf, 8.3 — example/2.20/src/cf: XML 2.21 она
-//      не читает; uuid объектов в обеих выгрузках совпадают, поэтому ConfigDumpInfo.xml example/2.21
-//      согласован с OBJID хранилища обеих версий);
+//   1. база A ← XML конфигурации (example/2.20/src/cf — полный базовый корпус; 2.21 хранит только
+//      компактный набор файлов отличий формата, uuid объектов в обеих выгрузках совпадают, поэтому
+//      ConfigDumpInfo.xml example/2.20 согласован с OBJID хранилища обеих версий);
 //   2. хранилище: каталог <work>/repo или (--network) crserver этой платформы на свободном порту;
 //      Admin без пароля создаёт хранилище, добавляет Petrov/123 (LockObjects); база B привязывается
 //      под Petrov;
@@ -53,7 +53,7 @@
 // Без дисплея Конфигуратор запускается через xvfb-run. Apache — собственный экземпляр от
 // пользователя (/usr/sbin/apache2, Listen только на 127.0.0.1), системные службы не нужны.
 //
-// При перегенерации example/2.21 с новыми uuid эту фикстуру нужно пересобрать.
+// При перегенерации example/2.20 с новыми uuid эту фикстуру нужно пересобрать.
 
 /* global console, process, setTimeout, clearTimeout, Buffer */
 import { spawn } from 'node:child_process';
@@ -110,7 +110,7 @@ async function main() {
   mkdirSync(outDir, { recursive: true });
 
   const [admin, petrov] = scenario.users;
-  const source = path.join(REPO_ROOT, 'example', platformVersion.startsWith('8.3.') ? '2.20' : '2.21', 'src', 'cf');
+  const source = path.join(REPO_ROOT, 'example', '2.20', 'src', 'cf');
   step(`1. База A ← ${path.relative(REPO_ROOT, source)} (${platformVersion})`);
   const baseA = await createBase(work, 'A');
   await ibcmd(baseA, 'infobase', 'config', 'import', source);
@@ -236,7 +236,7 @@ function buildObjectsXml(items) {
 
 /** uuid → имя записи ConfigDumpInfo.xml (только записи с configVersion — единицы хранилища). */
 function readDumpInfoIds() {
-  const xml = readFileSync(path.join(REPO_ROOT, 'example', '2.21', 'src', 'cf', 'ConfigDumpInfo.xml'), 'utf-8');
+  const xml = readFileSync(path.join(REPO_ROOT, 'example', '2.20', 'src', 'cf', 'ConfigDumpInfo.xml'), 'utf-8');
   const ids = new Map();
   for (const match of xml.matchAll(/<Metadata name="([^"]+)" id="([0-9a-f-]{36})" configVersion="/g)) {
     ids.set(match[2], match[1]);

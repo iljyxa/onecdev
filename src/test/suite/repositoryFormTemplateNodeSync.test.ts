@@ -17,7 +17,7 @@ import { createPartialDumpFixture, KNOWN_FIXTURE_UNITS } from './support/partial
 
 /**
  * Issue #45: захват/освобождение/помещение узла Form/Template НАПРЯМУЮ (не через
- * владельца) — сквозные сценарии на РЕАЛЬНОЙ копии `example/2.21/src/cf`
+ * владельца) — сквозные сценарии на РЕАЛЬНОЙ копии `example/2.20/src/cf`
  * (`Справочник.Контрагенты`, формы `ФормаЭлемента`/`ФормаСписка`, макет
  * `ЗагрузкаИзФайла`). До исправления `RepositoryService.resolveFullName` для узла
  * Form/Template отдавал fullName ВЛАДЕЛЬЦА — эти тесты писали бы (и читали) в
@@ -39,7 +39,7 @@ function notCalled(name: string): (...args: unknown[]) => never {
   return () => { throw new Error(`"${name}" не должен вызываться в этом сценарии`); };
 }
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const EXAMPLE_EVOLC = path.resolve(EXAMPLE_CF, '../cfe/EVOLC');
 
 interface Harness {

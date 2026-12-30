@@ -11,7 +11,7 @@ import {
   type OneCdTableDescription,
 } from '../../infra/repository/onecd/OneCdTable';
 import { readRootUuid } from './support/realConfigFixtures';
-import { EXAMPLE_CF_221, LOCK_FIXTURE_VERSIONS, lockFixturePath, must, readRun, readScenario } from './support/repositoryLockFixtures';
+import { EXAMPLE_CF_220, LOCK_FIXTURE_VERSIONS, lockFixturePath, must, readRun, readScenario } from './support/repositoryLockFixtures';
 import * as path from 'path';
 
 /** Описания таблиц и записи реальных файлов хранилища обеих платформ. */
@@ -84,7 +84,7 @@ for (const version of LOCK_FIXTURE_VERSIONS) {
 
     test('OBJECTS: корень конфигурации есть; захваченные — с датой в окне прогона, свободные — NULL', async () => {
       const objects = await withFile(version, (file) => readOneCdTable(file, 'OBJECTS'));
-      const rootUuid = readRootUuid(path.join(EXAMPLE_CF_221, 'Configuration.xml'));
+      const rootUuid = readRootUuid(path.join(EXAMPLE_CF_220, 'Configuration.xml'));
       assert.ok(objects.some((row) => formatGuidBytesLe(row.OBJID as Buffer) === rootUuid));
       const revised = objects.filter((row) => row.REVISED === true);
       assert.strictEqual(revised.length, scenario.locks.length);

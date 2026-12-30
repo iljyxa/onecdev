@@ -106,7 +106,7 @@ suite('McpPropertyService', () => {
     });
 
     test('заимствованный объект — отказ с причиной, файл не тронут', () => {
-      const xmlPath = copyFixture('2.21/src/cfe/EVOLC/Catalogs/Номенклатура.xml');
+      const xmlPath = copyFixture('2.20/src/cfe/EVOLC/Catalogs/Номенклатура.xml');
       const before = fs.readFileSync(xmlPath);
 
       const result = new McpPropertyService(new ConfigurationXmlEditor())
@@ -406,7 +406,7 @@ suite('McpPropertyService', () => {
     test('стандартный реквизит ТЧ, которой нет в заимствованном объекте: свойства из базовой конфигурации', () => {
       // В EVOLC Контрагенты заимствован без ТЧ «КонтактныеЛица» — собственного
       // элемента нет, значения приходят только из базовой конфигурации.
-      const xmlPath = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC/Catalogs/Контрагенты.xml');
+      const xmlPath = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC/Catalogs/Контрагенты.xml');
       const node = new MetadataNode({
         label: 'LineNumber',
         nodeKind: 'StandardAttribute',

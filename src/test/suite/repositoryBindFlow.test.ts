@@ -23,7 +23,7 @@ import {
   BIND_LOCKS_ROOT,
   createLockWorkspace,
   createMapSecretStore,
-  EXAMPLE_CF_221,
+  EXAMPLE_CF_220,
   LOCK_FIXTURE_VERSIONS,
   must,
   PARTIAL_ROOT_ROOT,
@@ -40,15 +40,15 @@ import {
 
 /**
  * Завершение подключения к хранилищу (issue #106): реальный RepositoryService над копией
- * example/2.21 или пустым проектом из ConfigurationScaffoldService, реальные фикстуры
+ * example/2.20 или пустым проектом из ConfigurationScaffoldService, реальные фикстуры
  * хранилища (1CD и вывод привязки example/repository/2.21-bind, обмены crserver 2.21-locks).
  * Заглушка — только пост-синхронизация (процесс 1С недоступен в тестах): она либо копирует
- * example/2.21/src/cf в корень проекта (как импорт конфигурации хранилища), либо ничего не
+ * example/2.20/src/cf в корень проекта (как импорт конфигурации хранилища), либо ничего не
  * делает и возвращает исход сбоя. Дерево и панель действий — счётчики, журнал — массив,
  * предупреждение — шпион.
  */
 
-const EXAMPLE_CFE_EVOLC = path.resolve(EXAMPLE_CF_221, '..', 'cfe', 'EVOLC');
+const EXAMPLE_CFE_EVOLC = path.resolve(EXAMPLE_CF_220, '..', 'cfe', 'EVOLC');
 const FORM_ITEM = 'Справочник.Контрагенты.Форма.ФормаЭлемента';
 const FORM_LIST = 'Справочник.Контрагенты.Форма.ФормаСписка';
 const NOW = new Date(2026, 8, 27, 13, 0, 0);
@@ -106,7 +106,7 @@ function harnessFor(ws: LockWorkspace): Harness {
         if (importOnPostSync) {
           // Импорт конфигурации хранилища заменяет выгрузку проекта целиком.
           fs.rmSync(ws.configRoot, { recursive: true, force: true });
-          fs.cpSync(EXAMPLE_CF_221, ws.configRoot, { recursive: true });
+          fs.cpSync(EXAMPLE_CF_220, ws.configRoot, { recursive: true });
         }
         if (clearOnPostSync) {
           // Сбой импорта после очистки каталога выгрузки: Configuration.xml больше нет.
@@ -360,8 +360,8 @@ suite('validateBindingForm — перенос без изменения пове
 suite('formatOwnElsewhereName — имя единицы в уведомлении (issue #106)', () => {
   test('корень конфигурации и расширения — вид и имя цели; прочие — fullName как есть', () => {
     const service = new RepositoryService(os.tmpdir(), new ProjectSecretStorage(createMapSecretStore(), os.tmpdir()));
-    const cf = must(service.resolveTargetByConfigRoot(EXAMPLE_CF_221), 'цель example/2.21/src/cf');
-    const cfe = must(service.resolveTargetByConfigRoot(EXAMPLE_CFE_EVOLC), 'цель example/2.21/src/cfe/EVOLC');
+    const cf = must(service.resolveTargetByConfigRoot(EXAMPLE_CF_220), 'цель example/2.20/src/cf');
+    const cfe = must(service.resolveTargetByConfigRoot(EXAMPLE_CFE_EVOLC), 'цель example/2.20/src/cfe/EVOLC');
     assert.strictEqual(cfe.configKind, 'cfe');
     assert.strictEqual(formatOwnElsewhereName(getRootLockName(cf), cf), 'конфигурация «ТорговыйУчет»');
     assert.strictEqual(formatOwnElsewhereName(getRootLockName(cfe), cfe), `расширение «${cfe.displayName}»`);

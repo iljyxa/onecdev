@@ -37,7 +37,7 @@ suite('eventSubscriptionProperties', () => {
     skipWithoutCorpus(this);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-event-comment-'));
     try {
-      const fixture = path.resolve(__dirname, '../../../example/2.21/src/cf/EventSubscriptions/ПриЗаписиКонтрагента.xml');
+      const fixture = path.resolve(__dirname, '../../../example/2.20/src/cf/EventSubscriptions/ПриЗаписиКонтрагента.xml');
       const xmlPath = path.join(root, path.basename(fixture));
       fs.copyFileSync(fixture, xmlPath);
       const xml = fs.readFileSync(xmlPath, 'utf-8');

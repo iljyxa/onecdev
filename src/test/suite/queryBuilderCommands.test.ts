@@ -13,7 +13,7 @@ import {
 import type { QueryBuilderViewProvider } from '../../ui/views/queryBuilder/QueryBuilderViewProvider';
 
 const ROOT = path.resolve(__dirname, '../../../');
-const ENTRIES: readonly ConfigEntry[] = [{ rootPath: path.resolve(ROOT, 'example/2.21/src/cf'), kind: 'cf' }];
+const ENTRIES: readonly ConfigEntry[] = [{ rootPath: path.resolve(ROOT, 'example/2.20/src/cf'), kind: 'cf' }];
 
 suite('Конструктор запросов 1С: команды и манифест (#256)', () => {
   test('команды зарегистрированы в CommandRegistry и объявлены в package.json', async () => {

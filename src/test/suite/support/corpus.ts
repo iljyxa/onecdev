@@ -27,12 +27,19 @@ import * as path from 'path';
 // проектом, и корпус тихо становился пустым (см. историю typedFieldCorpus.ts).
 export const EXAMPLE_ROOT = path.resolve(__dirname, '../../../../example');
 
-/** Корни поколений формата внутри корпуса — обе генерации, cf и cfe. */
+/**
+ * Корни поколений формата внутри корпуса. Полный корпус один — 2.20 (cf и cfe);
+ * 2.21 хранит компактный набор реальных файлов для тестов отличий формата.
+ */
 export const EXAMPLE_GENERATIONS = {
   cf20: path.join(EXAMPLE_ROOT, '2.20/src/cf'),
+  cfe20: path.join(EXAMPLE_ROOT, '2.20/src/cfe/EVOLC'),
   cf21: path.join(EXAMPLE_ROOT, '2.21/src/cf'),
   cfe21: path.join(EXAMPLE_ROOT, '2.21/src/cfe/EVOLC'),
 } as const;
+
+/** Полный базовый корпус 2.20 (cf + cfe) — единственный для поведенческих тестов и сканов. */
+export const EXAMPLE_BASE_ROOTS = [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20] as const;
 
 /**
  * Доступен ли корпус. Без аргументов — проверяется только корень `example/`

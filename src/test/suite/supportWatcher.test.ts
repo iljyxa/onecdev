@@ -186,7 +186,7 @@ suite('SupportWatcher: реакция на ParentConfigurations.bin', () => {
       assert.ok(logger.lines.some(line => line.includes('не удалось прочитать')));
 
       fs.rmdirSync(binPath);
-      fs.copyFileSync(binPathOf(EXAMPLE_CF_ROOTS['2.21']), binPath);
+      fs.copyFileSync(binPathOf(EXAMPLE_CF_ROOTS['2.20']), binPath);
       handlers.onChange(uri);
       tick(250);
       assert.strictEqual(supportService.hasChangesForbidden(fixture.kontragentyXmlPath), false);

@@ -8,14 +8,14 @@ import { canonicalRootPath } from '../../domain/CanonicalNames';
 import { skipWithoutCorpus } from './support/corpus';
 
 /**
- * Все тест-кейсы построены на РЕАЛЬНЫХ путях выгрузки из `example/2.21`.
+ * Все тест-кейсы построены на РЕАЛЬНЫХ путях выгрузки из `example/2.20`.
  * `resolveFilePart` — чистая функция по СТРОКЕ пути: обращения к fs не
  * требуется (и часть кейсов ниже намеренно указывает на несуществующие
  * файлы — удалённые/ещё не выгруженные формы), поэтому фикстуры используются
  * напрямую, без копирования во временный каталог.
  */
-const CF_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const CF_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const CFE_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 suite('MetadataChangeResolver — resolveFilePart на реальной выгрузке', () => {
   // `example/` не отслеживается git — без корпуса сьют пропускается, а не падает

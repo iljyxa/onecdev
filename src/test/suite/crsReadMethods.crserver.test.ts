@@ -38,7 +38,7 @@ const ADMIN = auth(TEST_DEPOT_USERS.admin);
 const PETROV = auth(TEST_DEPOT_USERS.petrov);
 const READER = auth(TEST_DEPOT_USERS.reader);
 
-suite('crs методы чтения: crserver с хранилищем из example/2.21/src/cf', function () {
+suite('crs методы чтения: crserver с хранилищем из example/2.20/src/cf', function () {
   // Сборка хранилища платформой (BUILD_DEADLINE_MS) плюс запуск apache и остановка процессов.
   this.timeout(BUILD_DEADLINE_MS + 60_000);
   // Хранилище одно на файл: сборка — десятки секунд, tcp и http читают одно и то же.

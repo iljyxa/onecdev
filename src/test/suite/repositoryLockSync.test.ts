@@ -124,12 +124,12 @@ interface Harness {
 }
 
 /** Корень реальной выгрузки-эталона (см. CLAUDE.md TDD п.3 — только реальные фикстуры). */
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 /** Реальная выгрузка 2.20 с F1: вложенные подсистемы Продажи → Розница → Интернет. */
 const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 /**
- * Рабочая область — РЕАЛЬНАЯ копия `example/2.21/src/cf` (displayName в
+ * Рабочая область — РЕАЛЬНАЯ копия `example/2.20/src/cf` (displayName в
  * Configuration.xml — «ТорговыйУчет»). Тесты используют реальный `Справочник.Валюты`
  * (плоский XML, `Ext/ObjectModule.bsl`, без подчинённых с собственным XML) как
  * простой объект для happy-path/конфликтных сценариев, не завязанных на состав
@@ -795,7 +795,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень конфигу
   test('корень рекурсивно, нет проектного ConfigDumpInfo.xml — fallback на полную выгрузку (mode:"full") без запроса update-info', async () => {
     const harness = createHarness();
     // Реальная фикстура ставится вместе с собственным ConfigDumpInfo.xml (createHarness
-    // копирует example/2.21/src/cf целиком) — файл нужно удалить явно, иначе
+    // копирует example/2.20/src/cf целиком) — файл нужно удалить явно, иначе
     // readConfigDumpInfoFile(projectInfo) находит его и ветка "нет проектного файла"
     // (acquireRootIncrementalDump, строки до первого deps.dumpToTemp) не выполняется.
     fs.rmSync(path.join(harness.configRoot, 'ConfigDumpInfo.xml'));
@@ -1186,7 +1186,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: область объект
 
 suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурсивно — режим "partial" (изменённые/добавленные/удалённые владельцы)', () => {
   /**
-   * Реальный `example/2.21/src/cf/ConfigDumpInfo.xml` даёт ~105 единиц (см.
+   * Реальный `example/2.20/src/cf/ConfigDumpInfo.xml` даёт ~105 единиц (см.
    * `ConfigDumpInfoReader`/`extractDumpInfoUnit`) — этого достаточно, чтобы доля
    * ОДНОГО изменённого владельца оставалась далеко ниже порога
    * `ROOT_INCREMENTAL_MAX_SHARE` без «тихих» синтетических объектов-заполнителей:
@@ -1245,7 +1245,7 @@ suite('RepositoryLockSync — runRepositoryLockFlow: корень рекурси
       let reloadCalls = 0;
       const repositoryService = new RepositoryService(tempRoot, new ProjectSecretStorage(createFakeSecretStore(), tempRoot));
       const target = repositoryService.resolveTargetByConfigRoot(tempRoot);
-      assert.ok(target, 'предпосылка: реальная фикстура example/2.21/src/cf должна резолвиться в target.');
+      assert.ok(target, 'предпосылка: реальная фикстура example/2.20/src/cf должна резолвиться в target.');
       const services: RepositoryFileSyncServices = {
         configurationOperationGuard: guard,
         workspaceFolder: { uri: vscode.Uri.file(tempRoot), name: 'test', index: 0 },
@@ -1639,7 +1639,7 @@ suite('RepositoryLockSync — отказ захвата помечает чуж�
  * Issue #87: частичный отказ захвата. Код 1, но в /Out есть строки успеха по попытанным
  * единицам — сервер их захватил. Вывод — реальный /Out платформы 8.5.1 (фикстуры
  * 2.21-partial-locks, 2.21-partial-root); выгрузка — createPartialDumpFixture над копией
- * example/2.21/src/cf (Конфигуратор с базой в тестах недоступен).
+ * example/2.20/src/cf (Конфигуратор с базой в тестах недоступен).
  */
 suite('RepositoryLockSync — частичный отказ захвата (issue #87)', () => {
   const NOW = new Date(2026, 8, 27, 14, 30, 0);

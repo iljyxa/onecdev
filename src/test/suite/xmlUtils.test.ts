@@ -115,7 +115,7 @@ suite('XmlUtils — unescapeXml (единый, контракт X2)', () => {
 // Используется для проверки как happy-path, так и негативных веток (элемент/имя не найдены)
 // трёх новых депт-аварных range-локаторов (контракт X2).
 const OBJECT_XML = [
-  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
   '\t<Document uuid="11111111-1111-1111-1111-111111111111">',
   '\t\t<Properties>',
   '\t\t\t<Name>Документ1</Name>',
@@ -357,8 +357,8 @@ suite('XmlUtils — extractMetaDataObjectVersion (единый примитив 
 
   test('версия с нецифровым суффиксом извлекается целиком (класс [^"]+)', () => {
     // Сохраняем поведение исходных копий: символьный класс [^"]+, не [\\d.]+.
-    const xml = '<MetaDataObject version="2.21-rc">';
-    assert.strictEqual(extractMetaDataObjectVersion(xml), '2.21-rc');
+    const xml = '<MetaDataObject version="2.20-rc">';
+    assert.strictEqual(extractMetaDataObjectVersion(xml), '2.20-rc');
   });
 
   test('тег без атрибута version — undefined', () => {

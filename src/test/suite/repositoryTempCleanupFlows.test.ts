@@ -32,12 +32,12 @@ import { createPartialDumpFixture, KNOWN_FIXTURE_UNITS } from './support/partial
  * операций подметаются первым шагом аренды, каталоги выгрузки освобождаются и при
  * исключении, снимки удаляются помещением без сохранения захвата.
  *
- * Рабочая область — реальная копия `example/2.21/src/cf`. Подменяется только
+ * Рабочая область — реальная копия `example/2.20/src/cf`. Подменяется только
  * Конфигуратор (`runRepositoryCli`, `dumpToTemp`): процесса 1С в тестовом окружении нет.
  * Выгрузки — реальные временные каталоги из файлов той же фикстуры.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const NOW = new Date('2024-01-01T00:00:00.000Z');
 
 function createFakeSecretStore(): SecretStore {

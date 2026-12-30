@@ -30,7 +30,7 @@ import { describeFsError, removePathWithRetries } from '../../infra/fs/PathRemov
  * имён задают `createObjectsFileForNode` и `buildMergeBackupDir`.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const NOW = new Date('2024-01-01T00:00:00.000Z');
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;

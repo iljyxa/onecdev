@@ -8,7 +8,7 @@ import { createTempDir, removeTempDir } from './tempDirectory';
  * Общий фундамент фикстур для тестов ВЕХИ 2 (UI-слой представления «Изменения
  * метаданных»): реальный временный git-репозиторий со штатной структурой
  * `src/cf`, собранной из подмножества реальных фикстур
- * `example/2.21/src/cf/Catalogs` (те же объекты, что использует
+ * `example/2.20/src/cf/Catalogs` (те же объекты, что использует
  * `metadataChangeAggregator.test.ts` в ВЕХЕ 1 — «ПричиныВозврата» с модулями
  * объекта/менеджера/команды и «РолиКонтактныхЛиц» с формами).
  *
@@ -16,12 +16,12 @@ import { createTempDir, removeTempDir } from './tempDirectory';
  * дублировал построение репозитория — сами git-мутации (что именно правится/
  * стейджится/удаляется) остаются в конкретном тесте.
  */
-const FIXTURES_DIR = path.resolve(__dirname, '../../../../example/2.21/src/cf/Catalogs');
-const CONFIGURATION_XML = path.resolve(__dirname, '../../../../example/2.21/src/cf/Configuration.xml');
+const FIXTURES_DIR = path.resolve(__dirname, '../../../../example/2.20/src/cf/Catalogs');
+const CONFIGURATION_XML = path.resolve(__dirname, '../../../../example/2.20/src/cf/Configuration.xml');
 // Общий модуль для веток «Общее → Общие модули → …» навигаторной иерархии —
 // используется тестами дерева представления «Изменения метаданных» (ВЕХА 2),
 // не нужен агрегатору ВЕХИ 1, поэтому вынесен отдельной константой.
-const COMMON_MODULES_FIXTURES_DIR = path.resolve(__dirname, '../../../../example/2.21/src/cf/CommonModules');
+const COMMON_MODULES_FIXTURES_DIR = path.resolve(__dirname, '../../../../example/2.20/src/cf/CommonModules');
 
 export function git(repo: string, args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf-8' });

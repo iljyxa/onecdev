@@ -109,7 +109,7 @@ suite('ConfigurationProgress #282 — Конфигуратор', () => {
     const root = path.join(project, 'src', dir);
     fs.mkdirSync(root, { recursive: true });
     const file = 'Configuration.xml';
-    fs.copyFileSync(path.resolve(__dirname, '../../../example/2.21/src', dir, file), path.join(project, file));
+    fs.copyFileSync(path.resolve(__dirname, '../../../example/2.20/src', dir, file), path.join(project, file));
     fs.copyFileSync(path.join(project, file), path.join(root, file));
     return root;
   }

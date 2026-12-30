@@ -20,8 +20,8 @@ import { EXAMPLE_GENERATIONS, hasCorpus } from './support/corpus';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
-const CF_ROOT = EXAMPLE_GENERATIONS.cf21;
-const CFE_ROOT = EXAMPLE_GENERATIONS.cfe21;
+const CF_ROOT = EXAMPLE_GENERATIONS.cf20;
+const CFE_ROOT = EXAMPLE_GENERATIONS.cfe20;
 const CF_NAME = 'ТорговыйУчет';
 const CFE_NAME = 'EVOLC';
 
@@ -238,7 +238,7 @@ suite('MetadataSourceFiles: файлы исходных метаданных (э
     });
   });
 
-  suite('фикстуры example/2.21: корень CF/CFE', () => {
+  suite('фикстуры example/2.20: корень CF/CFE', () => {
     test('CF: Configuration.xml и ConfigDumpInfo.xml читаются как слоты корня', () => {
       const node = fixtureNode('Конфигурация');
       const config = sourceFiles.read(node, { fileKind: 'configurationXml', limit: MAX_METADATA_FILE_LIMIT });
@@ -326,7 +326,7 @@ suite('MetadataSourceFiles: файлы исходных метаданных (э
     });
   });
 
-  suite('фикстуры example/2.21: объекты, формы, роли, подсистемы, макеты', () => {
+  suite('фикстуры example/2.20: объекты, формы, роли, подсистемы, макеты', () => {
     test('Справочники.Контрагенты: metadataXml, list области и отказы слотов', () => {
       const node = fixtureNode('Справочники.Контрагенты');
       const descriptorPath = path.join(CF_ROOT, 'Catalogs', 'Контрагенты.xml');

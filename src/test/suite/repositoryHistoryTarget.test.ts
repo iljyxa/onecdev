@@ -11,12 +11,12 @@ import { escapeRegExp } from './support/configDumpInfoFixture';
 /**
  * Цель истории хранилища по узлу дерева (#117): корень — вся история, объект — история единицы
  * хранилища с фильтром по uuid её собственного XML (для формы и макета — дескриптор, а не владелец).
- * Узлы — как их строит дерево; выгрузки — копии example/2.21/src/cf и EVOLC. Ожидаемый uuid —
+ * Узлы — как их строит дерево; выгрузки — копии example/2.20/src/cf и EVOLC. Ожидаемый uuid —
  * из ConfigDumpInfo.xml копии, независимо от production-кода.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 type Root = 'cf' | 'cfe';
 

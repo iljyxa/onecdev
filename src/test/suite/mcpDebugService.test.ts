@@ -255,7 +255,7 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
     await assert.rejects(service.start({...initial,requestId:'target',targetId:'x'}),errorCode('UNSUPPORTED'));
     await assert.rejects(service.capabilities({configuration:'missing'}),errorCode('AMBIGUOUS_TARGET'));
     changed = true; await assert.rejects(service.capabilities({configuration}),errorCode('SOURCE_CHANGED')); changed=false;
-    const cfe=path.join(root,'cfe'); fs.cpSync(path.resolve(__dirname,'../../../example/2.21/src/cfe/EVOLC'),cfe,{recursive:true});
+    const cfe=path.join(root,'cfe'); fs.cpSync(path.resolve(__dirname,'../../../example/2.20/src/cfe/EVOLC'),cfe,{recursive:true});
     tree.updateEntries([{rootPath:cf,kind:'cf'},{rootPath:cfe,kind:'cfe'}]);
     const extensionName=new McpMetadataPathService(tree).getWorkspaceOverview().extensions[0].configuration;
     await assert.rejects(service.capabilities({configuration:extensionName}),errorCode('AMBIGUOUS_TARGET'));

@@ -14,7 +14,7 @@ import { getRootLockName } from '../../infra/repository/RepositoryObjectNames';
 import type { RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { decodeLogFile } from '../../ui/commands/repository/RepositoryCommandRunner';
 import {
-  EXAMPLE_CF_221,
+  EXAMPLE_CF_220,
   LOCK_FIXTURE_VERSIONS,
   lockFixturePath,
   PARTIAL_LOCKS_ROOT,
@@ -26,7 +26,7 @@ import {
 
 /** Строки отказа захвата из вывода /Out Конфигуратора (реальный lock-refused.out.txt обеих платформ). */
 
-const target: RepositoryTarget = { configRoot: EXAMPLE_CF_221, configKind: 'cf', displayName: 'ТорговыйУчет' };
+const target: RepositoryTarget = { configRoot: EXAMPLE_CF_220, configKind: 'cf', displayName: 'ТорговыйУчет' };
 const ROOT = getRootLockName(target);
 
 for (const version of LOCK_FIXTURE_VERSIONS) {
@@ -95,7 +95,7 @@ suite('RepositoryLockOutputParser — разбор и отбор', () => {
   });
 
   test('расширение: корень — имя расширения', () => {
-    const extension: RepositoryTarget = { configRoot: path.join(EXAMPLE_CF_221, '..', 'cfe', 'EVOLC'), configKind: 'cfe', extensionName: 'EVOLC', displayName: 'EVOLC' };
+    const extension: RepositoryTarget = { configRoot: path.join(EXAMPLE_CF_220, '..', 'cfe', 'EVOLC'), configKind: 'cfe', extensionName: 'EVOLC', displayName: 'EVOLC' };
     assert.strictEqual(resolveRefusedUnit('EVOLC', extension), getRootLockName(extension));
   });
 });

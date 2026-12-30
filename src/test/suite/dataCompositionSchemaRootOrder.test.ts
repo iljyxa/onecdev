@@ -18,7 +18,7 @@ const FIXTURE_TAGS = [
   'dataSource', 'dataSet', 'dataSet', 'dataSetLink', 'parameter', 'parameter', 'parameter', 'settingsVariant', 'settingsVariant',
 ];
 
-function copyFixture(version: '2.20' | '2.21'): { readonly templatePath: string; readonly original: string } {
+function copyFixture(version: '2.20'): { readonly templatePath: string; readonly original: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-skd-root-order-'));
   const templatePath = path.join(root, 'Ext', 'Template.xml');
   fs.mkdirSync(path.dirname(templatePath), { recursive: true });
@@ -53,7 +53,7 @@ const CASES: readonly Case[] = [
 ];
 
 suite('DataCompositionSchemaService.edit — add-* соблюдают порядок корня схемы (#31)', () => {
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.20'] as const) {
     suite(version, () => {
       test('контроль фикстуры: состав и порядок прямых детей корня', () => {
         assert.deepStrictEqual(rootTags(copyFixture(version).original), FIXTURE_TAGS);

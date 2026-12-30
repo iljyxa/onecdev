@@ -19,7 +19,7 @@ import {
  */
 
 const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example');
-const CFE_SOURCE = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC', 'Configuration.xml');
+const CFE_SOURCE = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC', 'Configuration.xml');
 
 interface Workspace {
   readonly root: string;
@@ -29,7 +29,7 @@ interface Workspace {
   readonly entries: () => ConfigEntry[];
 }
 
-for (const version of ['2.20', '2.21']) {
+for (const version of ['2.20']) {
   suite(`BslAnalyzerRootTracker — перезапуск bsl-analyzer при появлении src/cf (issue #104, формат ${version})`, () => {
     const roots: string[] = [];
     const cfSource = path.join(EXAMPLE_ROOT, version, 'src', 'cf', 'Configuration.xml');

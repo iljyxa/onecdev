@@ -11,7 +11,7 @@ import { skipWithoutCorpus } from './support/corpus';
  * `parameter` — прямые дети `<dataSetLink>`. Обёртка `<field>` ломала импорт конфигурации целиком
  * (XDTO: «НачалоСвойства: …schema}field»).
  *
- * Эталон — реальная выгрузка отчёта «Запасы» (8.5.1 / 2.21): связь из неё убирается и
+ * Эталон — реальная выгрузка отчёта «Запасы» (8.3.27 / 2.20): связь из неё убирается и
  * добавляется заново операцией add-dataSetLink, результат обязан совпасть с выгрузкой байт-в-байт.
  */
 const TEMPLATE_RELATIVE = path.join('Reports', 'Запасы', 'Templates', 'ОсновнаяСхемаКомпоновкиДанных', 'Ext', 'Template.xml');
@@ -27,7 +27,7 @@ function linkBlockOf(xml: string): string {
 }
 
 suite('DataCompositionSchemaService — add-dataSetLink в формате платформы (#33)', () => {
-  for (const version of ['2.20', '2.21']) {
+  for (const version of ['2.20']) {
     suite(`формат ${version}`, () => {
       const source = path.resolve(__dirname, '../../../example', version, 'src', 'cf', TEMPLATE_RELATIVE);
 

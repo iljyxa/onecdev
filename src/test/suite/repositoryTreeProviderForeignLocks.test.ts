@@ -13,7 +13,7 @@ import { buildInlineNodeActions, collectNodeActions } from '../../ui/views/unive
 import { createLockWorkspace, lockFixturePath, must, type LockWorkspace } from './support/repositoryLockFixtures';
 
 /**
- * Декорация дерева по статусам захвата с сервера (issue #6): копия example/2.21, реальный
+ * Декорация дерева по статусам захвата с сервера (issue #6): копия example/2.20, реальный
  * файловый опрос фикстуры хранилища 8.5.1 под пользователем Admin. Узлы — из настоящего
  * `getChildren()`, декорация — из `getTreeItem()`.
  */

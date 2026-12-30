@@ -13,7 +13,7 @@ import { skipWithoutCorpus } from './support/corpus';
 const TEMPLATE = path.join('Reports', 'Запасы', 'Templates', 'ОсновнаяСхемаКомпоновкиДанных', 'Ext', 'Template.xml');
 
 suite('DataCompositionSchemaService — разбор прямых детей (#133, #134)', () => {
-  for (const version of ['2.20', '2.21']) {
+  for (const version of ['2.20']) {
     suite(`формат ${version}`, () => {
       let root: string;
       let templatePath: string;

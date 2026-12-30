@@ -6,8 +6,8 @@
  * недоступный в тестовом окружении CI. Поэтому они подменяются через
  * инжектируемые `deps` (не мок бизнес-логики модуля — сам модуль тестируется
  * целиком, подменяется только внешняя точка спавна). Пути конфигураций и
- * расширения — реальные фикстуры `example/2.21/src/cf` и
- * `example/2.21/src/cfe/EVOLC`, чтобы имена/пути были неотличимы от боевых.
+ * расширения — реальные фикстуры `example/2.20/src/cf` и
+ * `example/2.20/src/cfe/EVOLC`, чтобы имена/пути были неотличимы от боевых.
  */
 import * as assert from 'assert';
 import * as path from 'path';
@@ -27,9 +27,9 @@ import type { ChangedConfiguration } from '../../infra/fs/ConfigurationChangeDet
 import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
-const WORKSPACE_ROOT = path.resolve(__dirname, '../../../example/2.21');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
+const WORKSPACE_ROOT = path.resolve(__dirname, '../../../example/2.20');
 
 function notCalled(name: string): () => never {
   return () => {

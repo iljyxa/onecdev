@@ -23,7 +23,7 @@ function newDirs(): { cfDir: string; extDir: string } {
   // (ConfigurationXmlEditor.addChildObject) — без него чтение файла падает ENOENT.
   const extConfigXml = [
     '<?xml version="1.0" encoding="utf-8"?>',
-    '<MetaDataObject version="2.21">',
+    '<MetaDataObject version="2.20">',
     '\t<Configuration>',
     '\t\t<Properties><Name>Расширение</Name></Properties>',
     '\t\t<ChildObjects/>',
@@ -40,7 +40,7 @@ function writeSourceInformationRegister(cfDir: string): void {
   fs.mkdirSync(dir, { recursive: true });
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+    '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
     '\t<InformationRegister uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa">',
     '\t\t<Properties><Name>КурсыВалют</Name></Properties>',
     '\t\t<ChildObjects>',
@@ -59,7 +59,7 @@ function writeSourceCatalogWithFormSource(cfDir: string): void {
   fs.mkdirSync(dir, { recursive: true });
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+    '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
     '\t<Catalog uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb">',
     '\t\t<Properties><Name>Клиенты</Name></Properties>',
     '\t\t<ChildObjects>',
@@ -76,7 +76,7 @@ function writeSourceCatalogWithFormSource(cfDir: string): void {
   fs.mkdirSync(formsDir, { recursive: true });
   const formMetaXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+    '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
     '\t<Form uuid="55555555-5555-5555-5555-555555555555">',
     '\t\t<Properties><Name>ФормаСписка</Name><FormType>Managed</FormType></Properties>',
     '\t</Form>',
@@ -86,7 +86,7 @@ function writeSourceCatalogWithFormSource(cfDir: string): void {
   fs.writeFileSync(path.join(formsDir, 'ФормаСписка.xml'), formMetaXml, 'utf-8');
   const formExtDir = path.join(formsDir, 'ФормаСписка', 'Ext');
   fs.mkdirSync(formExtDir, { recursive: true });
-  fs.writeFileSync(path.join(formExtDir, 'Form.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<Form version="2.21"><Items/></Form>\n', 'utf-8');
+  fs.writeFileSync(path.join(formExtDir, 'Form.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<Form version="2.20"><Items/></Form>\n', 'utf-8');
 }
 
 suite('CfeBorrowService — T-14: канон позиции заимствованных элементов', () => {
@@ -145,7 +145,7 @@ suite('CfeBorrowService — T-14: канон позиции заимствова
     // но без блока <ChildObjects> вовсе — намеренно повреждённый целевой файл.
     fs.writeFileSync(
       path.join(extObjDir, 'КурсыВалют.xml'),
-      '<?xml version="1.0" encoding="UTF-8"?>\n<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">\n\t<InformationRegister uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa">\n\t\t<Properties><Name>КурсыВалют</Name></Properties>\n\t</InformationRegister>\n</MetaDataObject>\n',
+      '<?xml version="1.0" encoding="UTF-8"?>\n<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">\n\t<InformationRegister uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa">\n\t\t<Properties><Name>КурсыВалют</Name></Properties>\n\t</InformationRegister>\n</MetaDataObject>\n',
       'utf-8'
     );
     const service = new CfeBorrowService();

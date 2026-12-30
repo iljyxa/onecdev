@@ -43,9 +43,8 @@ import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { lockFixturePath } from './support/repositoryLockFixtures';
 import { bumpAllConfigDumpInfoVersions, bumpConfigDumpInfoVersion } from './support/configDumpInfoFixture';
 
-const EXAMPLE_CF_221 = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../example/2.20/src/cf');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 interface FixtureCase {
   readonly title: string;
@@ -57,13 +56,6 @@ interface FixtureCase {
 
 const FIXTURE_CASES: readonly FixtureCase[] = [
   {
-    title: '2.21 CF',
-    source: EXAMPLE_CF_221,
-    modifiedRel: 'Catalogs/Валюты.xml',
-    modifiedInfoName: 'Catalog.Валюты',
-    deletedRel: 'Catalogs/Валюты/Ext/ManagerModule.bsl',
-  },
-  {
     title: '2.20 CF',
     source: EXAMPLE_CF_220,
     modifiedRel: 'Catalogs/Валюты.xml',
@@ -71,7 +63,7 @@ const FIXTURE_CASES: readonly FixtureCase[] = [
     deletedRel: 'Catalogs/Валюты/Ext/ManagerModule.bsl',
   },
   {
-    title: '2.21 CFE EVOLC',
+    title: '2.20 CFE EVOLC',
     source: EXAMPLE_EVOLC,
     modifiedRel: 'Catalogs/Склады.xml',
     modifiedInfoName: 'Catalog.Склады',
@@ -477,7 +469,7 @@ suite('RepositoryFullUpdate — чистое обновление на реал�
   }
 
   test('totalDurationMs не удваивает вложенные project-scan/dump-hash и равен времени внешних фаз', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -510,7 +502,7 @@ suite('RepositoryFullUpdate — чистое обновление на реал�
   });
 
   test('Configuration.xml и ConfigDumpInfo.xml обновляются с бэкапом, совпадающие файлы не перезаписываются', async () => {
-    const h = createHarness(EXAMPLE_CF_221, { support: true });
+    const h = createHarness(EXAMPLE_CF_220, { support: true });
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -559,7 +551,7 @@ suite('RepositoryFullUpdate — чистое обновление на реал�
   });
 
   test('ConfigDumpInfo.xml удаляется с бэкапом, если в выгрузке его нет', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const oldDumpInfo = fs.readFileSync(path.join(h.configRoot, 'ConfigDumpInfo.xml'), 'utf-8');
@@ -590,7 +582,7 @@ suite('RepositoryFullUpdate — чистое обновление на реал�
   });
 
   test('отсутствующий в проекте ConfigDumpInfo.xml копируется без бэкапа и без assertProjectWriteTarget', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const dumpDir = makeDump(h);
@@ -612,7 +604,7 @@ suite('RepositoryFullUpdate — чистое обновление на реал�
   });
 
   test('эталоны захватов обновляются из выгрузки без hashScopeFiles и captureFromProject', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       await connectHarness(h);
@@ -667,7 +659,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   function conflictSetup(): { h: Harness; dumpDir: string; rel: string; localHash: string; dumpHash: string; baseHash: string } {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     const rel = 'Catalogs/Валюты.xml';
     const baseHash = saveBaselineForRel(h, rel);
@@ -774,7 +766,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   }
 
   test('локально добавленный, удалённый, двоичный и dirty файлы дают один диалог (Esc=keep-local)', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -828,7 +820,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('replace удаляет локально добавленный файл с бэкапом и восстанавливает локально удалённый', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -862,7 +854,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('без надёжной базовой линии расходящийся файл остаётся конфликтом', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const rel = 'Catalogs/Валюты.xml';
@@ -889,7 +881,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('правка во время диалога переводит файл в конфликт и повторяет диалог', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -939,7 +931,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('удаление файла во время диалога переводит его в удалённый конфликт', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -977,7 +969,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('правка между проверкой и применением не перезаписывается молча (skippedConcurrentFiles)', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1022,7 +1014,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('compare: окна сравнения и writable зависят от захвата единицы', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       await connectHarness(h);
@@ -1080,7 +1072,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('keep-local неподдерживаемого файла сохраняет baseline и даёт конфликт на следующем обновлении', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -1126,7 +1118,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('локально добавленный неподдерживаемый файл: keep-local два обновления дают конфликт, replace удаляет', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -1177,7 +1169,7 @@ suite('RepositoryFullUpdate — конфликты и выбор пользов�
   });
 
   test('локально удалённый неподдерживаемый файл: keep-local оставляет tombstone и конфликт, replace восстанавливает', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -1248,7 +1240,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('guard занят до старта: busy без вызова CLI и выгрузки', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const lease = h.guard.tryAcquire('Загрузка');
@@ -1270,7 +1262,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('lease №1 занят после проверки: busy, база не обновлялась', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const originalRunExclusive = h.guard.runExclusive.bind(h.guard);
@@ -1298,7 +1290,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('guard занят между арендами: busy, база обновлена, файлы не перенесены', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1333,7 +1325,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
 
   for (const outcome of ['failed', 'interrupted', 'throw'] as const) {
     test(`получение из хранилища не удалось (${outcome}): файлы не меняются`, async () => {
-      const h = createHarness(EXAMPLE_CF_221);
+      const h = createHarness(EXAMPLE_CF_220);
       roots.push(h.workspaceRoot);
       try {
         const blocking = path.join(h.configRoot, 'Catalogs', 'Валюты.xml');
@@ -1373,7 +1365,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
 
   for (const mode of ['dump-failed', 'dump-error', 'empty-dump'] as const) {
     test(`выгрузка не удалась (${mode}): база обновлена, файлы прежние`, async () => {
-      const h = createHarness(EXAMPLE_CF_221);
+      const h = createHarness(EXAMPLE_CF_220);
       roots.push(h.workspaceRoot);
       try {
         const before = computeFileHash(path.join(h.configRoot, 'Catalogs', 'Валюты.xml'));
@@ -1409,7 +1401,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   }
 
   test('ошибка планирования после обновления базы: файлы не меняются, ошибка отражена', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const dumpDir = makeDump(h);
@@ -1440,7 +1432,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка применения после бэкапа: результат failed, бэкапы не теряются', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1487,7 +1479,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка кэша (HashCache): файлы применены, ConfigDumpInfo не тронут, предупреждение, clean не вызывается', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1533,7 +1525,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка кэша (FileStatIndex): HashCache записан, ConfigDumpInfo не тронут, предупреждение', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -1576,7 +1568,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка метаданных/очистки после кэшей: предупреждение, файлы применены', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1599,7 +1591,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка снимка захвата: операция завершена, предупреждение после аренды', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1628,7 +1620,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка reload после применения файлов: failed, кэши и бэкапы сохранены', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -1672,7 +1664,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка обновления ConfigDumpInfo.xml отражается как failed с сохранением состояния', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1699,7 +1691,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('исключение после применения файлов (сбой ConfigDumpInfo.xml) сохраняет частичные changedFiles/deletedFiles/keptLocalFiles/бэкапы', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1756,7 +1748,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка сохранения pending после применения сохраняет фактически записанные файлы и бэкапы', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1803,7 +1795,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('занятость guard на продолжении захватов: locksResumed=false, причина в сообщениях', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       await connectHarness(h);
@@ -1838,7 +1830,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('ошибка синхронизации захватов: locksResumed=false, предупреждение сохранено', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       await connectHarness(h);
@@ -1865,7 +1857,7 @@ suite('RepositoryFullUpdate — занятость guard, ошибки и вос
   });
 
   test('сбой дерева/навигатора: без connected resume захватов не вызывается', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -1895,7 +1887,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('правка между проверкой и применением даёт pending-конфликт без диалога', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -1956,7 +1948,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('правка неподдерживаемого файла между планом и применением: pending, актуальный stat-индекс и следующий проход', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -2036,7 +2028,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('MCP: локально удалённый неподдерживаемый файл сохраняет tombstone при keep-local и восстанавливается replace', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       const key = saveBaseline(h);
@@ -2123,7 +2115,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('повреждённый pending с небезопасным путём даёт stale и не меняет файлы вне configRoot', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -2171,7 +2163,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('pending-продолжение: guard занят после проверки — busy, файлы не тронуты', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -2215,7 +2207,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('pending-продолжение: сбой синхронизации захватов отражается в locksResumed и warnings', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       await connectHarness(h);
@@ -2255,7 +2247,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('pending-продолжение: сессия исчезла до аренды — stale, файлы не тронуты', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);
@@ -2296,7 +2288,7 @@ suite('RepositoryFullUpdate — MCP-режим и pending-конфликты', f
   });
 
   test('продолжение pending без подключения: применяет решение, обновляет индекс и сообщает о сбое индекса', async () => {
-    const h = createHarness(EXAMPLE_CF_221);
+    const h = createHarness(EXAMPLE_CF_220);
     roots.push(h.workspaceRoot);
     try {
       saveBaseline(h);

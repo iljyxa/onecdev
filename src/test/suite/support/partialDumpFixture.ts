@@ -46,7 +46,7 @@ interface UnitLocation {
 
 /**
  * Разбирает fullName хранилища (`Тип.Имя(.ПодТипRu.Имя)*`) в путь по РЕАЛЬНОЙ
- * раскладке `example/2.21/src/cf`: и владелец, и каждая единица-подчинённый —
+ * раскладке `example/2.20/src/cf`: и владелец, и каждая единица-подчинённый —
  * «плоский» файл `<parent>/<Name>.xml` + одноимённый каталог `<parent>/<Name>/`.
  */
 function resolveUnitLocation(fullName: string): UnitLocation | null {
@@ -117,7 +117,7 @@ export interface PartialDumpFixture {
 }
 
 /**
- * `sourceRoot` — корень реальной выгрузки-эталона (копия `example/2.21/src/cf`
+ * `sourceRoot` — корень реальной выгрузки-эталона (копия `example/2.20/src/cf`
  * или её часть); `rootDisplayName` — имя конфигурации для распознавания корневого
  * токена `Конфигурация.<Имя>` в списке (см. `buildRootDumpListName`).
  */

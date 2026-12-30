@@ -22,8 +22,8 @@ import { createTempDir, removeTempDir } from './support/tempDirectory';
 import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
-const CF_ROOT = EXAMPLE_GENERATIONS.cf21;
-const CFE_ROOT = EXAMPLE_GENERATIONS.cfe21;
+const CF_ROOT = EXAMPLE_GENERATIONS.cf20;
+const CFE_ROOT = EXAMPLE_GENERATIONS.cfe20;
 const CF_NAME = 'ТорговыйУчет';
 const CFE_NAME = 'EVOLC';
 

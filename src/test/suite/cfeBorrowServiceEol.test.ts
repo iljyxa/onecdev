@@ -13,7 +13,7 @@ import { CfeBorrowService } from '../../infra/cfe/CfeBorrowService';
  * есть, а вставленным строкам дать CRLF окружения — иначе в файл подмешиваются голые LF.
  */
 
-const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example/2.21/src');
+const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example/2.20/src');
 const CF_DIR = path.join(EXAMPLE_ROOT, 'cf');
 const EVOLC_DIR = path.join(EXAMPLE_ROOT, 'cfe', 'EVOLC');
 const BOM = '﻿';

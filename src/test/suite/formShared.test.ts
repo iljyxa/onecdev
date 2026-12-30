@@ -22,12 +22,12 @@ import { createFormFixtureExport, type FormFixtureExport } from './support/mcpFo
 
 const FORM_NS = 'xmlns="http://v8.1c.ru/8.3/xcf/logform"';
 const PROLOG = '<?xml version="1.0" encoding="UTF-8"?>';
-const FORM_BODY = `<Form ${FORM_NS} version="2.21">\n\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n</Form>\n`;
+const FORM_BODY = `<Form ${FORM_NS} version="2.20">\n\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n</Form>\n`;
 
 /** XML справочника с регистрацией формы — именно он проходил старую проверку подстрокой. */
 const CATALOG_XML = [
   PROLOG,
-  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
   '\t<Catalog uuid="11111111-1111-1111-1111-111111111111">',
   '\t\t<Properties><Name>Товары</Name></Properties>',
   '\t\t<ChildObjects>',
@@ -61,7 +61,7 @@ const ROOT_CASES: readonly RootCase[] = [
   { name: 'перевод строки после имени тега', xml: '<Form\n\txmlns="http://v8.1c.ru/8.3/xcf/logform"></Form>', isForm: true },
   {
     name: 'форма расширения с <BaseForm> внутри',
-    xml: `${PROLOG}\n<Form ${FORM_NS} version="2.21">\n\t<BaseForm version="2.21"><ChildItems/></BaseForm>\n</Form>\n`,
+    xml: `${PROLOG}\n<Form ${FORM_NS} version="2.20">\n\t<BaseForm version="2.20"><ChildItems/></BaseForm>\n</Form>\n`,
     isForm: true,
   },
   { name: 'самозакрывающийся <Form/>', xml: '<Form/>', isForm: true },
@@ -381,8 +381,8 @@ suite('FormShared.resolveFormXmlPath / resolveFormXmlPathForWrite (T6)', () => {
 /**
  * Сканы корпуса `example/`: критерий guard'а снимается с эталона, а не выдумывается.
  *
- * Результат измерения на момент написания (обе генерации 2.20/2.21, cf и cfe): всего 6329
- * файлов `Form.xml` — у всех корень `Form`, у всех `xmlns="http://v8.1c.ru/8.3/xcf/logform"`,
+ * Результат измерения на момент написания (полный базовый корпус 2.20, cf и cfe): у всех
+ * файлов `Form.xml` корень `Form`, у всех `xmlns="http://v8.1c.ru/8.3/xcf/logform"`,
  * у всех BOM; контрпримеров нет. Поэтому пространство имён можно было бы требовать жёстко, но
  * контракт guard'а — локальное имя первого тега `Form`: пространство имён не участвует в
  * решении, а факт про него записывается ниже отдельной проверкой корпуса как основание критерия.
@@ -390,8 +390,6 @@ suite('FormShared.resolveFormXmlPath / resolveFormXmlPathForWrite (T6)', () => {
 const CORPUS_SCOPES: readonly { readonly generation: string; readonly kind: 'cf' | 'cfe' }[] = [
   { generation: '2.20', kind: 'cf' },
   { generation: '2.20', kind: 'cfe' },
-  { generation: '2.21', kind: 'cf' },
-  { generation: '2.21', kind: 'cfe' },
 ];
 
 /**

@@ -25,15 +25,15 @@ import { RecordedTransport } from './support/crsRecordedTransport';
 /**
  * MCP-инструмент onecdev_repository_history (#117): канонический путь → область истории → страница
  * истории без секретов. Настоящие дерево навигатора и McpMetadataPathService над копиями
- * example/2.21/src/cf и EVOLC, настоящие RepositoryService и RepositoryHistoryService; подменены лишь
+ * example/2.20/src/cf и EVOLC, настоящие RepositoryService и RepositoryHistoryService; подменены лишь
  * разрешение сессии (нужны привязка и пароль из SecretStorage живого хранилища) и транспорт crs — он
  * отдаёт настоящие тела ответов crserver 8.5.1 (пробы стенда). Ожидаемые uuid — из ConfigDumpInfo.xml
  * копии, независимо от production-кода.
  */
 
 const ROOT = path.resolve(__dirname, '../../../');
-const EXAMPLE_CF = path.join(ROOT, 'example', '2.21', 'src', 'cf');
-const EXAMPLE_EVOLC = path.join(ROOT, 'example', '2.21', 'src', 'cfe', 'EVOLC');
+const EXAMPLE_CF = path.join(ROOT, 'example', '2.20', 'src', 'cf');
+const EXAMPLE_EVOLC = path.join(ROOT, 'example', '2.20', 'src', 'cfe', 'EVOLC');
 const TOOL = 'onecdev_repository_history';
 
 const AUTH = { user: 'Admin', passwordHash: 'd41d8cd98f00b204e9800998ecf8427e' };

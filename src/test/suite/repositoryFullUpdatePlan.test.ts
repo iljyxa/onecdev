@@ -31,9 +31,8 @@ import {
 import type { RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { fixtureUuid, writeBslFile, writeConfigurationXml, writeObjectXml } from './support/flatMetadataFixtures';
 
-const EXAMPLE_2_21_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const EXAMPLE_2_20_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 const CONFIG_DUMP_INFO_FILE = 'ConfigDumpInfo.xml';
 
 function byName(left: string, right: string): number {
@@ -252,7 +251,7 @@ suite('RepositoryFullUpdateMetrics', () => {
   });
 });
 
-suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', () => {
+suite('RepositoryFullUpdatePlan — реальные фикстуры 2.20 CF', () => {
   const roots: string[] = [];
   teardown(() => { roots.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })); });
 
@@ -264,8 +263,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
   }
 
   test('холодный план: один проход по проекту и выгрузке, все файлы прочитаны, ConfigDumpInfo не в плане', async () => {
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-cold-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-cold-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-cold-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-cold-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const expectedProject = withoutDumpInfo(listTreeFiles(projectDir));
@@ -337,8 +336,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
   });
 
   test('изменённая единица ConfigDumpInfo: хешируется только она; write/conflict-write/noop и dirty forceConflict', async () => {
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unit-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unit-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unit-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unit-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const expectedProject = withoutDumpInfo(listTreeFiles(projectDir));
@@ -423,8 +422,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
   });
 
   test('добавленная/удалённая единица: write/delete/conflict-delete, классификация added/modified/deleted', async () => {
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-addremove-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-addremove-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-addremove-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-addremove-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const beforeProject = withoutDumpInfo(listTreeFiles(projectDir));
@@ -507,8 +506,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
   });
 
   test('локальные правка/добавление/удаление и двоичный файл; localEntries по всем файлам проекта', async () => {
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-local-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-local-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-local-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-local-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const expectedProject = withoutDumpInfo(listTreeFiles(projectDir));
@@ -581,8 +580,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
 
   test('неподдерживаемые файлы: baselineHash из statIndex, fallback старого индекса и keep-local', async function () {
     this.timeout(15000);
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const relHelp = 'Catalogs/Валюты/Ext/Help/ru.html';
@@ -689,8 +688,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
 
   test('неподдерживаемые файлы: добавление, удаление и молчаливые write/delete', async function () {
     this.timeout(15000);
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-change-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-change-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-change-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-change-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const relHelp = 'Catalogs/Валюты/Ext/Help/ru.html';
@@ -729,8 +728,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(deletedEntry.localHash, null);
     assert.strictEqual(deletedEntry.baseHash, first.dumpHashes[relHelp]);
 
-    const cleanProject = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-silent-project-');
-    const cleanDump = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-silent-dump-');
+    const cleanProject = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-silent-project-');
+    const cleanDump = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-silent-dump-');
     const cleanTarget = cfTarget(cleanProject);
     const cleanFirst = await planRepositoryFullUpdate(optionsFor(cleanTarget, cleanProject, cleanDump, nowMs));
     const cleanKey = buildScopeKey('cf', cleanProject, '');
@@ -757,8 +756,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
     assert.strictEqual(writeEntry.localHash, cleanFirst.dumpHashes[relHelp]);
     assert.strictEqual(writeEntry.repositoryHash, computeFileHash(path.join(cleanDump, relHelp)));
 
-    const deleteProject = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-delete-project-');
-    const deleteDump = copyFixture(EXAMPLE_2_21_CF, 'v8-full-unsupported-delete-dump-');
+    const deleteProject = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-delete-project-');
+    const deleteDump = copyFixture(EXAMPLE_2_20_CF, 'v8-full-unsupported-delete-dump-');
     const deleteTarget = cfTarget(deleteProject);
     const deleteFirst = await planRepositoryFullUpdate(optionsFor(deleteTarget, deleteProject, deleteDump, nowMs));
     const deleteKey = buildScopeKey('cf', deleteProject, '');
@@ -787,8 +786,8 @@ suite('RepositoryFullUpdatePlan — реальные фикстуры 2.21 CF', 
 
   test('tombstone неподдерживаемого файла сохраняет baseline в localEntries и даёт конфликт удаления', async function () {
     this.timeout(15000);
-    const projectDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-tombstone-project-');
-    const dumpDir = copyFixture(EXAMPLE_2_21_CF, 'v8-full-tombstone-dump-');
+    const projectDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-tombstone-project-');
+    const dumpDir = copyFixture(EXAMPLE_2_20_CF, 'v8-full-tombstone-dump-');
     const target = cfTarget(projectDir);
     const nowMs = Date.now() + 3_600_000;
     const relDeleted = 'Catalogs/Валюты/Ext/Help/ru.html';

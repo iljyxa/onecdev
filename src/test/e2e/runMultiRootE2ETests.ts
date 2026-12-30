@@ -36,7 +36,7 @@ function writeFolderSettings(projectRoot: string, settings: Record<string, unkno
 
 function prepareFixture(): { readonly root: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-multi-root-e2e-'));
-  const exampleRoot = path.resolve(__dirname, '../../../example/2.21/src');
+  const exampleRoot = path.resolve(__dirname, '../../../example/2.20/src');
   const folderSettings: Readonly<Record<string, Record<string, unknown>>> = {
     'project-a': {
       'onecdev.agent.autoStart': false,

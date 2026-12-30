@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { OneCdFile, OneCdFormatError, readBlobChain } from '../../infra/repository/onecd/OneCdFile';
-import { EXAMPLE_CF_221, LOCK_FIXTURE_VERSIONS, lockFixturePath, readRun } from './support/repositoryLockFixtures';
+import { EXAMPLE_CF_220, LOCK_FIXTURE_VERSIONS, lockFixturePath, readRun } from './support/repositoryLockFixtures';
 
 /**
  * Постраничное чтение файла хранилища 1CD (формат 8.3.8) на реальных файлах платформ
@@ -77,7 +77,7 @@ suite('OneCdFile — ошибки чтения', () => {
   });
 
   test('чужой файл (Configuration.xml) → not-1cd', async () => {
-    await expectFormatError(OneCdFile.open(path.join(EXAMPLE_CF_221, 'Configuration.xml')), 'not-1cd');
+    await expectFormatError(OneCdFile.open(path.join(EXAMPLE_CF_220, 'Configuration.xml')), 'not-1cd');
   });
 
   test('файл короче заголовка → not-1cd', async () => {

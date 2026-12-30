@@ -17,7 +17,7 @@ import {
  * Корпусные гейты канона порядка свойств в `<Properties>` КОРНЕВОГО объекта
  * (`ROOT_PROPERTY_ORDER`).
  *
- * Правило снято с эталона `example/` (2.20 cf, 2.21 cf, 2.21 cfe/EVOLC) сканом
+ * Правило снято с эталона `example/2.20` (cf и cfe/EVOLC) сканом
  * КОНТРПРИМЕРОВ по прямым детям `<Properties>` корня — 48 видов авторского корпуса, ни одного
  * противоречия между файлами: общая надпоследовательность существует. Порядок
  * 2.20 — подпоследовательность 2.21, поэтому оси версии формата нет.
@@ -30,72 +30,74 @@ import {
  */
 
 /**
- * Число файлов-корней по видам (по корневому тегу XML), обе генерации + cfe.
+ * Число файлов-корней по видам (по корневому тегу XML), базовый корпус 2.20 (cf + cfe/EVOLC).
  * Пин защищает гейты от вырождения: если обход корпуса сломается или корпус
  * подменят, гейт «0 контрпримеров» стал бы вакуумным зелёным, а не проверкой.
  * Замер снят с корпуса форка (платформенная выгрузка `example/`); `Form`/`Template` —
  * дескрипторы форм и макетов (тоже корни `<MetaDataObject>`), а не корень выгрузки.
  */
 const EXPECTED_FILES_BY_XML_ROOT: Readonly<Record<string, number>> = {
-  AccountingRegister: 2,
-  AccumulationRegister: 6,
-  Bot: 2,
-  BusinessProcess: 2,
-  CalculationRegister: 2,
-  Catalog: 38,
-  ChartOfAccounts: 2,
-  ChartOfCalculationTypes: 2,
-  ChartOfCharacteristicTypes: 2,
-  CommandGroup: 2,
-  CommonAttribute: 2,
-  CommonCommand: 2,
-  CommonForm: 2,
-  CommonModule: 10,
-  CommonPicture: 2,
-  CommonTemplate: 2,
-  Configuration: 3,
-  Constant: 2,
-  Cube: 2,
-  DataProcessor: 3,
-  DefinedType: 2,
-  DimensionTable: 4,
-  Document: 10,
-  DocumentJournal: 3,
-  Enum: 2,
-  EventSubscription: 2,
-  ExchangePlan: 2,
-  ExternalDataSource: 2,
-  FilterCriterion: 2,
-  Form: 15,
-  FunctionalOption: 2,
-  FunctionalOptionsParameter: 2,
-  HTTPService: 6,
-  InformationRegister: 8,
-  IntegrationService: 2,
-  Language: 3,
-  Recalculation: 2,
-  Report: 7,
-  Role: 7,
-  ScheduledJob: 2,
-  SessionParameter: 6,
-  SettingsStorage: 2,
-  Style: 2,
-  StyleItem: 2,
-  Subsystem: 10,
-  Table: 2,
-  Task: 2,
-  Template: 23,
-  WebService: 4,
-  WebSocketClient: 2,
-  XDTOPackage: 2,
-
+  AccountingRegister: 1,
+  AccumulationRegister: 3,
+  Bot: 1,
+  BusinessProcess: 1,
+  CalculationRegister: 1,
+  Catalog: 23,
+  ChartOfAccounts: 1,
+  ChartOfCalculationTypes: 1,
+  ChartOfCharacteristicTypes: 1,
+  CommandGroup: 1,
+  CommonAttribute: 1,
+  CommonCommand: 1,
+  CommonForm: 1,
+  CommonModule: 5,
+  CommonPicture: 1,
+  CommonTemplate: 1,
+  Configuration: 2,
+  Constant: 1,
+  Cube: 1,
+  DataProcessor: 2,
+  DefinedType: 1,
+  DimensionTable: 2,
+  Document: 5,
+  DocumentJournal: 2,
+  Enum: 1,
+  EventSubscription: 1,
+  ExchangePlan: 1,
+  ExternalDataSource: 1,
+  FilterCriterion: 1,
+  Form: 11,
+  FunctionalOption: 1,
+  FunctionalOptionsParameter: 1,
+  HTTPService: 3,
+  InformationRegister: 4,
+  IntegrationService: 1,
+  Language: 2,
+  Recalculation: 1,
+  Report: 4,
+  Role: 4,
+  ScheduledJob: 1,
+  SessionParameter: 3,
+  SettingsStorage: 1,
+  Style: 1,
+  StyleItem: 1,
+  Subsystem: 6,
+  Table: 1,
+  Task: 1,
+  Template: 12,
+  WebService: 2,
+  WebSocketClient: 1,
+  XDTOPackage: 1,
 };
 
 /**
- * Ключи таблицы, которым корпус форка не нашёл примера у своего вида. Таблица снята автором с
- * большого корпуса, и отсутствие примера здесь — пробел нашего корпуса (стандартные реквизиты
- * платформа пишет только при отличии от умолчания; нумераторов, цветов палитры и WS-ссылок в нём
- * нет вовсе), а не ошибка строки. Список пинится: новый ключ без подтверждения корпусом падает.
+ * Ключи таблицы, которым базовый корпус форка 2.20 не нашёл примера у своего вида. Таблица снята
+ * с большого корпуса (обеих генераций), и отсутствие примера в 2.20 — либо пробел корпуса
+ * (стандартные реквизиты платформа пишет только при отличии от умолчания; нумераторов, цветов
+ * палитры и WS-ссылок в 2.20 нет вовсе), либо свойство, появившееся только в 2.21 и подтверждённое
+ * компактным набором отличий и тестами формата (Auxiliary*, UseInInterfaceCompatibilityMode,
+ * AuxiliaryVariantForm). Список пинится в порядке строк таблицы: новый ключ без подтверждения
+ * падает.
  */
 const UNCONFIRMED_BY_FORK_CORPUS: readonly string[] = [
   'AccountingRegister.StandardAttributes',
@@ -107,8 +109,23 @@ const UNCONFIRMED_BY_FORK_CORPUS: readonly string[] = [
   'ChartOfCalculationTypes.StandardAttributes',
   'ChartOfCalculationTypes.StandardTabularSections',
   'ChartOfCharacteristicTypes.StandardAttributes',
+  'CommonForm.UseInInterfaceCompatibilityMode',
   'CommonPicture.ObjectBelonging',
   'CommonPicture.ExtendedConfigurationObject',
+  'configuration.AuxiliaryReportForm',
+  'configuration.AuxiliaryReportVariantForm',
+  'configuration.AuxiliaryReportSettingsForm',
+  'configuration.AuxiliaryDynamicListSettingsForm',
+  'configuration.AuxiliaryDataHistoryChangeHistoryForm',
+  'configuration.AuxiliaryDataHistoryVersionDataForm',
+  'configuration.AuxiliaryDataHistoryVersionDifferencesForm',
+  'configuration.AuxiliaryCollaborationSystemUsersChoiceForm',
+  'configuration.MainClientApplicationWindowInterfaceVariant',
+  'configuration.ClientApplicationTheme',
+  'configuration.ClientApplicationWindowsOpenVariant',
+  'configuration.Caption',
+  'configuration.ShortCaption',
+  'configuration.Version85InterfaceMigrationMode',
   'Document.StandardAttributes',
   'DocumentJournal.StandardAttributes',
   'DocumentNumerator.Name',
@@ -123,11 +140,13 @@ const UNCONFIRMED_BY_FORK_CORPUS: readonly string[] = [
   'Enum.ExtendedConfigurationObject',
   'Enum.StandardAttributes',
   'ExchangePlan.StandardAttributes',
+  'Form.UseInInterfaceCompatibilityMode',
   'InformationRegister.StandardAttributes',
   'PaletteColor.Name',
   'PaletteColor.Synonym',
   'PaletteColor.Comment',
   'PaletteColor.Color',
+  'Report.AuxiliaryVariantForm',
   'StyleItem.ObjectBelonging',
   'StyleItem.ExtendedConfigurationObject',
   'Task.StandardAttributes',
@@ -157,7 +176,7 @@ suite('Порядок свойств корня — гейты по эталон
     skipWithoutCorpus(this);
   });
 
-  test('прямой гейт: ни один файл корпуса не нарушает порядок таблицы (0 контрпримеров по всем видам и трём корням)', function () {
+  test('прямой гейт: ни один файл корпуса не нарушает порядок таблицы (0 контрпримеров по всем видам базового корпуса 2.20)', function () {
     this.timeout(300_000);
     const order = requirePropertyOrder();
     const violations = new Map<string, { count: number; example: string }>();
@@ -356,7 +375,9 @@ suite('Порядок свойств корня — гейты по эталон
       }
     }
     assert.deepStrictEqual(nested.slice(0, 20), []);
-    assert.ok(checkedChildren >= 4436, 'обход корпуса выродился: проверено подозрительно мало свойств');
+    // Базовый корпус 2.20 (cf и cfe) даёт 2384 прямых свойства; порог страхует от
+    // тихого обнуления обхода.
+    assert.ok(checkedChildren >= 2000, 'обход корпуса выродился: проверено подозрительно мало свойств');
   });
 
   test('collectPropertyBlocks на корне выгрузки видит ровно те же прямые дети, что и nesting-aware скан', function () {

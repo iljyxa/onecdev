@@ -19,8 +19,8 @@ import { skipWithoutCorpus } from './support/corpus';
  */
 
 const OSTATKI_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Reports', 'ОстаткиТоваровНаСкладах', 'Forms', 'ФормаОтчета', 'Ext', 'Form.xml');
-const RASHODY_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Documents', 'РасходыПриИмпорте', 'Forms', 'ФормаДокумента', 'Ext', 'Form.xml');
-const POLZOVATELI_CFE_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC', 'Catalogs', 'Пользователи', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
+const RASHODY_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Documents', 'РасходыПриИмпорте', 'Forms', 'ФормаДокумента', 'Ext', 'Form.xml');
+const POLZOVATELI_CFE_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC', 'Catalogs', 'Пользователи', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
 
 /** Курируемый список форм-носителей 11 новых видов полей (см. бриф задачи). */
 const NEW_FIELD_CARRIER_FORMS: readonly { readonly tag: string; readonly formPath: string }[] = [
@@ -30,12 +30,12 @@ const NEW_FIELD_CARRIER_FORMS: readonly { readonly tag: string; readonly formPat
   { tag: 'FormattedDocumentField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Catalogs', 'Товары', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml') },
   { tag: 'ProgressBarField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Catalogs', 'ХранимыеФайлы', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml') },
   { tag: 'PlannerField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Catalogs', 'Встречи', 'Forms', 'Календарь', 'Ext', 'Form.xml') },
-  { tag: 'TextDocumentField', formPath: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'CommonForms', 'ПредпросмотрЧека', 'Ext', 'Form.xml') },
-  { tag: 'TrackBarField', formPath: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'CommonForms', 'АЛКОВыборМасштаба', 'Ext', 'Form.xml') },
-  { tag: 'PDFDocumentField', formPath: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'CommonForms', 'ПодписаниеДокументов', 'Ext', 'Form.xml') },
-  { tag: 'GeographicalSchemaField', formPath: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Documents', 'Событие', 'Forms', 'ФормаЕдиногоПросмотраВложений', 'Ext', 'Form.xml') },
-  { tag: 'GraphicalSchemaField', formPath: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Documents', 'Событие', 'Forms', 'ФормаЕдиногоПросмотраВложений', 'Ext', 'Form.xml') },
-  { tag: 'GraphicalSchemaField (запасной носитель)', formPath: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'DataProcessors', 'КартаМаршрутаБизнесПроцесса', 'Forms', 'Форма', 'Ext', 'Form.xml') },
+  { tag: 'TextDocumentField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'CommonForms', 'ПредпросмотрЧека', 'Ext', 'Form.xml') },
+  { tag: 'TrackBarField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'CommonForms', 'АЛКОВыборМасштаба', 'Ext', 'Form.xml') },
+  { tag: 'PDFDocumentField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'CommonForms', 'ПодписаниеДокументов', 'Ext', 'Form.xml') },
+  { tag: 'GeographicalSchemaField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Documents', 'Событие', 'Forms', 'ФормаЕдиногоПросмотраВложений', 'Ext', 'Form.xml') },
+  { tag: 'GraphicalSchemaField', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Documents', 'Событие', 'Forms', 'ФормаЕдиногоПросмотраВложений', 'Ext', 'Form.xml') },
+  { tag: 'GraphicalSchemaField (запасной носитель)', formPath: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'DataProcessors', 'КартаМаршрутаБизнесПроцесса', 'Forms', 'Форма', 'Ext', 'Form.xml') },
 ];
 
 const ALL_11_NEW_TAGS = [
@@ -52,7 +52,6 @@ const ALL_11_NEW_TAGS = [
 function buildRegressionFormList(): readonly string[] {
   const corpus = [
     ...findAllFormXmlFiles(path.join(EXAMPLE_ROOT, '2.20', 'src')),
-    ...findAllFormXmlFiles(path.join(EXAMPLE_ROOT, '2.21', 'src')),
   ];
   const carriers = [...new Set(NEW_FIELD_CARRIER_FORMS.map((c) => c.formPath))];
   return [...new Set([...corpus, RASHODY_FORM, ...carriers])].filter((formPath) => fs.existsSync(formPath)).sort();
@@ -126,7 +125,7 @@ suite('FormValidateService — T-9: регресс «ноль ложных ср�
 
   for (const formPath of buildRegressionFormList()) {
     test(`0 Duplicate-ошибок: ${shortLabel(formPath)}`, () => {
-      // Предупреждения (WARN) намеренно игнорируются — версия формы 2.21 в
+      // Предупреждения (WARN) намеренно игнорируются — версия формы 2.20 в
       // эталонах даёт WARN по смежной причине, это не предмет этой задачи.
       const result = service.validate({ formPath, detailed: false });
       const dupLines = result.lines.filter((l) => l.includes('Duplicate'));
@@ -157,7 +156,7 @@ suite('FormValidateService — T-10: гейт по 11 новым тегам на
 });
 
 suite('FormValidateService — T-12: точный контракт сообщений по каждому пространству', () => {
-  const FORM_XMLNS_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.21">\n';
+  const FORM_XMLNS_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.20">\n';
 
   test('element: "Duplicate element id=205: \'КолонкаТовар\' <ColumnGroup> and \'ПолеТовар\' <InputField>"', () => {
     const xml = FORM_XMLNS_HEAD +
@@ -317,7 +316,7 @@ suite('FormValidateService — T-13/T-14: OK-строки, счётчики, det
 });
 
 suite('FormValidateService — T-15: инвариант maxErrors/stopped', () => {
-  const FORM_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.21">\n';
+  const FORM_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.20">\n';
 
   /**
    * Строит форму РОВНО с `dupCount` дублирующимися элементами (id="1" у
@@ -423,7 +422,7 @@ suite('FormValidateService — T-17: защитные guard-ветки', () => {
 });
 
 suite('FormValidateService — секция 2 (AutoCommandBar): обе ветки отклонения', () => {
-  const FORM_XMLNS_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.21">\n';
+  const FORM_XMLNS_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.20">\n';
 
   test('тег <AutoCommandBar> отсутствует в документе вовсе → "AutoCommandBar element missing", проверка не останавливает прогон', () => {
     const xml = FORM_XMLNS_HEAD +
@@ -468,7 +467,7 @@ suite('FormValidateService — секция 2 (AutoCommandBar): обе ветк�
 });
 
 suite('FormValidateService — секция 9 (MainAttribute): ветка нескольких основных реквизитов', () => {
-  const FORM_XMLNS_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.21">\n';
+  const FORM_XMLNS_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.20">\n';
 
   test('два реквизита с <MainAttribute>true</MainAttribute> → "Multiple MainAttribute=true (2 found, expected 0 or 1)"', () => {
     const xml = FORM_XMLNS_HEAD +

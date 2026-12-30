@@ -90,7 +90,7 @@ suite('AgentOperationService', function () {
         const name = kind === 'cf' ? 'Основная' : 'EVOLC';
         const target = { kind, name, extensionName: name, rootPath: path.join(root, 'src', kind) };
         const workspace = new AgentWorkspaceService(root).ensureWorkspace(kind === 'cf' ? kind : 'cfe-EVOLC', target);
-        fs.copyFileSync(path.resolve(__dirname, '../../../example/2.21/src', kind === 'cf' ? 'cf' : 'cfe/EVOLC', 'Configuration.xml'),
+        fs.copyFileSync(path.resolve(__dirname, '../../../example/2.20/src', kind === 'cf' ? 'cf' : 'cfe/EVOLC', 'Configuration.xml'),
           path.join(workspace.targetDir, 'Configuration.xml'));
         const service = new AgentOperationService(root, new FakeTransportFactory(new FakeTransport()));
         const events: OperationProgress[] = [];

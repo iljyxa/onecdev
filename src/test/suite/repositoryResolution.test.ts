@@ -25,7 +25,7 @@ import { resolveRepositoryPendingDecision } from '../../ui/commands/repository/R
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const NOW = new Date('2024-01-01T00:00:00.000Z');
 const CATALOG = 'Справочники.Валюты';
 const UNIT = 'Справочник.Валюты';
@@ -191,7 +191,7 @@ function catalogXmlRel(): string {
 }
 
 suite('RepositoryResolution — слияние конфликтов без повторного CLI', function () {
-  // setup/teardown копируют и удаляют реальную фикстуру example/2.21/src/cf; на Windows
+  // setup/teardown копируют и удаляют реальную фикстуру example/2.20/src/cf; на Windows
   // под нагрузкой параллельных шардов копирование может превысить дефолтные 2 с Mocha.
   this.timeout(15_000);
   let harness: Harness;

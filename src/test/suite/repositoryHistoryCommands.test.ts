@@ -19,14 +19,14 @@ import { type FakeWebviewPanelFactory, installFakeWebviewPanels } from './suppor
 
 /**
  * Команды «История хранилища» (корень) и «История в хранилище» (объект) (#117): узел дерева →
- * область панели. Настоящие RepositoryService над копиями example/2.21/src/cf и EVOLC, настоящие
+ * область панели. Настоящие RepositoryService над копиями example/2.20/src/cf и EVOLC, настоящие
  * сервис истории и провайдер; подменены панель (headless-хост) и сессия — «не подключено», чтобы
  * панель не ходила в сеть. Ожидаемый uuid — из ConfigDumpInfo.xml копии, независимо от production-кода.
  */
 
 const ROOT = path.resolve(__dirname, '../../../');
-const EXAMPLE_CF = path.join(ROOT, 'example', '2.21', 'src', 'cf');
-const EXAMPLE_EVOLC = path.join(ROOT, 'example', '2.21', 'src', 'cfe', 'EVOLC');
+const EXAMPLE_CF = path.join(ROOT, 'example', '2.20', 'src', 'cf');
+const EXAMPLE_EVOLC = path.join(ROOT, 'example', '2.20', 'src', 'cfe', 'EVOLC');
 
 function secrets(): SecretStore {
   const map = new Map<string, string>();

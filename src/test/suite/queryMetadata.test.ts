@@ -18,8 +18,8 @@ import { validateQueryDocument } from '../../domain/query/QueryValidation';
 import { ONE_C_TYPE_NAMES } from '../../infra/repository/RepositoryObjectNames';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 
-const CF_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const CF_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const CFE_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 function typedProperty(name: string, types: readonly string[], extra = ''): string {
   const typeTags = types.map((type) => `<v8:Type>${type}</v8:Type>`).join('');
@@ -188,7 +188,7 @@ suite('Конструктор запросов 1С: метаданные и вы
     }
   });
 
-  test('таблицы и поля example/2.21/src/cf', () => {
+  test('таблицы и поля example/2.20/src/cf', () => {
     const tables = service.listTables(CF_ROOT);
     const names = tables.map((table) => table.name);
     assert.ok(names.includes('Справочник.Контрагенты'));
@@ -518,7 +518,7 @@ suite('Конструктор запросов 1С: метаданные и вы
     }
   });
 
-  test('example/2.21/src/cf: виртуальные таблицы, типы полей, схема и группы', () => {
+  test('example/2.20/src/cf: виртуальные таблицы, типы полей, схема и группы', () => {
     const tables = service.listTables(CF_ROOT);
     const byName = new Map(tables.map((table) => [table.name, table]));
     assert.ok(byName.has('РегистрСведений.КурсыВалют.СрезПоследних'));

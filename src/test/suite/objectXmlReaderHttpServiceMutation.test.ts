@@ -18,7 +18,7 @@ import { skipWithoutCorpus } from './support/corpus';
  * ищет только в ВЕРХНЕУРОВНЕВОМ `<ChildObjects>` объекта, а `Method` лежит
  * глубже, во вложенном `<ChildObjects>` шаблона.
  */
-const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/HTTPServices/ServiceEntry.xml');
+const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/HTTPServices/ServiceEntry.xml');
 
 function copyDonor(): { root: string; xmlPath: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-http-mutation-'));

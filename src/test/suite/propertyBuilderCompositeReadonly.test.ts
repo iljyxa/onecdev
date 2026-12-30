@@ -14,7 +14,7 @@ import { TypeRegistryService } from '../../ui/views/properties/TypeRegistryServi
 import { skipWithoutCorpus } from './support/corpus';
 
 const CATALOG_XML_PATH = path.resolve(__dirname, '../../../example/2.20/src/cf/Catalogs/Контрагенты.xml');
-const NIL_CATALOG_XML_PATH = path.resolve(__dirname, '../../../example/2.21/src/cf/Catalogs/АвтоматическиеСкидки.xml');
+const NIL_CATALOG_XML_PATH = path.resolve(__dirname, '../../../example/2.20/src/cf/Catalogs/АвтоматическиеСкидки.xml');
 
 /** Пустые составные теги хранятся самозакрытыми и по форме не отличаются от пустой строки. */
 const EMPTY_COMPOSITE_KEYS = ['LinkByType', 'ChoiceParameterLinks', 'ChoiceParameters'];

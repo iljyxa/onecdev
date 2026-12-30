@@ -34,7 +34,7 @@ function valueOf(elementXml: string, key: string): string {
 }
 
 /** Минимальный корень объекта вида с `<Properties>`; `version` — опционально. */
-function objectXml(kind: string, properties: string, version: string | null = '2.21'): string {
+function objectXml(kind: string, properties: string, version: string | null = '2.20'): string {
   const versionAttr = version === null ? '' : ` version="${version}"`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"${versionAttr}>\n\t<${kind} uuid="00000000-0000-0000-0000-000000000000">\n\t\t<Properties>\n\t\t\t<Name>Тест</Name>\n${properties}\t\t</Properties>\n\t</${kind}>\n</MetaDataObject>\n`;
 }
@@ -84,7 +84,7 @@ suite('Состав стандартных реквизитов домена = �
 });
 
 suite('Шаблон Catalog — сверка с корпусом', () => {
-  const borrowedCatalog = path.join(EXAMPLE_GENERATIONS.cfe21, 'Catalogs', 'ев_РабочийПроцесс.xml');
+  const borrowedCatalog = path.join(EXAMPLE_GENERATIONS.cfe20, 'Catalogs', 'ев_РабочийПроцесс.xml');
   suiteSetup(function () {
     skipWithoutCorpus(this, borrowedCatalog);
   });
@@ -192,12 +192,12 @@ suite('detectObjectXmlFormatVersion — корпус', () => {
 });
 
 suite('ObjectXmlReader — стандартные реквизиты нового объекта без блока', () => {
-  test('сгенерированный Catalog 2.21 без блока перечисляет все стандартные реквизиты вида', () => {
+  test('сгенерированный Catalog 2.20 без блока перечисляет все стандартные реквизиты вида', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-sa-reader-'));
     try {
       fs.writeFileSync(
         path.join(configRoot, 'Configuration.xml'),
-        '<?xml version="1.0" encoding="utf-8"?>\n<MetaDataObject version="2.21">\n\t<Configuration>\n\t\t<Properties>\n\t\t\t<Name>Тест</Name>\n\t\t</Properties>\n\t\t<ChildObjects/>\n\t</Configuration>\n</MetaDataObject>',
+        '<?xml version="1.0" encoding="utf-8"?>\n<MetaDataObject version="2.20">\n\t<Configuration>\n\t\t<Properties>\n\t\t\t<Name>Тест</Name>\n\t\t</Properties>\n\t\t<ChildObjects/>\n\t</Configuration>\n</MetaDataObject>',
         'utf-8'
       );
       const created = new MetadataXmlCreator().addRootObject({ configRoot, kind: 'Catalog', name: 'Тест' });

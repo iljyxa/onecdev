@@ -14,8 +14,8 @@ import type { ProjectId } from '../../../ui/workspace/ProjectContext';
 import type { GitApiLike } from '../../../ui/git/gitExtensionApi';
 import { createMapSecretStore } from './projectSecrets';
 
-export const EXAMPLE_CF_221 = path.resolve(__dirname, '../../../../example/2.21/src/cf');
-export const EXAMPLE_CFE_EVOLC_221 = path.resolve(__dirname, '../../../../example/2.21/src/cfe/EVOLC');
+export const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../../example/2.20/src/cf');
+export const EXAMPLE_CFE_EVOLC_220 = path.resolve(__dirname, '../../../../example/2.20/src/cfe/EVOLC');
 export const EXTENSION_ROOT_FOR_TESTS = path.resolve(__dirname, '../../../../');
 
 export function createTempProject(
@@ -26,10 +26,10 @@ export function createTempProject(
   const root = path.join(parent, name);
   fs.mkdirSync(root, { recursive: true });
   if (options.cf !== false) {
-    fs.cpSync(EXAMPLE_CF_221, path.join(root, 'src', 'cf'), { recursive: true });
+    fs.cpSync(EXAMPLE_CF_220, path.join(root, 'src', 'cf'), { recursive: true });
   }
   if (options.cfe) {
-    fs.cpSync(EXAMPLE_CFE_EVOLC_221, path.join(root, 'src', 'cfe', 'EVOLC'), { recursive: true });
+    fs.cpSync(EXAMPLE_CFE_EVOLC_220, path.join(root, 'src', 'cfe', 'EVOLC'), { recursive: true });
   }
   return root;
 }

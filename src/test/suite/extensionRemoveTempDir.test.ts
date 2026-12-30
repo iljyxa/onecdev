@@ -12,7 +12,7 @@ import { configurationProcessPort } from '../../ui/commands/ext/ExtensionCommand
  * и наполняется реальными файлами выгрузки.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 suite('ExtensionCommandRunner — removeTempDir (issue #104)', () => {
   const roots: string[] = [];

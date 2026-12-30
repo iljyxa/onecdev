@@ -160,8 +160,7 @@ suite('Контракт узла формы на корпусе example/ (T1, cf
   // EVOLC содержит формы объектов. Эталонов общих форм в нём пока нет.
   const scopes: readonly { readonly label: string; readonly root: string; readonly kind: 'cf' | 'cfe'; readonly commonFormsOptional?: boolean }[] = [
     { label: '2.20 cf', root: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf'), kind: 'cf' },
-    { label: '2.21 cf', root: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf'), kind: 'cf' },
-    { label: '2.21 cfe EVOLC', root: path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC'), kind: 'cfe', commonFormsOptional: true },
+    { label: '2.20 cfe EVOLC', root: path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC'), kind: 'cfe', commonFormsOptional: true },
   ];
 
   for (const scope of scopes) {

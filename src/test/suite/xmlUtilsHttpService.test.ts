@@ -8,7 +8,7 @@ import {
 } from '../../infra/xml/XmlUtils';
 import { skipWithoutCorpus } from './support/corpus';
 
-const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/HTTPServices/ServiceEntry.xml');
+const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/HTTPServices/ServiceEntry.xml');
 
 /**
  * `extractMethodXmlFromUrlTemplate` — симметричный двойник

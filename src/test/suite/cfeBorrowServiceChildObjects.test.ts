@@ -11,10 +11,10 @@ import { extractNestingAwareBlock, findChildMetaElementRange, findNestingAwareEl
  * для них не находили `<ChildObjects>` и молча ничего не регистрировали, возвращая
  * `alreadyBorrowed: false`. Состав теперь берётся из `META_TYPES[kind].childTags`, а невозможность
  * регистрации — исключение до записи файлов. #84 сверяет реальные заимствования
- * из Конфигуратора, выгруженные платформой 8.5.1 в формат 2.21.
+ * из Конфигуратора, выгруженные платформой 8.3.27 в формат 2.20.
  */
 
-const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example/2.21/src');
+const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example/2.20/src');
 const CF_DIR = path.join(EXAMPLE_ROOT, 'cf');
 const EVOLC_DIR = path.join(EXAMPLE_ROOT, 'cfe', 'EVOLC');
 

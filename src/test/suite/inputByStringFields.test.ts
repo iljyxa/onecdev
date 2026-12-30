@@ -20,8 +20,8 @@ import { EXAMPLE_GENERATIONS, skipWithoutCorpus } from './support/corpus';
  * измерения и ресурса — из собственного `<Indexing>`.
  */
 
-const BANKS = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs/Банки.xml');
-const RATES = path.join(EXAMPLE_GENERATIONS.cf21, 'InformationRegisters/КурсыВалют.xml');
+const BANKS = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs/Банки.xml');
+const RATES = path.join(EXAMPLE_GENERATIONS.cf20, 'InformationRegisters/КурсыВалют.xml');
 
 suite('isInputByStringFieldIndexed (#145)', () => {
   suiteSetup(function () {

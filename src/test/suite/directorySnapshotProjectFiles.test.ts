@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { collectSnapshotProjectFiles } from '../../infra/agent/DirectorySnapshot';
 
-const EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 /**
  * Набор файлов проекта, затронутых заменой каталога выгрузкой (подавление перезагрузки дерева и
@@ -60,6 +60,8 @@ suite('collectSnapshotProjectFiles (#135)', () => {
       'Catalogs/Склады/Templates/ев_Макет/Ext/Template.xml',
       'Catalogs/ев_РабочийПроцесс.xml',
       'Catalogs/ев_РабочийПроцесс/Ext/ObjectModule.bsl',
+      'Catalogs/ев_РабочийПроцесс/Forms/ФормаЭлемента.xml',
+      'Catalogs/ев_РабочийПроцесс/Forms/ФормаЭлемента/Ext/Form.xml',
       'ConfigDumpInfo.xml',
       'Configuration.xml',
       'DataProcessors/УправлениеПользователями.xml',
@@ -77,7 +79,7 @@ suite('collectSnapshotProjectFiles (#135)', () => {
 
   test('каталога проекта ещё нет — только файлы выгрузки; выгрузки нет — пусто', () => {
     fs.rmSync(target, { recursive: true });
-    assert.strictEqual(collectSnapshotProjectFiles(source, target).length, 23);
+    assert.strictEqual(collectSnapshotProjectFiles(source, target).length, 25);
     assert.deepStrictEqual(collectSnapshotProjectFiles(path.join(root, 'нет'), path.join(root, 'тоже нет')), []);
   });
 });

@@ -17,7 +17,7 @@ import {
 import { skipWithoutCorpus } from './support/corpus';
 
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
-const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe');
+const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe');
 
 function findFirstCfeRoot(): string | null {
   if (!fs.existsSync(EXAMPLE_CFE_ROOT)) {

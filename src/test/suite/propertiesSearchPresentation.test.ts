@@ -13,8 +13,8 @@ import { EXAMPLE_GENERATIONS, skipWithoutCorpus } from './support/corpus';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 suite('Поиск и пояснения в панели свойств (#207)', () => {
-  const cf = EXAMPLE_GENERATIONS.cf21;
-  const cfe = EXAMPLE_GENERATIONS.cfe21;
+  const cf = EXAMPLE_GENERATIONS.cf20;
+  const cfe = EXAMPLE_GENERATIONS.cfe20;
   const name = 'Номенклатура';
   const cfCatalog = path.join(cf, 'Catalogs', name + '.xml');
   const cfeCatalog = path.join(cfe, 'Catalogs', name + '.xml');
@@ -67,7 +67,7 @@ suite('Поиск и пояснения в панели свойств (#207)', 
 
   test('различает собственное, унаследованное и достроенное значения без внешнего корпуса', async () => {
     const label = 'АвансовыйОтчетПрисоединенныеФайлы';
-    const fixture = path.resolve(__dirname, '../../..', 'src/test/fixtures/borrowed-object/2.21/Catalogs', label + '.xml');
+    const fixture = path.resolve(__dirname, '../../..', 'src/test/fixtures/borrowed-object/2.20/Catalogs', label + '.xml');
     const temp = createTempDir('onecdev-property-hints-');
     const extension = path.join(temp, 'cfe', 'EVOLC');
     const basedOnService = new BasedOnXmlService();

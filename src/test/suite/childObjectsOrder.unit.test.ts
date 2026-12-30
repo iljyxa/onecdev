@@ -140,7 +140,7 @@ suite('childElementBuilders.addChildToObjectXml — T-18: ветки guard-ов 
 
   test('нет <ChildObjects> в объекте → ошибка', () => {
     const xml = [
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<Catalog uuid="00000000-0000-0000-0000-000000000000">',
       '\t\t<Properties><Name>Тест</Name></Properties>',
       '\t</Catalog>',
@@ -165,7 +165,7 @@ suite('childElementBuilders.addChildToObjectXml — T-18: ветки guard-ов 
 
   test('StandardAttribute → throw (создаются платформой, не вручную)', () => {
     const xml = [
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<Catalog uuid="00000000-0000-0000-0000-000000000000">',
       '\t\t<Properties><Name>Тест</Name></Properties>',
       '\t\t<ChildObjects/>',

@@ -16,14 +16,14 @@ import { createFakeOnecExecutable } from './support/onecParamStub';
 /**
  * #113: отказ частичной загрузки в базе, привязанной к хранилищу, не должен вести к предложению
  * полной загрузки — платформа отклоняет её всегда. Журналы `/Out` в фикстурах сняты с 8.5.1.1529:
- * файловая база, созданная из `example/2.21/src/cf` и помещённая в файловое хранилище, без захватов;
+ * файловая база, созданная из `example/2.20/src/cf` и помещённая в файловое хранилище, без захватов;
  * частичная загрузка `Catalogs/Номенклатура.xml` и полная загрузка выгрузки.
  */
 const ROOT = path.resolve(__dirname, '../../../');
 const FIXTURES = path.join(ROOT, 'src/test/fixtures/partial-load-refusal');
 const NOT_LOCKED_OUT = path.join(FIXTURES, 'not-locked-8.5.1.txt');
 const IN_REPOSITORY_OUT = path.join(FIXTURES, 'configuration-in-repository-8.5.1.txt');
-const EXAMPLE_21 = path.join(ROOT, 'example/2.21/src');
+const EXAMPLE_21 = path.join(ROOT, 'example/2.20/src');
 
 function readOut(filePath: string): string {
   return fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '');

@@ -25,8 +25,8 @@ suite('McpDebugSources', () => {
     temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'onec-mcp-debug-sources-')));
     root = path.join(temp, 'cf');
     cfe = path.join(temp, 'cfe');
-    fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), root, { recursive: true });
-    fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC'), cfe, { recursive: true });
+    fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), root, { recursive: true });
+    fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC'), cfe, { recursive: true });
     tree = new MetadataTreeProvider([{ rootPath: root, kind: 'cf' }, { rootPath: cfe, kind: 'cfe' }], vscode.Uri.file(temp), path.join(temp, 'cache'));
     const paths = new McpMetadataPathService(tree);
     const overview = paths.getWorkspaceOverview();

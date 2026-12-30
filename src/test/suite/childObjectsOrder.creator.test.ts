@@ -42,7 +42,7 @@ function exportFileDeclaration(filePath: string): string {
   return text.slice(1, end);
 }
 
-function newConfigRoot(version = '2.21'): string {
+function newConfigRoot(version = '2.20'): string {
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-child-order-'));
   const configXml = [
     '<?xml version="1.0" encoding="utf-8"?>',
@@ -83,13 +83,13 @@ function createOwner(creator: MetadataXmlCreator, configRoot: string, kind: Meta
 
 suite('ChildObjects/декларация: T-3 — все генераторы XML объявляют encoding="UTF-8"', () => {
   test('buildRootObjectXml: первая строка результата — <?xml version="1.0" encoding="UTF-8"?>', () => {
-    const xml = buildRootObjectXml('Catalog', 'Тест', '2.21', BASELINE_RULESET);
+    const xml = buildRootObjectXml('Catalog', 'Тест', '2.20', BASELINE_RULESET);
     assert.strictEqual(xml.split('\n')[0], '<?xml version="1.0" encoding="UTF-8"?>');
   });
 
   test('ensureTemplateContentFiles(TextDocument): без XML-декларации (обычный текстовый файл) — не применимо, пропускаем декларацию, но файл создаётся', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-tpl-'));
-    const created = ensureTemplateContentFiles(dir, 'TextDocument', '2.21');
+    const created = ensureTemplateContentFiles(dir, 'TextDocument', '2.20');
     assert.strictEqual(created.length, 1);
   });
 
@@ -104,7 +104,7 @@ suite('ChildObjects/декларация: T-3 — все генераторы XM
   for (const { type, label } of templateTypesWithXmlDeclaration) {
     test(`ensureTemplateContentFiles(${type}): ${label} — первая строка "<?xml ... encoding=\\"UTF-8\\"?>"`, () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-tpl-'));
-      const created = ensureTemplateContentFiles(dir, type, '2.21');
+      const created = ensureTemplateContentFiles(dir, type, '2.20');
       const xmlFile = created.find((f) => f.endsWith('.xml'));
       assert.ok(xmlFile, `${type}: не создан описательный .xml`);
       assert.strictEqual(exportFileDeclaration(xmlFile), '<?xml version="1.0" encoding="UTF-8"?>');
@@ -359,7 +359,7 @@ suite('ChildObjects: T-6 — вставка относительно сущес�
   });
 
   test('DocumentJournal (реальный файл из example/): новая Форма встаёт ПОСЛЕ всех существующих Column', function () {
-    const dirRoot = path.resolve(__dirname, '../../../example/2.21/src/cf/DocumentJournals');
+    const dirRoot = path.resolve(__dirname, '../../../example/2.20/src/cf/DocumentJournals');
     if (!fs.existsSync(dirRoot)) {
       this.skip();
       return;
@@ -400,7 +400,7 @@ suite('ChildObjects: T-7 — консервативный режим (владе
     const destXml = path.join(destDir, 'Тест.xml');
     const legacy = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<FutureKind uuid="11111111-1111-1111-1111-111111111111">',
       '\t\t<Properties>',
       '\t\t\t<Name>Тест</Name>',
@@ -486,7 +486,7 @@ suite('ChildObjects: T-8 — на легаси-файле с неканонич�
     const destXml = path.join(destDir, 'Легаси.xml');
     const legacy = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<Catalog uuid="11111111-1111-1111-1111-111111111111">',
       '\t\t<Properties>',
       '\t\t\t<Name>Легаси</Name>',
@@ -537,7 +537,7 @@ suite('ChildObjects: T-9 — BOM и EOL сохраняются при встав
   function buildFixture(bom: boolean, eol: '\n' | '\r\n'): string {
     const lines = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<Catalog uuid="11111111-1111-1111-1111-111111111111">',
       '\t\t<Properties>',
       '\t\t\t<Name>Тест</Name>',

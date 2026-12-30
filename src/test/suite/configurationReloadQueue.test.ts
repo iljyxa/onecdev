@@ -49,7 +49,7 @@ suite('ConfigurationReloadQueue #282', () => {
       try {
         const rootPath = path.join(project, 'src', 'cf');
         const entries = [{ kind: 'cf' as const, rootPath }];
-        fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), rootPath, { recursive: true });
+        fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), rootPath, { recursive: true });
         const file = path.join(rootPath, 'Catalogs', extension === 'xml' ? 'Банки.xml' : 'Module.bsl');
         const published: number[] = [];
         const invalidated: string[][] = [];

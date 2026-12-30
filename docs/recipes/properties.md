@@ -20,8 +20,8 @@
   заполненности значения (пустой `<DefaultForm/>` доказывает существование свойства), «0 примеров» у вида без
   экземпляров в корпусе — вакуумный ноль, не доказательство отсутствия → корпусный гейт обеих осей
   (`formPropertyKeysCorpus.test.ts`: каждый ключ таблицы есть в эталоне и ни один формовый тег эталона не
-  потерян; сшивка с `META_TYPES`) → при новом виде проверить обе генерации формата (`example/2.20` и
-  `example/2.21`, cf и cfe; ось версии — `Auxiliary*` в 2.20 может отсутствовать) → секция «Формы»
+  потерян; сшивка с `META_TYPES`) → при новом виде проверить базовый корпус 2.20 (`example/2.20`, cf и cfe;
+  ось версии — `Auxiliary*` в 2.20 может отсутствовать, 2.21 добавляет их в компактном наборе отличий) → секция «Формы»
   проставляется через `applyFormPropertySection`, заголовок — только `FORM_PROPERTY_SECTION`
   (`propertyKeyOrder.ts`), литерал `'Формы'` не дублировать (webview сравнивает его в
   `PropertiesView.vue`, страж — `formSectionContract.test.ts`).
@@ -40,6 +40,6 @@
   `CONTROLLED_PROPERTY_KEYS` (позиция — по месту в `xs:sequence` схемы 1С, список остаётся единой
   надпоследовательностью всех наблюдаемых в эталонах порядков) → значение по умолчанию в
   `DEFAULT_VALUES` (или в `defaults` конкретной пары, если оно зависит от владельца) → тест на реальном
-  объекте из `example/2.20`+`example/2.21` (запись через `normalizeTypedFieldPropertiesAfterTypeChange`
+  объекте из `example/2.20` (запись через `normalizeTypedFieldPropertiesAfterTypeChange`
   в `infra/xml/TypedFieldPropertyRules.ts`, панель свойств через `getDisplayTypedFieldPropertyKeys`,
   `validate_metadata` с кодом `property-not-allowed`).

@@ -21,7 +21,7 @@ const CF_ROOT = path.join(EXTENSION_ROOT, 'example', '2.20', 'src', 'cf');
 const CATALOG_XML = path.join(CF_ROOT, 'Catalogs', 'Валюты.xml');
 const ENTRIES: readonly ConfigEntry[] = [
   { kind: 'cf', rootPath: CF_ROOT },
-  { kind: 'cfe', rootPath: path.join(EXTENSION_ROOT, 'example', '2.21', 'src', 'cfe', 'EVOLC') },
+  { kind: 'cfe', rootPath: path.join(EXTENSION_ROOT, 'example', '2.20', 'src', 'cfe', 'EVOLC') },
 ];
 
 function makeNode(nodeKind: NodeKind, contextValue: string, xmlPath: string | null = CATALOG_XML): MetadataNode {

@@ -35,7 +35,7 @@ export interface AddToolsHarness {
   call(toolName: string, args: Record<string, unknown>): Promise<CallToolResult>;
 }
 
-export function createAddToolsHarness(version = '2.21'): AddToolsHarness {
+export function createAddToolsHarness(version = '2.20'): AddToolsHarness {
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-add-harness-'));
   fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), [
     '<?xml version="1.0" encoding="utf-8"?>',

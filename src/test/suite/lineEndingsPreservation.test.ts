@@ -19,7 +19,7 @@ interface MixedEolFixture {
   readonly relPath: string;
 }
 
-/** Те же 6 реальных фикстур со смешанным EOL, что и в dataCompositionSchemaMixedEol.test.ts. */
+/** Три логические фикстуры со смешанным EOL в базовом 2.20 и компактном наборе отличий 2.21. */
 const MIXED_EOL_FIXTURES: readonly MixedEolFixture[] = [
   { version: '2.20', relPath: 'Reports/Пользователи/Templates/ОсновнаяСхемаКомпоновкиДанных/Ext/Template.xml' },
   { version: '2.20', relPath: 'Reports/ПраваДоступа/Templates/МакетПараметров/Ext/Template.xml' },

@@ -460,7 +460,7 @@ suite('MCP-инструменты форм: ветки ошибок (T8)', () =>
 });
 
 suite('MCP-инструменты форм на реальном расширении EVOLC (T4, CFE, read-only)', () => {
-  const evolc = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC');
+  const evolc = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC');
 
   suiteSetup(function () {
     if (!hasFormCorpus() || !fs.existsSync(evolc)) {

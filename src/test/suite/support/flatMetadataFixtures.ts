@@ -24,7 +24,7 @@ function minimalConfigurationXml(uuid: string, name: string): string {
   // существующих фикстурах (metadataMutationServiceSupport.test.ts) — чтобы
   // не триггерить no-irregular-whitespace, но сохранить реальный BOM 1С.
   return `\uFEFF<?xml version="1.0" encoding="UTF-8"?>
-<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.21">
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
   <Configuration uuid="${uuid}">
     <Properties>
       <Name>${name}</Name>
@@ -37,7 +37,7 @@ function minimalConfigurationXml(uuid: string, name: string): string {
 
 function minimalObjectXml(tag: string, name: string, uuid: string): string {
   return `\uFEFF<?xml version="1.0" encoding="UTF-8"?>
-<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.21">
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
   <${tag} uuid="${uuid}">
     <Properties>
       <Name>${name}</Name>
@@ -97,7 +97,7 @@ export const SUPPORT_BIN_CODE = { locked: 0, editable: 1, removed: 2 } as const;
 
 /**
  * Шапка поставщика и числовой хвост записей — взяты буквально из реального
- * `example/2.21/src/cf/Ext/ParentConfigurations.bin` (та же поставка, что и в
+ * `example/2.20/src/cf/Ext/ParentConfigurations.bin` (та же поставка, что и в
  * `example/2.20`): `{6,<флаг>,<vendorCount>,<uuid1>,<copyMatches>,<uuid2>,
  * "<версия>","<поставщик>","<имя>",<declaredCount>,<записи>,<хвост>}`. Смысл
  * `<uuid1>`/`<uuid2>`/хвоста для тестов не важен — они лишь должны сохранять

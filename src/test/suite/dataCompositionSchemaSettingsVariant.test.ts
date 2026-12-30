@@ -31,7 +31,7 @@ import { EXAMPLE_GENERATIONS, skipWithoutCorpus } from './support/corpus';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const ROUNDTRIP_FIXTURE = path.join(ROOT, 'src/test/fixtures/dcs-settings-variant/zapasy-variant-roundtrip-8.5.1.xml');
-const GENERATIONS = [['2.20', EXAMPLE_GENERATIONS.cf20], ['2.21', EXAMPLE_GENERATIONS.cf21]] as const;
+const GENERATIONS = [['2.20', EXAMPLE_GENERATIONS.cf20]] as const;
 const ZAPASY = 'Reports/Запасы/Templates/ОсновнаяСхемаКомпоновкиДанных/Ext/Template.xml';
 const POLZOVATELI = 'Reports/Пользователи/Templates/ОсновнаяСхемаКомпоновкиДанных/Ext/Template.xml';
 const PRAVA = 'Reports/ПраваДоступа/Templates/МакетПараметров/Ext/Template.xml';
@@ -434,9 +434,6 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
       const generated = variantBlocks(fs.readFileSync(outputPath, 'utf-8'))[0];
       const real = variantBlocks(fs.readFileSync(path.join(cfRoot, POLZOVATELI), 'utf-8'))[0];
       assert.strictEqual(settingsBody(generated), settingsBody(real));
-      if (generation === '2.21') {
-        assert.strictEqual(settingsBlock(generated), settingsBlock(real));
-      }
     });
   }
 
@@ -463,7 +460,7 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
   });
 
   test('add-dataParameter «Период = …» на «Запасах»: секция после selection перед структурой, значение отбрасывается, userSettingID детерминирован', () => {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, ZAPASY);
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, ZAPASY);
     const templatePath = copyTemplate(source);
     const result = service.edit({ templatePath, operation: 'add-dataParameter', value: 'Период = 2020-01-01' });
     assert.strictEqual(result.changedFiles.length, 1);
@@ -651,7 +648,7 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
   });
 
   test('--variant ПоСкладам: правится только второй вариант, секция встаёт перед структурой', () => {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, ZAPASY);
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, ZAPASY);
     const templatePath = copyTemplate(source);
     service.edit({ templatePath, operation: 'add-order', value: 'Склад', variant: 'ПоСкладам' });
     const before = variantBlocks(fs.readFileSync(source, 'utf-8'));
@@ -670,7 +667,7 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
   });
 
   test('add-filter двумя значениями и remove-filter одного: секция остаётся со вторым элементом', () => {
-    const templatePath = copyTemplate(path.join(EXAMPLE_GENERATIONS.cf21, ZAPASY));
+    const templatePath = copyTemplate(path.join(EXAMPLE_GENERATIONS.cf20, ZAPASY));
     service.edit({ templatePath, operation: 'add-filter', value: 'Номенклатура = _ ;; Склад = _' });
     service.edit({ templatePath, operation: 'remove-filter', value: 'Номенклатура' });
     const settings = settingsBlock(variantBlocks(fs.readFileSync(templatePath, 'utf-8'))[0]);
@@ -702,7 +699,7 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
   });
 
   test('add-variant добавляет вариант в формате платформы', () => {
-    const templatePath = copyTemplate(path.join(EXAMPLE_GENERATIONS.cf21, PRAVA));
+    const templatePath = copyTemplate(path.join(EXAMPLE_GENERATIONS.cf20, PRAVA));
     service.edit({ templatePath, operation: 'add-variant', value: 'Новый [Новый вариант]' });
     const info = service.info({ templatePath });
     assert.deepStrictEqual(info.variants[1], { name: 'Новый', title: 'Новый вариант', selection: [], filters: [], order: [] });
@@ -710,11 +707,11 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
   });
 
   suite('редактор варианта: граничные формы XML', () => {
-    const prava = (): string => fs.readFileSync(path.join(EXAMPLE_GENERATIONS.cf21, PRAVA), 'utf-8');
+    const prava = (): string => fs.readFileSync(path.join(EXAMPLE_GENERATIONS.cf20, PRAVA), 'utf-8');
     const realSettings = (): string => /<dcsset:settings [^>]*>[\s\S]*?<\/dcsset:settings>/.exec(prava())?.[0] ?? '';
 
     test('несуществующий вариант — предупреждение, файл не меняется', () => {
-      const result = service.edit({ templatePath: copyTemplate(path.join(EXAMPLE_GENERATIONS.cf21, ZAPASY)), operation: 'add-order', value: 'Склад', variant: 'Нет' });
+      const result = service.edit({ templatePath: copyTemplate(path.join(EXAMPLE_GENERATIONS.cf20, ZAPASY)), operation: 'add-order', value: 'Склад', variant: 'Нет' });
       assert.deepStrictEqual([result.changedFiles, result.warnings], [[], ['Вариант настроек не найден: Нет.']]);
     });
 

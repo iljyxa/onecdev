@@ -18,10 +18,10 @@
  *
  * Дерево строится РЕАЛЬНЫМ `MetadataTreeProvider` над двумя настоящими
  * фикстурами из `example/` (а не над одним корнем `findConfigurations`,
- * специально ЧТОБЫ не тянуть в тест циклопический `example/2.21/src/cf`,
+ * специально ЧТОБЫ не тянуть в тест циклопический `example/2.20/src/cf`,
  * 44 000+ XML-объектов — время его полного разбора несопоставимо с задачей
  * теста): `example/2.20/src/cf` (612 объектов, полноценная основная
- * конфигурация, но БЕЗ расширений в комплекте) и `example/2.21/src/cfe/EVOLC`
+ * конфигурация, но БЕЗ расширений в комплекте) и `example/2.20/src/cfe/EVOLC`
  * (68 объектов, полноценное расширение). `ConfigEntry` — это просто
  * `{kind, rootPath}` (`domain/Configuration.ts`), ничто не требует, чтобы обе
  * записи жили под одним корнем выгрузки — комбинация двух настоящих фикстур
@@ -46,7 +46,7 @@ import { skipWithoutCorpus } from './support/corpus';
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
 const CF_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cf');
-const CFE_EVOLC_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const CFE_EVOLC_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 const DUMP_COMMAND_ID = 'onecdev.dumpConfigurationToCf';
 const LOAD_COMMAND_ID = 'onecdev.loadConfigurationFromCf';

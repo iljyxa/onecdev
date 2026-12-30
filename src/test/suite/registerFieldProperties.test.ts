@@ -22,7 +22,7 @@ import {
 import { ENUM_OPTIONS } from '../../infra/xml/PropertySchema';
 import { skipWithoutCorpus } from './support/corpus';
 
-const EXAMPLE_CF_2_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_2_20 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 const STRING_TYPE = [
   '<v8:Type>xs:string</v8:Type>',
@@ -175,7 +175,7 @@ suite('registerFieldProperties — состав свойств полей рег
       fs.mkdirSync(path.join(root, 'InformationRegisters'), { recursive: true });
       const xmlPath = path.join(root, 'InformationRegisters', 'ее_БезТипа.xml');
       fs.writeFileSync(xmlPath, [
-        '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">',
+        '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">',
         '\t<InformationRegister uuid="99999999-9999-9999-9999-999999999999">',
         '\t\t<Properties>',
         '\t\t\t<Name>ее_БезТипа</Name>',
@@ -216,7 +216,7 @@ suite('registerFieldProperties — состав свойств полей рег
     fs.mkdirSync(path.join(root, 'EventSubscriptions'), { recursive: true });
     const subscriptionPath = path.join(root, 'EventSubscriptions', 'ПриЗаписи.xml');
     fs.writeFileSync(subscriptionPath, [
-      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
       '\t<EventSubscription uuid="77777777-7777-7777-7777-777777777777">',
       '\t\t<Properties>',
       '\t\t\t<Name>ПриЗаписи</Name>',
@@ -229,7 +229,7 @@ suite('registerFieldProperties — состав свойств полей рег
     fs.mkdirSync(path.join(root, 'CommonCommands'), { recursive: true });
     const commandPath = path.join(root, 'CommonCommands', 'Печать.xml');
     fs.writeFileSync(commandPath, [
-      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
       '\t<CommonCommand uuid="88888888-8888-8888-8888-888888888888">',
       '\t\t<Properties>',
       '\t\t\t<Name>Печать</Name>',
@@ -570,7 +570,7 @@ suite('registerFieldProperties — проверка принадлежности
     const constantPath = path.join(root, 'Constants', 'Аудитор.xml');
     fs.writeFileSync(constantPath, [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
       '\t<Constant uuid="44444444-4444-4444-4444-444444444444">',
       '\t\t<Properties>',
       '\t\t\t<Name>Аудитор</Name>',
@@ -583,7 +583,7 @@ suite('registerFieldProperties — проверка принадлежности
     const catalogPath = path.join(root, 'Catalogs', 'Товары.xml');
     fs.writeFileSync(catalogPath, [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+      '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
       '\t<Catalog uuid="55555555-5555-5555-5555-555555555555">',
       '\t\t<Properties>',
       '\t\t\t<Name>Товары</Name>',
@@ -635,9 +635,9 @@ function readReferenceElementXml(xmlPath: string, tag: string): string {
   return element[0];
 }
 
-/** Ключи свойств первого подходящего поля из реальной выгрузки example/2.21. */
+/** Ключи свойств первого подходящего поля из реальной выгрузки example/2.20. */
 function readReferenceFieldKeys(relativePath: string, tag: 'Attribute' | 'Dimension' | 'Resource'): string[] {
-  const xml = fs.readFileSync(path.join(EXAMPLE_CF_2_21, relativePath), 'utf-8');
+  const xml = fs.readFileSync(path.join(EXAMPLE_CF_2_20, relativePath), 'utf-8');
   const element = new RegExp(`<${tag} uuid[^>]*>([\\s\\S]*?)</${tag}>`).exec(xml);
   if (!element) {
     return [];
@@ -664,7 +664,7 @@ function isSubsequence(candidate: readonly string[], source: readonly string[]):
 }
 
 function takeFixtureObjects(folder: string, limit: number): string[] {
-  const dir = path.join(EXAMPLE_CF_2_21, folder);
+  const dir = path.join(EXAMPLE_CF_2_20, folder);
   if (!fs.existsSync(dir)) {
     return [];
   }
@@ -704,7 +704,7 @@ function writeRegisterXml(
   const xmlPath = path.join(dir, `${name}.xml`);
   fs.writeFileSync(xmlPath, [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">',
     `\t<${kind} uuid="22222222-2222-2222-2222-222222222222">`,
     '\t\t<Properties>',
     `\t\t\t<Name>${name}</Name>`,

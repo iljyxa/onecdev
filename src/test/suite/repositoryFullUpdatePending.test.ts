@@ -26,7 +26,7 @@ import { planRepositoryFullUpdate, type FullUpdatePlanResult } from '../../infra
 import { getRepositoryPendingDir } from '../../infra/repository/RepositoryTempCleanup';
 import { bumpConfigDumpInfoVersion } from './support/configDumpInfoFixture';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const NOW = new Date('2030-01-01T00:00:00.000Z');
 const NOW_MS = NOW.getTime();
 const HOUR = 60 * 60 * 1000;

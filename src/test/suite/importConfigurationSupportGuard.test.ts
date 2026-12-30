@@ -47,7 +47,7 @@ function makeConfigDir(bin: { copyFrom: string } | { text: string } | undefined)
 }
 
 suite('SupportImportGuard.mainConfigurationImportBlockReason (issue #19)', () => {
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.20'] as const) {
     test(`example/${version}: на поддержке, флаг «изменения запрещены» = 0 → импорт не запрещается`, () => {
       assert.ok(fs.existsSync(path.join(EXAMPLE_CF_ROOTS[version], 'Ext', 'ParentConfigurations.bin')));
 
@@ -156,7 +156,7 @@ suite('import-configuration: проверка поддержки перед за
   });
 
   test('основная конфигурация, реальный .bin с флагом = 0 → загрузка передаётся Конфигуратору', async () => {
-    const realBin = path.join(EXAMPLE_CF_ROOTS['2.21'], 'Ext', 'ParentConfigurations.bin');
+    const realBin = path.join(EXAMPLE_CF_ROOTS['2.20'], 'Ext', 'ParentConfigurations.bin');
     await withDesignerStub({ copyFrom: realBin }, async ({ configDir, designerArgsOf, baseArgs }) => {
       const exitCode = await importConfiguration({ ...baseArgs, Target: 'cf' });
 

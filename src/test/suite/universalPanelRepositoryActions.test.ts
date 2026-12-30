@@ -15,7 +15,7 @@ import { collectNodeActions } from '../../ui/views/universal/nodeContextMenu';
  */
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
-const CATALOG_XML = path.join(EXTENSION_ROOT, 'example', '2.21', 'src', 'cf', 'Catalogs', 'Контрагенты.xml');
+const CATALOG_XML = path.join(EXTENSION_ROOT, 'example', '2.20', 'src', 'cf', 'Catalogs', 'Контрагенты.xml');
 
 const extensionUri = vscode.Uri.file(EXTENSION_ROOT);
 

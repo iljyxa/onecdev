@@ -21,8 +21,8 @@
  * и остальные внешние по отношению к guard'у сервисы — записывающие стабы;
  * реальный смысл проверки — что при занятом guard соответствующие runner'ы
  * НЕ вызываются, а не бизнес-логика самих runner'ов (она уже покрыта другими
- * suite). Пути узлов — реальные фикстуры `example/2.21/src/cf` и
- * `example/2.21/src/cfe/EVOLC`.
+ * suite). Пути узлов — реальные фикстуры `example/2.20/src/cf` и
+ * `example/2.20/src/cfe/EVOLC`.
  *
  * Issue #39 — команды `importConfigurations`/`updateChangedConfigurations`
  * возвращают явный `ConfigurationCommandOutcome` вместо `boolean`. Запуск
@@ -80,8 +80,8 @@ import {
 } from '../../ui/commands/repository/RepositoryCommandRunner';
 import type { RepositoryFullUpdateResult } from '../../ui/commands/repository/RepositoryFullUpdate';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 // Имена — реальный <Name> из Configuration.xml соответствующей фикстуры
 // (readConfigName/parseConfigXml), а не метка узла дерева (та отдельно

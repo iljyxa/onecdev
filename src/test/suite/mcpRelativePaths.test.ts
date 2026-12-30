@@ -22,8 +22,8 @@ import { createTestProjectSecretStorage } from './support/projectSecrets';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example');
-const EXAMPLE_CF_21 = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf');
-const EXAMPLE_CFE_EVOLC = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC');
+const EXAMPLE_CF_21 = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf');
+const EXAMPLE_CFE_EVOLC = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC');
 
 type ToolHandler = (args: Record<string, unknown>) => unknown;
 

@@ -9,7 +9,7 @@ import { pathKey } from '../../infra/fs/PathKey';
 import { createMapSecretStore } from './support/projectSecrets';
 import type { ProjectSharedServices } from '../../ui/workspace/ProjectContextRuntime';
 import {
-  EXAMPLE_CF_221,
+  EXAMPLE_CF_220,
   createCountingHooks,
   createTempProject,
   createTestProjectRuntime,
@@ -265,7 +265,7 @@ suite('ProjectContextRuntime — изоляция двух папок-проек
     const parent = makeTempParent('onecdev-cf-only-');
     const root = path.join(parent, 'cf-only');
     const cfRoot = path.join(root, 'src', 'cf');
-    fs.cpSync(EXAMPLE_CF_221, cfRoot, { recursive: true });
+    fs.cpSync(EXAMPLE_CF_220, cfRoot, { recursive: true });
     execFileSync('git', ['init', '--quiet', root]);
     const hooks = createCountingHooks();
     const { runtime } = createTestProjectRuntime(root, { hooks, storageRoot: path.join(parent, 'storage') });

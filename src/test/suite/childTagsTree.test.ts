@@ -45,7 +45,7 @@ function newConfigRoot(): string {
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-childtags-tree-'));
   fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), [
     '<?xml version="1.0" encoding="utf-8"?>',
-    '<MetaDataObject version="2.21">',
+    '<MetaDataObject version="2.20">',
     '\t<Configuration>',
     '\t\t<Properties><Name>Тест</Name><Synonym/></Properties>',
     '\t\t<ChildObjects/>',

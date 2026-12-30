@@ -324,7 +324,7 @@ suite('DataCompositionSchemaService — байт-golden характеризац
     assert.deepStrictEqual(info.lines, expectedLines);
   });
 
-  test('edit — цепочка add-field/modify-field/add-parameter/rename-parameter/reorder-parameters на реальной выгрузке example/2.21 (Reports/ПраваДоступа): полный байтовый эталон после каждого шага', function () {
+  test('edit — цепочка add-field/modify-field/add-parameter/rename-parameter/reorder-parameters на реальной выгрузке example/2.20 (Reports/ПраваДоступа): полный байтовый эталон после каждого шага', function () {
     // Тест работает на эталоне `example/` (не в git) — без корпуса пропускается.
     skipWithoutCorpus(this);
     // Реальная выгрузка 1С с BOM + CRLF: сохранение обоих через
@@ -345,7 +345,7 @@ suite('DataCompositionSchemaService — байт-golden характеризац
     // стилю заполнения (см. LineEndings.ts).
     const fixture = path.resolve(
       __dirname,
-      '../../../example/2.21/src/cf/Reports/ПраваДоступа/Templates/МакетПараметров/Ext/Template.xml'
+      '../../../example/2.20/src/cf/Reports/ПраваДоступа/Templates/МакетПараметров/Ext/Template.xml'
     );
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-golden-skd-edit-'));
     const destDir = path.join(root, 'МакетПараметров', 'Ext');
@@ -407,7 +407,7 @@ suite('DataCompositionSchemaService — байт-golden характеризац
       + '\t\t\t\t<v8:content>ПраваДоступа</v8:content>' + '\r\n'
       + '\t\t\t</v8:item>' + '\r\n'
       + '\t\t</dcsset:presentation>' + '\r\n'
-      + '\t\t<dcsset:settings xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">' + '\r\n'
+      + '\t\t<dcsset:settings xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">' + '\r\n'
       + '\t\t\t<dcsset:filter>' + '\r\n'
       + '\t\t\t\t<dcsset:item xsi:type="dcsset:FilterItemComparison">' + '\r\n'
       + '\t\t\t\t\t<dcsset:left xsi:type="dcscor:Field">Пользователь</dcsset:left>' + '\r\n'
@@ -501,7 +501,7 @@ suite('DataCompositionSchemaService — байт-golden характеризац
       + '\t\t\t\t<v8:content>ПраваДоступа</v8:content>' + '\r\n'
       + '\t\t\t</v8:item>' + '\r\n'
       + '\t\t</dcsset:presentation>' + '\r\n'
-      + '\t\t<dcsset:settings xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">' + '\r\n'
+      + '\t\t<dcsset:settings xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">' + '\r\n'
       + '\t\t\t<dcsset:filter>' + '\r\n'
       + '\t\t\t\t<dcsset:item xsi:type="dcsset:FilterItemComparison">' + '\r\n'
       + '\t\t\t\t\t<dcsset:left xsi:type="dcscor:Field">Пользователь</dcsset:left>' + '\r\n'
@@ -591,7 +591,7 @@ suite('DataCompositionSchemaService — байт-golden характеризац
       + '\t\t\t\t<v8:content>ПраваДоступа</v8:content>' + '\r\n'
       + '\t\t\t</v8:item>' + '\r\n'
       + '\t\t</dcsset:presentation>' + '\r\n'
-      + '\t\t<dcsset:settings xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">' + '\r\n'
+      + '\t\t<dcsset:settings xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">' + '\r\n'
       + '\t\t\t<dcsset:filter>' + '\r\n'
       + '\t\t\t\t<dcsset:item xsi:type="dcsset:FilterItemComparison">' + '\r\n'
       + '\t\t\t\t\t<dcsset:left xsi:type="dcscor:Field">Пользователь</dcsset:left>' + '\r\n'
@@ -714,12 +714,12 @@ suite('DataCompositionSchemaService — байт-golden характеризац
     assert.strictEqual(afterReorder, expectedAfterReorder);
   });
 
-  test('info: полный эталон buildInfoLines (mode=full) на реальной выгрузке example/2.21 (Reports/ПраваДоступа) без предварительных edit', function () {
+  test('info: полный эталон buildInfoLines (mode=full) на реальной выгрузке example/2.20 (Reports/ПраваДоступа) без предварительных edit', function () {
     // Тест работает на эталоне `example/` (не в git) — без корпуса пропускается.
     skipWithoutCorpus(this);
     const fixture = path.resolve(
       __dirname,
-      '../../../example/2.21/src/cf/Reports/ПраваДоступа/Templates/МакетПараметров/Ext/Template.xml'
+      '../../../example/2.20/src/cf/Reports/ПраваДоступа/Templates/МакетПараметров/Ext/Template.xml'
     );
     const service = new DataCompositionSchemaService();
     const info = service.info({ templatePath: fixture, mode: 'full' });

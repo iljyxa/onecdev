@@ -39,7 +39,7 @@ import { skipWithoutCorpus } from './support/corpus';
 // (фиксируем именно ветвление вызова, а не режим поддержки).
 const BANKS_XML_PATH = path.resolve(
   __dirname,
-  '../../../example/2.21/src/cf/Catalogs/Банки.xml'
+  '../../../example/2.20/src/cf/Catalogs/Банки.xml'
 );
 const BANKS_ATTRIBUTE_NAME = 'КоррСчет';
 const BANKS_ATTRIBUTE_UUID = uuidOfAttribute(fs.readFileSync(BANKS_XML_PATH, 'utf-8'), BANKS_ATTRIBUTE_NAME);
@@ -50,7 +50,7 @@ const BANKS_ATTRIBUTE_UUID = uuidOfAttribute(fs.readFileSync(BANKS_XML_PATH, 'ut
 // извлекается из вложенного ChildObjects табличной части, а не с корня).
 const DISCOUNTS_XML_PATH = path.resolve(
   __dirname,
-  '../../../example/2.21/src/cf/Catalogs/АвтоматическиеСкидки.xml'
+  '../../../example/2.20/src/cf/Catalogs/АвтоматическиеСкидки.xml'
 );
 const DISCOUNTS_TABULAR_SECTION = 'ВремяПоДнямНедели';
 const DISCOUNTS_COLUMN_NAME = 'Выбран';

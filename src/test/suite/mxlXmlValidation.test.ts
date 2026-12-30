@@ -316,8 +316,7 @@ suite('Валидатор MXL Template.xml (XDTO и допустимые зна�
     const service = new MxlTemplateService();
     const roots = [
       path.resolve(__dirname, '../../../example/2.20/src/cf'),
-      path.resolve(__dirname, '../../../example/2.21/src/cf'),
-      path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC'),
+      path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC'),
       path.resolve(__dirname, '../../../example/crs/config'),
     ];
     const templates: string[] = [];
@@ -339,7 +338,9 @@ suite('Валидатор MXL Template.xml (XDTO и допустимые зна�
         walk(root);
       }
     }
-    assert.ok(templates.length >= 3, `найдено табличных макетов: ${String(templates.length)}`);
+    // В базовом корпусе 2.20 (cf/cfe) и example/crs/config — два таких макета; порог
+    // страхует от тихого обнуления обхода.
+    assert.ok(templates.length >= 2, `найдено табличных макетов: ${String(templates.length)}`);
     for (const templatePath of templates) {
       const result = service.validate({ templatePath, detailed: true });
       assert.strictEqual(result.errors, 0, `${templatePath}\n${result.lines.join('\n')}`);
@@ -409,7 +410,7 @@ suite('Валидатор MXL Template.xml (XDTO и допустимые зна�
 
   test('сервис MxlTemplateService: эталон example/ и подмена NaN', () => {
     const service = new MxlTemplateService();
-    const examplePath = path.resolve(__dirname, '../../../example/2.21/src/cf/Catalogs/Контрагенты/Templates/ЗагрузкаИзФайла/Ext/Template.xml');
+    const examplePath = path.resolve(__dirname, '../../../example/2.20/src/cf/Catalogs/Контрагенты/Templates/ЗагрузкаИзФайла/Ext/Template.xml');
     const reference = service.validate({ templatePath: examplePath, detailed: true });
     assert.strictEqual(reference.errors, 0, reference.lines.join('\n'));
     assert.ok(reference.checks > 0);

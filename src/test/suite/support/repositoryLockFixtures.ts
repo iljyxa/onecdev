@@ -32,7 +32,7 @@ export const PARTIAL_ROOT_ROOT = path.resolve(__dirname, '../../../../example/re
  */
 export const BIND_LOCKS_ROOT = path.resolve(__dirname, '../../../../example/repository/2.21-bind');
 export const REPOSITORY_TLS_DIR = path.resolve(__dirname, '../../../../example/repository/tls');
-export const EXAMPLE_CF_221 = path.resolve(__dirname, '../../../../example/2.21/src/cf');
+export const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../../example/2.20/src/cf');
 
 /** Версии платформы с файловой фикстурой (1CD + вывод отказа захвата). */
 export const LOCK_FIXTURE_VERSIONS = ['8.5.1', '8.3.27'] as const;
@@ -275,7 +275,7 @@ export interface LockWorkspace {
 }
 
 /**
- * Рабочая область с копией `example/2.21/src/cf` (её ConfigDumpInfo.xml согласован с OBJID
+ * Рабочая область с копией `example/2.20/src/cf` (её ConfigDumpInfo.xml согласован с OBJID
  * фикстуры хранилища) и, если задана, привязкой к хранилищу: пароль уходит в SecretStorage
  * тем же `saveBinding`, что и у команды «Подключить к хранилищу».
  */
@@ -283,11 +283,11 @@ export async function createLockWorkspace(binding?: RepositoryBinding, options?:
   const workspaceRoot = createTempDir('v8-lock-ws-');
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
   fs.mkdirSync(path.dirname(configRoot), { recursive: true });
-  fs.cpSync(EXAMPLE_CF_221, configRoot, { recursive: true });
+  fs.cpSync(EXAMPLE_CF_220, configRoot, { recursive: true });
   const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createMapSecretStore(), workspaceRoot), options);
   const target = service.resolveTargetByConfigRoot(configRoot);
   if (!target) {
-    throw new Error('копия example/2.21/src/cf не распознана как цель хранилища');
+    throw new Error('копия example/2.20/src/cf не распознана как цель хранилища');
   }
   if (binding) {
     await service.saveBinding(target, binding);

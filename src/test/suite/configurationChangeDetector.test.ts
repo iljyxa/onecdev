@@ -20,7 +20,7 @@ import {
 } from '../../infra/fs/ConfigurationChangeDetector';
 
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
-const EXAMPLE_CFE = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CFE = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 function scopeKeyFor(entry: ConfigEntry): string {
   const info = parseConfigXml(path.join(entry.rootPath, 'Configuration.xml'));

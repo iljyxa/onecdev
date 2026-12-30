@@ -32,13 +32,13 @@ import { cfeModuleOwnerCanonical } from '../../ui/mcp/McpPathResolvers';
  * Issue #46: MCP-мутации над Form/Template обязаны блокироваться по захвату
  * САМОЙ единицы хранилища, а не владельца (`assertNodeContentEditable`), тогда
  * как rename/remove по-прежнему адресуют владельца (`assertNodeEditable`, без
- * изменений). Фикстура — реальная временная копия `example/2.21/src/cf`
+ * изменений). Фикстура — реальная временная копия `example/2.20/src/cf`
  * (CLAUDE.md TDD п.3), настоящий `RepositoryService`, реальный MCP-каталог
  * через приватный `V8McpServer.registerTools` (образец mcpToolsCatalog.test.ts).
  */
 
-const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
 
 function createFakeSecretStore(): SecretStore {
@@ -504,7 +504,7 @@ suite('McpMutationGate.assertNodeContentEditable — матрица M1–M5 × {
  * Поддержка проверяется по владельцу и не меняется этой задачей: даже когда
  * форма M4-захвачена в хранилище, `SupportMode.Locked` на самом владельце
  * обязан блокировать содержимое формы/макета раньше репозитория. Используется
- * реальный `Ext/ParentConfigurations.bin` из `example/2.21` (собран
+ * реальный `Ext/ParentConfigurations.bin` из `example/2.20` (собран
  * `example/tools/build-supported-cf.mjs`, default="locked" — см.
  * `example/tools/support-rules.json`): каталог "ПричиныВозврата" не входит в
  * список исключений и потому Locked по умолчанию.

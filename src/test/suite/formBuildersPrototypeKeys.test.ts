@@ -9,7 +9,7 @@ suite('Генератор форм: ключи DSL с именами Object.prot
   const PROTO_NAMES = ['constructor', 'toString', 'hasOwnProperty'] as const;
 
   function build(definition: Parameters<typeof buildFormXmlFromDefinition>[0]): string {
-    return withCollectedWarnings(() => buildFormXmlFromDefinition(definition, '2.21')).result;
+    return withCollectedWarnings(() => buildFormXmlFromDefinition(definition, '2.20')).result;
   }
 
   for (const name of PROTO_NAMES) {
@@ -20,7 +20,7 @@ suite('Генератор форм: ключи DSL с именами Object.prot
 
     test(`тип реквизита «${name}» — неизвестный простой тип, а не значение из таблицы типов`, () => {
       const { result, warnings } = withCollectedWarnings(() =>
-        buildFormXmlFromDefinition({ attributes: [{ name: 'Р', type: name }] }, '2.21'));
+        buildFormXmlFromDefinition({ attributes: [{ name: 'Р', type: name }] }, '2.20'));
       assert.ok(result.includes(`<v8:Type>${name}</v8:Type>`), result);
       assert.ok(warnings.some((w) => w.includes(`Unrecognized bare type '${name}'`)), warnings.join('\n'));
     });

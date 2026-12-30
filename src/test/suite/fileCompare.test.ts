@@ -26,7 +26,7 @@ import {
 } from '../../ui/commands/fileCompare/FileCompareController';
 import type { RepositoryFileSyncDeps, RepositoryFileSyncServices } from '../../ui/commands/repository/RepositoryFileSyncShared';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const CATALOG = 'Справочник.Валюты';
 const CATALOG_XML_REL = 'Catalogs/Валюты.xml';
 const MODULE_REL = 'Catalogs/Валюты/Ext/ObjectModule.bsl';

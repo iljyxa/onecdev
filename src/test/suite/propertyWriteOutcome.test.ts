@@ -11,7 +11,7 @@ import { MetadataNode } from '../../ui/tree/TreeNode';
 
 type ModifyOptions = Parameters<ConfigurationXmlEditor['modifyObjectProperty']>[1];
 
-const CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 /** Один реальный элемент каждого вида дочернего узла, у которого есть <Properties>. */
 const TARGETS: readonly { readonly file: string; readonly options: Omit<ModifyOptions, 'propertyKey' | 'valueKind' | 'value'> }[] = [

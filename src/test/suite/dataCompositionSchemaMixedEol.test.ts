@@ -6,7 +6,7 @@ import { DataCompositionSchemaService } from '../../infra/xml/DataCompositionSch
 import { unescapeXml } from '../../infra/xml/XmlUtils';
 
 /**
- * Интеграционные тесты DataCompositionSchemaService.edit на копиях 6 реальных смешанных
+ * Интеграционные тесты DataCompositionSchemaService.edit на копиях 3 реальных смешанных
  * выгрузок 1С (BOM + CRLF-файл с голыми LF внутри `<query>`).
  * Каждый тест работает на КОПИИ фикстуры во временной папке (исходники в example/ не трогаются).
  *
@@ -19,7 +19,7 @@ import { unescapeXml } from '../../infra/xml/XmlUtils';
 const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example');
 
 interface Fixture {
-  readonly version: '2.20' | '2.21';
+  readonly version: '2.20';
   readonly report: string;
   readonly relPath: string;
   /** Число одиночных (не входящих в \r\n) переводов строк в исходной фикстуре — все они внутри <query>. */
@@ -34,8 +34,6 @@ const ПОЛЬЗОВАТЕЛИ_220: Fixture = {
   bareLfCount: 11,
   addFieldDataSet: 'НаборДанных1',
 };
-const ПОЛЬЗОВАТЕЛИ_221: Fixture = { ...ПОЛЬЗОВАТЕЛИ_220, version: '2.21' };
-
 const ПРАВАДОСТУПА_220: Fixture = {
   version: '2.20',
   report: 'ПраваДоступа',
@@ -43,8 +41,6 @@ const ПРАВАДОСТУПА_220: Fixture = {
   bareLfCount: 17,
   addFieldDataSet: 'НаборДанных1',
 };
-const ПРАВАДОСТУПА_221: Fixture = { ...ПРАВАДОСТУПА_220, version: '2.21' };
-
 const ЗАПАСЫ_220: Fixture = {
   version: '2.20',
   report: 'Запасы',
@@ -52,15 +48,10 @@ const ЗАПАСЫ_220: Fixture = {
   bareLfCount: 15,
   addFieldDataSet: 'Цены',
 };
-const ЗАПАСЫ_221: Fixture = { ...ЗАПАСЫ_220, version: '2.21' };
-
 const FIXTURES: readonly Fixture[] = [
   ПОЛЬЗОВАТЕЛИ_220,
   ПРАВАДОСТУПА_220,
   ЗАПАСЫ_220,
-  ПОЛЬЗОВАТЕЛИ_221,
-  ПРАВАДОСТУПА_221,
-  ЗАПАСЫ_221,
 ];
 
 function copyFixtureToTemp(fx: Fixture): { readonly templatePath: string; readonly original: string } {
@@ -172,9 +163,7 @@ suite('DataCompositionSchemaService.edit — сохранение смешанн
   suite('rename-parameter туда-обратно (Old => Temp => Old): файл побайтно идентичен исходнику', () => {
     const cases: readonly { readonly fixture: Fixture; readonly parameterName: string }[] = [
       { fixture: ЗАПАСЫ_220, parameterName: 'НачалоПериода' },
-      { fixture: ЗАПАСЫ_221, parameterName: 'НачалоПериода' },
       { fixture: ПРАВАДОСТУПА_220, parameterName: 'ПодробныеСведенияОПравахДоступа' },
-      { fixture: ПРАВАДОСТУПА_221, parameterName: 'ПодробныеСведенияОПравахДоступа' },
     ];
 
     for (const { fixture, parameterName } of cases) {
@@ -201,7 +190,7 @@ suite('DataCompositionSchemaService.edit — сохранение смешанн
   });
 
   suite('patch-query (Пользователи): вставка текста перед </query> — LF внутри запроса не портится, новая граница получает LF от предшествующей строки "ИЗ" (ханк k≠m, k=1)', () => {
-    for (const fx of [ПОЛЬЗОВАТЕЛИ_220, ПОЛЬЗОВАТЕЛИ_221]) {
+    for (const fx of [ПОЛЬЗОВАТЕЛИ_220]) {
       test(fx.version, () => {
         const { templatePath, original } = copyFixtureToTemp(fx);
         const service = new DataCompositionSchemaService();
@@ -227,7 +216,7 @@ suite('DataCompositionSchemaService.edit — сохранение смешанн
   });
 
   suite('set-query (ПраваДоступа): замена <query> первыми 4 строками исходного запроса — общий префикс сохраняет LF, новая граница берёт CRLF от последней замещённой строки (ханк k≠m)', () => {
-    for (const fx of [ПРАВАДОСТУПА_220, ПРАВАДОСТУПА_221]) {
+    for (const fx of [ПРАВАДОСТУПА_220]) {
       test(fx.version, () => {
         const { templatePath, original } = copyFixtureToTemp(fx);
         const service = new DataCompositionSchemaService();

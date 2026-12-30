@@ -12,13 +12,13 @@ import { createTempDir, removeTempDir } from './support/tempDirectory';
  * `kind: 'child'`/`kind: 'group'`, агрегация каталога (`kind: 'paths'` на
  * директорию), поведение при отсутствии git и при исчезновении `.git` между
  * вызовами. Все сценарии — на реальных временных git-репозиториях и реальных
- * XML-фикстурах `example/2.21/src/cf/Catalogs`, без моков git-процесса.
+ * XML-фикстурах `example/2.20/src/cf/Catalogs`, без моков git-процесса.
  */
 
-const FIXTURES_DIR = path.resolve(__dirname, '../../../example/2.21/src/cf/Catalogs');
+const FIXTURES_DIR = path.resolve(__dirname, '../../../example/2.20/src/cf/Catalogs');
 const ROLES_FIXTURE = path.join(FIXTURES_DIR, 'РолиКонтактныхЛиц.xml');
 const TABULAR_SECTION_FIXTURE = path.join(FIXTURES_DIR, 'КолонкиКалендарейСотрудников.xml');
-const HTTP_SERVICE_FIXTURE = path.resolve(__dirname, '../../../example/2.21/src/cf/HTTPServices/Chatbot.xml');
+const HTTP_SERVICE_FIXTURE = path.resolve(__dirname, '../../../example/2.20/src/cf/HTTPServices/Chatbot.xml');
 
 function git(repo: string, args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf-8' });

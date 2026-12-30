@@ -11,11 +11,11 @@ import type { SecretStore } from '../../infra/ai/AiSecretStorage';
  * Issue #55: файлы корня (`Configuration.xml`, модули и прочее содержимое `Ext/`)
  * не имеют XML объекта-владельца, и `isEditRestricted` считал их редактируемыми
  * при подключённом хранилище без захвата корня. Их захват — захват корня, как в
- * дереве (`isRootLocked`). Фикстуры — временные копии `example/2.21/src/cf` и
- * `example/2.21/src/cfe/EVOLC`.
+ * дереве (`isRootLocked`). Фикстуры — временные копии `example/2.20/src/cf` и
+ * `example/2.20/src/cfe/EVOLC`.
  */
 
-const EXAMPLE_21 = path.resolve(__dirname, '../../../example/2.21/src');
+const EXAMPLE_21 = path.resolve(__dirname, '../../../example/2.20/src');
 
 function createFakeSecretStore(): SecretStore {
   const map = new Map<string, string>();

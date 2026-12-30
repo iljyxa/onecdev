@@ -131,7 +131,7 @@ suite('formPickerOptions — сшивка с реальной выгрузкой
   }
 
   test('отчёт со своей формой получает и свои, и общие формы', function () {
-    const configRoot = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf');
+    const configRoot = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf');
     const commonForms = commonFormsOf(configRoot);
     assert.ok(commonForms.length > 0, 'в эталонной выгрузке должны быть общие формы');
     // Первый отчёт эталона с собственной формой. В корпусе форка таких отчётов нет — тест
@@ -164,7 +164,7 @@ suite('formPickerOptions — сшивка с реальной выгрузкой
   });
 
   test('константа получает непустой список из общих форм', () => {
-    const configRoot = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf');
+    const configRoot = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf');
     const commonForms = commonFormsOf(configRoot);
     assert.ok(commonForms.length > 0, 'в эталонной выгрузке должны быть общие формы');
     // Константа: собственных форм у неё не бывает вовсе — без общих список был бы пуст.
