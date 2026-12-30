@@ -36,9 +36,14 @@ let pendingToolbarMenu: { requestId: string; menu: NonNullable<typeof toolbarMen
 const toolbarItems = computed(() => toolbarMenu.value ? toolbarMenus.value[toolbarMenu.value.kind] : []);
 const activeProjectId = ref<string>(props.initialState?.projectId ?? '');
 const projects = ref<readonly UniversalProjectDto[]>([...(props.initialState?.projects ?? [])]);
+const treeGeneration = ref<number>(props.initialState?.treeGeneration ?? 0);
 
 function post(message: UiToHostMessage): void {
-  props.messageBus.send({ ...message, projectId: activeProjectId.value } as UiToHostMessage);
+  props.messageBus.send({
+    ...message,
+    projectId: activeProjectId.value,
+    treeGeneration: treeGeneration.value,
+  } as UiToHostMessage);
 }
 
 function onSelectProject(event: Event): void {
@@ -287,10 +292,17 @@ function handleHostMessage(msg: HostToUiMessage): void {
     if (state.workingSetFilter !== undefined) workingSetFilter.value = state.workingSetFilter;
     if (state.openNodeIds) openNodeIds.value = toIdMap(state.openNodeIds);
     if (state.selectedNodeId !== undefined) selectedNodeId.value = state.selectedNodeId;
+    if (typeof state.treeGeneration === 'number') {
+      if (state.treeGeneration !== treeGeneration.value) {
+        treeGeneration.value = state.treeGeneration;
+        closeContextMenu();
+      }
+    }
     if (state.rootNodes) {
       rootNodes.value = state.rootNodes as TreeNodeDto[];
-      // Полный снимок отменяет загрузки из прежнего состояния дерева.
+      // Полный снимок отменяет загрузки и открытые меню из прежнего состояния дерева.
       loadingNodeIds.value = Object.freeze({});
+      closeContextMenu();
     }
     if (state.revealNodeId) {
       const nodeId = state.revealNodeId;
@@ -317,6 +329,9 @@ function handleHostMessage(msg: HostToUiMessage): void {
   }
 
   if (msg.type === 'childrenLoaded') {
+    if (typeof msg.treeGeneration === 'number' && msg.treeGeneration !== treeGeneration.value) {
+      return;
+    }
     const updated = replaceNodeChildren(
       rootNodes.value,
       msg.nodeId,

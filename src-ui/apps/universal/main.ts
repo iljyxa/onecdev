@@ -54,6 +54,7 @@ export interface UniversalPanelState {
   readonly revealNodeId?: string;
   readonly rootNodes: readonly TreeNodeDto[];
   readonly standaloneStatus: StandaloneServerStatusDto;
+  readonly treeGeneration?: number;
   readonly projectId?: string;
   readonly projects?: readonly UniversalProjectDto[];
 }
