@@ -86,6 +86,8 @@ npm run coverage:changed # 100% patch coverage изменённого — гей
 - Перед коммитом `npm run compile` и `npm run lint` — без ошибок и предупреждений.
 - `VSCODE_TEST_VERSION`, порядок чтения окружения раннером, глобальный `coverage` —
   [project-rules.md](./docs/project-rules.md#команды).
+- Сценарные тесты (webview-контракт, цепочки на фикстурах, стенд платформы
+  `npm run test:scenario:platform`) — [scenario-tests.md](./docs/scenario-tests.md).
 
 Стек: TypeScript ≥ 5.3 strict, ES2020; VS Code API ≥ 1.85; Vite (`vite.node.config.ts` — extension и CLI,
 `vite.webview.config.ts` — Vue из `src-ui/`); Mocha + `@vscode/test-electron`, `c8`. Точки входа:

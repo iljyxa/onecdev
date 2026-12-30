@@ -1518,6 +1518,7 @@
     "pretest:e2e": "npm run build && npm run test:compile",
     "test:e2e": "node ./out/test/e2e/runE2ETests.js",
     "test:e2e:multi-root": "npm run pretest:e2e && node ./out/test/e2e/runMultiRootE2ETests.js",
+    "test:scenario:platform": "npm run test:compile && node ./out/test/scenarioPlatform/runRepositoryPlatformScenario.js",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
