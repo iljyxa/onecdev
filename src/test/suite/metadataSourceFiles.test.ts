@@ -572,7 +572,11 @@ suite('MetadataSourceFiles: файлы исходных метаданных (э
         'Catalogs/ев_РабочийПроцесс.xml',
       );
       const processList = sourceFiles.list(process);
-      assert.deepStrictEqual(processList.files.map((file) => file.relativePath), ['Catalogs/ев_РабочийПроцесс.xml']);
+      assert.deepStrictEqual(processList.files.map((file) => file.relativePath), [
+        'Catalogs/ев_РабочийПроцесс.xml',
+        'Catalogs/ев_РабочийПроцесс/Forms/ФормаЭлемента.xml',
+        'Catalogs/ев_РабочийПроцесс/Forms/ФормаЭлемента/Ext/Form.xml',
+      ]);
 
       const form = fixtureNode('Справочники.Склады.Форма.ев_ФормаЭлемента');
       const descriptor = sourceFiles.read(form, { fileKind: 'formDescriptor', limit: MAX_METADATA_FILE_LIMIT });

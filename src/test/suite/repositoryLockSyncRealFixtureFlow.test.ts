@@ -17,7 +17,7 @@ import { bumpConfigDumpInfoVersion, removeConfigDumpInfoEntry } from './support/
 
 /**
  * Сквозные сценарии `RepositoryLockSync`/`RepositoryUnlockSync` на РЕАЛЬНОЙ копии
- * `example/2.21/src/cf` (Контрагенты/Начисления/ИнтернетМагазин) через
+ * `example/2.20/src/cf` (Контрагенты/Начисления/ИнтернетМагазин) через
  * `partialDumpFixture` — issue #1, раздел 10, критерии:
  *   10.1.2 — рекурсивный захват объекта с подчинёнными единицами;
  *   10.1.3 — нерекурсивный захват объекта, изоляция подчинённых от области владельца;
@@ -33,7 +33,9 @@ import { bumpConfigDumpInfoVersion, removeConfigDumpInfoEntry } from './support/
  * состав снимков/захвата для настоящих объектов с подчинёнными единицами.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+/** Следующая версия хранилища (F4): ФормаСписка удалена, добавлена ФормаВыбора, изменён модуль ФормаЭлемента. */
+const REPO_NEXT_CF = path.resolve(__dirname, '../../../example/2.20/repo-next');
 
 function createFakeSecretStore(): SecretStore {
   const map = new Map<string, string>();
@@ -54,7 +56,7 @@ interface Harness {
   outputLines: string[];
 }
 
-// N6: копии всей example/2.21/src/cf занимают заметное место на диске — teardown
+// N6: копии всей example/2.20/src/cf занимают заметное место на диске — teardown
 // каждой suite ниже удаляет всё, что накопилось за её тесты (см. cleanupRealFixtureHarnesses).
 const createdWorkspaceRoots: string[] = [];
 
@@ -63,7 +65,7 @@ function cleanupRealFixtureHarnesses(): void {
   createdWorkspaceRoots.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
-/** Рабочая область с РЕАЛЬНОЙ копией example/2.21/src/cf (не синтетическим стабом). */
+/** Рабочая область с РЕАЛЬНОЙ копией example/2.20/src/cf (не синтетическим стабом). */
 function createRealFixtureHarness(): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-real-'));
   createdWorkspaceRoots.push(workspaceRoot);
@@ -342,82 +344,61 @@ suite('RepositoryLockSync — реальная фикстура: раздель�
 });
 
 /**
- * Р4: подчинённые, исчезнувшие из хранилища. Реальную фикстуру-«хранилище» с
- * удалённой формой синтетически не построить без изменения самого XML владельца
- * (единственный способ убрать ссылку на форму из `<ChildObjects>` — вырезать
- * строку `<Form>ФормаСписка</Form>` в КОПИИ реального `Контрагенты.xml`; сам
- * файл формы в «хранилище»-копии просто не создаётся). Это тот самый допустимый
- * минимальный случай точечной правки скопированного реального XML (нет
- * альтернативы без доступа к живому хранилищу — см. отчёт test-writer).
+ * Р4: подчинённые, исчезнувшие из хранилища. «Хранилище» — реальная следующая
+ * версия `example/2.20/repo-next` (F4): в её `Контрагенты.xml` удалена
+ * `ФормаСписка`, добавлена `ФормаВыбора` и изменён модуль `ФормаЭлемента`.
  */
 suite('RepositoryLockSync — реальная фикстура: подчинённая единица удалена из хранилища (issue #1, раздел 10, Р4)', () => {
   teardown(cleanupRealFixtureHarnesses);
 
-  function buildRepositoryStateWithoutFormaSpiska(): { root: string; dispose(): void } {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-lock-sync-repo-state-'));
-    fs.cpSync(EXAMPLE_CF, root, { recursive: true });
-    const ownerXmlPath = path.join(root, 'Catalogs', 'Контрагенты.xml');
-    const original = fs.readFileSync(ownerXmlPath, 'utf-8');
-    const withoutFormaSpiska = original.replace(/<Form>ФормаСписка<\/Form>/, '');
-    assert.notStrictEqual(withoutFormaSpiska, original, 'В реальном Контрагенты.xml обязана быть ссылка <Form>ФормаСписка</Form> — иначе фикстура не соответствует ожиданию.');
-    fs.writeFileSync(ownerXmlPath, withoutFormaSpiska, 'utf-8');
-    fs.rmSync(path.join(root, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка.xml'), { force: true });
-    return { root, dispose: () => fs.rmSync(root, { recursive: true, force: true }) };
-  }
-
   test('рекурсивная операция: удалённая в хранилище форма стирается из проекта целиком (область "tree")', async () => {
     const harness = createRealFixtureHarness();
-    const repoState = buildRepositoryStateWithoutFormaSpiska();
-    try {
-      const fixture = createPartialDumpFixture(repoState.root, harness.target.displayName);
-      // Без хеш-кэша/снимка (первый захват) удаление подчинённого, отсутствующего
-      // в отдельной "removed"-области, — законный конфликт (нет базы для сравнения);
-      // "replace" по-прежнему выполняет удаление (applyRepositoryMerge удаляет
-      // и по action:"delete", и по action:"conflict-delete" при любом choice ≠ keep-local).
-      const deps = baseDeps(fixture, { chooseConflictResolution: () => Promise.resolve('replace') });
+    const fixture = createPartialDumpFixture(REPO_NEXT_CF, harness.target.displayName);
+    // Без хеш-кэша/снимка (первый захват) удаление подчинённого, отсутствующего
+    // в отдельной "removed"-области, — законный конфликт (нет базы для сравнения);
+    // "replace" по-прежнему выполняет удаление (applyRepositoryMerge удаляет
+    // и по action:"delete", и по action:"conflict-delete" при любом choice ≠ keep-local).
+    const deps = baseDeps(fixture, { chooseConflictResolution: () => Promise.resolve('replace') });
 
-      const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Catalogs', 'Контрагенты'), true, harness.services, deps);
+    const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Catalogs', 'Контрагенты'), true, harness.services, deps);
 
-      assert.strictEqual(outcome, 'done');
-      assert.strictEqual(
-        fs.existsSync(path.join(harness.configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка.xml')),
-        false,
-        'Рекурсивная операция обязана удалить подчинённого, исчезнувшего из хранилища.'
-      );
-      // Примечание: subject.members (состав захвата) считается ДО контакта с
-      // хранилищем — по проектному XML владельца, который на момент вызова ещё
-      // ссылается на ФормаСписка, — поэтому запись в state.json для неё остаётся
-      // (сервер её тоже продолжает считать захваченной, P2-подобная асимметрия).
-      // Критерий 10.1.5 — про файлы области, а не про состав захвата.
-      fixture.disposeAll();
-    } finally {
-      repoState.dispose();
-    }
+    assert.strictEqual(outcome, 'done');
+    assert.strictEqual(
+      fs.existsSync(path.join(harness.configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка.xml')),
+      false,
+      'Рекурсивная операция обязана удалить подчинённого, исчезнувшего из хранилища.'
+    );
+    assert.strictEqual(
+      fs.existsSync(path.join(harness.configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаВыбора.xml')),
+      true,
+      'Новая ФормаВыбора из следующей версии хранилища (F4) обязана появиться в проекте.'
+    );
+    // Примечание: subject.members (состав захвата) считается ДО контакта с
+    // хранилищем — по проектному XML владельца, который на момент вызова ещё
+    // ссылается на ФормаСписка, — поэтому запись в state.json для неё остаётся
+    // (сервер её тоже продолжает считать захваченной, P2-подобная асимметрия).
+    // Критерий 10.1.5 — про файлы области, а не про состав захвата.
+    fixture.disposeAll();
   });
 
   test('нерекурсивная операция: удалённая в хранилище форма НЕ трогается, только предупреждение в журнале', async () => {
     const harness = createRealFixtureHarness();
-    const repoState = buildRepositoryStateWithoutFormaSpiska();
-    try {
-      const fixture = createPartialDumpFixture(repoState.root, harness.target.displayName);
-      const deps = baseDeps(fixture);
+    const fixture = createPartialDumpFixture(REPO_NEXT_CF, harness.target.displayName);
+    const deps = baseDeps(fixture);
 
-      const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Catalogs', 'Контрагенты'), false, harness.services, deps);
+    const outcome = await runRepositoryLockFlow(catalogNode(harness, 'Catalogs', 'Контрагенты'), false, harness.services, deps);
 
-      assert.strictEqual(outcome, 'done');
-      assert.strictEqual(
-        fs.existsSync(path.join(harness.configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка.xml')),
-        true,
-        'Нерекурсивная операция не должна трогать файлы подчинённых — сервер их не отдаёт и не захватывает.'
-      );
-      assert.ok(
-        harness.outputLines.some((line) => line.includes('в хранилище нет') && line.includes(KNOWN_FIXTURE_UNITS.kontragentyFormaSpiska)),
-        'должно быть залогировано, что подчинённый отсутствует в хранилище при нерекурсивной операции.'
-      );
-      fixture.disposeAll();
-    } finally {
-      repoState.dispose();
-    }
+    assert.strictEqual(outcome, 'done');
+    assert.strictEqual(
+      fs.existsSync(path.join(harness.configRoot, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка.xml')),
+      true,
+      'Нерекурсивная операция не должна трогать файлы подчинённых — сервер их не отдаёт и не захватывает.'
+    );
+    assert.ok(
+      harness.outputLines.some((line) => line.includes('в хранилище нет') && line.includes(KNOWN_FIXTURE_UNITS.kontragentyFormaSpiska)),
+      'должно быть залогировано, что подчинённый отсутствует в хранилище при нерекурсивной операции.'
+    );
+    fixture.disposeAll();
   });
 });
 

@@ -25,15 +25,16 @@ import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
  * полного потока (см. оговорку в `repositoryUnlockSync.test.ts` — этот файл
  * и есть тот «отдельный заход», предусмотренный там).
  *
- * Рабочая область — РЕАЛЬНАЯ копия `example/2.21/src/cf` (см. CLAUDE.md TDD
+ * Рабочая область — РЕАЛЬНАЯ копия `example/2.20/src/cf` (см. CLAUDE.md TDD
  * п.3 — только реальные фикстуры): `Справочник.Контрагенты` с формами
- * `ФормаЭлемента`/`ФормаСписка`. «Версия хранилища» для `dumpToTemp` — тоже
- * копия реального XML, при необходимости с точечной текстовой правкой (удаление
- * строки `<Form>…</Form>`) — тот же приём, что и в
- * `repositoryLockSyncRealFixtureFlow.test.ts` (Р4).
+ * `ФормаЭлемента`/`ФормаСписка` и вложенные подсистемы
+ * `Продажи → Розница → Интернет`. «Версия хранилища» для `dumpToTemp` — тоже
+ * реальные XML фикстур (`example/2.20/src/cf` и следующая версия
+ * `example/2.20/repo-next`, где `ФормаСписка` удалена).
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const REPO_NEXT_CF = path.resolve(__dirname, '../../../example/2.20/repo-next');
 
 function createFakeSecretStore(): SecretStore {
   const map = new Map<string, string>();
@@ -53,7 +54,7 @@ interface Harness {
   outputLines: string[];
 }
 
-/** Рабочая область с РЕАЛЬНОЙ копией example/2.21/src/cf. */
+/** Рабочая область с РЕАЛЬНОЙ копией example/2.20/src/cf. */
 function createHarness(): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-unlock-etalons-'));
   const configRoot = path.join(workspaceRoot, 'src', 'cf');
@@ -115,16 +116,6 @@ function legacySnapshotDir(harness: Harness, fullName: string): string {
   const scopeKey = crypto.createHash('sha1').update(`cf|${path.resolve(harness.configRoot)}|`).digest('hex');
   const fullNameHash = crypto.createHash('sha1').update(fullName).digest('hex');
   return path.join(harness.workspaceRoot, '.onecdev', 'repository', 'snapshots', scopeKey, fullNameHash);
-}
-
-/** Реальный Catalogs/Контрагенты.xml БЕЗ ссылок на формы (текстовая правка копии — не сборка XML). */
-function ownerXmlWithoutForms(): string {
-  const original = fs.readFileSync(path.join(EXAMPLE_CF, 'Catalogs', 'Контрагенты.xml'), 'utf-8');
-  const stripped = original
-    .replace(/\s*<Form>ФормаЭлемента<\/Form>/, '')
-    .replace(/\s*<Form>ФормаСписка<\/Form>/, '');
-  assert.notStrictEqual(stripped, original, 'В реальном Контрагенты.xml обязаны быть обе ссылки <Form>.');
-  return stripped;
 }
 
 const kontragenty = 'Справочник.Контрагенты';
@@ -213,11 +204,11 @@ suite('RepositoryUnlockEtalons — acquireUnlockEtalons: dumpEtalons без сн
     const harness = createHarness();
     const dumpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-unlock-etalons-dump-absent-'));
     try {
-      // "Хранилище" отдаёт владельца БЕЗ ссылки на форму — форма никогда не была
-      // выгружена сама по себе (её и не запросят следующим раундом), и ближайший
-      // найденный родитель (владелец) её не перечисляет → она отсутствует в хранилище.
+      // "Хранилище" — реальная следующая версия repo-next: в Контрагенты.xml Ф4
+      // удалила ФормаСписка, поэтому ближайший найденный родитель (владелец) её
+      // не перечисляет → она отсутствует в хранилище.
       fs.mkdirSync(path.join(dumpDir, 'Catalogs'), { recursive: true });
-      fs.writeFileSync(path.join(dumpDir, 'Catalogs', 'Контрагенты.xml'), ownerXmlWithoutForms(), 'utf-8');
+      fs.copyFileSync(path.join(REPO_NEXT_CF, 'Catalogs', 'Контрагенты.xml'), path.join(dumpDir, 'Catalogs', 'Контрагенты.xml'));
 
       const subject = buildSubject(harness, kontragenty, [kontragenty]);
       const deps = baseDeps({
@@ -226,7 +217,7 @@ suite('RepositoryUnlockEtalons — acquireUnlockEtalons: dumpEtalons без сн
 
       const result = await acquireUnlockEtalons(
         subject,
-        [kontragenty, formaElementa],
+        [kontragenty, formaSpiska],
         true,
         {},
         harness.services,
@@ -236,8 +227,8 @@ suite('RepositoryUnlockEtalons — acquireUnlockEtalons: dumpEtalons без сн
       assert.strictEqual(result.status, 'ready');
       const byName = new Map(result.objects.map((o) => [o.fullName, o]));
       assert.strictEqual(byName.get(kontragenty)?.source, 'dump');
-      assert.deepStrictEqual(byName.get(formaElementa), {
-        fullName: formaElementa, source: 'empty', depth: 'unit',
+      assert.deepStrictEqual(byName.get(formaSpiska), {
+        fullName: formaSpiska, source: 'empty', depth: 'unit',
       });
       result.dispose();
     } finally {
@@ -322,58 +313,18 @@ suite('RepositoryUnlockEtalons — decideSnapshotEtalons: сортировка b
   });
 });
 
-/**
- * ВРЕМЕННАЯ СИНТЕТИКА (issue #1, раздел 10.7, фикстура F1 — issue #48 форка):
- * реальной фикстуры вложенных подсистем (`Подсистема.A.Подсистема.B`) в `example/`
- * ещё нет. До появления F1 цепочка «непосредственный родитель тоже не найден»
- * проверяется на минимальном синтетическом дереве подсистем.
- */
-function buildSubsystemXml(name: string, refs: string[], childSubsystems: string[]): string {
-  return `<?xml version="1.0" encoding="utf-8"?>
-<MetaDataObject>
-  <Subsystem>
-    <Properties>
-      <Name>${name}</Name>
-      ${refs.length > 0
-        ? `<Content>${refs.map((ref) => `<xr:Item xsi:type="xr:MDObjectRef">${ref}</xr:Item>`).join('')}</Content>`
-        : '<Content/>'}
-    </Properties>
-    ${childSubsystems.length > 0
-      ? `<ChildObjects>${childSubsystems.map((child) => `<Subsystem>${child}</Subsystem>`).join('')}</ChildObjects>`
-      : '<ChildObjects/>'}
-  </Subsystem>
-</MetaDataObject>`;
-}
-
-suite('RepositoryUnlockEtalons — isAbsentInDumpedParent: непосредственный родитель тоже не найден (issue #1, раздел 10, Р8) (временно синтетика: ждёт фикстуру F1, issue #48)', () => {
+suite('RepositoryUnlockEtalons — isAbsentInDumpedParent: непосредственный родитель тоже не найден (issue #1, раздел 10, Р8)', () => {
   test('раунд довыгрузки родителя провалился — потомок родителя тоже не получает эталон (ветка !parent)', async () => {
     const harness = createHarness();
-    fs.mkdirSync(path.join(harness.configRoot, 'Subsystems', 'Продажи', 'Subsystems', 'Розница', 'Subsystems'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи.xml'),
-      buildSubsystemXml('Продажи', [], ['Розница']),
-      'utf-8'
-    );
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи', 'Subsystems', 'Розница', 'Розница.xml'),
-      buildSubsystemXml('Розница', [], ['Интернет']),
-      'utf-8'
-    );
-    fs.mkdirSync(path.join(harness.configRoot, 'Subsystems', 'Продажи', 'Subsystems', 'Розница', 'Subsystems', 'Интернет'), { recursive: true });
-    fs.writeFileSync(
-      path.join(harness.configRoot, 'Subsystems', 'Продажи', 'Subsystems', 'Розница', 'Subsystems', 'Интернет', 'Интернет.xml'),
-      buildSubsystemXml('Интернет', [], []),
-      'utf-8'
-    );
 
     const rozница = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Розница');
     const internet = subordinateUnitFullName(rozница, 'Subsystem', 'Интернет');
 
     const dumpDirLevel0 = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-unlock-etalons-chain-level0-'));
     try {
-      // Раунд 0 (анкер "Продажи") успешен и ссылается на "Розница".
+      // Раунд 0 (анкер "Продажи") успешен и несёт реальный XML, ссылающийся на "Розница".
       fs.mkdirSync(path.join(dumpDirLevel0, 'Subsystems'), { recursive: true });
-      fs.writeFileSync(path.join(dumpDirLevel0, 'Subsystems', 'Продажи.xml'), buildSubsystemXml('Продажи', [], ['Розница']), 'utf-8');
+      fs.copyFileSync(path.join(EXAMPLE_CF, 'Subsystems', 'Продажи.xml'), path.join(dumpDirLevel0, 'Subsystems', 'Продажи.xml'));
 
       let calls = 0;
       const deps = baseDeps({
