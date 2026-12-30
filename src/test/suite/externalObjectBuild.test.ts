@@ -14,6 +14,32 @@ import {
   installFakeBuildPlatform,
   readFakePlatformArgs,
 } from './support/fakeExternalBuildPlatform';
+import { createFakeOnecExecutable } from './support/onecParamStub';
+
+/**
+ * Фейковый Конфигуратор, который во время асинхронной сборки выполняет
+ * переданный сценарий гонки, а затем записывает staged-результат.
+ */
+function installRacingBuildPlatform(root: string, raceScript: string): void {
+  const binDir = path.join(root, '.fake-1cv8');
+  fs.mkdirSync(binDir, { recursive: true });
+  const handlerBody = [
+    "const loadIndex = args.indexOf('/LoadExternalDataProcessorOrReportFromFiles');",
+    'if (loadIndex < 0) { process.exit(0); }',
+    'const source = args[loadIndex + 1];',
+    'const target = args[loadIndex + 2];',
+    raceScript,
+    'fs.mkdirSync(path.dirname(target), { recursive: true });',
+    "fs.writeFileSync(target, 'fake-external-object:' + path.basename(source));",
+    'process.exit(0);',
+  ].join('\n');
+  const executable = createFakeOnecExecutable(binDir, handlerBody);
+  fs.writeFileSync(
+    path.join(root, 'env.json'),
+    `\uFEFF${JSON.stringify({ default: { '--path': executable } })}`,
+    'utf-8'
+  );
+}
 
 suite('externalObjectBuild — сборка EPF/ERF из XML-исходников', () => {
   let root: string;
@@ -238,5 +264,278 @@ suite('externalObjectBuild — сборка EPF/ERF из XML-исходнико�
       /без файла результата/
     );
     assert.ok(!fs.existsSync(empty));
+  });
+
+  test('гонка overwrite: каталог на месте цели во время сборки отклоняется и сохраняется (#399)', async () => {
+    const outputFile = path.join(root, 'race-dir', 'target.epf');
+    fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    installRacingBuildPlatform(
+      root,
+      `
+fs.rmSync(${JSON.stringify(outputFile)}, { force: true });
+fs.mkdirSync(${JSON.stringify(outputFile)});
+fs.writeFileSync(path.join(${JSON.stringify(outputFile)}, 'important.txt'), 'important');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+      /каталогом/
+    );
+    assert.ok(fs.lstatSync(outputFile).isDirectory());
+    assert.strictEqual(fs.readFileSync(path.join(outputFile, 'important.txt'), 'utf-8'), 'important');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(outputFile)), ['target.epf']);
+  });
+
+  test('гонка overwrite: изменившаяся цель во время сборки отклоняется, новый файл сохраняется', async () => {
+    const outputFile = path.join(root, 'race-changed', 'target.epf');
+    fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    installRacingBuildPlatform(
+      root,
+      `
+fs.rmSync(${JSON.stringify(outputFile)}, { force: true });
+fs.writeFileSync(${JSON.stringify(outputFile)}, 'changed-by-user');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+      /изменилась во время сборки/
+    );
+    assert.strictEqual(fs.readFileSync(outputFile, 'utf-8'), 'changed-by-user');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(outputFile)), ['target.epf']);
+  });
+
+  test('гонка overwrite: исчезнувшая цель во время сборки отклоняется', async () => {
+    const outputFile = path.join(root, 'race-deleted', 'target.epf');
+    fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    installRacingBuildPlatform(
+      root,
+      `fs.rmSync(${JSON.stringify(outputFile)}, { force: true });`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+      /изменилась во время сборки/
+    );
+    assert.ok(!fs.existsSync(outputFile));
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(outputFile)), []);
+  });
+
+  test('гонка overwrite=false: каталог, появившийся на месте цели во время сборки, не удаляется', async () => {
+    const outputFile = path.join(root, 'race-new-dir', 'target.epf');
+    fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+    installRacingBuildPlatform(
+      root,
+      `
+fs.mkdirSync(${JSON.stringify(outputFile)});
+fs.writeFileSync(path.join(${JSON.stringify(outputFile)}, 'important.txt'), 'important');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, projectRoot: root }),
+      /каталогом/
+    );
+    assert.ok(fs.lstatSync(outputFile).isDirectory());
+    assert.strictEqual(fs.readFileSync(path.join(outputFile, 'important.txt'), 'utf-8'), 'important');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(outputFile)), ['target.epf']);
+  });
+
+  test('цель вне корня проекта отклоняется до запуска платформы', async () => {
+    const outside = path.join(root, '..', `${path.basename(root)}-outside-initial`);
+    fs.mkdirSync(outside, { recursive: true });
+    try {
+      const outputFile = path.join(outside, 'out.epf');
+      await assert.rejects(
+        buildExternalObject({ objectPath: epfXml, outputFile, projectRoot: root }),
+        /вне проекта/
+      );
+      assert.ok(!fs.existsSync(outputFile));
+    } finally {
+      removeTempDir(outside);
+    }
+  });
+
+  test('гонка: родительский каталог заменён симлинком наружу проекта — отказ до записи', async () => {
+    const targetDir = path.join(root, 'race-symlink-out');
+    const movedDir = path.join(root, 'race-symlink-out-moved');
+    const outputFile = path.join(targetDir, 'target.epf');
+    const outside = path.join(root, '..', `${path.basename(root)}-outside-race`);
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    try {
+      installRacingBuildPlatform(
+        root,
+        `
+fs.renameSync(${JSON.stringify(targetDir)}, ${JSON.stringify(movedDir)});
+fs.symlinkSync(${JSON.stringify(outside)}, ${JSON.stringify(targetDir)}, 'junction');
+`
+      );
+      await assert.rejects(
+        buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+        /вне проекта/
+      );
+      assert.ok(!fs.existsSync(path.join(outside, 'target.epf')));
+      assert.strictEqual(fs.readFileSync(path.join(movedDir, 'target.epf'), 'utf-8'), 'old');
+    } finally {
+      removeTempDir(outside);
+    }
+  });
+
+  test('гонка: родительский каталог заменён симлинком внутри проекта — отказ', async () => {
+    const targetDir = path.join(root, 'race-symlink-in');
+    const movedDir = path.join(root, 'race-symlink-in-moved');
+    const outputFile = path.join(targetDir, 'target.epf');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    installRacingBuildPlatform(
+      root,
+      `
+fs.renameSync(${JSON.stringify(targetDir)}, ${JSON.stringify(movedDir)});
+fs.symlinkSync(${JSON.stringify(movedDir)}, ${JSON.stringify(targetDir)}, 'junction');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+      /Родительский каталог цели сборки изменился/
+    );
+    assert.ok(fs.lstatSync(targetDir).isSymbolicLink());
+    assert.strictEqual(fs.readFileSync(path.join(movedDir, 'target.epf'), 'utf-8'), 'old');
+    assert.deepStrictEqual(fs.readdirSync(movedDir), ['target.epf']);
+  });
+
+  test('гонка: родительский каталог заменён другим каталогом — отказ, содержимое не тронуто', async () => {
+    const targetDir = path.join(root, 'race-parent-replaced');
+    const movedDir = path.join(root, 'race-parent-replaced-old');
+    const outputFile = path.join(targetDir, 'target.epf');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    installRacingBuildPlatform(
+      root,
+      `
+fs.renameSync(${JSON.stringify(targetDir)}, ${JSON.stringify(movedDir)});
+fs.mkdirSync(${JSON.stringify(targetDir)});
+fs.writeFileSync(path.join(${JSON.stringify(targetDir)}, 'marker.txt'), 'marker');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+      /Родительский каталог цели сборки изменился/
+    );
+    assert.strictEqual(fs.readFileSync(path.join(movedDir, 'target.epf'), 'utf-8'), 'old');
+    assert.deepStrictEqual(fs.readdirSync(targetDir), ['marker.txt']);
+    assert.strictEqual(fs.readFileSync(path.join(targetDir, 'marker.txt'), 'utf-8'), 'marker');
+  });
+
+  test('гонка: удалённый родительский каталог и появившийся новый — отказ', async () => {
+    const removedDir = path.join(root, 'race-parent-removed');
+    const removedOutput = path.join(removedDir, 'target.epf');
+    fs.mkdirSync(removedDir, { recursive: true });
+    fs.writeFileSync(removedOutput, 'old');
+    installRacingBuildPlatform(root, `fs.rmSync(${JSON.stringify(removedDir)}, { recursive: true, force: true });`);
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile: removedOutput, overwrite: true, projectRoot: root }),
+      /Родительский каталог цели сборки изменился/
+    );
+    assert.ok(!fs.existsSync(removedDir));
+
+    const appearedDir = path.join(root, 'race-parent-appeared');
+    const appearedOutput = path.join(appearedDir, 'target.epf');
+    installRacingBuildPlatform(
+      root,
+      `
+fs.mkdirSync(${JSON.stringify(appearedDir)});
+fs.writeFileSync(path.join(${JSON.stringify(appearedDir)}, 'marker.txt'), 'marker');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile: appearedOutput, overwrite: true, projectRoot: root }),
+      /Родительский каталог цели сборки изменился/
+    );
+    assert.deepStrictEqual(fs.readdirSync(appearedDir), ['marker.txt']);
+    assert.ok(!fs.existsSync(appearedOutput));
+  });
+
+  test('гонка: цель заменена симлинком на каталог — отклоняется как необычный файл', async () => {
+    const targetDir = path.join(root, 'race-target-link');
+    const outputFile = path.join(targetDir, 'target.epf');
+    const otherDir = path.join(root, 'race-target-link-other');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(otherDir, { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    fs.writeFileSync(path.join(otherDir, 'keep.txt'), 'keep');
+    installRacingBuildPlatform(
+      root,
+      `
+fs.rmSync(${JSON.stringify(outputFile)}, { force: true });
+fs.symlinkSync(${JSON.stringify(otherDir)}, ${JSON.stringify(outputFile)}, 'junction');
+`
+    );
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }),
+      /не является обычным файлом/
+    );
+    assert.ok(fs.lstatSync(outputFile).isSymbolicLink());
+    assert.strictEqual(fs.readFileSync(path.join(otherDir, 'keep.txt'), 'utf-8'), 'keep');
+    assert.deepStrictEqual(fs.readdirSync(targetDir), ['target.epf']);
+  });
+
+  test('ошибка ФС при проверке цели не проглатывается', async () => {
+    const outputFile = path.join(root, 'bad\0.epf');
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, projectRoot: root }),
+      (error: unknown) =>
+        error instanceof Error && (error as NodeJS.ErrnoException).code === 'ERR_INVALID_ARG_VALUE'
+    );
+  });
+
+  test('гонка внутри публикации: каталог вместо цели перед backup восстанавливается целиком', async () => {
+    installFakeBuildPlatform(root);
+    const targetDir = path.join(root, 'publish-dir');
+    const outputFile = path.join(targetDir, 'target.epf');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    const runtime = {
+      renamePath: (from: string, to: string): void => {
+        if (from === outputFile && to.endsWith('.onecdev.backup')) {
+          fs.rmSync(outputFile, { force: true });
+          fs.mkdirSync(outputFile);
+          fs.writeFileSync(path.join(outputFile, 'important.txt'), 'keep');
+        }
+        renamePathWithRetries(from, to);
+      },
+    };
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }, runtime),
+      /каталогом/
+    );
+    assert.ok(fs.lstatSync(outputFile).isDirectory());
+    assert.strictEqual(fs.readFileSync(path.join(outputFile, 'important.txt'), 'utf-8'), 'keep');
+    assert.deepStrictEqual(fs.readdirSync(targetDir), ['target.epf']);
+  });
+
+  test('гонка внутри публикации: исчезнувший backup не приводит к падению удаления', async () => {
+    installFakeBuildPlatform(root);
+    const targetDir = path.join(root, 'publish-missing-backup');
+    const outputFile = path.join(targetDir, 'target.epf');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(outputFile, 'old');
+    const runtime = {
+      renamePath: (from: string, to: string): void => {
+        if (from === outputFile && to.endsWith('.onecdev.backup')) {
+          renamePathWithRetries(from, to);
+          fs.rmSync(to, { force: true });
+          return;
+        }
+        renamePathWithRetries(from, to);
+      },
+    };
+    await assert.rejects(
+      buildExternalObject({ objectPath: epfXml, outputFile, overwrite: true, projectRoot: root }, runtime),
+      /изменилась во время сборки/
+    );
+    assert.ok(!fs.existsSync(outputFile));
+    assert.deepStrictEqual(fs.readdirSync(targetDir), []);
   });
 });
