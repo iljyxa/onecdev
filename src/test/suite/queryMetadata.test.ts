@@ -16,6 +16,7 @@ import { generateQueryDocument } from '../../domain/query/QueryGenerator';
 import { parseQueryDocument } from '../../domain/query/QueryParser';
 import { validateQueryDocument } from '../../domain/query/QueryValidation';
 import { ONE_C_TYPE_NAMES } from '../../infra/repository/RepositoryObjectNames';
+import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const CF_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
@@ -480,6 +481,41 @@ suite('Конструктор запросов 1С: метаданные и вы
     assert.strictEqual(selectQueryConfiguration(onlyExtension, path.join(CFE_ROOT, 'Module.bsl'))?.rootPath, CFE_ROOT);
     assert.strictEqual(selectQueryConfiguration(onlyExtension)?.rootPath, CFE_ROOT);
     assert.strictEqual(selectQueryConfiguration([], undefined), undefined);
+  });
+
+  test('физический путь BSL в расширении при алиасе корней выбирает расширение (#398)', function () {
+    const sandbox = createTempDir('onecdev-query-config-alias-');
+    try {
+      const project = path.join(sandbox, 'project');
+      const cfRoot = path.join(project, 'src', 'cf');
+      const cfeRoot = path.join(project, 'src', 'cfe', 'Ext');
+      fs.cpSync(CF_ROOT, cfRoot, { recursive: true });
+      fs.cpSync(CFE_ROOT, cfeRoot, { recursive: true });
+      const alias = path.join(sandbox, 'L');
+      try {
+        fs.symlinkSync(project, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch {
+        this.skip();
+        return;
+      }
+      const entries = [
+        { rootPath: path.join(alias, 'src', 'cf'), kind: 'cf' as const },
+        { rootPath: path.join(alias, 'src', 'cfe', 'Ext'), kind: 'cfe' as const },
+      ];
+      const cfeModule = path.join(cfeRoot, 'Catalogs', 'ев_РабочийПроцесс', 'Ext', 'ObjectModule.bsl');
+      assert.strictEqual(selectQueryConfiguration(entries, cfeModule)?.kind, 'cfe');
+      assert.strictEqual(
+        selectQueryConfiguration(entries, path.join(cfRoot, 'Catalogs', 'Валюты.xml'))?.kind,
+        'cf'
+      );
+      const nestedEntries = [
+        { rootPath: path.join(alias, 'src', 'cfe', 'Ext'), kind: 'cfe' as const },
+        { rootPath: path.join(alias, 'src'), kind: 'cf' as const },
+      ];
+      assert.strictEqual(selectQueryConfiguration(nestedEntries, cfeModule)?.kind, 'cfe');
+    } finally {
+      removeTempDir(sandbox);
+    }
   });
 
   test('example/2.21/src/cf: виртуальные таблицы, типы полей, схема и группы', () => {
