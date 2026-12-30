@@ -88,6 +88,10 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     return sessions.length === 1 ? sessions[0] : undefined;
   }
 
+  currentHandoffAvailability(): 'none' | 'available' | 'granted' {
+    return this.handoffCoordinator.currentHandoffAvailability();
+  }
+
   handOffToAgent(): Promise<void> {
     return this.handoffCoordinator.handOffCurrent();
   }

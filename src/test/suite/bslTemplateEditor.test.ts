@@ -587,6 +587,8 @@ suite('Команды встроенного каталога BSL', () => {
   test('открывает личный каталог и показывает несохранённый вариант в предпросмотре', async () => {
     await fs.mkdir(path.dirname(watcher.personalUri.fsPath), { recursive: true });
     await fs.writeFile(watcher.personalUri.fsPath, personalTemplate('Первая запись'));
+    await watcher.refresh(watcher.personalUri);
+    await waitFor(() => watcher.snapshot().entries.some(entry => entry.id === 'outside.editor'), 'Исходная запись загружена в каталог');
     await vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.openPersonal');
     const editor = vscode.window.activeTextEditor;
     assert.ok(editor);
@@ -760,7 +762,12 @@ suite('Команды встроенного каталога BSL', () => {
     const clipboard = await vscode.env.clipboard.readText();
     try {
       Object.defineProperty(workspace, 'workspaceFolders', { configurable: true, value: [folder] });
+      workspace.getWorkspaceFolder = () => undefined;
+      assert.equal(BslTemplateCatalogWatcher.isCatalogUri(catalogContext, catalogUri), false);
       workspace.getWorkspaceFolder = () => folder;
+      assert.equal(BslTemplateCatalogWatcher.isCatalogUri(catalogContext, catalogUri), true);
+      assert.equal(BslTemplateCatalogWatcher.isCatalogUri(catalogContext, watcher.personalUri), true);
+      assert.equal(BslTemplateCatalogWatcher.isCatalogUri(catalogContext, folder.uri), false);
       await waitFor(() => watcher.snapshot(folder).entries.some(entry => entry.id === 'outside.editor'), 'Проектный каталог загружен');
       const command = fixturePrefix + 'onecdev.bslTemplates.run';
       const calls: string[] = [];
@@ -781,7 +788,9 @@ suite('Команды встроенного каталога BSL', () => {
       windowDialogs.showWorkspaceFolderPick = () => Promise.resolve(folder);
       await vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.openProject');
       assert.strictEqual(vscode.window.activeTextEditor.document.uri.toString(), catalogUri.toString());
+      await vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.openProject', folder.uri);
       windowDialogs.showQuickPick = originalPick;
+      await driveQuickPick(vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.hide', folder.uri), false);
       await driveQuickPick(vscode.commands.executeCommand(fixturePrefix + 'onecdev.bslTemplates.previewCatalog'), true);
       assert.strictEqual(await vscode.env.clipboard.readText(), 'BUG-1');
       await createEditor();

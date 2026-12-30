@@ -64,6 +64,8 @@ suite('Показ узла активного модуля', () => {
     try {
       await config.update(setting, false, global);
       registerRevealActiveModuleCommand({ subscriptions }, fixture.treeProvider, fixture.provider);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand('onecdev.revealActiveModule');
       const common = await openModule('CommonModules/ОбновлениеЦен/Ext/Module.bsl');
       assert.strictEqual(selections.length, 0);
       fixture.setVisible(false);

@@ -8,6 +8,14 @@ import { compileTemplate } from '../../domain/bslTemplates/TemplateParser';
 import { parseCatalog } from '../../infra/bslTemplates/TemplateCatalog';
 
 const PROJECT_FILE = '.vscode/onecdev-bsl-templates.json';
+
+function personalCatalogUri(context: Pick<vscode.ExtensionContext, 'globalStorageUri'>): vscode.Uri {
+  return vscode.Uri.joinPath(context.globalStorageUri, 'bsl-templates', 'templates.json');
+}
+
+function projectCatalogUri(folder: vscode.WorkspaceFolder): vscode.Uri {
+  return vscode.Uri.joinPath(folder.uri, ...PROJECT_FILE.split('/'));
+}
 const EMPTY_CATALOG = new TextEncoder().encode('{\n  "version": 1,\n  "templates": []\n}\n');
 
 function diagnosticsOf(result: ReturnType<typeof parseCatalog>): readonly TemplateDiagnostic[] {
@@ -55,7 +63,7 @@ export class BslTemplateCatalogWatcher implements vscode.Disposable {
   private disposed = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
-    this.personalUri = vscode.Uri.joinPath(context.globalStorageUri, 'bsl-templates', 'templates.json');
+    this.personalUri = personalCatalogUri(context);
     this.builtinUri = vscode.Uri.joinPath(context.extensionUri, 'snippets', 'onecdev-bsl-templates.json');
   }
 
@@ -81,8 +89,15 @@ export class BslTemplateCatalogWatcher implements vscode.Disposable {
     );
   }
 
+  static isCatalogUri(context: Pick<vscode.ExtensionContext, 'globalStorageUri'>, uri: vscode.Uri): boolean {
+    const personal = personalCatalogUri(context);
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    return uri.toString() === personal.toString() || (folder !== undefined
+      && uri.toString() === projectCatalogUri(folder).toString());
+  }
+
   projectUri(folder: vscode.WorkspaceFolder): vscode.Uri {
-    return vscode.Uri.joinPath(folder.uri, ...PROJECT_FILE.split('/'));
+    return projectCatalogUri(folder);
   }
 
   snapshot(folder?: vscode.WorkspaceFolder): CatalogSnapshot {

@@ -30,6 +30,32 @@ suite('LspManager — обновление диагностик после из�
     logs.length = 0;
   });
 
+  test('меню BSL Analyzer вызывает настройку baseline', async () => {
+    const calls: string[] = [];
+    const menuOutput = { ...output, show: () => { calls.push('log'); } };
+    const manager = new LspManager(context, menuOutput);
+    const originalPick = vscode.window.showQuickPick;
+    const originalExecute = vscode.commands.executeCommand;
+    let choice = 'baseline';
+    try {
+      vscode.window.showQuickPick = ((items: readonly vscode.QuickPickItem[]) =>
+        Promise.resolve(items.find(item => item.label.includes(choice)))) as unknown as typeof vscode.window.showQuickPick;
+      vscode.commands.executeCommand = ((command: string) => {
+        calls.push(command);
+        return Promise.resolve(undefined);
+      }) as typeof vscode.commands.executeCommand;
+      await (manager as unknown as { showMenu(): Promise<void> }).showMenu();
+      assert.deepStrictEqual(calls, ['onecdev.bslBaseline.configure']);
+      choice = 'лог';
+      await (manager as unknown as { showMenu(): Promise<void> }).showMenu();
+      assert.deepStrictEqual(calls, ['onecdev.bslBaseline.configure', 'log']);
+    } finally {
+      vscode.window.showQuickPick = originalPick;
+      vscode.commands.executeCommand = originalExecute;
+      manager.dispose();
+    }
+  });
+
   test('describeAnalyzerBinary и isAnalyzerRunning без запуска сервера', async () => {
     const manager = new LspManager(context, output);
     try {

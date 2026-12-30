@@ -180,6 +180,7 @@ suite('DebugSessionController: подготовка и владение', functi
     controller.register({subscriptions});
     const prepared=await resolve(debugProfile());assert.ok(prepared);
     const debugSession=session(prepared);
+    assert.equal(controller.currentHandoffAvailability(), 'none');
     await controller.createDebugAdapterDescriptor(debugSession);
     assert.ok(controller.getSources(debugSession));
     const observed:unknown[]=[];subscriptions.push(controller.onDidProtocolMessage(event=>observed.push(event)));

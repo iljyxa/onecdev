@@ -159,16 +159,18 @@ export function registerBslTemplateCommands(
       await runBslTemplate({ template, target, folder }, services);
     })),
     registerCommand('onecdev.bslTemplates.openPersonal', () => reportFailure(() => catalog.open(catalog.personalUri))),
-    registerCommand('onecdev.bslTemplates.openProject', () => reportFailure(async () => {
+    registerCommand('onecdev.bslTemplates.openProject', (projectUri?: vscode.Uri) => reportFailure(async () => {
       const editor = activeBslEditor();
-      const folder = (editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)) ?? await vscode.window.showWorkspaceFolderPick();
+      const folder = projectUri instanceof vscode.Uri ? vscode.workspace.getWorkspaceFolder(projectUri)
+        : (editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)) ?? await vscode.window.showWorkspaceFolderPick();
       if (folder) {
         await catalog.open(catalog.projectUri(folder));
       }
     })),
-    registerCommand('onecdev.bslTemplates.hide', () => reportFailure(async () => {
+    registerCommand('onecdev.bslTemplates.hide', (projectUri?: vscode.Uri) => reportFailure(async () => {
       const editor = activeBslEditor();
-      const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri);
+      const folder = projectUri instanceof vscode.Uri ? vscode.workspace.getWorkspaceFolder(projectUri)
+        : editor && vscode.workspace.getWorkspaceFolder(editor.document.uri);
       const hidden = catalog.hidden(folder);
       const items = [
         ...catalog.snapshot(folder).entries.map(({ id, compiled }) => ({ label: compiled.entry.name, description: 'Скрыть', id, hide: true })),

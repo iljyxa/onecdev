@@ -189,6 +189,7 @@ export function withProjectCommandRegistry<T>(registry: ProjectCommandRegistry, 
  */
 const UNSCOPED_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.openAiSettings',
+  'onecdev.revealActiveModule',
   'onecdev.installAiSkills',
   'onecdev.bslBaseline.acceptDiagnostic',
   'onecdev.bslBaseline.acceptFile',

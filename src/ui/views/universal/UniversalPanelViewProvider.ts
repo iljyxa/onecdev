@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import type { GitMetadataStatusService } from '../../../infra/git/GitMetadataStatusService';
 import type { StandaloneServerStatus } from '../../../infra/standalone';
 import { isNativeFormMenuNode } from './nativeFormMenu';
+import { buildNavigatorToolbarMenus, pickToolbarConfigurationRoot, TOOLBAR_ROOT_COMMANDS, type NavigatorToolbarContext, type NavigatorToolbarMenus } from './navigatorToolbarActions';
 import { collectNodeActions } from './nodeContextMenu';
 import { buildNodeDto, buildNodeKey } from './nodeDtoBuilder';
 import type { TreeNodeDto } from './_types';
@@ -24,6 +25,7 @@ export interface UniversalPanelProjectServices {
   list(): readonly UniversalProjectDto[];
   activeId(): string;
   select(projectId: string): boolean;
+  selectForResource?(resource: vscode.Uri): boolean;
   onDidChange(listener: () => void): vscode.Disposable;
   executeCommand?(
     projectId: string,
@@ -43,6 +45,8 @@ interface UniversalPanelState {
   readonly openNodeIds: readonly string[];
   readonly selectedNodeId?: string;
   readonly rootNodes: readonly TreeNodeDto[];
+  readonly toolbarMenus: NavigatorToolbarMenus;
+  readonly configurationBusy: boolean;
   readonly standaloneStatus: {
     readonly configured: boolean;
     readonly state: string;
@@ -59,6 +63,7 @@ interface UniversalPanelServices {
   readonly treeProvider: MetadataTreeProvider;
   readonly setTreeMessage: (message: string | undefined) => void;
   readonly isProjectInitialized: () => boolean;
+  readonly getToolbarContext?: () => Omit<NavigatorToolbarContext, 'standalone'>;
   readonly getStandaloneServerStatus: () => StandaloneServerStatus;
   readonly refreshStandaloneServerStatus: () => Promise<StandaloneServerStatus>;
   readonly getProcessingState: () => UniversalPanelProcessingState;
@@ -302,6 +307,18 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
   }
 
+  refreshToolbar(): void {
+    void this.view?.webview.postMessage({ type: 'state', state: this.toolbarState() });
+  }
+
+  getActiveTreeProvider(): MetadataTreeProvider {
+    return this.services.treeProvider;
+  }
+
+  selectProjectForResource(resource: vscode.Uri): boolean {
+    return this.services.projects?.selectForResource?.(resource) ?? true;
+  }
+
   revealNode(predicate: (node: MetadataNode) => boolean, rootPath?: string): RevealNodeResult {
     const tree = this.services.treeProvider;
     const node = tree.findNode(predicate, rootPath);
@@ -375,6 +392,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     this.cachedRootNodes = this.buildRootNodes();
     this.projectsSignature = this.computeProjectsSignature();
     const processingState = this.services.getProcessingState();
+    const standalone = this.services.getStandaloneServerStatus();
     return {
       initialized: this.services.isProjectInitialized(),
       processing: processingState.active,
@@ -385,7 +403,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       openNodeIds: [...this.currentOpenNodeIds],
       selectedNodeId: this.currentSelectedNodeId,
       rootNodes: this.cachedRootNodes,
-      standaloneStatus: this.toStatusDto(this.services.getStandaloneServerStatus()),
+      ...this.toolbarState(standalone),
+      standaloneStatus: this.toStatusDto(standalone),
       projectId: this.activeProjectId,
       projects: this.services.projects?.list(),
     };
@@ -399,6 +418,7 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       : undefined;
     if (revealNodeId) {this.scrollToSelection = false;}
     const processingState = this.services.getProcessingState();
+    const standalone = this.services.getStandaloneServerStatus();
     void this.view.webview.postMessage({
       type: 'state',
       state: {
@@ -412,7 +432,8 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
         selectedNodeId: this.currentSelectedNodeId ?? null,
         revealNodeId,
         rootNodes: this.cachedRootNodes,
-        standaloneStatus: this.toStatusDto(this.services.getStandaloneServerStatus()),
+        ...this.toolbarState(standalone),
+        standaloneStatus: this.toStatusDto(standalone),
         projectId: this.activeProjectId,
         projects: this.services.projects?.list(),
       },
@@ -506,12 +527,20 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
       return;
     }
 
-    // Остальные команды — через единый guarded-gateway (S2)
+    // Корневые команды используют выбранную конфигурацию, если она определена.
     const node = p?.nodeId ? this.nodeById.get(p.nodeId) : undefined;
+    if (!node && TOOLBAR_ROOT_COMMANDS.has(command)) {
+      const projectId = this.activeProjectId;
+      const target = await pickToolbarConfigurationRoot(this.services.treeProvider, this.selectedNodeKey);
+      if (target && projectId === this.activeProjectId) {
+        await this.executeCommand(command, target);
+      }
+      return;
+    }
     await this.executeCommand(command, node);
   }
 
-  private async handleRequest(name: string, _requestId: string, payload?: unknown): Promise<void> {
+  private async handleRequest(name: string, requestId: string, payload?: unknown): Promise<void> {
     const p = payload as { nodeId?: string; query?: string } | undefined;
 
     if (name === 'loadChildren' && p?.nodeId) {
@@ -534,9 +563,25 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
     }
 
     if (name === 'refreshStandaloneStatus') {
+      const projectId = this.activeProjectId;
       const status = await this.services.refreshStandaloneServerStatus();
-      await this.postStandaloneStatus(status);
+      if (projectId === this.activeProjectId) {
+        await this.postStandaloneStatus(status);
+      }
+      return;
     }
+
+    if (name === 'refreshToolbarMenus') {
+      await this.view?.webview.postMessage({ type: 'reply', requestId, payload: { ...this.toolbarState(), projectId: this.activeProjectId } });
+    }
+  }
+
+  private toolbarState(standalone = this.services.getStandaloneServerStatus()): Pick<UniversalPanelState, 'toolbarMenus' | 'configurationBusy'> {
+    const context = this.services.getToolbarContext?.() ?? { busy: false, handoff: 'none', catalogOpen: false };
+    return {
+      toolbarMenus: buildNavigatorToolbarMenus({ ...context, standalone }),
+      configurationBusy: context.busy,
+    };
   }
 
   private async postStandaloneStatus(status = this.services.getStandaloneServerStatus()): Promise<void> {
@@ -712,11 +757,12 @@ export class UniversalPanelViewProvider implements vscode.WebviewViewProvider, v
   }
 
   private async executeCommand(command: string, node?: MetadataNode, options?: Record<string, unknown>): Promise<void> {
+    const projectId = this.activeProjectId;
     if (!(await this.isWebviewCommandAllowed(command))) {
       this.services.log?.(`[webview][guard] Отклонена команда из webview: ${command}`);
       return;
     }
-    const projectId = this.activeProjectId;
+    if (projectId !== this.activeProjectId) {return;}
     try {
       if (this.services.projects?.executeCommand) {
         // Команда без узла выполняется в проекте, показанном в момент сообщения.
