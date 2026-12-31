@@ -12,6 +12,7 @@ import {
 } from '../../../ui/workspace/ProjectContextRuntime';
 import type { ProjectId } from '../../../ui/workspace/ProjectContext';
 import type { GitApiLike } from '../../../ui/git/gitExtensionApi';
+import { DebugAdapterService } from '../../../ui/debug/DebugAdapterService';
 import { createMapSecretStore } from './projectSecrets';
 
 export const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../../example/2.20/src/cf');
@@ -114,17 +115,22 @@ export function createTestProjectRuntime(
   const outputLines = options.outputLines ?? [];
   const hooks = options.hooks ?? createCountingHooks();
   const storageRoot = options.storageRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-context-storage-'));
+  const outputChannel = {
+    appendLine: (line: string) => { outputLines.push(line); },
+  } as unknown as vscode.OutputChannel;
   const runtime = new ProjectContextRuntime({
     id: options.id ?? 'project-test',
     folder: workspaceFolderOf(root),
     extensionContext: createFakeExtensionContext(storageRoot, options.secrets ?? createMapSecretStore()),
-    outputChannel: {
-      appendLine: (line: string) => { outputLines.push(line); },
-    } as unknown as vscode.OutputChannel,
+    outputChannel,
     operationGuard: options.guard ?? new ConfigurationOperationGuard(),
     hooks,
     loadGitApi: options.loadGitApi ?? (() => Promise.resolve(undefined)),
     describeAnalyzerBinary: () => ({ execPath: '', custom: false, installedVersion: undefined }),
+    debugAdapter: new DebugAdapterService({
+      storageDir: path.join(storageRoot, 'debug'),
+      outputChannel,
+    }),
     getOtherProjectRoots: options.getOtherProjectRoots,
     checkWriteTarget: options.checkWriteTarget,
     runInitialReload: options.runInitialReload,

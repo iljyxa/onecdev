@@ -194,6 +194,7 @@ const UNSCOPED_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.bslBaseline.acceptDiagnostic',
   'onecdev.bslBaseline.acceptFile',
   'onecdev.bslBaseline.restore',
+  'onecdev.debug.updateAdapter',
   'onecdev.formMenu.openFormModule',
   'onecdev.formMenu.openXmlFile',
   'onecdev.formMenu.addMetadata',
@@ -221,6 +222,9 @@ const ALWAYS_PROMPT_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.openPropertiesView',
   'onecdev.importConfigurations',
   'onecdev.updateChangedConfigurations',
+  // Команды с узла-контейнера расширений: у extensions-root нет пути файла,
+  // проект берётся из зафиксированного контекста панели или выбирается в палитре.
+  'onecdev.connectExtension',
   'onecdev.dumpAllExtensionsToCfe',
   'onecdev.loadAllExtensionsFromCfe',
   'onecdev.initializeProject',

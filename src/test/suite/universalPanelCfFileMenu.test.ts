@@ -72,7 +72,10 @@ interface TreeNodeDtoLike {
 }
 
 interface InitialStateLike {
-  readonly state: { readonly rootNodes: readonly TreeNodeDtoLike[] };
+  readonly state: {
+    readonly rootNodes: readonly TreeNodeDtoLike[];
+    readonly treeGeneration?: number;
+  };
 }
 
 interface ChildrenLoadedMessage {
@@ -239,6 +242,7 @@ suite('UniversalPanelViewProvider — пункты меню CF-файла в к�
     await fakeWebview.receiveMessage({
       type: 'request', requestId: 'load-extensions-root', name: 'loadChildren',
       payload: { nodeId: extensionsRoot.id },
+      treeGeneration: initialState.state.treeGeneration,
     });
     const childrenMsg = findChildrenLoaded(fakeWebview.postedMessages, extensionsRoot.id);
     assert.ok(childrenMsg, 'ожидалось сообщение childrenLoaded для контейнера расширений');
@@ -265,6 +269,7 @@ suite('UniversalPanelViewProvider — пункты меню CF-файла в к�
     await fakeWebview.receiveMessage({
       type: 'request', requestId: 'load-cf-root', name: 'loadChildren',
       payload: { nodeId: configRoot.id },
+      treeGeneration: initialState.state.treeGeneration,
     });
     const level1 = findChildrenLoaded(fakeWebview.postedMessages, configRoot.id);
     assert.ok(level1, 'ожидалось сообщение childrenLoaded для корня основной конфигурации');
@@ -274,6 +279,7 @@ suite('UniversalPanelViewProvider — пункты меню CF-файла в к�
     await fakeWebview.receiveMessage({
       type: 'request', requestId: 'load-catalogs-group', name: 'loadChildren',
       payload: { nodeId: catalogsGroup.id },
+      treeGeneration: initialState.state.treeGeneration,
     });
     const level2 = findChildrenLoaded(fakeWebview.postedMessages, catalogsGroup.id);
     assert.ok(level2, 'ожидалось сообщение childrenLoaded для группы "Справочники"');

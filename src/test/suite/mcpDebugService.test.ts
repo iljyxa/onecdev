@@ -2,6 +2,9 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as http from 'http';
+import type * as net from 'net';
+import { once } from 'events';
 import * as vscode from 'vscode';
 import type { DebugStartOptions, DebugProtocolObservation } from '../../ui/debug/DebugSessionController';
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
@@ -9,7 +12,7 @@ import { McpMetadataPathService } from '../../ui/mcp/McpMetadataPathService';
 import { McpDebugService, isMcpDebugVariablesAccessAllowed } from '../../ui/mcp/McpDebugService';
 import { McpDebugError } from '../../ui/mcp/registration/McpDebugTools';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
-import { selectAdapterAsset, VERIFIED_ADAPTER_ASSETS, type AdapterAsset } from '../../infra/debug/AdapterManifest';
+import type { DebugAdapterStatus } from '../../ui/debug/DebugAdapterService';
 import { DebugSessionState } from '../../infra/debug/DebugSessionState';
 import { DebugHandoffRegistry } from '../../infra/debug/DebugHandoffRegistry';
 import { resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
@@ -53,7 +56,7 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
   let stops: number;
   let changed: boolean;
   let sourceChanged: boolean;
-  let asset: AdapterAsset | undefined;
+  let adapterStatus: DebugAdapterStatus;
   let accessAllowed: boolean;
   let logs: string[];
   let storage: ProjectSecretStorage;
@@ -163,7 +166,8 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
     terminated = new vscode.EventEmitter<vscode.DebugSession>(); trusted=true; releaseFailure=false;
     starts = stops = seq = manualSeq = handoffCodeIndex = 0; changed = sourceChanged = failStop = responseRace = false; calls = []; dapCalls = []; sentPoints = []; proxy = undefined;
     accessAllowed = false; logs = [];
-    asset = VERIFIED_ADAPTER_ASSETS[0]; startBehavior = 'ok'; startFailure = undefined;
+    adapterStatus = { available: true, custom: false, managed: true, installedVersion: '0.4.1', offlineImportRequired: false };
+    startBehavior = 'ok'; startFailure = undefined;
     manuals = new Map(); manualCleanups = []; ownerHandlers = undefined;
     registry = new DebugHandoffRegistry({ maxPending: 1, generateCode: () => `CODE${String(++handoffCodeIndex).padStart(4, '0')}` });
     coordinator = new DebugHandoffCoordinator(
@@ -201,7 +205,7 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
       getManualSession: id => manuals.get(id),
       handoff,
     }, { treeProvider: tree, workspaceFolder: {uri:vscode.Uri.file(root),name:'test',index:0}, getChangedConfigurations: () => changed ? [{} as ChangedConfiguration] : [], projectSecretStorage: storage, outputChannel: { appendLine: (line: string) => { logs.push(line); } } as unknown as vscode.OutputChannel },
-    new McpMetadataPathService(tree), { asset: () => asset, isVariableAccessAllowed: () => accessAllowed, isTrusted: () => trusted, onTerminate: terminated.event });
+    new McpMetadataPathService(tree), { adapter: () => adapterStatus, isVariableAccessAllowed: () => accessAllowed, isTrusted: () => trusted, onTerminate: terminated.event });
     guard = new UiInteractionGuard();
   });
   teardown(async () => {
@@ -238,19 +242,17 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
 
   test('возможности, отказы контекста и ограничения запуска', async () => {
     assert.deepStrictEqual((await service.capabilities({configuration}) as {modes:string[]}).modes,['launch']);
-    asset = {...VERIFIED_ADAPTER_ASSETS[0],url:'https://example.test/adapter.zip'};
-    assert.equal((await service.capabilities({configuration}) as {offlineImportRequired:boolean}).offlineImportRequired,false);
-    const windowsAsset = selectAdapterAsset('win32', 'x64');
-    assert.ok(windowsAsset);
-    asset = windowsAsset;
-    const windows = await service.capabilities({configuration}) as {modes:string[];adapterAvailable:boolean;offlineImportRequired:boolean};
-    assert.deepStrictEqual(windows.modes,['launch']);
-    assert.equal(windows.adapterAvailable,true);
-    assert.equal(windows.offlineImportRequired,true);
-    asset = undefined;
+    adapterStatus = { ...adapterStatus, offlineImportRequired: true };
+    assert.equal((await service.capabilities({configuration}) as {offlineImportRequired:boolean}).offlineImportRequired,true);
+    adapterStatus = { ...adapterStatus, offlineImportRequired: false };
+    const available = await service.capabilities({configuration}) as {modes:string[];adapterAvailable:boolean;offlineImportRequired:boolean};
+    assert.deepStrictEqual(available.modes,['launch']);
+    assert.equal(available.adapterAvailable,true);
+    assert.equal(available.offlineImportRequired,false);
+    adapterStatus = { ...adapterStatus, available: false };
     assert.deepStrictEqual((await service.capabilities({configuration}) as {modes:string[]}).modes,[]);
     await assert.rejects(service.start(initial), errorCode('UNSUPPORTED'));
-    asset = VERIFIED_ADAPTER_ASSETS[0];
+    adapterStatus = { available: true, custom: false, managed: true, installedVersion: '0.4.1', offlineImportRequired: false };
     await assert.rejects(service.start({...initial,requestId:'attach',mode:'attach'}),errorCode('UNSUPPORTED'));
     await assert.rejects(service.start({...initial,requestId:'target',targetId:'x'}),errorCode('UNSUPPORTED'));
     await assert.rejects(service.capabilities({configuration:'missing'}),errorCode('AMBIGUOUS_TARGET'));
@@ -260,6 +262,52 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
     const extensionName=new McpMetadataPathService(tree).getWorkspaceOverview().extensions[0].configuration;
     await assert.rejects(service.capabilities({configuration:extensionName}),errorCode('AMBIGUOUS_TARGET'));
     fs.rmSync(path.join(root,'env.json')); await assert.rejects(service.capabilities({configuration}),errorCode('AMBIGUOUS_TARGET'));
+  });
+
+  test('серверная ИБ: проверка сервера отладки перед MCP-запуском и код недоступности', async () => {
+    const requests: { method?: string; url?: string }[] = [];
+    const sockets = new Set<net.Socket>();
+    const server = http.createServer((request, response) => {
+      requests.push({ method: request.method, url: request.url });
+      response.statusCode = 200;
+      response.end('<xml/>');
+    });
+    server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const port = address.port;
+    let closed = false;
+    const closeServer = async (): Promise<void> => {
+      if (closed) { return; }
+      closed = true;
+      for (const socket of sockets) { socket.destroy(); }
+      server.close();
+      await once(server, 'close');
+    };
+    const envPath = path.join(root, 'env.json');
+    const envData = JSON.parse(fs.readFileSync(envPath, 'utf8')) as { default: Record<string, string> };
+    envData.default['--ibconnection'] = '/S127.0.0.1\\base';
+    envData.default['--debugServerHost'] = '127.0.0.1';
+    envData.default['--debugServerPort'] = String(port);
+    fs.writeFileSync(envPath, JSON.stringify(envData));
+    try {
+      const started = await start('server-start');
+      assert.equal(started.state, 'running');
+      assert.deepStrictEqual(requests, [{ method: 'POST', url: '/e1crdbg/rdbgTest?cmd=test' }]);
+      await service.stop({ debugId: started.debugId, requestId: 'server-stop' });
+      await new Promise(resolve => setImmediate(resolve));
+      await closeServer();
+      envData.default['--debugServerPort'] = String(port);
+      fs.writeFileSync(envPath, JSON.stringify(envData));
+      await assert.rejects(service.start({ ...initial, requestId: 'server-unavailable' }), (error: unknown) => error instanceof McpDebugError
+        && error.code === 'DEBUG_SERVER_UNAVAILABLE'
+        && error.retryable
+        && error.message.includes(`127.0.0.1:${String(port)}`)
+        && error.message.includes('-debug -http'));
+      assert.equal(starts, 1);
+    } finally { await closeServer(); }
   });
 
   test('уникальность запросов всего подключения и проверка групп до запуска', async () => {
@@ -705,6 +753,46 @@ suite('McpDebugService: жизненный цикл и протокол', () => 
     assert.ok(logs.some(line=>line.includes('остаётся под управлением VS Code')));
     assert.ok(logs.every(line=>!line.includes('control-secret')));
     assert.throws(()=>service.status({debugId:'manual-close'}),errorCode('NOT_FOUND'));
+  });
+
+  test('runtime по умолчанию берёт доступность адаптера из adapterStatus контроллера', async () => {
+    const trustDescriptor = Object.getOwnPropertyDescriptor(vscode.workspace, 'isTrusted');
+    assert.ok(trustDescriptor);
+    const services = {
+      treeProvider: tree,
+      workspaceFolder: { uri: vscode.Uri.file(root), name: 'test', index: 0 },
+      getChangedConfigurations: () => [],
+      projectSecretStorage: storage,
+      outputChannel: { appendLine: () => undefined } as unknown as vscode.OutputChannel,
+    };
+    const makeController = (adapterStatus?: () => DebugAdapterStatus) => ({
+      onDidProtocolMessage: () => ({ dispose: () => undefined }),
+      start: () => Promise.resolve(undefined),
+      stop: () => Promise.resolve(),
+      hasSourceChanged: () => false,
+      getManualSession: () => undefined,
+      handoff: {
+        register: () => ({ request: () => ({ code: 'TEST2345', expiresInSeconds: 300 }), release: () => undefined, dispose: () => undefined }),
+      },
+      ...(adapterStatus ? { adapterStatus } : {}),
+    }) as unknown as ConstructorParameters<typeof McpDebugService>[0];
+    const withStatus = new McpDebugService(makeController(() => ({
+      available: true, custom: false, managed: true, installedVersion: '0.4.1', offlineImportRequired: false,
+    })), services, new McpMetadataPathService(tree));
+    const withoutStatus = new McpDebugService(makeController(), services, new McpMetadataPathService(tree));
+    try {
+      Object.defineProperty(vscode.workspace, 'isTrusted', { configurable: true, value: true });
+      const supported = await withStatus.capabilities({ configuration }) as { adapterAvailable: boolean; offlineImportRequired: boolean };
+      assert.equal(supported.adapterAvailable, true);
+      assert.equal(supported.offlineImportRequired, false);
+      const unsupported = await withoutStatus.capabilities({ configuration }) as { adapterAvailable: boolean; modes: string[] };
+      assert.equal(unsupported.adapterAvailable, false);
+      assert.deepStrictEqual(unsupported.modes, []);
+    } finally {
+      Object.defineProperty(vscode.workspace, 'isTrusted', trustDescriptor);
+      await withStatus.dispose();
+      await withoutStatus.dispose();
+    }
   });
 });
 

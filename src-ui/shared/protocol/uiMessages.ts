@@ -20,6 +20,7 @@ export type UiToHostMessage =
       readonly viewVersion?: number;
       readonly payload?: unknown;
       readonly projectId?: string;
+      readonly treeGeneration?: number;
     }
   | {
       readonly type: 'request';
@@ -27,4 +28,5 @@ export type UiToHostMessage =
       readonly name: string;
       readonly payload?: unknown;
       readonly projectId?: string;
+      readonly treeGeneration?: number;
     };

@@ -14,11 +14,12 @@ export function revealActiveModule(
   if (uri?.scheme !== 'file') {return 'missing';}
   const target = resolveModuleNavigatorTarget(tree.getEntries(), uri.fsPath);
   if (!target) {return 'missing';}
-  return panel.revealNode(
-    (node) => node.nodeKind === target.kind && node.xmlPath !== undefined
-      && target.matchesNode(node.xmlPath, node.textLabel),
-    target.rootPath,
-  );
+  return panel.revealNodeByLookup({
+    xmlPath: target.xmlPath,
+    nodeKind: target.kind,
+    label: target.childName,
+    ownerNodeKind: target.ownerKind,
+  }, target.rootPath);
 }
 
 export function registerRevealActiveModuleCommand(

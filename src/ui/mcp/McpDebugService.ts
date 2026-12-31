@@ -2,11 +2,12 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { readDbLaunchContext } from '../../infra/environment/DbLaunchContext';
 import { buildAdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
-import { selectAdapterAsset, type AdapterAsset } from '../../infra/debug/AdapterManifest';
+import { debugServerUnavailableMessage, probeDebugServer } from '../../infra/debug/DebugServerProbe';
 import { resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
 import { DebugSessionState, DebugStateError } from '../../infra/debug/DebugSessionState';
 import { DebugHandoffError } from '../../infra/debug/DebugHandoffRegistry';
 import type { DebugSessionController } from '../debug/DebugSessionController';
+import type { DebugAdapterStatus } from '../debug/DebugAdapterService';
 import { DebugProtocolClient } from '../debug/DebugProtocolClient';
 import { DebugBreakpoints } from '../debug/DebugBreakpoints';
 import type { DebugHandoffOwnerHandlers, DebugHandoffRegistration } from '../debug/DebugHandoffCoordinator';
@@ -36,7 +37,7 @@ const EXECUTION = new Set(['next', 'stepIn', 'stepOut', 'continue']);
 const SENSITIVE = /password|passwd|secret|token|credential|api.?key|парол|секрет|токен|ключ.?доступа/i;
 
 interface DebugServiceRuntime {
-  asset: () => AdapterAsset | undefined;
+  adapter: () => DebugAdapterStatus;
   isVariableAccessAllowed: () => boolean;
   isTrusted: () => boolean;
   onTerminate: vscode.Event<vscode.DebugSession>;
@@ -45,13 +46,6 @@ interface DebugServiceRuntime {
 export function isMcpDebugVariablesAccessAllowed(): boolean {
   return vscode.workspace.getConfiguration('onecdev').get<boolean>('mcp.debugVariablesAccess', false);
 }
-
-const DEFAULT_RUNTIME: DebugServiceRuntime = {
-  asset: () => selectAdapterAsset(process.platform, process.arch),
-  isVariableAccessAllowed: isMcpDebugVariablesAccessAllowed,
-  isTrusted: () => vscode.workspace.isTrusted,
-  onTerminate: vscode.debug.onDidTerminateDebugSession,
-};
 
 /** Один экземпляр на транспорт MCP. Чужие идентификаторы никогда не разрешаются. */
 export class McpDebugService implements DebugToolOperations {
@@ -63,12 +57,22 @@ export class McpDebugService implements DebugToolOperations {
   private readonly points = new DebugBreakpoints(id => this.owned.get(id)?.state.touch());
   private readonly subscriptions: vscode.Disposable[];
   private readonly registration: DebugHandoffRegistration;
+  private readonly runtime: DebugServiceRuntime;
   private closed = false;
   private closing?: Promise<void>;
 
-  constructor(private readonly controller: Pick<DebugSessionController, 'start' | 'stop' | 'hasSourceChanged' | 'onDidProtocolMessage' | 'getManualSession' | 'handoff'>,
+  constructor(private readonly controller: Pick<DebugSessionController, 'start' | 'stop' | 'hasSourceChanged' | 'onDidProtocolMessage' | 'getManualSession' | 'handoff'>
+    & Partial<Pick<DebugSessionController, 'adapterStatus'>>,
     private readonly services: Pick<McpCommandServices, 'treeProvider' | 'workspaceFolder' | 'getChangedConfigurations' | 'projectSecretStorage' | 'outputChannel'>, paths: McpMetadataPathService,
-    private readonly runtime: DebugServiceRuntime = DEFAULT_RUNTIME) {
+    runtime?: DebugServiceRuntime) {
+    this.runtime = runtime ?? {
+      adapter: () => controller.adapterStatus?.() ?? {
+        available: false, custom: false, managed: false, installedVersion: undefined, offlineImportRequired: false,
+      },
+      isVariableAccessAllowed: isMcpDebugVariablesAccessAllowed,
+      isTrusted: () => vscode.workspace.isTrusted,
+      onTerminate: vscode.debug.onDidTerminateDebugSession,
+    };
     this.sources = new McpDebugSources(paths);
     this.registration = controller.handoff.register({
       onGrant: session => this.acceptHandoff(session),
@@ -96,7 +100,7 @@ export class McpDebugService implements DebugToolOperations {
 
   async capabilities(args: DebugToolArguments<'capabilities'>): Promise<unknown> {
     this.trusted();
-    const supported = this.runtime.asset();
+    const adapter = this.runtime.adapter();
     await this.context(args.configuration);
     let handoffRequest: { code: string; expiresInSeconds: number } | undefined;
     if (args.requestHandoff) {
@@ -104,7 +108,7 @@ export class McpDebugService implements DebugToolOperations {
       try { handoffRequest = this.registration.request(); }
       catch (error) { throw this.handoffError(error); }
     }
-    return { modes: supported ? ['launch'] : [], attach: false, handoff: true, adapterAvailable: Boolean(supported), offlineImportRequired: Boolean(supported && !supported.url), nextActions: supported ? ['start'] : [], ...(handoffRequest ? { handoffRequest } : {}) };
+    return { modes: adapter.available ? ['launch'] : [], attach: false, handoff: true, adapterAvailable: adapter.available, offlineImportRequired: adapter.offlineImportRequired, nextActions: adapter.available ? ['start'] : [], ...(handoffRequest ? { handoffRequest } : {}) };
   }
 
   private handoffError(error: unknown): McpDebugError {
@@ -182,8 +186,8 @@ export class McpDebugService implements DebugToolOperations {
 
   private async prepareStart(args: DebugToolArguments<'start'>): Promise<unknown> {
     if (args.mode !== 'launch' || args.targetId) { throw new McpDebugError('UNSUPPORTED', 'Подключение к существующему предмету отладки пока недоступно'); }
-    if (!this.runtime.asset()) { throw new McpDebugError('UNSUPPORTED', 'Нет проверенного адаптера для этой платформы'); }
-    const sources = await this.context(args.configuration);
+    if (!this.runtime.adapter().available) { throw new McpDebugError('UNSUPPORTED', 'Адаптер отладки недоступен для этой платформы'); }
+    const sources = await this.context(args.configuration, true);
     const groups = args.breakpoints ?? [];
     if (groups.reduce((sum, group) => sum + group.lines.length, 0) > 100) { throw new McpDebugError('INVALID_BREAKPOINTS', 'Допускается не более 100 точек'); }
     const locations = await Promise.all(groups.map(group => this.sources.resolve(group.configuration, group.path, group.lines, sources)));
@@ -198,19 +202,23 @@ export class McpDebugService implements DebugToolOperations {
     return this.snapshot(owned);
   }
 
-  private async context(configuration: string): Promise<DebugSources> {
+  private async context(configuration: string, checkServer = false): Promise<DebugSources> {
     try {
       const overview = await this.sources.configuration(configuration);
       if (overview.kind !== 'cf') { throw new McpDebugError('AMBIGUOUS_TARGET', 'Выберите основную конфигурацию CF для запуска'); }
       const sources = await resolveDebugSources(this.services.treeProvider.getEntries(), undefined, overview.rootPath);
       const context = await readDbLaunchContext(this.services.workspaceFolder.uri.fsPath);
-      if (!context) { throw new McpDebugError('AMBIGUOUS_TARGET', 'Настройте подключение к файловой базе в VS Code'); }
-      await buildAdapterConfiguration(context, sources);
+      if (!context) { throw new McpDebugError('AMBIGUOUS_TARGET', 'Настройте подключение к информационной базе в VS Code'); }
+      const adapter = await buildAdapterConfiguration(context, sources);
+      if (checkServer && adapter.debugServerPort !== undefined) {
+        try { await probeDebugServer({ debugServerHost: adapter.debugServerHost, debugServerPort: adapter.debugServerPort }); }
+        catch { throw new McpDebugError('DEBUG_SERVER_UNAVAILABLE', debugServerUnavailableMessage(adapter.debugServerHost, adapter.debugServerPort), true); }
+      }
       if (this.services.getChangedConfigurations().length) { throw new McpDebugError('SOURCE_CHANGED', 'Перед отладкой проверьте соответствие исходников базе и синхронизируйте изменения'); }
       return sources;
     } catch (error) {
       if (error instanceof McpDebugError) { throw error; }
-      throw new McpDebugError('AMBIGUOUS_TARGET', 'Не удалось однозначно определить конфигурацию, исходники и файловую базу');
+      throw new McpDebugError('AMBIGUOUS_TARGET', 'Не удалось однозначно определить конфигурацию, исходники и информационную базу');
     }
   }
 

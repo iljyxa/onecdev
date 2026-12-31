@@ -46,6 +46,7 @@ import * as vscode from 'vscode';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpDecision } from '../../domain/McpDecisions';
 import { DEFAULT_EXTENSION_COMMANDS_DEPS, type ExtensionCommandsDeps, registerExtensionCommands } from '../../ui/commands/ext/ExtensionCommands';
+import { SELECTIVE_LOAD_TITLE } from '../../ui/commands/ext/SelectiveLoadCommand';
 import { disposeCachedAgentOperationServices } from '../../ui/commands/ext/ExtensionCommandRunner';
 import { collectImportTargets, extractRootConfigurationTarget } from '../../ui/commands/ext/configurationCommandTargets';
 import { runExclusiveConfigurationOperation } from '../../ui/commands/ext/configurationOperation';
@@ -318,8 +319,11 @@ suite('ConfigurationOperationGuard — интеграция ExtensionCommands/Re
       };
       depsBox.current = createDeps({ updateMainConfiguration: update, updateExtension: update });
       const original = vscode.window.showQuickPick;
-      vscode.window.showQuickPick = ((items: vscode.QuickPickItem[]) => {
+      vscode.window.showQuickPick = ((items: vscode.QuickPickItem[], options: vscode.QuickPickOptions) => {
         assert.strictEqual(guard.isBusy, false);
+        assert.strictEqual(options.title, SELECTIVE_LOAD_TITLE);
+        assert.strictEqual(options.title, 'Загрузить изменённые объекты в базу');
+        assert.strictEqual(options.canPickMany, true);
         assert.strictEqual(items.length, 6);
         assert.deepStrictEqual(items.map(item => item.label), ['Справочник.Первый', 'Справочник.Второй', EXAMPLE_CF, 'Справочник.Первый', 'Справочник.Второй', EXAMPLE_CFE_EVOLC]);
         if (choice === 'cancel') { return Promise.resolve(undefined); }

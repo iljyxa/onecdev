@@ -366,7 +366,7 @@ suite('MCP-инструменты файлов исходных метаданн
       const filePath = path.join(CF_ROOT, 'Configuration.xml');
       const expected = expectedFixtureFile(filePath);
       assert.strictEqual(expected.hasBom, true);
-      assert.strictEqual(expected.lines.length, 354);
+      assert.strictEqual(expected.lines.length, 355);
 
       const read = await callOk<ReadJson>(READ_TOOL, {
         path: 'Конфигурация',
@@ -383,7 +383,7 @@ suite('MCP-инструменты файлов исходных метаданн
       assert.strictEqual(read.sizeBytes, expected.bytes.length);
       assert.strictEqual(read.hasBom, true);
       assert.strictEqual(read.eol, 'crlf');
-      assert.strictEqual(read.totalLines, 354);
+      assert.strictEqual(read.totalLines, 355);
       assert.strictEqual(read.offset, 10);
       assert.strictEqual(read.limit, 5);
       assert.strictEqual(read.returnedLines, 5);

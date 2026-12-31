@@ -30,6 +30,7 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
     assert.strictEqual(map.get('Configuration.ТорговыйУчет.SessionModule'), '92fe011721dca88a21b97d5ace33c0dd00000000');
     assert.strictEqual(map.has('Catalog.СобственныйСправочник'), true);
     assert.strictEqual(map.has('Subsystem.Продажи.Subsystem.Розница.Subsystem.Интернет'), true);
+    assert.strictEqual(map.has('AccumulationRegister.БонусныеБаллы.Attribute.ВидОперации'), false);
   });
 
   test('2.20 EVOLC (cfe, F2): 24 записи с configVersion, собственная форма ев_РабочийПроцесс присутствует', () => {
@@ -42,13 +43,17 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
   });
 
   test('2.20 repo-next (F4): ConfigDumpInfo следующей версии отражает удалённые и добавленные единицы', () => {
+    const base = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'));
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_REPO_NEXT, 'ConfigDumpInfo.xml'));
+    assert.ok(base);
     assert.ok(map);
     assert.strictEqual(map.size, 157);
     assert.ok(map.has('Catalog.Контрагенты.Form.ФормаВыбора'));
     assert.strictEqual(map.has('Catalog.Контрагенты.Form.ФормаСписка'), false);
     assert.ok(map.has('ExternalDataSource.ИнтернетМагазин.Table.Клиенты'));
     assert.strictEqual(map.has('ExternalDataSource.ИнтернетМагазин.Cube.Продажи.DimensionTable.Регионы'), false);
+    assert.strictEqual(map.get('Catalog.Валюты'), base.get('Catalog.Валюты'));
+    assert.notStrictEqual(map.get('Catalog.Контрагенты'), base.get('Catalog.Контрагенты'));
   });
 
   test('2.20 EVOLC (cfe): Configuration.EVOLC и единицы справочника Склады присутствуют', () => {

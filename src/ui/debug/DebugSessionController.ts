@@ -3,15 +3,15 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import type { ConfigEntry } from '../../domain/Configuration';
-import { readDbLaunchContext, type DbLaunchContext } from '../../infra/environment/DbLaunchContext';
+import { readDbLaunchContext, type DbLaunchContext, type DbTarget } from '../../infra/environment/DbLaunchContext';
 import type { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { resolveV8ExecutablePath } from '../../infra/process/OnecPlatform';
 import { isPathInsideRoot } from '../../infra/fs/PathKey';
 import { DebugSourceError, resolveDebugSources, isDebugSourceFile, type DebugSources } from '../../infra/debug/DebugSources';
-import { buildAdapterConfiguration, resolveFileDebugTarget, type AdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
-import type { AdapterInstaller } from '../../infra/debug/AdapterInstaller';
-import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
+import { buildAdapterConfiguration, resolveDebugTarget, type AdapterConfiguration, type ResolvedDebugTarget } from '../../infra/debug/AdapterConfiguration';
+import { probeDebugServer } from '../../infra/debug/DebugServerProbe';
 import type { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
+import type { DebugAdapterService } from './DebugAdapterService';
 import { DebugSessionState } from '../../infra/debug/DebugSessionState';
 import { debugProfile, DEBUG_TYPE, isOwnLaunchProfile, LAUNCH_TOKEN, DebugConfigurationProvider } from './DebugConfigurationProvider';
 import { DebugAdapterProcess, type DebugBreakpointFactory } from './DebugAdapterProcess';
@@ -32,6 +32,7 @@ interface PreparedLaunch {
   context: DbLaunchContext;
   sources: DebugSources;
   configuration: AdapterConfiguration;
+  target: ResolvedDebugTarget;
 }
 
 interface PendingLaunch {
@@ -51,16 +52,17 @@ interface DebugControllerDeps {
   folder: vscode.WorkspaceFolder;
   entries: () => readonly ConfigEntry[];
   hasChanges: () => boolean;
-  installer: Pick<AdapterInstaller, 'ensure' | 'importArchive'>;
+  adapter: Pick<DebugAdapterService, 'ensure' | 'importArchive' | 'beginSession' | 'status'>;
   registry: DebugSessionRegistry;
   infoBases: InfoBaseRegistryService;
+  probeServer?: typeof probeDebugServer;
 }
 
 const PENDING_TIMEOUT = 120000;
 
 export class DebugSessionController implements vscode.DebugAdapterDescriptorFactory, vscode.DebugAdapterTrackerFactory {
   private readonly pending = new Map<string, PendingLaunch>();
-  private readonly running = new Map<string, { sources: DebugSources; transport: DebugAdapterProcess; stopped: boolean; sourceChanged: boolean; interactive: boolean }>();
+  private readonly running = new Map<string, { sources: DebugSources; transport: DebugAdapterProcess; stopped: boolean; sourceChanged: boolean; interactive: boolean; endActivity: () => void }>();
   private readonly manual = new Map<string, ManualDebugSession>();
   private readonly observations = new vscode.EventEmitter<DebugProtocolObservation>();
   readonly onDidProtocolMessage = this.observations.event;
@@ -128,15 +130,23 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     return this.resolve(folder, config, token);
   }
 
-  private trusted(folder: vscode.WorkspaceFolder | undefined) {
+  /** Состояние адаптера для MCP без сети и без запуска отладочных побочных эффектов. */
+  adapterStatus() {
+    return this.deps.adapter.status();
+  }
+
+  private trusted(folder: vscode.WorkspaceFolder | undefined): void {
     if (!vscode.workspace.isTrusted) { throw new Error('Для отладки требуется доверенная рабочая папка'); }
     if (folder?.uri.scheme !== 'file' || this.deps.folder.uri.toString() !== folder.uri.toString()) {
       throw new Error('Откройте нужную папку 1С в отдельном окне');
     }
     if (vscode.env.remoteName) { throw new Error('Отладка доступна только в локальном окне VS Code'); }
-    const asset = selectAdapterAsset(process.platform, process.arch);
-    if (!asset) { throw new Error('Сборка адаптера для этой платформы ещё не проверена'); }
-    return asset;
+    const status = this.deps.adapter.status();
+    if (!status.available) {
+      throw new Error(status.custom
+        ? 'Указанный файл адаптера отладки не найден'
+        : `Сборка адаптера отладки для ${process.platform}-${process.arch} не поддерживается`);
+    }
   }
 
   private addPending(options: DebugStartOptions): { id: string; pending: PendingLaunch } {
@@ -191,8 +201,8 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
   }
 
   async importAdapterArchive(archive: string): Promise<string> {
-    const asset = this.trusted(this.deps.folder);
-    return this.progress((signal, report) => this.deps.installer.importArchive(asset, archive, signal, report));
+    this.trusted(this.deps.folder);
+    return this.progress((signal, report) => this.deps.adapter.importArchive(archive, signal, report));
   }
 
   private async resolve(folder: vscode.WorkspaceFolder | undefined, config: vscode.DebugConfiguration, token: vscode.CancellationToken): Promise<vscode.DebugConfiguration | undefined> {
@@ -261,38 +271,57 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
     let context = await readDbLaunchContext(this.deps.folder.uri.fsPath);
     context ??= await this.selectBase(interactive);
     if (!context) { return undefined; }
-    return { context, sources, configuration: await buildAdapterConfiguration(context, sources) };
+    const target = await resolveDebugTarget(context.target, context.debugServer);
+    const configuration = await buildAdapterConfiguration(context, sources);
+    if (configuration.debugServerPort !== undefined) {
+      await (this.deps.probeServer ?? probeDebugServer)({ debugServerHost: configuration.debugServerHost, debugServerPort: configuration.debugServerPort });
+    }
+    return { context, sources, configuration, target };
   }
 
   private async selectBase(interactive: boolean): Promise<DbLaunchContext | undefined> {
     if (!interactive) { throw new Error('Не настроено подключение к информационной базе'); }
-    const candidates = this.deps.infoBases.scan().bases.filter(base => base.kind === 'file' && base.filePath);
-    const selected = await vscode.window.showQuickPick(candidates.map(base => ({ label: base.name, description: base.filePath })), { title: 'Выберите файловую базу для отладки' });
-    if (!selected?.description) {
-      if (!candidates.length && await vscode.window.showInformationMessage('Не найдена зарегистрированная файловая база', 'Настроить окружение') === 'Настроить окружение') {
+    const candidates: { label: string; description: string; target: DbTarget }[] = [];
+    for (const base of this.deps.infoBases.scan().bases) {
+      if (base.kind === 'file' && base.filePath) {
+        candidates.push({ label: base.name, description: base.filePath, target: { kind: 'file', path: base.filePath } });
+      } else if (base.kind === 'server' && base.server && base.ref) {
+        candidates.push({ label: base.name, description: `/S${base.server}\\${base.ref}`, target: { kind: 'server', server: base.server, ref: base.ref } });
+      }
+    }
+    const selected = await vscode.window.showQuickPick(candidates, { title: 'Выберите базу для отладки' });
+    if (!selected) {
+      if (!candidates.length && await vscode.window.showInformationMessage('Не найдена зарегистрированная база 1С', 'Настроить окружение') === 'Настроить окружение') {
         await vscode.commands.executeCommand('onecdev.configureEnvironment');
       }
       return undefined;
     }
-    return { target: { kind: 'file', path: selected.description }, userName: '', executable: resolveV8ExecutablePath('') };
+    return { target: selected.target, userName: '', executable: resolveV8ExecutablePath('') };
   }
 
   async createDebugAdapterDescriptor(session: vscode.DebugSession): Promise<vscode.DebugAdapterDescriptor> {
-    const asset = this.trusted(session.workspaceFolder);
+    this.trusted(session.workspaceFolder);
     const id = session.configuration[LAUNCH_TOKEN] as unknown;
     const pending = typeof id === 'string' ? this.pending.get(id) : undefined;
     if (!pending?.prepared || pending.session || !isOwnLaunchProfile(session.configuration)) { throw new Error('Нет проверенного запроса запуска отладки'); }
-    const { context, sources, configuration } = pending.prepared;
+    const { context, sources, configuration, target: preparedTarget } = pending.prepared;
     pending.session = session;
     pending.options.onSession?.(session);
     this.removePending(id as string);
+    const verifyTarget = async (): Promise<void> => {
+      const current = await resolveDebugTarget(context.target, context.debugServer);
+      if (targetFingerprint(current) !== targetFingerprint(preparedTarget)) {
+        throw new Error(context.target.kind === 'file'
+          ? 'Путь к базе изменился во время подготовки отладки'
+          : 'Параметры подключения к базе изменились во время подготовки отладки');
+      }
+    };
     return this.progress(async (signal, report) => {
-      const executable = await this.deps.installer.ensure(asset, signal, report);
-      const canonicalTarget = { kind: 'file' as const, path: configuration.connectionString.slice(2) };
-      if (await resolveFileDebugTarget(context.target) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
-      const lease = await this.deps.registry.acquire(session.id, canonicalTarget, signal);
+      const executable = await this.deps.adapter.ensure(signal, report);
+      await verifyTarget();
+      const lease = await this.deps.registry.acquire(session.id, context.target, signal);
       try {
-        if (await resolveFileDebugTarget(canonicalTarget) !== canonicalTarget.path) { throw new Error('Путь к базе изменился во время подготовки отладки'); }
+        await verifyTarget();
         if (signal.aborted) { throw new Error('Запуск отменён'); }
         const interactive = pending.options.interactive !== false;
         let manual: ManualDebugSession | undefined;
@@ -303,11 +332,14 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
           manual = { session, sources, state, breakpoints: points };
           breakpoints = send => points.bind(session.id, send);
         }
-        const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.endSession(session.id), breakpoints, pending.options.onRequest);
-        lease.registerStop(() => this.stop(session));
-        if (manual) { this.manual.set(session.id, manual); }
-        this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false, interactive });
-        return new vscode.DebugAdapterInlineImplementation(transport);
+        const endActivity = this.deps.adapter.beginSession();
+        try {
+          const transport = new DebugAdapterProcess(executable, configuration, lease, () => this.endSession(session.id), breakpoints, pending.options.onRequest);
+          lease.registerStop(() => this.stop(session));
+          if (manual) { this.manual.set(session.id, manual); }
+          this.running.set(session.id, { transport, sources, stopped: false, sourceChanged: false, interactive, endActivity });
+          return new vscode.DebugAdapterInlineImplementation(transport);
+        } catch (error) { endActivity(); throw error; }
       } catch (error) { await lease.close(); throw error; }
     }, pending.options.signal);
   }
@@ -335,7 +367,9 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
   }
 
   private endSession(sessionId: string): void {
+    const active = this.running.get(sessionId);
     this.running.delete(sessionId);
+    active?.endActivity();
     const manual = this.manual.get(sessionId);
     if (manual) {
       this.manual.delete(sessionId);
@@ -376,4 +410,8 @@ export class DebugSessionController implements vscode.DebugAdapterDescriptorFact
 
 function isInside(root: string, file: string): boolean {
   return isPathInsideRoot(root, file);
+}
+
+function targetFingerprint(target: ResolvedDebugTarget): string {
+  return JSON.stringify([target.identity, target.connectionString, target.debugServerHost, target.debugServerPort]);
 }

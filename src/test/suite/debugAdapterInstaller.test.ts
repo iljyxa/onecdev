@@ -9,7 +9,17 @@ import { Agent, createServer } from 'https';
 import type { AddressInfo } from 'net';
 import { AdapterInstaller, adapterDownload } from '../../infra/debug/AdapterInstaller';
 import { verifiedCache, MAX_ARCHIVE_BYTES } from '../../infra/debug/AdapterArchive';
-import { selectAdapterAsset, type AdapterAsset } from '../../infra/debug/AdapterManifest';
+import {
+  adapterEntry,
+  adapterRid,
+  importedAdapterAsset,
+  normalizeAdapterVersion,
+  selectAdapterAsset,
+  validateAdapterAsset,
+  type AdapterAsset,
+} from '../../infra/debug/AdapterManifest';
+import { parseAdapterRelease } from '../../infra/debug/AdapterRelease';
+import { discoverInstalledAdapter, readInstalledAdapter, readInstalledAdapterSync, writeInstalledAdapter } from '../../infra/debug/AdapterState';
 
 interface ZipItem { name: string; data?: string; mode?: number; size?: number; method?: number }
 
@@ -65,7 +75,7 @@ suite('Доставка отладчика BSL', () => {
   setup(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'onecdev-adapter-test-')); });
   teardown(async () => { await fs.rm(root, { force: true, recursive: true }); });
 
-  test('RID выбирается только для проверенных архивов подходящей платформы', () => {
+  test('RID и разбор релиза выбирают платформенный архив и его SHA-256', () => {
     const assets = ['linux-x64', 'win-x64', 'osx-x64', 'osx-arm64'].map(rid => asset(archive, 'test-1', rid));
     for (const [platform, arch, rid] of [['linux', 'x64', 'linux-x64'], ['win32', 'x64', 'win-x64'], ['darwin', 'x64', 'osx-x64'], ['darwin', 'arm64', 'osx-arm64']] as const) {
       assert.strictEqual(selectAdapterAsset(platform, arch, assets)?.rid, rid);
@@ -74,16 +84,66 @@ suite('Доставка отладчика BSL', () => {
     assert.strictEqual(selectAdapterAsset('freebsd', 'x64', assets), undefined);
     assert.strictEqual(selectAdapterAsset('linux', 'arm64', assets), undefined);
     assert.strictEqual(selectAdapterAsset('linux', 'x64', []), undefined);
-    assert.strictEqual(selectAdapterAsset('linux', 'x64')?.version, '0.4.1-pr19-0debd40');
-    assert.strictEqual(selectAdapterAsset('linux', 'x64')?.url, undefined);
-    assert.strictEqual(selectAdapterAsset('linux', 'x64')?.entry, 'onec-debug-adapter/OnecDebugAdapter');
-    const windows = selectAdapterAsset('win32', 'x64');
-    assert.ok(windows);
-    assert.strictEqual(windows.rid, 'win-x64');
-    assert.strictEqual(windows.version, '0.4.1-pr19-0debd40');
-    assert.strictEqual(windows.sha256, 'c6781ba8ab61bbd267c3625b1b33b00166b8d5d78ab0e3c83c1625af7d20fec8');
-    assert.strictEqual(windows.entry, 'onec-debug-adapter/OnecDebugAdapter.exe');
-    assert.strictEqual(windows.url, undefined);
+    assert.strictEqual(adapterRid('linux', 'x64'), 'linux-x64');
+    assert.strictEqual(adapterRid('win32', 'x64'), 'win-x64');
+    assert.strictEqual(adapterRid('win32', 'arm64'), undefined);
+    assert.strictEqual(adapterEntry('linux-x64'), 'onec-debug-adapter/OnecDebugAdapter');
+    assert.strictEqual(adapterEntry('win-x64'), 'onec-debug-adapter/OnecDebugAdapter.exe');
+    assert.strictEqual(normalizeAdapterVersion(' v0.4.1 '), '0.4.1');
+    assert.strictEqual(normalizeAdapterVersion('release-1'), 'release-1');
+
+    const sha = 'a'.repeat(64);
+    const release = {
+      tag_name: 'v0.5.0',
+      assets: [
+        { name: 'onec-debug-adapter-v0.5.0.zip', browser_download_url: 'https://example.test/generic.zip', digest: `sha256:${sha}` },
+        { name: 'onec-debug-adapter-linux-x64-v0.5.0.zip', browser_download_url: 'https://example.test/linux.zip', digest: `sha256:${sha.toUpperCase()}` },
+      ],
+    };
+    const linux = parseAdapterRelease(release, 'linux', 'x64');
+    assert.deepStrictEqual(linux, {
+      version: '0.5.0', rid: 'linux-x64', url: 'https://example.test/linux.zip', sha256: sha,
+      entry: 'onec-debug-adapter/OnecDebugAdapter',
+    });
+    const winRelease = {
+      tag_name: 'v0.5.0',
+      assets: [{ name: 'onec-debug-adapter-win-x64-v0.5.0.zip', browser_download_url: 'https://example.test/win.zip', digest: `sha256:${sha}` }],
+    };
+    assert.strictEqual(parseAdapterRelease(winRelease, 'win32', 'x64').entry, 'onec-debug-adapter/OnecDebugAdapter.exe');
+    for (const [payload, platform, arch, error] of [
+      [null, 'linux', 'x64', /некорректные данные/],
+      [{ tag_name: 'v1', assets: null }, 'linux', 'x64', /неполные данные/],
+      [{ tag_name: 'v1', assets: [] }, 'linux', 'arm64', /не поддерживается/],
+      [{ tag_name: 'v1', assets: [] }, 'linux', 'x64', /нет сборки/],
+      [{ tag_name: 'v1', assets: [release.assets[1], release.assets[1]] }, 'linux', 'x64', /несколько сборок/],
+      [{ tag_name: 'v1', assets: [{ name: 'onec-debug-adapter-linux-x64-v1.zip' }] }, 'linux', 'x64', /отсутствует URL/],
+      [{ tag_name: 'v1', assets: [{ name: 'onec-debug-adapter-linux-x64-v1.zip', browser_download_url: 'https://example.test/a.zip' }] }, 'linux', 'x64', /отсутствует SHA-256/],
+      [{ tag_name: 'v1', assets: [{ name: 'onec-debug-adapter-linux-x64-v1.zip', browser_download_url: 'https://example.test/a.zip', digest: 'md5:abc' }] }, 'linux', 'x64', /Некорректный SHA-256/],
+      [{ tag_name: '../bad', assets: [{ name: 'onec-debug-adapter-linux-x64-v1.zip', browser_download_url: 'https://example.test/a.zip', digest: `sha256:${sha}` }] }, 'linux', 'x64', /манифест/],
+    ] as const) {
+      assert.throws(() => parseAdapterRelease(payload, platform, arch), error);
+    }
+    assert.deepStrictEqual(importedAdapterAsset('win-x64', sha, 'C:\\downloads\\onec-debug-adapter-win-x64-v0.6.0.zip'), {
+      version: '0.6.0', rid: 'win-x64', sha256: sha, entry: 'onec-debug-adapter/OnecDebugAdapter.exe',
+    });
+    assert.strictEqual(importedAdapterAsset('linux-x64', sha, '/tmp/archive.zip').version, `imported-${sha.slice(0, 12)}`);
+    assert.strictEqual(importedAdapterAsset('linux-x64', sha, '/tmp/onec-debug-adapter-linux-x64-..zip').version, `imported-${sha.slice(0, 12)}`);
+
+    const noisyRelease = {
+      tag_name: 'v0.5.1',
+      assets: [
+        null, 'bad', [], { name: 42 }, { name: 'other.zip' },
+        { name: 'onec-debug-adapter-linux-x64-v0.5.1.tar' },
+        release.assets[1],
+      ],
+    };
+    assert.strictEqual(parseAdapterRelease(noisyRelease, 'linux', 'x64').version, '0.5.1');
+
+    assert.throws(() => validateAdapterAsset(null as unknown as AdapterAsset), /манифест/);
+    assert.throws(() => validateAdapterAsset([] as unknown as AdapterAsset), /манифест/);
+    assert.throws(() => validateAdapterAsset('bad' as unknown as AdapterAsset), /манифест/);
+    assert.throws(() => validateAdapterAsset({ ...asset(), url: 42 as unknown as string }), /манифест/);
+    assert.throws(() => validateAdapterAsset({ ...asset(), url: 'https://user@example.test/a.zip' }), /манифест/);
   });
 
   test('win-x64: импорт ZIP с .exe, проверка кэша и офлайн-переиспользование', async () => {
@@ -119,8 +179,8 @@ suite('Доставка отладчика BSL', () => {
   test('opt-in: реальный win-x64 архив соответствует манифесту (ONEC_DEBUG_WIN_ARCHIVE)', async function () {
     const archiveFile = process.env.ONEC_DEBUG_WIN_ARCHIVE;
     if (!archiveFile) { this.skip(); return; }
-    const winAsset = selectAdapterAsset('win32', 'x64');
-    assert.ok(winAsset);
+    const bytes = await fs.readFile(archiveFile);
+    const winAsset = importedAdapterAsset('win-x64', createHash('sha256').update(bytes).digest('hex'), archiveFile);
     const cache = path.join(root, 'real-win-cache');
     const installer = new AdapterInstaller(cache, () => Promise.reject(new Error('Нет сети')));
     const entry = await installer.importArchive(winAsset, archiveFile, signal(), report);
@@ -358,5 +418,48 @@ suite('Доставка отладчика BSL', () => {
     const updated = await installer.ensure(asset(archive, 'test-2'), signal(), report);
     assert.notStrictEqual(old, updated);
     assert.strictEqual(await fs.readFile(old, 'utf8'), 'apphost');
+  });
+
+  test('состояние управляемой установки и обнаружение старого кэша', async () => {
+    const stateRoot = path.join(root, 'state');
+    const stateZip = zip([{ name: 'onec-debug-adapter/', mode: 0o40755 }, { name: 'onec-debug-adapter/OnecDebugAdapter', data: 'apphost' }]);
+    const stateAsset: AdapterAsset = {
+      version: '0.4.2', rid: 'linux-x64', url: 'https://example.test/adapter.zip',
+      sha256: createHash('sha256').update(stateZip).digest('hex'), entry: 'onec-debug-adapter/OnecDebugAdapter',
+    };
+    assert.strictEqual(await readInstalledAdapter(stateRoot), undefined);
+    assert.strictEqual(readInstalledAdapterSync(stateRoot), undefined);
+    const installer = new AdapterInstaller(stateRoot, () => Promise.resolve(Readable.from([stateZip])));
+    const entry = await installer.ensure(stateAsset, signal(), report);
+    await fs.mkdir(path.join(stateRoot, 'sessions'), { recursive: true });
+    await fs.mkdir(path.join(stateRoot, 'broken'), { recursive: true });
+    await fs.mkdir(path.join(stateRoot, 'bad!'), { recursive: true });
+    assert.deepStrictEqual(await discoverInstalledAdapter(stateRoot, 'linux-x64', signal()), {
+      version: '0.4.2', rid: 'linux-x64', sha256: stateAsset.sha256, entry: stateAsset.entry,
+    });
+    assert.strictEqual(await discoverInstalledAdapter(stateRoot, 'win-x64', signal()), undefined);
+    assert.strictEqual(await discoverInstalledAdapter(path.join(root, 'missing'), 'linux-x64', signal()), undefined);
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await assert.rejects(discoverInstalledAdapter(stateRoot, 'linux-x64', cancelled.signal), /отменена/);
+    await fs.writeFile(path.join(stateRoot, 'adapter.json'), '{"bad":true}');
+    assert.strictEqual(await readInstalledAdapter(stateRoot), undefined);
+    await fs.writeFile(path.join(stateRoot, 'adapter.json'), '[]');
+    assert.strictEqual(readInstalledAdapterSync(stateRoot), undefined);
+    await fs.writeFile(path.join(stateRoot, 'adapter.json'), 'null');
+    assert.strictEqual(await readInstalledAdapter(stateRoot), undefined);
+    await fs.writeFile(path.join(stateRoot, 'adapter.json'), '123');
+    assert.strictEqual(readInstalledAdapterSync(stateRoot), undefined);
+    await writeInstalledAdapter(stateRoot, stateAsset);
+    assert.deepStrictEqual(await readInstalledAdapter(stateRoot), stateAsset);
+    assert.deepStrictEqual(readInstalledAdapterSync(stateRoot), stateAsset);
+    assert.strictEqual(await fs.readFile(entry, 'utf8'), 'apphost');
+    const brokenRoot = path.join(root, 'broken-state');
+    await fs.mkdir(path.join(brokenRoot, 'adapter.json'), { recursive: true });
+    await assert.rejects(writeInstalledAdapter(brokenRoot, stateAsset));
+    await assert.rejects(writeInstalledAdapter(path.join(root, 'file-state'), { ...stateAsset, version: '..' }), /манифест/);
+    const fileAsRoot = path.join(root, 'root-file');
+    await fs.writeFile(fileAsRoot, 'x');
+    await assert.rejects(writeInstalledAdapter(fileAsRoot, stateAsset));
   });
 });

@@ -21,6 +21,9 @@ import type { RepositoryTarget } from '../../../infra/repository/RepositoryServi
 
 const OWNER_FOLDER_BY_RU_KIND: Readonly<Record<string, string>> = {
   Справочник: 'Catalogs',
+  Документ: 'Documents',
+  Подсистема: 'Subsystems',
+  РегистрНакопления: 'AccumulationRegisters',
   РегистрРасчета: 'CalculationRegisters',
   ВнешнийИсточникДанных: 'ExternalDataSources',
 };

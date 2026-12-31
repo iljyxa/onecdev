@@ -30,6 +30,8 @@ import { resolveObjectScope } from '../../infra/repository/RepositoryObjectScope
 import { buildRootDumpListName, dumpInfoOwnerToRepositoryFullName, getRootLockName, subordinateUnitFullName } from '../../infra/repository/RepositoryObjectNames';
 import { diffConfigDumpInfo, extractDumpInfoUnit } from '../../infra/repository/ConfigDumpInfoDiff';
 import { parseConfigDumpInfo } from '../../infra/xml/ConfigDumpInfoReader';
+import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
+import { SubsystemXmlService } from '../../infra/xml/SubsystemXmlService';
 import { MAX_DUMP_ROUNDS } from '../../infra/repository/RepositoryDumpRounds';
 import type { ConfigurationDumpRequest } from '../../infra/agent';
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
@@ -1023,18 +1025,36 @@ function subsystemNode(harness: Harness, name: string): RepositoryNodeRef {
 suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная подсистема — довыгрузка недостающих участников (реальные вложенные подсистемы F1)', () => {
   test('несколько раундов довыгрузки до неподвижной точки: участники и вложенные подсистемы находятся по реальным XML до полного замыкания', async () => {
     const harness = createNestedSubsystemHarness();
+    // Состояние проекта до добавления собственного справочника в Интернет.
+    const ownCatalog = 'Catalog.СобственныйСправочник';
+    const ownCatalogRel = 'Catalogs/СобственныйСправочник.xml';
+    const ownCatalogPath = path.join(harness.configRoot, ownCatalogRel);
+    const internetXmlPath = path.join(harness.configRoot, subsystemFlatXmlRel(['Продажи', 'Розница', 'Интернет']));
+    const configXmlPath = path.join(harness.configRoot, 'Configuration.xml');
+    assert.ok(new SubsystemXmlService().removeContentRefs(internetXmlPath, [ownCatalog]));
+    assert.ok(new ConfigurationXmlEditor().removeChildObject(configXmlPath, ownCatalog).changed);
+    fs.rmSync(ownCatalogPath);
+    const dumpInfoPath = path.join(harness.configRoot, 'ConfigDumpInfo.xml');
+    fs.writeFileSync(dumpInfoPath, removeConfigDumpInfoEntry(fs.readFileSync(dumpInfoPath, 'utf-8'), ownCatalog), 'utf-8');
+
     // Хеш-кэш знает только якорь → раунд 0 выгружает только его, остальное
     // обнаруживается раскрытием реальных XML версии хранилища за несколько раундов.
     saveOnlySubsystemAnchorHash(harness);
     const requests: string[][] = [];
+    const fixture = createPartialDumpFixture(EXAMPLE_CF_220, harness.target.displayName);
     let calls = 0;
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      dumpToTemp: (_target, request) => {
+      chooseConflictResolution: () => Promise.resolve('replace'),
+      dumpToTemp: (target, request, services) => {
         calls += 1;
+        if (calls === 1) {
+          assert.strictEqual(harness.repositoryService.isLocked(target, 'Справочник.СобственныйСправочник'), false);
+          assert.strictEqual(fs.existsSync(ownCatalogPath), false);
+        }
         assert.strictEqual(request.mode, 'partial');
         requests.push([...request.fullNames]);
-        return Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined });
+        return fixture.dumpToTemp(target, request, services);
       },
     });
 
@@ -1064,6 +1084,8 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
     ]) {
       assert.strictEqual(harness.repositoryService.isLocked(harness.target, unit), true, `"${unit}" должен быть найден и захвачен.`);
     }
+    assert.deepStrictEqual(fs.readFileSync(ownCatalogPath), fs.readFileSync(path.join(EXAMPLE_CF_220, ownCatalogRel)));
+    assert.ok(fs.readFileSync(configXmlPath, 'utf-8').includes('<Catalog>СобственныйСправочник</Catalog>'));
   });
 
   test(`лимит ${String(MAX_DUMP_ROUNDS)} раундов: цепочка вложенных подсистем длиннее лимита — довыгрузка останавливается на границе`, async () => {
@@ -1108,19 +1130,26 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
 
   test('раунд довыгрузки провалился — цикл останавливается с предупреждением в журнале, ранее найденное сохраняется', async () => {
     const harness = createNestedSubsystemHarness();
+    // В проекте Продажи ещё без вложенных подсистем версии хранилища.
+    const retailXmlPath = path.join(harness.configRoot, subsystemFlatXmlRel(['Продажи', 'Розница']));
+    const internetXmlPath = path.join(harness.configRoot, subsystemFlatXmlRel(['Продажи', 'Розница', 'Интернет']));
+    assert.ok(new SubsystemXmlService().removeChildSubsystem(path.join(harness.configRoot, 'Subsystems', 'Продажи.xml'), 'Розница'));
+    fs.rmSync(retailXmlPath);
+    fs.rmSync(path.join(path.dirname(retailXmlPath), 'Розница'), { recursive: true });
     saveOnlySubsystemAnchorHash(harness);
     const level1 = subordinateUnitFullName('Подсистема.Продажи', 'Subsystem', 'Розница');
     const level2 = subordinateUnitFullName(level1, 'Subsystem', 'Интернет');
+    const fixture = createPartialDumpFixture(EXAMPLE_CF_220, harness.target.displayName);
     let calls = 0;
     const notifyWarningCalls: { message: string; guardBusy: boolean }[] = [];
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
       chooseConflictResolution: () => Promise.resolve('replace'),
       notifyWarning: (message: string) => { notifyWarningCalls.push({ message, guardBusy: harness.guard.isBusy }); },
-      dumpToTemp: () => {
+      dumpToTemp: (target, request, services) => {
         calls += 1;
-        if (calls === 1) {
-          return Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined });
+        if (calls <= 2) {
+          return fixture.dumpToTemp(target, request, services);
         }
         return Promise.resolve({ ok: false, reason: 'сеть недоступна' });
       },
@@ -1129,24 +1158,30 @@ suite('RepositoryLockSync — runRepositoryLockFlow: рекурсивная по
     const outcome = await runRepositoryLockFlow(subsystemNode(harness, 'Продажи'), true, harness.services, deps);
 
     assert.strictEqual(outcome, 'done', 'сбой довыгрузки НЕ отменяет уже выполненный захват.');
-    assert.strictEqual(calls, 2, 'основная выгрузка + провалившийся раунд довыгрузки участников и Розницы.');
+    assert.strictEqual(calls, 3, 'основная выгрузка, успешная довыгрузка Розницы, затем сбой при довыгрузке Интернета.');
     assert.ok(
       harness.outputLines.some((line) => line.includes('довыгрузка') && line.includes('не удалась') && line.includes('сеть недоступна')),
       'должен быть залогирован факт сбоя довыгрузки.'
     );
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, 'Подсистема.Продажи'), true, 'якорь остаётся в составе захвата.');
-    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level1), false, 'участник, обнаруженный только в провалившемся раунде, не может быть довыгружен.');
+    assert.strictEqual(harness.repositoryService.isLocked(harness.target, level1), true);
     assert.strictEqual(harness.repositoryService.isLocked(harness.target, level2), false);
+    assert.deepStrictEqual(fs.readFileSync(retailXmlPath), fs.readFileSync(path.join(EXAMPLE_CF_220, subsystemFlatXmlRel(['Продажи', 'Розница']))));
+    assert.strictEqual(fs.existsSync(internetXmlPath), false);
+    assert.ok(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, 'Подсистема.Продажи'));
+    assert.ok(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, level1));
+    assert.strictEqual(harness.repositoryService.snapshots.readSnapshotInfo(harness.target, level2), undefined);
     assert.strictEqual(notifyWarningCalls.length, 1, 'о недовыгруженных участниках должно быть выдано ровно одно предупреждение пользователю.');
-    assert.ok(notifyWarningCalls[0].message.includes('(4)'), 'сообщение должно называть число недовыгруженных единиц (Розница + 3 регистра из Content).');
+    assert.ok(notifyWarningCalls[0].message.includes('(6)'), 'сообщение должно называть число недовыгруженных единиц (Интернет и 5 ещё не полученных участников Розницы).');
     assert.strictEqual(notifyWarningCalls[0].guardBusy, false, 'предупреждение о missing показывается ПОСЛЕ освобождения аренды guard.');
   });
 
   test('вложенная дочерняя подсистема: единица с каноничным D3-именем находится и захватывается отдельно от корневой', async () => {
     const harness = createNestedSubsystemHarness();
+    const fixture = createPartialDumpFixture(EXAMPLE_CF_220, harness.target.displayName);
     const deps = baseDeps({
       runRepositoryCli: () => Promise.resolve({ status: 'done' }),
-      dumpToTemp: () => Promise.resolve({ ok: true, dir: EXAMPLE_CF_220, dispose: () => undefined }),
+      dumpToTemp: (target, request, services) => fixture.dumpToTemp(target, request, services),
     });
 
     const outcome = await runRepositoryLockFlow(subsystemNode(harness, 'Продажи'), true, harness.services, deps);

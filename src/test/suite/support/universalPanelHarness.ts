@@ -58,6 +58,7 @@ interface InitialStateLike {
     readonly rootNodes: readonly TreeNodeDtoLike[];
     readonly selectedNodeId?: string | null;
     readonly projectId?: string;
+    readonly treeGeneration?: number;
   };
 }
 
@@ -69,7 +70,13 @@ interface ChildrenLoadedMessage {
 }
 
 export interface UniversalPanelFixture {
-  readonly initialState: { readonly state: { readonly selectedNodeId?: string | null; readonly projectId?: string } };
+  readonly initialState: {
+    readonly state: {
+      readonly selectedNodeId?: string | null;
+      readonly projectId?: string;
+      readonly treeGeneration?: number;
+    };
+  };
   readonly rootNodes: readonly TreeNodeDtoLike[];
   readonly provider: UniversalPanelViewProvider;
   readonly treeProvider: MetadataTreeProvider;
@@ -176,13 +183,21 @@ export function createUniversalPanelFixture(
   providerRef.current = provider;
 
   const postedMessages: unknown[] = [];
+  let currentTreeGeneration = 0;
   const messageEmitter = new vscode.EventEmitter<unknown>();
   const webview: vscode.Webview = {
     options: {},
     html: '',
     cspSource: 'vscode-webview://fake',
     onDidReceiveMessage: messageEmitter.event,
-    postMessage: (message: unknown) => { postedMessages.push(message); return Promise.resolve(true); },
+    postMessage: (message: unknown) => {
+      postedMessages.push(message);
+      const state = (message as { state?: { treeGeneration?: unknown } } | null)?.state;
+      if (typeof state?.treeGeneration === 'number') {
+        currentTreeGeneration = state.treeGeneration;
+      }
+      return Promise.resolve(true);
+    },
     asWebviewUri: (uri: vscode.Uri) => uri,
   };
   const visibilityEmitter = new vscode.EventEmitter<void>();
@@ -195,6 +210,20 @@ export function createUniversalPanelFixture(
   };
   provider.resolveWebviewView(webviewView as unknown as vscode.WebviewView);
   const initialState = extractInitialState(webview.html);
+  currentTreeGeneration = initialState.state.treeGeneration ?? currentTreeGeneration;
+
+  // Сообщение webview по умолчанию несёт актуальное поколение снимка; тест
+  // устаревшего сообщения может передать прежнее поколение явно.
+  const withTreeGeneration = (message: unknown): unknown => {
+    if (typeof message !== 'object' || message === null) {
+      return message;
+    }
+    const record = message as Record<string, unknown>;
+    if ((record.type === 'command' || record.type === 'request') && record.treeGeneration === undefined) {
+      return { ...record, treeGeneration: currentTreeGeneration };
+    }
+    return message;
+  };
 
   let requestCounter = 0;
   return {
@@ -210,13 +239,18 @@ export function createUniversalPanelFixture(
     postedMessages,
     sendRequest: (name: string, payload?: unknown) => {
       requestCounter += 1;
-      messageEmitter.fire({ type: 'request', requestId: `${name}-${String(requestCounter)}`, name, payload });
+      messageEmitter.fire(withTreeGeneration({ type: 'request', requestId: `${name}-${String(requestCounter)}`, name, payload }));
     },
     executeNativeFormMenuAction: (actionId, context) => provider.executeNativeFormMenuAction(actionId, context),
-    send: (message: unknown) => messageEmitter.fire(message),
+    send: (message: unknown) => messageEmitter.fire(withTreeGeneration(message)),
     loadChildren: async (nodeId: string) => {
       requestCounter += 1;
-      messageEmitter.fire({ type: 'request', requestId: `load-${String(requestCounter)}`, name: 'loadChildren', payload: { nodeId } });
+      messageEmitter.fire(withTreeGeneration({
+        type: 'request',
+        requestId: `load-${String(requestCounter)}`,
+        name: 'loadChildren',
+        payload: { nodeId },
+      }));
       // Провайдер шлёт детей НЕСКОЛЬКИМИ чанками асинхронно и закрывает серию
       // чанком `done: true`. Ждём именно его, а не «достаточную» паузу: пауза
       // угадывает тайминг и на загруженной машине даёт флейк, причём молчаливый

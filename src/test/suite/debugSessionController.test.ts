@@ -2,12 +2,16 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as http from 'http';
+import type * as net from 'net';
+import { once } from 'events';
 import * as vscode from 'vscode';
 import { DebugSessionController } from '../../ui/debug/DebugSessionController';
 import { DebugSessionRouter } from '../../ui/debug/DebugSessionRouter';
 import { debugProfile, DEBUG_TYPE } from '../../ui/debug/DebugConfigurationProvider';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
-import { selectAdapterAsset } from '../../infra/debug/AdapterManifest';
+import { adapterRid } from '../../infra/debug/AdapterManifest';
+import type { DebugAdapterStatus } from '../../ui/debug/DebugAdapterService';
 import { InfoBaseRegistryService } from '../../infra/environment/InfoBaseRegistryService';
 import { registerDbCommands } from '../../ui/commands/db/DbCommands';
 import type { CommandServices } from '../../ui/commands/_shared';
@@ -15,13 +19,37 @@ import type { ConfigEntry } from '../../domain/Configuration';
 import { projectCommandTargetFor } from '../../ui/commands/ProjectCommandRegistry';
 import type { ManualDebugSession } from '../../ui/debug/DebugHandoffCoordinator';
 
+async function startFakeDebugServer(): Promise<{ port: number; close(): Promise<void> }> {
+  const sockets = new Set<net.Socket>();
+  const server = http.createServer((_request, response) => {
+    response.statusCode = 200;
+    response.end('<xml/>');
+  });
+  server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  let closed = false;
+  return {
+    port: address.port,
+    close: async () => {
+      if (closed) { return; }
+      closed = true;
+      for (const socket of sockets) { socket.destroy(); }
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
+
 suite('DebugSessionController: подготовка и владение', function () {
   this.timeout(15000);
-  const supportedTest=selectAdapterAsset(process.platform,process.arch)?test:test.skip;
+  const supportedTest=adapterRid(process.platform,process.arch)?test:test.skip;
   let root:string;let cf:string;let db:string;let env:string;let entries:ConfigEntry[];let folder:vscode.WorkspaceFolder;
   let controller:DebugSessionController;let registry:DebugSessionRegistry;let changed:boolean;let ensureHook:()=>void;
   let infoBases:InfoBaseRegistryService; let warningCount:number; let importError:unknown;
-  let importSignal:AbortSignal|undefined;
+  let importSignal:AbortSignal|undefined; let adapterAvailable:boolean; let adapterCustom:boolean;
   let subscriptions:vscode.Disposable[];
   const originalStart=vscode.debug.startDebugging;const originalStop=vscode.debug.stopDebugging;
   const originalWarn=vscode.window.showWarningMessage;const originalInfo=vscode.window.showInformationMessage;const originalError=vscode.window.showErrorMessage;const originalPick=vscode.window.showQuickPick;
@@ -49,14 +77,17 @@ suite('DebugSessionController: подготовка и владение', functi
     fs.mkdirSync(bin,{recursive:true});for(const n of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,n+suffix),'',{mode:0o700});}
     fs.writeFileSync(env,JSON.stringify({default:{'--ibconnection':`/F${db}`,'--path':path.join(bin,'1cv8'+suffix)}}));
     const adapter=platformAdapter();
-    folder={uri:vscode.Uri.file(root),name:'test',index:0};entries=[{rootPath:cf,kind:'cf'}];changed=false;ensureHook=()=>undefined;importCount=stopCount=warningCount=0;importError=undefined;importSignal=undefined;warningAnswer=undefined;pickIndex=undefined;subscriptions=[];
+    folder={uri:vscode.Uri.file(root),name:'test',index:0};entries=[{rootPath:cf,kind:'cf'}];changed=false;ensureHook=()=>undefined;importCount=stopCount=warningCount=0;importError=undefined;importSignal=undefined;warningAnswer=undefined;pickIndex=undefined;subscriptions=[];adapterAvailable=true;adapterCustom=false;
     registry=new DebugSessionRegistry(path.join(root,'sessions'));
     infoBases=new InfoBaseRegistryService();
+    const status=():DebugAdapterStatus=>({available:adapterAvailable,custom:adapterCustom,managed:!adapterCustom,installedVersion:undefined,offlineImportRequired:false});
     controller=new DebugSessionController({
       folder, entries:()=>entries, hasChanges:()=>changed,
-      installer:{
-        ensure:(_asset,_signal,report)=>{ensureHook();report('готов');return Promise.resolve(adapter);},
-        importArchive:(_asset,_archive,signal)=>{
+      adapter:{
+        status,
+        ensure:(_signal,report)=>{ensureHook();report('готов');return Promise.resolve(adapter);},
+        beginSession:()=>()=>undefined,
+        importArchive:(_archive,signal)=>{
           importCount++;
           importSignal=signal;
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- внешняя ошибка может не быть экземпляром Error.
@@ -99,6 +130,7 @@ suite('DebugSessionController: подготовка и владение', functi
   function installStart(reject=false){vscode.debug.startDebugging=(async (_folder:unknown,value:unknown)=>{const resolved=await resolve(value as vscode.DebugConfiguration);if(!resolved){return false;}if(reject){return false;}await controller.createDebugAdapterDescriptor(session(resolved));return true;});}
   supportedTest('регистрация, импорт, две фазы и устаревшие/подменённые профили',async()=>{
     controller.register({subscriptions});assert.ok(subscriptions.length>=5);
+    assert.equal(controller.adapterStatus().available,true);
     await controller.importAdapterArchive('archive');assert.equal(importCount,1);
     assert.equal(await resolve({...debugProfile(),password:'secret'}),undefined);
     assert.equal(await resolve(debugProfile('expired')),undefined);
@@ -175,6 +207,75 @@ suite('DebugSessionController: подготовка и владение', functi
     process.env.PATH=bin;
     try {assert.ok(await resolve(debugProfile()));}
     finally {if(previous===undefined){delete process.env.PATH;}else{process.env.PATH=previous;}}
+  });
+
+  supportedTest('серверная ИБ: проверка сервера отладки, аренда, смена параметров и диагностика',async()=>{
+    const fake=await startFakeDebugServer();
+    const envData=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,unknown>};
+    envData.default['--ibconnection']='/S127.0.0.1:1541/base';
+    envData.default['--debugServerHost']='127.0.0.1';
+    envData.default['--debugServerPort']=String(fake.port);
+    fs.writeFileSync(env,JSON.stringify(envData));
+    const messages:string[]=[];
+    vscode.window.showErrorMessage=(message:string)=>{messages.push(message);return Promise.resolve(undefined);};
+    try {
+      const prepared=await resolve(debugProfile());assert.ok(prepared);
+      const debugSession=session(prepared,'srv');
+      const descriptor=await controller.createDebugAdapterDescriptor(debugSession);
+      assert.ok(descriptor instanceof vscode.DebugAdapterInlineImplementation);
+      assert.ok(registry.get('srv'));
+      await controller.stop(debugSession);
+      const second=await resolve(debugProfile());assert.ok(second);
+      const acquire=registry.acquire.bind(registry);
+      registry.acquire=async(...args)=>{const lease=await acquire(...args);if(args[1].kind==='server'){args[1].ref='changed';}return lease;};
+      try {
+        await assert.rejects(controller.createDebugAdapterDescriptor(session(second,'changed-server')),/Параметры подключения/);
+        assert.equal(registry.get('changed-server'),undefined);
+      } finally {registry.acquire=acquire;}
+      const closedPort=fake.port;
+      await fake.close();
+      const unavailable=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,unknown>};
+      unavailable.default['--debugServerPort']=String(closedPort);
+      fs.writeFileSync(env,JSON.stringify(unavailable));
+      assert.equal(await resolve(debugProfile()),undefined);
+      assert.ok(messages.some(message=>message.includes('Сервер отладки')&&message.includes(`127.0.0.1:${String(closedPort)}`)&&message.includes('-debug -http')));
+    } finally {await fake.close();}
+  });
+
+  supportedTest('выбор серверной зарегистрированной базы и отсутствие баз',async()=>{
+    fs.rmSync(env);
+    const deps=(controller as unknown as {deps:{probeServer?:(endpoint:{debugServerHost:string;debugServerPort:number})=>Promise<void>}}).deps;
+    const calls:{debugServerHost:string;debugServerPort:number}[]=[];
+    deps.probeServer=(endpoint)=>{calls.push(endpoint);return Promise.resolve();};
+    const versionDir=path.join(root,'888.888.888.888');
+    const bin=process.platform==='win32'?path.join(versionDir,'bin'):versionDir;
+    const suffix=process.platform==='win32'?'.exe':'';
+    fs.mkdirSync(bin,{recursive:true});
+    for(const name of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,name+suffix),'',{mode:0o700});}
+    const previous=process.env.PATH;
+    process.env.PATH=bin;
+    try {
+      const bases=[
+        {id:'bad',name:'broken-server',kind:'server' as const,connection:'',sourcePath:root},
+        {id:'empty',name:'empty',kind:'file' as const,connection:'',sourcePath:root},
+        {id:'s',name:'server',kind:'server' as const,connection:'/Ssrv/base',sourcePath:root,server:'srv',ref:'base'},
+        {id:'b',name:'base',kind:'file' as const,connection:'',sourcePath:root,filePath:db},
+      ];
+      infoBases.scan=()=>({bases,sources:[],warnings:[]});
+      let call=0;let offered:{label:string;description:string}[]=[];
+      vscode.window.showQuickPick=((items:readonly {label:string;description:string}[])=>{offered=[...items];return Promise.resolve(call++===0?undefined:items[0]);}) as unknown as typeof vscode.window.showQuickPick;
+      assert.equal(await resolve(debugProfile()),undefined);
+      assert.deepStrictEqual(offered.map(item=>item.description),[`/Ssrv\\base`,db]);
+      const prepared=await resolve(debugProfile());assert.ok(prepared);
+      assert.deepStrictEqual(calls,[{debugServerHost:'srv',debugServerPort:1550}]);
+      let command:string|undefined;
+      vscode.commands.executeCommand=((id:string)=>{command=id;return Promise.resolve(undefined);}) as typeof vscode.commands.executeCommand;
+      infoBases.scan=()=>({bases:[],sources:[],warnings:[]});
+      vscode.window.showInformationMessage=()=>Promise.resolve(undefined);
+      assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,undefined);
+      vscode.window.showInformationMessage=()=>Promise.resolve('Настроить окружение');
+      assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,'onecdev.configureEnvironment');
+    } finally {if(previous===undefined){delete process.env.PATH;}else{process.env.PATH=previous;}}
   });
 
   supportedTest('tracker сообщает события и помечает исходник, изменённый в остановленном сеансе',async()=>{
@@ -281,14 +382,33 @@ suite('DebugSessionController: подготовка и владение', functi
       Object.defineProperty(vscode.env,'remoteName',{configurable:true,value:'ssh-remote'});
       assert.equal(await controller.start(),undefined);
       Object.defineProperty(vscode.env,'remoteName',remoteDescriptor);
+      adapterAvailable=false;
       Object.defineProperty(process,'arch',{configurable:true,value:'arm64'});
       assert.equal(await controller.start({interactive:false}),undefined);
+      adapterCustom=true;
+      assert.equal(await controller.start({interactive:false}),undefined);
+      adapterAvailable=true; adapterCustom=false;
     } finally {
+      adapterAvailable=true; adapterCustom=false;
       Object.defineProperty(vscode.workspace,'isTrusted',trustDescriptor);
       Object.defineProperty(vscode.env,'remoteName',remoteDescriptor);
       Object.defineProperty(process,'arch',archDescriptor);
     }
     assert.equal(await resolve(debugProfile(),{...folder,uri:vscode.Uri.parse('untitled:other')}),undefined);
+  });
+
+  test('сбой запуска процесса после аренды освобождает аренду и сессию', async () => {
+    const prepared = await resolve(debugProfile());
+    assert.ok(prepared);
+    const adapter = (controller as unknown as { deps: { adapter: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.adapter;
+    const originalEnsure = adapter.ensure;
+    adapter.ensure = () => Promise.resolve('\0');
+    try {
+      await assert.rejects(controller.createDebugAdapterDescriptor(session(prepared, 'spawn-fail')));
+      assert.strictEqual(registry.get('spawn-fail'), undefined);
+    } finally {
+      adapter.ensure = originalEnsure;
+    }
   });
 
   supportedTest('отмена после создания сессии прекращает процесс, чужой тип не останавливается',async()=>{
@@ -350,7 +470,7 @@ suite('DebugSessionController: подготовка и владение', functi
   test('предупреждение об изменении исходника в интерактивном сеансе (переносимо, без платформенного skip)',async()=>{
     const trustedController=controller as unknown as {trusted:(folder:vscode.WorkspaceFolder|undefined)=>unknown};
     const originalTrusted=trustedController.trusted;
-    const installer=(controller as unknown as {deps:{installer:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.installer;
+    const installer=(controller as unknown as {deps:{adapter:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.adapter;
     const originalEnsure=installer.ensure;
     const errors:string[]=[];
     vscode.window.showErrorMessage=(message:string)=>{errors.push(message);return Promise.resolve(undefined);};
@@ -358,7 +478,7 @@ suite('DebugSessionController: подготовка и владение', functi
     let started:vscode.DebugSession|undefined;
     let source:vscode.TextDocument|undefined;
     try {
-      trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
+      trustedController.trusted=()=>undefined;
       controller.register({subscriptions});
       installStart();
       started=await controller.start({interactive:true});assert.ok(started,errors.join('\n'));
@@ -385,7 +505,7 @@ suite('DebugSessionController: подготовка и владение', functi
   test('неинтерактивный сеанс не показывает предупреждение об изменении исходника (переносимо)',async()=>{
     const trustedController=controller as unknown as {trusted:(folder:vscode.WorkspaceFolder|undefined)=>unknown};
     const originalTrusted=trustedController.trusted;
-    const installer=(controller as unknown as {deps:{installer:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.installer;
+    const installer=(controller as unknown as {deps:{adapter:{ensure:(...args:unknown[])=>Promise<string>}}}).deps.adapter;
     const originalEnsure=installer.ensure;
     const errors:string[]=[];
     vscode.window.showErrorMessage=(message:string)=>{errors.push(message);return Promise.resolve(undefined);};
@@ -393,7 +513,7 @@ suite('DebugSessionController: подготовка и владение', functi
     let started:vscode.DebugSession|undefined;
     let source:vscode.TextDocument|undefined;
     try {
-      trustedController.trusted=()=>({version:'test',rid:'test',sha256:'0'.repeat(64),entry:'adapter'});
+      trustedController.trusted=()=>undefined;
       controller.register({subscriptions});
       installStart();
       started=await controller.start({interactive:false});assert.ok(started,errors.join('\n'));
@@ -449,14 +569,14 @@ suite('DebugSessionController: подготовка и владение', functi
   test('интерактивный сеанс создаёт ручной сеанс, прокси точек и обновляет состояние tracker; неинтерактивный не попадает', async () => {
     const trustedController = controller as unknown as { trusted: (folder: vscode.WorkspaceFolder | undefined) => unknown };
     const originalTrusted = trustedController.trusted;
-    const installer = (controller as unknown as { deps: { installer: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.installer;
+    const installer = (controller as unknown as { deps: { adapter: { ensure: (...args: unknown[]) => Promise<string> } } }).deps.adapter;
     const originalEnsure = installer.ensure;
     const errors: string[] = [];
     vscode.window.showErrorMessage = (message: string) => { errors.push(message); return Promise.resolve(undefined); };
     prepareCurrentPlatform();
     let started: vscode.DebugSession | undefined;
     try {
-      trustedController.trusted = () => ({ version: 'test', rid: 'test', sha256: '0'.repeat(64), entry: 'adapter' });
+      trustedController.trusted = () => undefined;
       controller.register({ subscriptions });
       installStart();
       started = await controller.start({ interactive: true });
@@ -645,8 +765,10 @@ suite('DebugSessionController: подготовка и владение', functi
       folder: folderB,
       entries: () => [{ rootPath: cfB, kind: 'cf' }],
       hasChanges: () => false,
-      installer: {
-        ensure: (_asset, _signal, report) => { report('готов'); return Promise.resolve(adapter); },
+      adapter: {
+        status: () => ({ available: true, custom: false, managed: true, installedVersion: undefined, offlineImportRequired: false }),
+        ensure: (_signal, report) => { report('готов'); return Promise.resolve(adapter); },
+        beginSession: () => () => undefined,
         importArchive: () => Promise.resolve(adapter),
       },
       registry: new DebugSessionRegistry(path.join(rootB, 'sessions')),
@@ -698,6 +820,7 @@ suite('DebugSessionController: подготовка и владение', functi
     const titles = new Map(manifest.contributes.commands.map(item => [item.command, item.title]));
     assert.equal(titles.get('onecdev.debug.handoffToAgent'), '1С: Передать управление отладкой агенту');
     assert.equal(titles.get('onecdev.debug.revokeHandoff'), '1С: Отозвать управление отладкой у агента');
+    assert.equal(titles.get('onecdev.debug.updateAdapter'), '1С: Проверить обновление адаптера отладки');
     assert.deepStrictEqual(projectCommandTargetFor('onecdev.debug.handoffToAgent', []), { kind: 'prompt' });
     assert.deepStrictEqual(projectCommandTargetFor('onecdev.debug.revokeHandoff', []), { kind: 'prompt' });
     const infos: string[] = [];

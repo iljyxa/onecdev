@@ -54,6 +54,7 @@ import { pathKey } from './infra/fs/PathKey';
 import { BslAnalyzerRootTracker, formatServiceExcludeLog } from './infra/environment';
 import { DebugSessionRouter } from './ui/debug/DebugSessionRouter';
 import type { DebugSessionController } from './ui/debug/DebugSessionController';
+import { DebugAdapterService } from './ui/debug/DebugAdapterService';
 import {
   ProjectContextRuntime,
   createNoopProjectHooks,
@@ -108,11 +109,16 @@ export class Container {
   private aiMcpViewProviderValue: AiMcpViewProvider | undefined;
   private lspManagerValue: LspManager | undefined;
   private bslAnalyzerRootTracker = new BslAnalyzerRootTracker();
+  private readonly debugAdapterService: DebugAdapterService;
   private closed = false;
 
   private constructor(private readonly context: vscode.ExtensionContext) {
     this.outputChannel = vscode.window.createOutputChannel('1С Редактор');
     context.subscriptions.push(this.outputChannel);
+    this.debugAdapterService = new DebugAdapterService({
+      storageDir: path.join(context.globalStorageUri.fsPath, 'debug'),
+      outputChannel: this.outputChannel,
+    });
     this.configurationOperationGuard = new ConfigurationOperationGuard((error) => {
       const message = error instanceof Error ? error.message : String(error);
       this.outputChannel.appendLine(`[guard][error] ${message}`);
@@ -271,6 +277,7 @@ export class Container {
       })
     );
     await this.applyWorkspaceFolders(folders, true);
+    this.registerDebugAdapterMaintenance();
     const primary = this.primaryContext;
     if (!primary) {
       this.wireCommandsWithoutProject();
@@ -308,6 +315,20 @@ export class Container {
     this.startMcpServer();
     this.wireLsp();
     this.startBslAnalyzerMcpServers();
+  }
+
+  private registerDebugAdapterMaintenance(): void {
+    const updateCommand = vscode.commands.registerCommand(
+      'onecdev.debug.updateAdapter',
+      () => this.debugAdapterService.checkForUpdate(true),
+    );
+    const timer = setTimeout(() => {
+      if (this.debugAdapterService.isAutoUpdateEnabled()) {
+        void this.debugAdapterService.checkForUpdate();
+      }
+    }, 30_000);
+    timer.unref();
+    this.context.subscriptions.push(updateCommand, { dispose: () => clearTimeout(timer) });
   }
 
   private scheduleWorkspaceFoldersUpdate(folders: readonly vscode.WorkspaceFolder[]): Promise<void> {
@@ -518,6 +539,7 @@ export class Container {
         custom: false,
         installedVersion: undefined,
       },
+      debugAdapter: this.debugAdapterService,
       getOtherProjectRoots: () => this.workspaceProjects.list()
         .map((context) => context.folder.uri.fsPath),
       checkWriteTarget: (targetPath, options) => {

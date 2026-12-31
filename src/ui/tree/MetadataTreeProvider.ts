@@ -26,10 +26,19 @@ import type { WorkingSetIndex } from '../../infra/repository/WorkingSetIndex';
 import { GitMetadataDecorationProvider } from './decorations/GitMetadataDecorationProvider';
 import { SUPPORT_CHANGES_FORBIDDEN_SUFFIX, SUPPORT_SUFFIX_RE, supportModeSuffix } from '../support/supportLockReason';
 import type { RepositoryLockInfo } from '../../infra/repository/RepositoryLockState';
-import { isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
+import { fileNameKey, isPathInsideRoot, pathKey } from '../../infra/fs/PathKey';
 
 /** Все суффиксы состояния хранилища в contextValue: снимаются перед повторной декорацией. */
 const REPOSITORY_CONTEXT_SUFFIX_RE = /-repo(?:Connected|Disconnected|EditRestricted|EditAllowed|ForeignLocked|Locked|Unlocked)/g;
+
+/** Адрес узла навигатора по каноническому XML-пути метаданных. */
+export interface MetadataNodeLookup {
+  readonly xmlPath: string;
+  readonly nodeKind: string;
+  readonly label?: string;
+  /** Задан для подчинённой формы/команды: вид объекта-владельца. */
+  readonly ownerNodeKind?: string;
+}
 
 export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNode>, vscode.Disposable {
   private readonly onDidChangeTreeDataEmitter = new vscode.EventEmitter<MetadataNode | undefined | null>();
@@ -252,23 +261,104 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
 
   /** Ищет узел в текущей модели дерева без пересборки кэша. */
   findNode(predicate: (node: MetadataNode) => boolean, rootPath?: string): MetadataNode | undefined {
-    if (rootPath) {
-      const normalizedRootPath = this.normalizePath(rootPath);
-      for (const root of this.roots) {
-        if (this.isConfigRootNode(root, normalizedRootPath)) {
-          return this.findNodeIn([root], predicate);
-        }
+    const roots = this.resolveRootsForSearch(rootPath);
+    return roots ? this.findNodeIn(roots, predicate) : undefined;
+  }
 
-        const children = root.childrenLoader?.();
-        const targetRoot = children?.find((child) => this.isConfigRootNode(child, normalizedRootPath));
-        if (targetRoot) {
-          return this.findNodeIn([targetRoot], predicate);
+  /**
+   * Ищет объект метаданных (или его форму/команду) по каноническому XML-пути.
+   * Не разворачивает дочерние коллекции посторонних объектов: показ активного
+   * модуля адресует только объект, поэтому обход ограничен уровнями групп и
+   * объектов, а не всем содержимым конфигурации.
+   */
+  findNodeByXmlPath(lookup: MetadataNodeLookup, rootPath?: string): MetadataNode | undefined {
+    const roots = this.resolveRootsForSearch(rootPath);
+    if (!roots) {
+      return undefined;
+    }
+    const xmlKey = pathKey(lookup.xmlPath);
+    if (lookup.nodeKind === 'configuration' || lookup.nodeKind === 'extension') {
+      const root = roots.find((node) => this.matchesLookupNode(node, lookup, xmlKey));
+      if (root) {
+        return root;
+      }
+    } else {
+      const owner = this.findCanonicalObject(
+        roots,
+        lookup.ownerNodeKind ?? lookup.nodeKind,
+        path.basename(lookup.xmlPath, '.xml'),
+        xmlKey,
+      );
+      if (owner) {
+        if (lookup.ownerNodeKind === undefined) {
+          if (this.matchesLookupNode(owner, lookup, xmlKey)) {
+            return owner;
+          }
+        } else {
+          const child = this.findLookupChildNode(owner, lookup, xmlKey);
+          if (child) {
+            return child;
+          }
+        }
+      }
+    }
+    return this.findNodeByXmlPathIn(roots, lookup, xmlKey);
+  }
+
+  private findCanonicalObject(
+    roots: MetadataNode[],
+    nodeKind: string,
+    objectName: string,
+    xmlKey: string,
+  ): MetadataNode | undefined {
+    const visitContainers = (nodes: MetadataNode[]): MetadataNode | undefined => {
+      for (const node of nodes) {
+        if (node.xmlPath !== undefined || !node.childrenLoader) {
+          continue;
+        }
+        const children = node.childrenLoader();
+        for (const child of children) {
+          if (child.xmlPath === undefined || child.nodeKind !== nodeKind || child.textLabel !== objectName) {
+            continue;
+          }
+          if (pathKey(child.xmlPath) === xmlKey) {
+            return child;
+          }
+        }
+        const nested = visitContainers(children);
+        if (nested) {
+          return nested;
         }
       }
       return undefined;
-    }
+    };
 
-    return this.findNodeIn(this.roots, predicate);
+    for (const root of roots) {
+      const found = visitContainers(root.childrenLoader?.() ?? []);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  }
+
+  private resolveRootsForSearch(rootPath?: string): MetadataNode[] | undefined {
+    if (!rootPath) {
+      return this.roots;
+    }
+    const normalizedRootPath = this.normalizePath(rootPath);
+    for (const root of this.roots) {
+      if (this.isConfigRootNode(root, normalizedRootPath)) {
+        return [root];
+      }
+
+      const children = root.childrenLoader?.();
+      const targetRoot = children?.find((child) => this.isConfigRootNode(child, normalizedRootPath));
+      if (targetRoot) {
+        return [targetRoot];
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -607,6 +697,79 @@ export class MetadataTreeProvider implements vscode.TreeDataProvider<MetadataNod
       }
     }
 
+    return undefined;
+  }
+
+  private findNodeByXmlPathIn(
+    nodes: MetadataNode[],
+    lookup: MetadataNodeLookup,
+    xmlKey: string,
+  ): MetadataNode | undefined {
+    for (const node of nodes) {
+      if (lookup.ownerNodeKind === undefined && this.matchesLookupNode(node, lookup, xmlKey)) {
+        return node;
+      }
+
+      if (!node.childrenLoader) {
+        continue;
+      }
+
+      if (node.xmlPath !== undefined) {
+        if (lookup.ownerNodeKind !== undefined
+          && node.nodeKind === lookup.ownerNodeKind
+          && pathKey(node.xmlPath) === xmlKey) {
+          const child = this.findLookupChildNode(node, lookup, xmlKey);
+          if (child) {
+            return child;
+          }
+        }
+        if (!this.isSearchableContainer(node, lookup)) {
+          continue;
+        }
+      }
+
+      const found = this.findNodeByXmlPathIn(node.childrenLoader(), lookup, xmlKey);
+      if (found) {
+        return found;
+      }
+    }
+
+    return undefined;
+  }
+
+  private matchesLookupNode(node: MetadataNode, lookup: MetadataNodeLookup, xmlKey: string): boolean {
+    if (node.nodeKind !== lookup.nodeKind || node.xmlPath === undefined) {
+      return false;
+    }
+    if (lookup.label !== undefined && fileNameKey(node.textLabel) !== fileNameKey(lookup.label)) {
+      return false;
+    }
+    return pathKey(node.xmlPath) === xmlKey;
+  }
+
+  private isSearchableContainer(node: MetadataNode, lookup: MetadataNodeLookup): boolean {
+    if (node.nodeKind === 'configuration' || node.nodeKind === 'extension') {
+      return true;
+    }
+    return node.nodeKind === 'Subsystem'
+      && (lookup.nodeKind === 'Subsystem' || lookup.ownerNodeKind === 'Subsystem');
+  }
+
+  private findLookupChildNode(
+    owner: MetadataNode,
+    lookup: MetadataNodeLookup,
+    xmlKey: string,
+  ): MetadataNode | undefined {
+    for (const child of owner.childrenLoader?.() ?? []) {
+      if (this.matchesLookupNode(child, lookup, xmlKey)) {
+        return child;
+      }
+      for (const nested of child.childrenLoader?.() ?? []) {
+        if (this.matchesLookupNode(nested, lookup, xmlKey)) {
+          return nested;
+        }
+      }
+    }
     return undefined;
   }
 

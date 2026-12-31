@@ -1,54 +1,17 @@
 import * as fs from 'fs/promises';
 import { createReadStream, createWriteStream } from 'fs';
 import * as path from 'path';
-import * as https from 'https';
-import type { IncomingMessage } from 'http';
 import { randomUUID } from 'crypto';
 import { Transform, type Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import type { AdapterAsset } from './AdapterManifest';
-import { checkAbort, extractArchive, fileHash, MAX_ARCHIVE_BYTES, safeZipPath, verifiedCache } from './AdapterArchive';
+import { validateAdapterAsset } from './AdapterManifest';
+import { checkAbort, extractArchive, fileHash, MAX_ARCHIVE_BYTES, verifiedCache } from './AdapterArchive';
 import { acquireAdapterLock } from './AdapterInstallLock';
+import { adapterDownload, type AdapterDownload } from './AdapterTransport';
 
-export type AdapterDownload = (url: string, signal: AbortSignal) => Promise<Readable>;
+export { adapterDownload, type AdapterDownload } from './AdapterTransport';
 const DOWNLOAD_TIMEOUT_MS = 120000;
-const MAX_REDIRECTS = 5;
-
-function secureUrl(value: string): URL {
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password) { throw new Error('Небезопасный URL загрузки адаптера'); }
-  return url;
-}
-
-/** HTTPS-транспорт допускает инъекцию агента прокси из composition root. */
-export function adapterDownload(agent?: https.Agent): AdapterDownload {
-  return async function download(value, signal) {
-    let url = secureUrl(value);
-    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      checkAbort(signal);
-      const response = await new Promise<IncomingMessage>((resolve, reject) => {
-        const request = https.get(url, { signal, agent, headers: { 'User-Agent': 'onecdev' } }, resolve);
-        request.once('error', reject);
-      });
-      if (response.statusCode === 200) { return response; }
-      response.destroy();
-      if (!response.statusCode || response.statusCode < 300 || response.statusCode >= 400 || !response.headers.location) {
-        throw new Error(`Ошибка загрузки адаптера (HTTP ${String(response.statusCode)})`);
-      }
-      url = secureUrl(new URL(response.headers.location, url).href);
-    }
-    throw new Error('Превышено число редиректов загрузки адаптера');
-  };
-}
-
-function validateAsset(asset: AdapterAsset): void {
-  try {
-    if (!/^[a-z0-9][a-z0-9._-]{0,100}$/i.test(asset.version) || !/^[a-z0-9]+-[a-z0-9]+$/i.test(asset.rid)
-      || !/^[a-f0-9]{64}$/.test(asset.sha256) || safeZipPath(asset.entry) !== asset.entry
-      || safeZipPath(asset.version) !== asset.version || safeZipPath(asset.rid) !== asset.rid) { throw new Error(); }
-    if (asset.url) { secureUrl(asset.url); }
-  } catch { throw new Error('Некорректный манифест адаптера'); }
-}
 
 async function receiveArchive(file: string, source: (signal: AbortSignal) => Promise<Readable>, signal: AbortSignal): Promise<void> {
   const controller = new AbortController();
@@ -83,7 +46,7 @@ export class AdapterInstaller {
   }
 
   async importArchive(asset: AdapterAsset, archive: string, signal: AbortSignal, report: (message: string) => void): Promise<string> {
-    validateAsset(asset);
+    validateAdapterAsset(asset);
     checkAbort(signal);
     const stat = await fs.stat(archive);
     if (!stat.isFile() || stat.size > MAX_ARCHIVE_BYTES || await fileHash(archive, signal) !== asset.sha256) {
@@ -93,7 +56,7 @@ export class AdapterInstaller {
   }
 
   private async install(asset: AdapterAsset, signal: AbortSignal, report: (message: string) => void, source: (signal: AbortSignal) => Promise<Readable>): Promise<string> {
-    validateAsset(asset);
+    validateAdapterAsset(asset);
     checkAbort(signal);
     const versionRoot = path.resolve(this.cacheRoot, asset.version);
     const installed = path.join(versionRoot, asset.rid);
