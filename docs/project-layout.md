@@ -115,8 +115,8 @@ src/
 │   │                                  # ConfigurationOperationGuard — единая блокировка
 │   │                                  # полного импорта/обновления/применения конфигурации
 │   │                                  # к базе в пределах одного окна (см. docs/architecture.md)
-│   ├── debug/                        # AdapterManifest/Installer/Archive/InstallLock, DebugSources,
-│   │                                  # AdapterConfiguration, DebugServerProbe,
+│   ├── debug/                        # AdapterManifest/Release/Transport/State/Installer/Archive/InstallLock,
+│   │                                  # DebugSources, AdapterConfiguration, DebugServerProbe,
 │   │                                  # DebugSessionRegistry/TargetLease/State
 │   ├── mcp/                          # McpServerIdentity/McpStartDecision/McpPortProbe/
 │   │                                  # McpConflictPrompt/McpHost/McpProjectPin — чистая логика
@@ -128,7 +128,7 @@ src/
 │   └── skills/                       # AiSkillsInstaller — установка ИИ-навыков
 │
 ├── ui/                               # Всё, что знает про vscode API
-│   ├── debug/                        # DebugConfigurationProvider/SessionController/AdapterProcess,
+│   ├── debug/                        # DebugAdapterService, DebugConfigurationProvider/SessionController/AdapterProcess,
 │   │                                  # DebugProtocolClient/DebugBreakpoints
 │   ├── tree/                         # MetadataTreeProvider (тонкий), TreeNode, nodeBuilders/, decorations/,
 │   │                                  # formNodePaths.ts — ЕДИНЫЙ адаптер «узел формы → файлы формы» для

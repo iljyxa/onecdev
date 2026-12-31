@@ -8,7 +8,6 @@ import { ConfigurationReloadQueue, type ReloadPass } from '../../infra/cache/Con
 import { UnloadedChangesScanner } from '../../infra/cache/UnloadedChangesScanner';
 import { BslDiagnosticsBaselineService } from '../../infra/bsl/BslDiagnosticsBaselineService';
 import type { BslBaselineBinaryInfo } from '../../infra/bsl/BslBaselineCli';
-import { AdapterInstaller } from '../../infra/debug/AdapterInstaller';
 import { DebugSessionRegistry } from '../../infra/debug/DebugSessionRegistry';
 import {
   BslAnalyzerConfigService,
@@ -64,6 +63,7 @@ import { RoleRightsService } from '../../infra/role';
 import { MetadataTreeProvider } from '../tree/MetadataTreeProvider';
 import { WorkingSetFilterController } from '../tree/WorkingSetFilterController';
 import { DebugSessionController } from '../debug/DebugSessionController';
+import type { DebugAdapterService } from '../debug/DebugAdapterService';
 import type { GitApiLike } from '../git/gitExtensionApi';
 import { ProjectGitWatcher } from '../git/ProjectGitWatcher';
 import {
@@ -119,6 +119,7 @@ export interface ProjectContextRuntimeDeps {
   readonly hooks: ProjectContextHooks;
   readonly loadGitApi: () => Promise<GitApiLike | undefined>;
   readonly describeAnalyzerBinary: () => BslBaselineBinaryInfo;
+  readonly debugAdapter: DebugAdapterService;
   readonly getOtherProjectRoots?: () => readonly string[];
   readonly checkWriteTarget?: (
     targetPath: string,
@@ -269,7 +270,7 @@ export class ProjectContextRuntime implements ProjectContext {
       folder: this.folder,
       entries: () => this.treeProvider.getEntries(),
       hasChanges: () => this.changeState.getChangedConfigurations().length > 0,
-      installer: new AdapterInstaller(debugRoot),
+      adapter: deps.debugAdapter,
       registry: new DebugSessionRegistry(path.join(debugRoot, 'sessions')),
       infoBases: new InfoBaseRegistryService(),
     });

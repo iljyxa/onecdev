@@ -128,6 +128,10 @@
         "title": "1С: Импортировать архив адаптера отладки"
       },
       {
+        "command": "onecdev.debug.updateAdapter",
+        "title": "1С: Проверить обновление адаптера отладки"
+      },
+      {
         "command": "onecdev.debug.handoffToAgent",
         "title": "1С: Передать управление отладкой агенту"
       },
@@ -1281,6 +1285,16 @@
             "type": "string",
             "default": "",
             "description": "Путь к исполняемому файлу bsl-analyzer (если пусто — скачивается автоматически)"
+          },
+          "onecdev.debug.autoUpdate": {
+            "type": "boolean",
+            "default": true,
+            "description": "Автоматически проверять обновления адаптера отладки при запуске"
+          },
+          "onecdev.debug.adapterPath": {
+            "type": "string",
+            "default": "",
+            "description": "Путь к локальному исполняемому файлу адаптера отладки. Если задан, используется вместо управляемой установки без автоматического скачивания и обновления"
           }
         }
       },

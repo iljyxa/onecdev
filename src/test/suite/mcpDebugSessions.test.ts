@@ -4,7 +4,6 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
-import { VERIFIED_ADAPTER_ASSETS } from '../../infra/debug/AdapterManifest';
 import { DebugSessionState } from '../../infra/debug/DebugSessionState';
 import { DebugHandoffRegistry } from '../../infra/debug/DebugHandoffRegistry';
 import { resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
@@ -192,7 +191,7 @@ suite('McpDebugService: передача ручного сеанса и изол
       outputChannel: { appendLine: (line: string) => { logs.push(line); } } as unknown as vscode.OutputChannel,
     };
     return new McpDebugService(controller, services, new McpMetadataPathService(tree), {
-      asset: () => VERIFIED_ADAPTER_ASSETS[0],
+      adapter: () => ({ available: true, custom: false, managed: true, installedVersion: '0.4.1', offlineImportRequired: false }),
       isVariableAccessAllowed: () => accessAllowed,
       isTrusted: () => trusted,
       onTerminate: terminated.event,

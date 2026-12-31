@@ -18,7 +18,6 @@ import { RepositoryService } from '../../../infra/repository/RepositoryService';
 import { ProjectEnvironmentService } from '../../../infra/environment/ProjectEnvironmentService';
 import type { ProjectSecretStorage } from '../../../infra/environment/ProjectSecretStorage';
 import { buildScopeKey, saveHashCache } from '../../../infra/cache/HashCache';
-import { VERIFIED_ADAPTER_ASSETS } from '../../../infra/debug/AdapterManifest';
 import { DebugHandoffError } from '../../../infra/debug/DebugHandoffRegistry';
 import {
   CommandInterfaceService,
@@ -802,7 +801,7 @@ export function createDebugAuditHarness(options: { readonly accessAllowed?: bool
     fixtures.services,
     new McpMetadataPathService(fixtures.treeProvider),
     {
-      asset: () => VERIFIED_ADAPTER_ASSETS[0],
+      adapter: () => ({ available: true, custom: false, managed: true, installedVersion: '0.4.1', offlineImportRequired: false }),
       isVariableAccessAllowed: () => controls.accessAllowed,
       isTrusted: () => controls.trusted,
       onTerminate: terminated.event,

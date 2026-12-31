@@ -656,7 +656,7 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
       folder,
       entries: () => entries,
       hasChanges: () => changed,
-      installer: {} as never,
+      adapter: {} as never,
       registry: {} as never,
       infoBases: { scan: () => ({ bases: [], sources: [], warnings: [] }) },
     });

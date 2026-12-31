@@ -91,28 +91,35 @@
   → `infra/debug/DebugSources.ts`, `AdapterConfiguration.ts` (валидированные исходники и подключение
   `/F`/`/S`, каноническая строка `/S<сервер>\<база>`, адрес сервера отладки; для `/S` локальный `dbgs` не
   требуется), `DebugServerProbe.ts` (HTTP-проверка `POST /e1crdbg/rdbgTest?cmd=test` до запуска адаптера)
-  → `AdapterManifest.ts`, `AdapterInstaller.ts`, `AdapterArchive.ts`, `AdapterInstallLock.ts` (пин версий
-  `linux-x64`/`win-x64`, целостность кэша, безопасная распаковка и межпроцессная установка; для `win-x64`
-  `url` не задан — только ручной импорт проверенного ZIP по SHA-256)
+  → `AdapterManifest.ts`, `AdapterRelease.ts`, `AdapterTransport.ts`, `AdapterState.ts`, `AdapterInstaller.ts`,
+  `AdapterArchive.ts`, `AdapterInstallLock.ts` (выбор платформенного ассета из `releases/latest`, SHA-256 из
+  `digest`, состояние активной версии, целостность кэша, безопасная распаковка и межпроцессная установка;
+  офлайн-импорт архива без сети)
   → `AdapterProcessTree.ts` (на Windows проверяется и завершается только процесс адаптера по PID, на POSIX —
   группа процессов), `DebugSessionState.ts` (`capture`/`restore` состояния остановок для передачи ручного
   сеанса), `DebugHandoffRegistry.ts` (заявки с TTL/лимитом, выдача, отзыв, конфликты)
   → `DebugSessionRegistry.ts`, `DebugTargetLease.ts` (аренда файловой или серверной ИБ по канонической цели,
   очистка)
-  → `ui/debug/DebugSessionController.ts`, `DebugConfigurationProvider.ts`, `DebugAdapterProcess.ts`
+  → `ui/debug/DebugAdapterService.ts` (локальный путь `onecdev.debug.adapterPath` с приоритетом, автоустановка,
+  проверка/установка обновлений `onecdev.debug.updateAdapter` после завершения активных сеансов,
+  `onecdev.debug.autoUpdate`, офлайн-импорт),
+  `ui/debug/DebugSessionController.ts`, `DebugConfigurationProvider.ts`, `DebugAdapterProcess.ts`
   (профили VS Code, выбор файловых и серверных зарегистрированных баз, проверка сервера отладки и повторная
   сверка цели, spawn с `windowsHide` и инъекцией для тестов, привязка процесса и DAP),
   `DebugBreakpoints.ts` (прокси пользовательских/агентских точек, `addOnChanged`/`clearAndRestore`),
   `DebugHandoffCoordinator.ts` (владельцы MCP, заявки, grant/revoke, UI-команды пользователя).
   Точки входа регистрируются в `Container` и `ui/commands/db/DbCommands.ts`; команды `onecdev.debug.start`,
-  `importAdapter`, `handoffToAgent` («1С: Передать управление отладкой агенту»), `revokeHandoff`
-  («1С: Отозвать управление отладкой у агента») объявляются в `package.json` и `ProjectCommandRegistry.ts`.
-  Для смены версии адаптера проверять полный архив, SHA-256 и матрицу платформ на изолированной ИБ.
+  `importAdapter`, `updateAdapter` («1С: Проверить обновление адаптера отладки»), `handoffToAgent`
+  («1С: Передать управление отладкой агенту»), `revokeHandoff` («1С: Отозвать управление отладкой у агента»)
+  объявляются в `package.json` и `ProjectCommandRegistry.ts`.
+  Для смены версии адаптера проверять полный архив, SHA-256/digest релиза и матрицу платформ на изолированной ИБ;
+  известное ограничение upstream `v0.4.1` (команды шага) не блокирует обновление пользователем после релиза.
   Не передавать секреты или произвольный исполняемый файл в профиль DAP, не дублировать резолвер модулей;
   в продукте не завершать дерево `1cv8c`/`dbgs` (на Windows `taskkill /T /F` допустим только в очистке
   opt-in стенда, создавшего изолированную ИБ).
   Тесты `dbLaunchContext.test.ts`, `debugSources.test.ts`, `adapterConfiguration.test.ts`,
-  `debugServerProbe.test.ts`, `debugAdapterInstaller.test.ts`, `adapterProcessTree.test.ts`, `debugAdapterProcess.test.ts`,
+  `debugServerProbe.test.ts`, `debugAdapterInstaller.test.ts`, `debugAdapterService.test.ts`, `adapterProcessTree.test.ts`,
+  `debugAdapterProcess.test.ts`,
   `debugSessionState.test.ts`, `debugBreakpoints.test.ts`, `debugHandoffRegistry.test.ts`,
   `debugHandoffCoordinator.test.ts`, `debugSessionRegistry.test.ts`, `debugProvider.test.ts`,
   `debugSessionController.test.ts`, `debugAdapter.integration.test.ts`, `support/oneCStand.ts`
