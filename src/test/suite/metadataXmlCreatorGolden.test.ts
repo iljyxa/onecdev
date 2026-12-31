@@ -3,6 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
+import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
+import { EXAMPLE_GENERATIONS } from './support/corpus';
 import {
   GOLDEN_BusinessProcess20,
   GOLDEN_BusinessProcess21,
@@ -165,4 +167,60 @@ suite('MetadataXmlCreator — байт-golden характеризация (пр
       });
     });
   }
+});
+
+/**
+ * Независимые эталоны сняты через ibcmd import/export 8.3.27.2342: копия
+ * полного CF 2.20, добавление объектов с именем Эталон58, заполнение
+ * обязательной задачи бизнес-процесса и измерения регистра, полная выгрузка.
+ * В каталоге platform-golden-220 хранятся исходные байты платформы.
+ */
+suite('MetadataXmlCreator — эталон платформы 8.3.27', () => {
+  const roots = [
+    ['Catalog', 'Catalogs'], ['Document', 'Documents'],
+    ['InformationRegister', 'InformationRegisters'], ['Enum', 'Enums'],
+    ['Report', 'Reports'], ['DataProcessor', 'DataProcessors'],
+    ['Role', 'Roles'], ['BusinessProcess', 'BusinessProcesses'],
+    ['CommonForm', 'CommonForms'],
+  ] as const;
+
+  test('дескрипторы девяти видов совпадают с реальной выгрузкой 2.20', () => {
+    const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-platform-golden-220-'));
+    try {
+      fs.cpSync(EXAMPLE_GENERATIONS.cf20, configRoot, { recursive: true });
+      const creator = new MetadataXmlCreator();
+      for (const [kind, folder] of roots) {
+        const created = creator.addRootObject({ configRoot, kind, name: 'Эталон58' });
+        assert.ok(created.success, created.errors.join('; '));
+        const rel = path.join(folder, 'Эталон58.xml');
+        const actualPath = path.join(configRoot, rel);
+        if (kind === 'BusinessProcess') {
+          const edited = new ConfigurationXmlEditor().modifyObjectProperty(actualPath, {
+            targetKind: 'Self', targetName: 'Эталон58', propertyKey: 'Task', value: 'Task.ЗадачаИсполнителя', valueKind: 'string',
+          });
+          assert.ok(edited.success, edited.errors.join('; '));
+        }
+        if (kind === 'InformationRegister') {
+          const edited = creator.addChildElement({ ownerObjectXmlPath: actualPath, childTag: 'Dimension', name: 'Измерение' });
+          assert.ok(edited.success, edited.errors.join('; '));
+        }
+        let expected = readNormalized(path.resolve(__dirname, '../../../src/test/fixtures/platform-golden-220', rel));
+        if (kind === 'InformationRegister') {
+          // При импорте платформа дописывает эти значения по умолчанию для нового измерения.
+          const defaults = [
+            '<MarkNegatives>false</MarkNegatives>', '<MinValue xsi:nil="true"/>', '<MaxValue xsi:nil="true"/>',
+            '<ChoiceParameterLinks/>', '<ChoiceParameters/>', '<ChoiceForm/>', '<LinkByType/>',
+          ];
+          for (const property of defaults) {
+            const line = `\t\t\t\t\t${property}\r\n`;
+            assert.ok(expected.includes(line), property);
+            expected = expected.replace(line, '');
+          }
+        }
+        assert.strictEqual(readNormalized(actualPath), expected, rel);
+      }
+    } finally {
+      fs.rmSync(configRoot, { recursive: true, force: true });
+    }
+  });
 });

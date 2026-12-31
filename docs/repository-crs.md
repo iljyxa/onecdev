@@ -249,7 +249,7 @@ XML (`objectVersions`, `depotVersions`) — он читается **только
 - `crsLocalServer.ts` — пустой `crserver` на свободных портах (транспортные пробы), гарантированная остановка;
 - `crsApache.ts` — свой apache с `wsap24.so` и публикацией `repo.1ccr` поверх порта `crserver`;
 - `crsTestDepot.ts` — `startTestDepot()`: дочерний процесс `test-depot.mjs` собирает хранилище из
-  `example/2.21/src/cf` (Admin без пароля, Petrov `LockObjects`/123, Reader `ReadOnly`/789), печатает строку
+  `example/2.20/src/cf` (Admin без пароля, Petrov `LockObjects`/123, Reader `ReadOnly`/789), печатает строку
   готовности и держит `crserver` до закрытия stdin. Каждый запуск получает свой алиас и временный каталог
   платформы внутри рабочего каталога стенда. Перед созданием стенд сверяет владельца TCP-сокета через
   Linux `/proc`, после создания проверяет файл хранилища в каталоге запущенного crserver. Перед запуском

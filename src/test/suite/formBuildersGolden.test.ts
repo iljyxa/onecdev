@@ -1,9 +1,33 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
+import { formatNewExportText } from '../../infra/fs/NewExportFile';
 import {
   buildFormXmlFromDefinition,
   withCollectedWarnings,
 } from '../../infra/xml/form/FormBuilders';
 import type { FormDefinition } from '../../infra/xml/form/types';
+
+/**
+ * Form.xml получены на 8.3.27.2342: новые общие формы в копии CF 2.20,
+ * построение тела по определениям ниже, затем ibcmd import/export. Платформа
+ * дописывает пустые Attributes и параметры DynamicList по умолчанию.
+ */
+function assertPlatformForm20(actual: string, index: 1 | 2 | 3): void {
+  const fixture = path.resolve(__dirname, '../../../src/test/fixtures/platform-golden-220/CommonForms',
+    `Эталон58Форма${String(index)}/Ext/Form.xml`);
+  let canonical = formatNewExportText(fixture, actual);
+  if (index === 3) {
+    canonical = canonical.replace('\t<AutoTitle>false</AutoTitle>\r\n',
+      '\t<AutoTitle>false</AutoTitle>\r\n\t<UseForFoldersAndItems>Items</UseForFoldersAndItems>\r\n');
+    canonical = canonical.replace('\t\t\t\t<MainTable>Справочник.Контрагенты</MainTable>\r\n', '');
+    canonical = canonical.replace('\t\t\t\t<DynamicDataRead>true</DynamicDataRead>\r\n',
+      '\t\t\t\t<DynamicDataRead>true</DynamicDataRead>\r\n\t\t\t\t<MainTable>Catalog.Контрагенты</MainTable>\r\n\t\t\t\t<ListSettings/>\r\n');
+  } else {
+    canonical = canonical.replace('</Form>', '\t<Attributes/>\r\n</Form>');
+  }
+  assert.strictEqual(canonical, fs.readFileSync(fixture, 'utf8'));
+}
 
 /** Эталон 2.21 → эталон 2.20: у 2.20 в корне формы нет xmlns:pal и version="2.20". */
 function downgradeHeaderFrom21(expected21: string): string {
@@ -50,6 +74,9 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
+    if (version === '2.20') {
+      assertPlatformForm20(actual, 1);
+    }
   });
   }
 
@@ -68,6 +95,9 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
+    if (version === '2.20') {
+      assertPlatformForm20(actual, 2);
+    }
   });
   }
 
@@ -223,6 +253,9 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
+    if (version === '2.20') {
+      assertPlatformForm20(actual, 3);
+    }
   });
   }
 
