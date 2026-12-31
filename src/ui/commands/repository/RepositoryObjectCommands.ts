@@ -1,6 +1,11 @@
 import * as vscode from 'vscode';
 import type { CommandServices, NodeArg } from '../_shared';
-import { ensureTargetUpdatedBeforeCommit, refreshRepositoryUi } from './RepositoryDatabaseSync';
+import {
+  DEFAULT_REPOSITORY_DATABASE_SYNC_DEPS,
+  ensureTargetUpdatedBeforeCommit,
+  refreshRepositoryUi,
+  type RepositoryDatabaseSyncDeps,
+} from './RepositoryDatabaseSync';
 import { askRecursiveMode, promptRepositoryVersion } from './RepositoryCommandDialogs';
 import { ensureConnected, requireRepositoryNode, requireRootTarget } from './RepositoryCommandContext';
 import { ensureRepositoryGuardFree, type RepositoryFileSyncDeps } from './RepositoryFileSyncShared';
@@ -11,7 +16,8 @@ import { runRepositoryCommitFlow, runRepositoryUnlockFlow } from './RepositoryUn
 export function registerRepositoryObjectCommands(
   context: vscode.ExtensionContext,
   services: CommandServices,
-  deps: RepositoryFileSyncDeps
+  deps: RepositoryFileSyncDeps,
+  databaseDeps: RepositoryDatabaseSyncDeps = DEFAULT_REPOSITORY_DATABASE_SYNC_DEPS
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('onecdev.repository.lock', async (node: NodeArg) => {
@@ -80,7 +86,7 @@ export function registerRepositoryObjectCommands(
         return;
       }
 
-      const updatedBeforeCommit = await ensureTargetUpdatedBeforeCommit(target, services);
+      const updatedBeforeCommit = await ensureTargetUpdatedBeforeCommit(target, services, databaseDeps);
       if (!updatedBeforeCommit) {
         return;
       }
@@ -99,7 +105,7 @@ export function registerRepositoryObjectCommands(
         return;
       }
 
-      if (!(await ensureTargetUpdatedBeforeCommit(target, services))) {
+      if (!(await ensureTargetUpdatedBeforeCommit(target, services, databaseDeps))) {
         return;
       }
 
