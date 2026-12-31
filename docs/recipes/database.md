@@ -86,17 +86,22 @@
   и [mcp-paths.md](../mcp-paths.md#66-неинтерактивный-выбор-целей-и-решения-в-onecdev_execute_command).
 
 - **Отладка BSL (запуск и жизненный цикл)**: `infra/environment/DbLaunchContext.ts` (общее чтение окружения
-  для обычного запуска и отладчика, отдельное получение пароля обычным запуском)
-  → `infra/debug/DebugSources.ts`, `AdapterConfiguration.ts` (валидированные исходники и подключение)
+  для обычного запуска и отладчика, отдельное получение пароля обычным запуском, необязательные
+  `--debugServerHost`/`--debugServerPort`)
+  → `infra/debug/DebugSources.ts`, `AdapterConfiguration.ts` (валидированные исходники и подключение
+  `/F`/`/S`, каноническая строка `/S<сервер>\<база>`, адрес сервера отладки; для `/S` локальный `dbgs` не
+  требуется), `DebugServerProbe.ts` (HTTP-проверка `POST /e1crdbg/rdbgTest?cmd=test` до запуска адаптера)
   → `AdapterManifest.ts`, `AdapterInstaller.ts`, `AdapterArchive.ts`, `AdapterInstallLock.ts` (пин версий
   `linux-x64`/`win-x64`, целостность кэша, безопасная распаковка и межпроцессная установка; для `win-x64`
   `url` не задан — только ручной импорт проверенного ZIP по SHA-256)
   → `AdapterProcessTree.ts` (на Windows проверяется и завершается только процесс адаптера по PID, на POSIX —
   группа процессов), `DebugSessionState.ts` (`capture`/`restore` состояния остановок для передачи ручного
   сеанса), `DebugHandoffRegistry.ts` (заявки с TTL/лимитом, выдача, отзыв, конфликты)
-  → `DebugSessionRegistry.ts`, `DebugTargetLease.ts` (аренда файловой ИБ, очистка)
+  → `DebugSessionRegistry.ts`, `DebugTargetLease.ts` (аренда файловой или серверной ИБ по канонической цели,
+  очистка)
   → `ui/debug/DebugSessionController.ts`, `DebugConfigurationProvider.ts`, `DebugAdapterProcess.ts`
-  (профили VS Code, spawn с `windowsHide` и инъекцией для тестов, привязка процесса и DAP),
+  (профили VS Code, выбор файловых и серверных зарегистрированных баз, проверка сервера отладки и повторная
+  сверка цели, spawn с `windowsHide` и инъекцией для тестов, привязка процесса и DAP),
   `DebugBreakpoints.ts` (прокси пользовательских/агентских точек, `addOnChanged`/`clearAndRestore`),
   `DebugHandoffCoordinator.ts` (владельцы MCP, заявки, grant/revoke, UI-команды пользователя).
   Точки входа регистрируются в `Container` и `ui/commands/db/DbCommands.ts`; команды `onecdev.debug.start`,
@@ -107,7 +112,7 @@
   в продукте не завершать дерево `1cv8c`/`dbgs` (на Windows `taskkill /T /F` допустим только в очистке
   opt-in стенда, создавшего изолированную ИБ).
   Тесты `dbLaunchContext.test.ts`, `debugSources.test.ts`, `adapterConfiguration.test.ts`,
-  `debugAdapterInstaller.test.ts`, `adapterProcessTree.test.ts`, `debugAdapterProcess.test.ts`,
+  `debugServerProbe.test.ts`, `debugAdapterInstaller.test.ts`, `adapterProcessTree.test.ts`, `debugAdapterProcess.test.ts`,
   `debugSessionState.test.ts`, `debugBreakpoints.test.ts`, `debugHandoffRegistry.test.ts`,
   `debugHandoffCoordinator.test.ts`, `debugSessionRegistry.test.ts`, `debugProvider.test.ts`,
   `debugSessionController.test.ts`, `debugAdapter.integration.test.ts`, `support/oneCStand.ts`

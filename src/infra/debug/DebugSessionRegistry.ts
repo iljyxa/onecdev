@@ -1,8 +1,7 @@
 import { createHash } from 'crypto';
 import * as path from 'path';
 import type { DbTarget } from '../environment/DbLaunchContext';
-import { pathKey } from '../fs/PathKey';
-import { resolveFileDebugTarget } from './AdapterConfiguration';
+import { resolveDebugTarget } from './AdapterConfiguration';
 import { acquireDebugTargetLease } from './DebugTargetLease';
 
 export type DebugSessionState = 'preparing' | 'starting' | 'running' | 'closing' | 'closed';
@@ -117,9 +116,9 @@ export class DebugSessionRegistry {
   }
 
   private async prepare(id: string, target: DbTarget, signal: AbortSignal): Promise<ActiveLease> {
-    const directory = await resolveFileDebugTarget(target);
+    const { identity } = await resolveDebugTarget(target);
     this.checkOpen(signal);
-    const key = createHash('sha256').update(pathKey(directory)).digest('hex');
+    const key = createHash('sha256').update(identity).digest('hex');
     const lock = await this.acquireTargetLease(path.resolve(this.root), key);
     return new ActiveLease(id, lock.cwd, async () => {
       await lock.release();
