@@ -31,7 +31,7 @@ suite('collectSnapshotProjectFiles (#135)', () => {
     files.map((file) => path.relative(target, file).split(path.sep).join('/')).sort();
 
   test('файлы выгрузки и удалённые из неё файлы проекта — по путям проекта; служебные файлы не попадают', () => {
-    // Выгрузка без справочника, который в проекте есть (удалён в базе), — вместе с модулем.
+    // Выгрузка без справочника, который в проекте есть (удалён в базе), — вместе с модулем и формой.
     fs.rmSync(path.join(source, 'Catalogs', 'ев_РабочийПроцесс.xml'));
     fs.rmSync(path.join(source, 'Catalogs', 'ев_РабочийПроцесс'), { recursive: true });
     // Макеты: текстовый, двоичный, HTML — попадают; посторонние файлы — нет.
@@ -60,6 +60,8 @@ suite('collectSnapshotProjectFiles (#135)', () => {
       'Catalogs/Склады/Templates/ев_Макет/Ext/Template.xml',
       'Catalogs/ев_РабочийПроцесс.xml',
       'Catalogs/ев_РабочийПроцесс/Ext/ObjectModule.bsl',
+      'Catalogs/ев_РабочийПроцесс/Forms/ФормаЭлемента.xml',
+      'Catalogs/ев_РабочийПроцесс/Forms/ФормаЭлемента/Ext/Form.xml',
       'ConfigDumpInfo.xml',
       'Configuration.xml',
       'DataProcessors/УправлениеПользователями.xml',
@@ -77,7 +79,7 @@ suite('collectSnapshotProjectFiles (#135)', () => {
 
   test('каталога проекта ещё нет — только файлы выгрузки; выгрузки нет — пусто', () => {
     fs.rmSync(target, { recursive: true });
-    assert.strictEqual(collectSnapshotProjectFiles(source, target).length, 23);
+    assert.strictEqual(collectSnapshotProjectFiles(source, target).length, 25);
     assert.deepStrictEqual(collectSnapshotProjectFiles(path.join(root, 'нет'), path.join(root, 'тоже нет')), []);
   });
 });

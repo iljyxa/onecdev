@@ -2,6 +2,9 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as http from 'http';
+import type * as net from 'net';
+import { once } from 'events';
 import * as vscode from 'vscode';
 import { DebugSessionController } from '../../ui/debug/DebugSessionController';
 import { DebugSessionRouter } from '../../ui/debug/DebugSessionRouter';
@@ -15,6 +18,30 @@ import type { CommandServices } from '../../ui/commands/_shared';
 import type { ConfigEntry } from '../../domain/Configuration';
 import { projectCommandTargetFor } from '../../ui/commands/ProjectCommandRegistry';
 import type { ManualDebugSession } from '../../ui/debug/DebugHandoffCoordinator';
+
+async function startFakeDebugServer(): Promise<{ port: number; close(): Promise<void> }> {
+  const sockets = new Set<net.Socket>();
+  const server = http.createServer((_request, response) => {
+    response.statusCode = 200;
+    response.end('<xml/>');
+  });
+  server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  let closed = false;
+  return {
+    port: address.port,
+    close: async () => {
+      if (closed) { return; }
+      closed = true;
+      for (const socket of sockets) { socket.destroy(); }
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
 
 suite('DebugSessionController: подготовка и владение', function () {
   this.timeout(15000);
@@ -180,6 +207,75 @@ suite('DebugSessionController: подготовка и владение', functi
     process.env.PATH=bin;
     try {assert.ok(await resolve(debugProfile()));}
     finally {if(previous===undefined){delete process.env.PATH;}else{process.env.PATH=previous;}}
+  });
+
+  supportedTest('серверная ИБ: проверка сервера отладки, аренда, смена параметров и диагностика',async()=>{
+    const fake=await startFakeDebugServer();
+    const envData=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,unknown>};
+    envData.default['--ibconnection']='/S127.0.0.1:1541/base';
+    envData.default['--debugServerHost']='127.0.0.1';
+    envData.default['--debugServerPort']=String(fake.port);
+    fs.writeFileSync(env,JSON.stringify(envData));
+    const messages:string[]=[];
+    vscode.window.showErrorMessage=(message:string)=>{messages.push(message);return Promise.resolve(undefined);};
+    try {
+      const prepared=await resolve(debugProfile());assert.ok(prepared);
+      const debugSession=session(prepared,'srv');
+      const descriptor=await controller.createDebugAdapterDescriptor(debugSession);
+      assert.ok(descriptor instanceof vscode.DebugAdapterInlineImplementation);
+      assert.ok(registry.get('srv'));
+      await controller.stop(debugSession);
+      const second=await resolve(debugProfile());assert.ok(second);
+      const acquire=registry.acquire.bind(registry);
+      registry.acquire=async(...args)=>{const lease=await acquire(...args);if(args[1].kind==='server'){args[1].ref='changed';}return lease;};
+      try {
+        await assert.rejects(controller.createDebugAdapterDescriptor(session(second,'changed-server')),/Параметры подключения/);
+        assert.equal(registry.get('changed-server'),undefined);
+      } finally {registry.acquire=acquire;}
+      const closedPort=fake.port;
+      await fake.close();
+      const unavailable=JSON.parse(fs.readFileSync(env,'utf8')) as {default:Record<string,unknown>};
+      unavailable.default['--debugServerPort']=String(closedPort);
+      fs.writeFileSync(env,JSON.stringify(unavailable));
+      assert.equal(await resolve(debugProfile()),undefined);
+      assert.ok(messages.some(message=>message.includes('Сервер отладки')&&message.includes(`127.0.0.1:${String(closedPort)}`)&&message.includes('-debug -http')));
+    } finally {await fake.close();}
+  });
+
+  supportedTest('выбор серверной зарегистрированной базы и отсутствие баз',async()=>{
+    fs.rmSync(env);
+    const deps=(controller as unknown as {deps:{probeServer?:(endpoint:{debugServerHost:string;debugServerPort:number})=>Promise<void>}}).deps;
+    const calls:{debugServerHost:string;debugServerPort:number}[]=[];
+    deps.probeServer=(endpoint)=>{calls.push(endpoint);return Promise.resolve();};
+    const versionDir=path.join(root,'888.888.888.888');
+    const bin=process.platform==='win32'?path.join(versionDir,'bin'):versionDir;
+    const suffix=process.platform==='win32'?'.exe':'';
+    fs.mkdirSync(bin,{recursive:true});
+    for(const name of ['1cv8','1cv8c','dbgs']){fs.writeFileSync(path.join(bin,name+suffix),'',{mode:0o700});}
+    const previous=process.env.PATH;
+    process.env.PATH=bin;
+    try {
+      const bases=[
+        {id:'bad',name:'broken-server',kind:'server' as const,connection:'',sourcePath:root},
+        {id:'empty',name:'empty',kind:'file' as const,connection:'',sourcePath:root},
+        {id:'s',name:'server',kind:'server' as const,connection:'/Ssrv/base',sourcePath:root,server:'srv',ref:'base'},
+        {id:'b',name:'base',kind:'file' as const,connection:'',sourcePath:root,filePath:db},
+      ];
+      infoBases.scan=()=>({bases,sources:[],warnings:[]});
+      let call=0;let offered:{label:string;description:string}[]=[];
+      vscode.window.showQuickPick=((items:readonly {label:string;description:string}[])=>{offered=[...items];return Promise.resolve(call++===0?undefined:items[0]);}) as unknown as typeof vscode.window.showQuickPick;
+      assert.equal(await resolve(debugProfile()),undefined);
+      assert.deepStrictEqual(offered.map(item=>item.description),[`/Ssrv\\base`,db]);
+      const prepared=await resolve(debugProfile());assert.ok(prepared);
+      assert.deepStrictEqual(calls,[{debugServerHost:'srv',debugServerPort:1550}]);
+      let command:string|undefined;
+      vscode.commands.executeCommand=((id:string)=>{command=id;return Promise.resolve(undefined);}) as typeof vscode.commands.executeCommand;
+      infoBases.scan=()=>({bases:[],sources:[],warnings:[]});
+      vscode.window.showInformationMessage=()=>Promise.resolve(undefined);
+      assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,undefined);
+      vscode.window.showInformationMessage=()=>Promise.resolve('Настроить окружение');
+      assert.equal(await resolve(debugProfile()),undefined);assert.equal(command,'onecdev.configureEnvironment');
+    } finally {if(previous===undefined){delete process.env.PATH;}else{process.env.PATH=previous;}}
   });
 
   supportedTest('tracker сообщает события и помечает исходник, изменённый в остановленном сеансе',async()=>{

@@ -1,7 +1,9 @@
 import * as fs from 'fs/promises';
 import { constants } from 'fs';
 import * as path from 'path';
-import type { DbLaunchContext, DbTarget } from '../environment/DbLaunchContext';
+import type { DbLaunchContext, DbTarget, DebugServerOptions } from '../environment/DbLaunchContext';
+import { isValidDebugServerHost } from '../environment/DbLaunchContext';
+import { pathKey } from '../fs/PathKey';
 import type { DebugSources } from './DebugSources';
 
 export interface AdapterConfiguration {
@@ -11,9 +13,20 @@ export interface AdapterConfiguration {
   extensions: string[];
   platformPath: string;
   platformVersion: string;
-  debugServerHost: '127.0.0.1';
+  debugServerHost: string;
+  debugServerPort?: number;
   autoAttachTypes: ['ManagedClient', 'Server'];
 }
+
+export interface ResolvedDebugTarget {
+  connectionString: string;
+  identity: string;
+  debugServerHost: string;
+  debugServerPort?: number;
+}
+
+const DEFAULT_DEBUG_SERVER_PORT = 1550;
+const SERVER_TARGET_MESSAGE = 'Некорректные параметры или недоступный адрес серверной базы';
 
 async function existingDirectory(directory: string, message: string): Promise<string> {
   try {
@@ -35,7 +48,53 @@ export async function resolveFileDebugTarget(target: DbTarget): Promise<string> 
   return directory;
 }
 
-async function resolvePlatform(executable: string, platform: NodeJS.Platform): Promise<{ platformPath: string; platformVersion: string }> {
+function validPortNumber(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
+function validOptionalPort(value: string | undefined): boolean {
+  return value === undefined || validPortNumber(Number(value));
+}
+
+function serverHost(server: string): string | undefined {
+  const bracketed = /^(\[[0-9A-Fa-f:.]+\])(?::(\d+))?$/.exec(server);
+  if (bracketed) {
+    return validOptionalPort(bracketed[2]) ? bracketed[1] : undefined;
+  }
+  const plain = /^([^:]+)(?::(\d+))?$/.exec(server);
+  if (!plain) { return undefined; }
+  return validOptionalPort(plain[2]) ? plain[1] : undefined;
+}
+
+function resolveServerDebugTarget(
+  target: Extract<DbTarget, { kind: 'server' }>,
+  options?: DebugServerOptions,
+): ResolvedDebugTarget {
+  const { server, ref } = target;
+  if (server === '' || server.trim() !== server || /[\s"\\/\p{Cc}]/u.test(server)) { throw new Error(SERVER_TARGET_MESSAGE); }
+  if (ref === '' || ref.trim() !== ref || /["\\/\p{Cc}]/u.test(ref)) { throw new Error(SERVER_TARGET_MESSAGE); }
+  const derivedHost = serverHost(server);
+  if (!derivedHost) { throw new Error(SERVER_TARGET_MESSAGE); }
+  const host = options?.host ?? derivedHost;
+  const port = options?.port ?? DEFAULT_DEBUG_SERVER_PORT;
+  if (!isValidDebugServerHost(host) || !validPortNumber(port)) { throw new Error(SERVER_TARGET_MESSAGE); }
+  return {
+    connectionString: `/S${server}\\${ref}`,
+    identity: `server\n${server.toLowerCase()}\n${ref.toLowerCase()}`,
+    debugServerHost: host,
+    debugServerPort: port,
+  };
+}
+
+export async function resolveDebugTarget(target: DbTarget, options?: DebugServerOptions): Promise<ResolvedDebugTarget> {
+  if (target.kind === 'server') {
+    return resolveServerDebugTarget(target, options);
+  }
+  const directory = await resolveFileDebugTarget(target);
+  return { connectionString: `/F${directory}`, identity: pathKey(directory), debugServerHost: '127.0.0.1' };
+}
+
+async function resolvePlatform(executable: string, platform: NodeJS.Platform, requireDebugServer: boolean): Promise<{ platformPath: string; platformVersion: string }> {
   try {
     if (!path.isAbsolute(executable)) { throw new Error(); }
     const windows = platform === 'win32';
@@ -50,7 +109,8 @@ async function resolvePlatform(executable: string, platform: NodeJS.Platform): P
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(platformVersion) || (windows && path.basename(bin).toLowerCase() !== 'bin')) {
       throw new Error();
     }
-    for (const name of [`1cv8c${suffix}`, `dbgs${suffix}`]) {
+    const required = requireDebugServer ? [`1cv8c${suffix}`, `dbgs${suffix}`] : [`1cv8c${suffix}`];
+    for (const name of required) {
       const file = path.join(bin, name);
       if (!(await fs.stat(file)).isFile()) { throw new Error(); }
       await fs.access(file, constants.X_OK);
@@ -61,8 +121,8 @@ async function resolvePlatform(executable: string, platform: NodeJS.Platform): P
 
 /** Переводит только проверенные поля, без параметров произвольного запуска. */
 export async function buildAdapterConfiguration(context: DbLaunchContext, sources: DebugSources, hostPlatform = process.platform): Promise<AdapterConfiguration> {
-  const directory = await resolveFileDebugTarget(context.target);
-  const platform = await resolvePlatform(context.executable, hostPlatform);
+  const target = await resolveDebugTarget(context.target, context.debugServer);
+  const platform = await resolvePlatform(context.executable, hostPlatform, context.target.kind === 'file');
   const message = 'Недоступный корень исходников для отладки';
   const rootProject = await existingDirectory(sources.cfRoot, message);
   const extensions = await Promise.all(sources.cfeRoots.map(root => existingDirectory(root, message)));
@@ -70,11 +130,12 @@ export async function buildAdapterConfiguration(context: DbLaunchContext, source
   // Оставляем вход штатному диалогу клиента, SecretStorage здесь не нужен.
   return {
     request: 'launch',
-    connectionString: `/F${directory}`,
+    connectionString: target.connectionString,
     rootProject,
     extensions,
     ...platform,
-    debugServerHost: '127.0.0.1',
+    debugServerHost: target.debugServerHost,
+    ...(target.debugServerPort === undefined ? {} : { debugServerPort: target.debugServerPort }),
     autoAttachTypes: ['ManagedClient', 'Server'],
   };
 }

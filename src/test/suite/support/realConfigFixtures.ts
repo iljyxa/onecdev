@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { fixtureUuid, writeObjectXml } from './flatMetadataFixtures';
 import { createTempDir, removeTempDir } from './tempDirectory';
 
 /**
@@ -72,31 +71,27 @@ export interface SupportFixtureRoot {
   /** Реальный Document «ПриходТовара» — код `a=1` (редактируется с сохранением поддержки). */
   readonly prihodTovaraXmlPath: string;
   /**
-   * Синтетический справочник вне поставки (issue #21): его uuid заведомо
-   * отсутствует в `ParentConfigurations.bin`. Реального такого объекта в
-   * `example/` нет ПО ПОСТРОЕНИЮ — `example/tools/build-supported-cf.mjs`
-   * формирует список поддержки из объектов ТЕКУЩЕЙ конфигурации, поэтому
-   * каждый реальный объект выгрузки неизбежно в нём числится. XML
-   * синтезирован через `writeObjectXml` — тот же приём, что и в
-   * `supportInfoService.test.ts` для теста «uuid не в списке поставки».
+   * Реальный Catalog «СобственныйСправочник» вне поставки (issue #37): добавлен
+   * через Конфигуратор после установки поддержки, его
+   * uuid отсутствует в `ParentConfigurations.bin`.
    */
-  readonly unlistedCatalogXmlPath: string;
+  readonly ownCatalogXmlPath: string;
   dispose(): void;
 }
 
 /**
- * Временный корень конфигурации, собранный из реальных XML `example/2.21/src/cf`
- * (Configuration.xml + три объекта трёх разных кодов `.bin`) и реального
- * `Ext/ParentConfigurations.bin` — обычного (`normal`, `example/tools/support-rules.json`)
- * или с флагом «изменения запрещены» в заголовке (`forbidden`,
- * `example/support/changes-forbidden`, см. `support-rules-forbidden.json`).
- * Используется тестами, которым нужен полноценный корень с несколькими
- * объектами разных кодов режима, а не единичный XML.
+ * Временный корень конфигурации, собранный из реальных XML выбранного формата
+ * (Configuration.xml + три объекта трёх разных кодов `.bin` + СобственныйСправочник
+ * вне поставки) и реального `Ext/ParentConfigurations.bin` — обычного (`normal`,
+ * `example/tools/support-rules.json`) или с флагом «изменения запрещены» в
+ * заголовке (`forbidden`, `example/support/changes-forbidden`, см.
+ * `support-rules-forbidden.json`). Используется тестами, которым нужен
+ * полноценный корень с несколькими объектами разных кодов режима, а не единичный XML.
  */
-export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): SupportFixtureRoot {
+export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden', format: '2.20' | '2.21' = '2.20'): SupportFixtureRoot {
   const tempDir = createTempDir('onecdev-support-fixture-');
   const configRoot = path.join(tempDir, 'cf');
-  const source = EXAMPLE_CF_ROOTS['2.21'];
+  const source = EXAMPLE_CF_ROOTS[format];
 
   fs.mkdirSync(path.join(configRoot, 'Catalogs'), { recursive: true });
   fs.mkdirSync(path.join(configRoot, 'Documents'), { recursive: true });
@@ -117,19 +112,13 @@ export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): Suppor
   const prihodTovaraXmlPath = path.join(configRoot, 'Documents', 'ПриходТовара.xml');
   fs.copyFileSync(path.join(source, 'Documents', 'ПриходТовара.xml'), prihodTovaraXmlPath);
 
+  const ownCatalogXmlPath = path.join(configRoot, 'Catalogs', 'СобственныйСправочник.xml');
+  fs.copyFileSync(path.join(source, 'Catalogs', 'СобственныйСправочник.xml'), ownCatalogXmlPath);
+
   const binSource = variant === 'forbidden'
     ? CHANGES_FORBIDDEN_BIN_PATH
     : path.join(source, 'Ext', 'ParentConfigurations.bin');
   fs.copyFileSync(binSource, path.join(configRoot, 'Ext', 'ParentConfigurations.bin'));
-
-  const unlistedCatalogXmlPath = writeObjectXml(
-    configRoot,
-    'Catalogs',
-    'СобственныйСправочник',
-    'Catalog',
-    fixtureUuid(`unlisted-catalog-${variant}`),
-    'flat'
-  );
 
   return {
     tempDir,
@@ -138,7 +127,7 @@ export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): Suppor
     kontragentyXmlPath,
     avansovyOtchetXmlPath,
     prihodTovaraXmlPath,
-    unlistedCatalogXmlPath,
+    ownCatalogXmlPath,
     dispose(): void {
       removeTempDir(tempDir);
     },

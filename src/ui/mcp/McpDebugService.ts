@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { readDbLaunchContext } from '../../infra/environment/DbLaunchContext';
 import { buildAdapterConfiguration } from '../../infra/debug/AdapterConfiguration';
+import { debugServerUnavailableMessage, probeDebugServer } from '../../infra/debug/DebugServerProbe';
 import { resolveDebugSources, type DebugSources } from '../../infra/debug/DebugSources';
 import { DebugSessionState, DebugStateError } from '../../infra/debug/DebugSessionState';
 import { DebugHandoffError } from '../../infra/debug/DebugHandoffRegistry';
@@ -186,7 +187,7 @@ export class McpDebugService implements DebugToolOperations {
   private async prepareStart(args: DebugToolArguments<'start'>): Promise<unknown> {
     if (args.mode !== 'launch' || args.targetId) { throw new McpDebugError('UNSUPPORTED', 'Подключение к существующему предмету отладки пока недоступно'); }
     if (!this.runtime.adapter().available) { throw new McpDebugError('UNSUPPORTED', 'Адаптер отладки недоступен для этой платформы'); }
-    const sources = await this.context(args.configuration);
+    const sources = await this.context(args.configuration, true);
     const groups = args.breakpoints ?? [];
     if (groups.reduce((sum, group) => sum + group.lines.length, 0) > 100) { throw new McpDebugError('INVALID_BREAKPOINTS', 'Допускается не более 100 точек'); }
     const locations = await Promise.all(groups.map(group => this.sources.resolve(group.configuration, group.path, group.lines, sources)));
@@ -201,19 +202,23 @@ export class McpDebugService implements DebugToolOperations {
     return this.snapshot(owned);
   }
 
-  private async context(configuration: string): Promise<DebugSources> {
+  private async context(configuration: string, checkServer = false): Promise<DebugSources> {
     try {
       const overview = await this.sources.configuration(configuration);
       if (overview.kind !== 'cf') { throw new McpDebugError('AMBIGUOUS_TARGET', 'Выберите основную конфигурацию CF для запуска'); }
       const sources = await resolveDebugSources(this.services.treeProvider.getEntries(), undefined, overview.rootPath);
       const context = await readDbLaunchContext(this.services.workspaceFolder.uri.fsPath);
-      if (!context) { throw new McpDebugError('AMBIGUOUS_TARGET', 'Настройте подключение к файловой базе в VS Code'); }
-      await buildAdapterConfiguration(context, sources);
+      if (!context) { throw new McpDebugError('AMBIGUOUS_TARGET', 'Настройте подключение к информационной базе в VS Code'); }
+      const adapter = await buildAdapterConfiguration(context, sources);
+      if (checkServer && adapter.debugServerPort !== undefined) {
+        try { await probeDebugServer({ debugServerHost: adapter.debugServerHost, debugServerPort: adapter.debugServerPort }); }
+        catch { throw new McpDebugError('DEBUG_SERVER_UNAVAILABLE', debugServerUnavailableMessage(adapter.debugServerHost, adapter.debugServerPort), true); }
+      }
       if (this.services.getChangedConfigurations().length) { throw new McpDebugError('SOURCE_CHANGED', 'Перед отладкой проверьте соответствие исходников базе и синхронизируйте изменения'); }
       return sources;
     } catch (error) {
       if (error instanceof McpDebugError) { throw error; }
-      throw new McpDebugError('AMBIGUOUS_TARGET', 'Не удалось однозначно определить конфигурацию, исходники и файловую базу');
+      throw new McpDebugError('AMBIGUOUS_TARGET', 'Не удалось однозначно определить конфигурацию, исходники и информационную базу');
     }
   }
 

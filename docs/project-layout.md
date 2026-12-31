@@ -116,7 +116,8 @@ src/
 │   │                                  # полного импорта/обновления/применения конфигурации
 │   │                                  # к базе в пределах одного окна (см. docs/architecture.md)
 │   ├── debug/                        # AdapterManifest/Release/Transport/State/Installer/Archive/InstallLock,
-│   │                                  # DebugSources, AdapterConfiguration, DebugSessionRegistry/TargetLease/State
+│   │                                  # DebugSources, AdapterConfiguration, DebugServerProbe,
+│   │                                  # DebugSessionRegistry/TargetLease/State
 │   ├── mcp/                          # McpServerIdentity/McpStartDecision/McpPortProbe/
 │   │                                  # McpConflictPrompt/McpHost/McpProjectPin — чистая логика
 │   │                                  # жизненного цикла встроенного MCP-сервера (bind/reuse/conflict,

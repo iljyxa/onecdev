@@ -123,9 +123,9 @@ const REMOVED_CASES: readonly RemovedCase[] = [
     normalHintTitle: 'На поддержке, редактирование разрешено',
   },
   {
-    label: 'СобственныйСправочник (синтетический, вне поставки → None)',
+    label: 'СобственныйСправочник (вне поставки → None)',
     nodeKind: 'Catalog',
-    xmlPathOf: (f) => f.unlistedCatalogXmlPath,
+    xmlPathOf: (f) => f.ownCatalogXmlPath,
     normalSuffix: '-support0',
     normalSupportModeDto: 'none',
     normalHintTitle: 'Не на поддержке',
