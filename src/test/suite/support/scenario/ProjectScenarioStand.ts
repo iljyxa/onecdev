@@ -474,4 +474,3 @@ export function createProjectScenarioStand(options: ProjectScenarioStandOptions 
     },
   };
 }
-

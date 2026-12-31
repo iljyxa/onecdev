@@ -27,8 +27,6 @@ import { createMapSecretStore, BIND_LOCKS_ROOT, scenarioFixturePath } from '../r
 import { createTempDir, removeTempDir } from '../tempDirectory';
 import { createScenarioProject, type ScenarioProject } from './ScenarioProject';
 
- 
-
 const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../../../example/2.20/src/cf');
 const NOW = new Date('2026-09-27T13:00:00');
 
@@ -589,5 +587,3 @@ export function createRepositoryScenarioStand(options: { repositoryServiceOption
     },
   };
 }
-
-

@@ -8,7 +8,7 @@
 
 1. **Контракт webview ↔ расширение** (`npm test`). Одна панель на сценарий: открытие →
    `ready` → действия/мусор из webview → закрытие только явным действием. Семантика
-   панели — `FakeWebviewPanel` (`support/fakeWebviewPanel.ts`), обвязка — 
+   панели — `FakeWebviewPanel` (`support/fakeWebviewPanel.ts`), обвязка —
    `support/scenario/WebviewScenario.ts`. Первый набор — панели хранилища:
    подключение, помещение, история (`src/test/suite/repositoryWebviewScenario.test.ts`).
 2. **Сценарии на реальных фикстурах с управляемыми внешними системами** (`npm test`).
