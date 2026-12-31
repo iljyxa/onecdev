@@ -85,25 +85,7 @@
 
 ## Установка
 
-### Из Marketplace (рекомендуется)
-
-1. Откройте вкладку **Extensions** (`Ctrl+Shift+X`) в VS Code или Cursor.
-2. Введите в поиске `onecdev` или `iljyxa.onecdev` и нажмите **Install**.
-
-Либо установите одной командой из палитры (`Ctrl+P`):
-
-```
-ext install iljyxa.onecdev
-```
-
-Или из терминала:
-
-```bash
-code --install-extension iljyxa.onecdev
-cursor --install-extension iljyxa.onecdev
-```
-
-Страница расширения: <https://marketplace.visualstudio.com/items?itemName=iljyxa.onecdev> (после публикации в Marketplace под этим идентификатором; до неё — установка из VSIX).
+Расширение пока не опубликовано в Marketplace — установить его можно из VSIX или из исходников.
 
 ### Из VSIX
 
