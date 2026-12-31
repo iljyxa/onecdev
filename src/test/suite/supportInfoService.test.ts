@@ -55,7 +55,7 @@ suite('SupportInfoService', () => {
 });
 
 /**
- * Реальная выгрузка `example/2.20` и `example/2.21` — одна и та же поставка
+ * Реальная выгрузка `example/2.20` — та же поставка
  * (`example/tools/support-rules.json`): Configuration, Document.ПриходТовара,
  * AccumulationRegister.ТоварыНаСкладах — editable (код `a`=1); Catalog.Контрагенты
  * — снят с поддержки (код `a`=2 → SupportMode.Removed, issue #21); подчинённые
@@ -68,7 +68,7 @@ suite('SupportInfoService', () => {
  * файла без учёта хвоста).
  */
 suite('SupportInfoService — реальная фикстура (230 записей одной поставки)', () => {
-  const versions: ('2.20' | '2.21')[] = ['2.20', '2.21'];
+  const versions: readonly '2.20'[] = ['2.20'];
 
   for (const version of versions) {
     const configRoot = EXAMPLE_CF_ROOTS[version];
@@ -235,7 +235,7 @@ suite('SupportInfoService — реальная фикстура (230 запис�
 
 /**
  * Реальный `example/support/changes-forbidden/ParentConfigurations.bin` — та же
- * поставка, что и в `example/2.21`, но с флагом «изменения запрещены» в
+ * поставка, что и в `example/2.20`, но с флагом «изменения запрещены» в
  * заголовке (`{6,1,…}`). При этом флаге ЛЮБОЙ путь под корнем конфигурации
  * обязан резолвиться в Locked — независимо от кода конкретной записи, наличия
  * uuid в списке и даже наличия XML-владельца у BSL-модуля.
@@ -249,7 +249,7 @@ suite('SupportInfoService — изменения запрещены (реаль�
   setup(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-support-forbidden-'));
     configRoot = path.join(tempDir, 'cf');
-    const source = EXAMPLE_CF_ROOTS['2.21'];
+    const source = EXAMPLE_CF_ROOTS['2.20'];
 
     fs.mkdirSync(path.join(configRoot, 'Catalogs'), { recursive: true });
     fs.mkdirSync(path.join(configRoot, 'Documents'), { recursive: true });
@@ -856,26 +856,24 @@ suite('SupportInfoService — строгость режима у несколь�
 
 /**
  * Issue #21/#37: реальный объект вне поставки (`ownCatalogXmlPath`,
- * `СобственныйСправочник` из выгрузок 2.20 и 2.21), uuid которого отсутствует
+ * `СобственныйСправочник` из `example/2.20/src/cf`), uuid которого отсутствует
  * в `ParentConfigurations.bin`, остаётся `SupportMode.None` («не на поддержке»
  * в буквальном смысле) — это НЕ то же самое, что «снят с поддержки»
  * (код `a=2`, теперь `Removed`).
  */
 suite('SupportInfoService — объект вне поставки (реальный корень normal, issue #21)', () => {
-  for (const format of ['2.20', '2.21'] as const) {
-    test(`${format}: ownCatalogXmlPath → None, isLocked=false`, () => {
-      const fixture = buildSupportFixtureRoot('normal', format);
-      try {
-        const service = new SupportInfoService(new TestLogger());
-        service.loadConfig(fixture.configRoot);
+  test('ownCatalogXmlPath → None, isLocked=false', () => {
+    const fixture = buildSupportFixtureRoot('normal');
+    try {
+      const service = new SupportInfoService(new TestLogger());
+      service.loadConfig(fixture.configRoot);
 
-        assert.strictEqual(service.getSupportMode(fixture.ownCatalogXmlPath), SupportMode.None);
-        assert.strictEqual(service.isLocked(fixture.ownCatalogXmlPath), false);
-      } finally {
-        fixture.dispose();
-      }
-    });
-  }
+      assert.strictEqual(service.getSupportMode(fixture.ownCatalogXmlPath), SupportMode.None);
+      assert.strictEqual(service.isLocked(fixture.ownCatalogXmlPath), false);
+    } finally {
+      fixture.dispose();
+    }
+  });
 });
 
 /**
@@ -923,7 +921,7 @@ suite('SupportInfoService — BOM реального .bin', () => {
   for (const { label, bom } of variants) {
     test(`временная копия реального .bin и реального Configuration.xml, ${label} → Editable`, () => {
       withConfigRoot((configRoot) => {
-        const source = EXAMPLE_CF_ROOTS['2.21'];
+        const source = EXAMPLE_CF_ROOTS['2.20'];
         fs.mkdirSync(configRoot, { recursive: true });
         fs.mkdirSync(path.join(configRoot, 'Ext'), { recursive: true });
         fs.copyFileSync(path.join(source, 'Configuration.xml'), path.join(configRoot, 'Configuration.xml'));

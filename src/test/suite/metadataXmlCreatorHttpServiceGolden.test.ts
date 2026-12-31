@@ -23,10 +23,10 @@ function normalizeUuid(xml: string): string {
   return xml.replace(UUID_RE, '<UUID>');
 }
 
-function configXml21(): string {
+function configXml20(): string {
   return [
     '<?xml version="1.0" encoding="utf-8"?>',
-    '<MetaDataObject version="2.21">',
+    '<MetaDataObject version="2.20">',
     '\t<Configuration>',
     '\t\t<Properties>',
     '\t\t\t<Name>Тест</Name>',
@@ -40,7 +40,7 @@ function configXml21(): string {
 
 function newConfigRoot(): string {
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-golden-http-'));
-  fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), configXml21(), 'utf-8');
+  fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), configXml20(), 'utf-8');
   return configRoot;
 }
 
@@ -67,7 +67,7 @@ suite('MetadataXmlCreator — байт-golden: HTTPService → URLTemplate → M
     assert.strictEqual(needsChildObjects('Method'), false);
   });
 
-  test('РЕГРЕСС: addRootObject(HTTPService, 2.21) не изменился после декомпозиции/расширения генератора', () => {
+  test('РЕГРЕСС: addRootObject(HTTPService, 2.20) не изменился после декомпозиции/расширения генератора', () => {
     const configRoot = newConfigRoot();
     const result = new MetadataXmlCreator().addRootObject({ configRoot, kind: 'HTTPService', name: 'Тест' });
     assert.strictEqual(result.success, true, result.errors.join('; '));
@@ -78,7 +78,7 @@ suite('MetadataXmlCreator — байт-golden: HTTPService → URLTemplate → M
       // Декларация объекта метаданных — регистр "UTF-8" (а не "utf-8"): платформа 1С
       // всегда пишет заглавными буквами, разнобой в кодогенерации — источник задачи.
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:cmi="http://v8.1c.ru/8.2/managed-application/cmi" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xen="http://v8.1c.ru/8.3/xcf/enums" xmlns:xpr="http://v8.1c.ru/8.3/xcf/predef" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:cmi="http://v8.1c.ru/8.2/managed-application/cmi" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xen="http://v8.1c.ru/8.3/xcf/enums" xmlns:xpr="http://v8.1c.ru/8.3/xcf/predef" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">',
       '\t<HTTPService uuid="<UUID>">',
       '\t\t<Properties>',
       '\t\t\t<Name>Тест</Name>',

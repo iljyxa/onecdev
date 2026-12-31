@@ -75,7 +75,7 @@ suite('NewExportFile — формат нового файла как у выгр
         checked++;
       }
     }
-    assert.ok(checked > 300, `проверено файлов: ${String(checked)}`);
+    assert.ok(checked > 150, `проверено файлов: ${String(checked)}`);
   });
 
   test('writeNewExportFile создаёт каталоги и пишет отформатированный текст', () => {

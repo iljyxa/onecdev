@@ -62,7 +62,7 @@ function createHarness(locked: boolean): Harness {
   const subsystemsDir = path.join(fixture.configRoot, 'Subsystems');
   fs.mkdirSync(subsystemsDir, { recursive: true });
   const subsystemXmlPath = path.join(subsystemsDir, 'Закупки.xml');
-  const sourceXml = fs.readFileSync(path.join(EXAMPLE_CF_ROOTS['2.21'], 'Subsystems', 'Закупки.xml'), 'utf-8');
+  const sourceXml = fs.readFileSync(path.join(EXAMPLE_CF_ROOTS['2.20'], 'Subsystems', 'Закупки.xml'), 'utf-8');
   assert.ok(sourceXml.includes(SUPPLIED_UUID), 'UUID поставки Закупки в фикстуре изменился');
   fs.writeFileSync(subsystemXmlPath, locked ? sourceXml : sourceXml.replace(SUPPLIED_UUID, OWN_UUID));
 

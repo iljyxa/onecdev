@@ -41,7 +41,7 @@ const PERIOD_BLOCK =
   + '\t\t</valueType>' + '\r\n'
   + '\t</parameter>';
 
-function copyFixture(version: '2.20' | '2.21'): { readonly templatePath: string; readonly original: string } {
+function copyFixture(version: '2.20'): { readonly templatePath: string; readonly original: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-skd-modify-parameter-'));
   const templatePath = path.join(root, 'Ext', 'Template.xml');
   fs.mkdirSync(path.dirname(templatePath), { recursive: true });
@@ -64,7 +64,7 @@ function replaceParameterBlock(xml: string, name: string, block: string): string
 }
 
 suite('DataCompositionSchemaService.edit — modify-parameter на реальной выгрузке (#32)', () => {
-  for (const version of ['2.20', '2.21'] as const) {
+  for (const version of ['2.20'] as const) {
     suite(version, () => {
       test('заменяет ровно блок параметра, отступ перед ним — из исходника', () => {
         const { templatePath, original } = copyFixture(version);

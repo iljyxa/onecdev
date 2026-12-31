@@ -21,7 +21,7 @@ suite('FormToolsService.addForm — колонка периода в форме 
     skipWithoutCorpus(this);
   });
 
-  for (const version of ['2.20', '2.21']) {
+  for (const version of ['2.20']) {
     for (const { folder, name, periodPath, absentPath } of CASES) {
       test(`${version}: ${folder}/${name} → ${periodPath}`, () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-form-register-'));

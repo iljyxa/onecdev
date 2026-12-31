@@ -24,10 +24,10 @@ import type { ConfigEntry } from '../../domain/Configuration';
  * без workspace, реальное расширение `onecdev.*` не регистрирует (см.
  * configurationOperationGuardCommands.test.ts). Признак readonly — вызов
  * `workbench.action.files.setActiveEditorReadonlyInSession` из `setEditorReadonly`.
- * Фикстура — временная копия `example/2.21/src/cf`.
+ * Фикстура — временная копия `example/2.20/src/cf`.
  */
 
-const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const READONLY_COMMAND = 'workbench.action.files.setActiveEditorReadonlyInSession';
 const OWNER = 'Справочник.Контрагенты';
 const FORMA_ELEMENTA = 'Справочник.Контрагенты.Форма.ФормаЭлемента';

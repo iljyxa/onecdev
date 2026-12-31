@@ -5,7 +5,7 @@ import * as path from 'path';
 import { DataCompositionSchemaService } from '../../infra/xml/DataCompositionSchemaService';
 import { skipWithoutCorpus } from './support/corpus';
 
-const EXAMPLE_CF_221 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 // Реальная фикстура из выгрузки: отчёт "Запасы" содержит одновременно dataSetLink,
 // несколько settingsVariant и DataSetUnion. Используется только чтобы задокументировать
@@ -15,7 +15,7 @@ const EXAMPLE_CF_221 = path.resolve(__dirname, '../../../example/2.21/src/cf');
 // строятся через service.compile(): варианты настроек он пишет в том же формате платформы
 // (dcsset:/dcscor:, #131), что и в реальной выгрузке, — нужны лишь управляемые дубликаты.
 const REAL_SKD_WITH_UNION_AND_VARIANTS = path.join(
-  EXAMPLE_CF_221,
+  EXAMPLE_CF_220,
   'Reports',
   'Запасы',
   'Templates',

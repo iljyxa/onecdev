@@ -25,10 +25,10 @@ import { WorkingSetIndex } from '../../infra/repository/WorkingSetIndex';
 
 /**
  * #189, infra фильтра «изменённые и захваченные»: незагруженные в базу изменения по хеш-кэшу
- * (временная копия `example/2.21/src/cf`) и сведение изменений и захватов к единицам хранилища.
+ * (временная копия `example/2.20/src/cf`) и сведение изменений и захватов к единицам хранилища.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 interface Workspace {
   readonly projectRoot: string;

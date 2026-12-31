@@ -16,12 +16,12 @@ import { openDevDepot } from '../../../infra/repository/crs/CrsDepot';
 import { CrsTcpTransport } from '../../../infra/repository/crs/CrsTcpTransport';
 import { ROOT } from './crsFixtures';
 import { crserverPath, processExited } from './crsLocalServer';
-import { EXAMPLE_CF_221 } from './repositoryLockFixtures';
+import { EXAMPLE_CF_220 } from './repositoryLockFixtures';
 
 /** Выгрузка, из которой по умолчанию собирается хранилище (только чтение). */
-export const TEST_DEPOT_CONFIG = EXAMPLE_CF_221;
+export const TEST_DEPOT_CONFIG = EXAMPLE_CF_220;
 
-// Замер на машине разработки (платформа 8.5.1.1529, example/2.21/src/cf): сборка — около 17 с. Дедлайн —
+// Замер на машине разработки (платформа 8.5.1.1529, example/2.20/src/cf): сборка — около 17 с. Дедлайн —
 // max(240 с, 3 × замер) с запасом на медленную машину CI.
 export const BUILD_DEADLINE_MS = 240_000;
 const STOP_DEADLINE_MS = 15_000;

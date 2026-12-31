@@ -192,8 +192,8 @@ suite('MCP-инструменты записи — только внутри wor
   test('onecdev_cfe_borrow: относительный extensionRoot внутри workspace — объект заимствуется', async () => {
     // Основная конфигурация только читается — берётся прямо из example/; расширение, в которое
     // идёт запись, копируется в workspace (тест не пишет в example/).
-    const configRoot = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf');
-    fs.cpSync(path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC'), path.join(workspace, 'EVOLC'), { recursive: true });
+    const configRoot = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf');
+    fs.cpSync(path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC'), path.join(workspace, 'EVOLC'), { recursive: true });
     const result = await call(harness, 'onecdev_cfe_borrow', {
       configRoot,
       extensionRoot: 'EVOLC',

@@ -14,13 +14,14 @@ import { resolveFormatRuleset } from '../../infra/xml/format/formatRegistry';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { GOLDEN_BusinessProcess21 } from './support/metadataXmlCreatorGoldenFixtures';
 import { EXAMPLE_GENERATIONS, hasExampleCorpus } from './support/typedFieldCorpus';
+import { EXAMPLE_BASE_ROOTS } from './support/corpus';
 
 /**
  * Схема бизнес-процесса (`BusinessProcesses/<Имя>/Ext/Flowchart.xml`).
  *
  * Дефект: генератор писал самозакрытый `<Flowchart xmlns="…/MDClasses" version=…/>`,
  * а платформа выгружает `<GraphicalSchema xmlns="http://v8.1c.ru/8.3/xcf/scheme" …>`
- * с содержимым (см. `example/2.21/src/cf/BusinessProcesses/Задание/Ext/Flowchart.xml`).
+ * с содержимым (в корпусе форка файлов `Flowchart.xml` нет; формат снят с выгрузки платформы).
  *
  * Две находки, ради которых тесты строго привязаны к эталону:
  *  1. Макет «Графическая схема» (`buildGraphicalSchemaTemplateXml`) слепо
@@ -87,9 +88,9 @@ interface CorpusFlowchart {
   readonly text: string;
 }
 
-function flowchartCorpus(): CorpusFlowchart[] {
+function flowchartCorpus(generations: readonly (keyof typeof EXAMPLE_GENERATIONS)[] = ['cf20', 'cfe20']): CorpusFlowchart[] {
   const result: CorpusFlowchart[] = [];
-  for (const generation of Object.keys(EXAMPLE_GENERATIONS) as (keyof typeof EXAMPLE_GENERATIONS)[]) {
+  for (const generation of generations) {
     const dir = path.join(EXAMPLE_GENERATIONS[generation], 'BusinessProcesses');
     if (!fs.existsSync(dir)) {
       continue;
@@ -124,7 +125,7 @@ function graphicalSchemaTemplateCorpus(): string[] {
       }
     }
   };
-  for (const gen of Object.values(EXAMPLE_GENERATIONS)) {
+  for (const gen of EXAMPLE_BASE_ROOTS) {
     for (const holder of ['DataProcessors', 'Reports', 'CommonTemplates', 'Catalogs', 'Documents']) {
       walk(path.join(gen, holder), 0);
     }
@@ -217,10 +218,10 @@ suite('Схема бизнес-процесса: эталон example/ (T-A1.4/5
     }
   });
 
-  test('выборка достаточна: есть схемы обеих генераций 2.20 и 2.21 (число считает сам тест)', () => {
+  test('выборка достаточна: есть схемы базового корпуса 2.20 (число считает сам тест)', () => {
     assert.ok(corpus.length > 0, 'в корпусе нет ни одного Flowchart.xml — тесты ниже были бы зелёными на пустом корпусе');
     const versions = new Set(corpus.map((c) => parseSchema(c.text).attrs.version));
-    assert.ok(versions.has('2.20') && versions.has('2.21'), `нужны обе генерации, есть: ${[...versions].join(', ')}`);
+    assert.ok(versions.has('2.20'), `нужна генерация 2.20, есть: ${[...versions].join(', ')}`);
   });
 
   test('ноль контрпримеров: корень GraphicalSchema, ns scheme, pal строго при 2.21, верхние свойства и сетка true/Lines', () => {
@@ -346,7 +347,7 @@ suite('Схема бизнес-процесса: MetadataXmlCreator.addRootObjec
       if (!hasExampleCorpus()) {
         this.skip();
       }
-      const reference = flowchartCorpus().find((c) => c.generation === key && parseSchema(c.text).attrs.version === version);
+      const reference = flowchartCorpus([key]).find((c) => c.generation === key && parseSchema(c.text).attrs.version === version);
       if (!reference) {
         // Эталонной схемы этой генерации в корпусе нет (корпус форка) — сверять не с чем.
         this.skip();
@@ -384,7 +385,7 @@ suite('Схема бизнес-процесса: MetadataXmlCreator.addRootObjec
     }
     // Golden обязан быть выведен из эталона: берём заголовок реальной схемы
     // 2.21 до <Items> и добавляем пустую схему. Иначе golden закрепил бы ошибку.
-    const reference = flowchartCorpus().find((c) => c.generation === 'cf21');
+    const reference = flowchartCorpus(['cf21']).find((c) => c.generation === 'cf21');
     if (!reference) {
       this.skip();
     }

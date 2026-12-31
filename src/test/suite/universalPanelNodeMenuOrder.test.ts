@@ -15,7 +15,7 @@ import { flattenMenu } from './support/universalPanelHarness';
  */
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
-const CF_ROOT = path.join(EXTENSION_ROOT, 'example', '2.21', 'src', 'cf');
+const CF_ROOT = path.join(EXTENSION_ROOT, 'example', '2.20', 'src', 'cf');
 
 function actionsOf(node: MetadataNode): string[] {
   return flattenMenu(buildNodeMenu(node, { getEntries: () => [] })).map((action) => action.command);

@@ -27,7 +27,7 @@ function lf(text: string): string {
 }
 
 suite('DataCompositionSchemaService — поле набора с вложенным <field> (#130)', () => {
-  for (const version of ['2.20', '2.21']) {
+  for (const version of ['2.20']) {
     suite(`формат ${version}`, () => {
       let root: string;
       let templatePath: string;

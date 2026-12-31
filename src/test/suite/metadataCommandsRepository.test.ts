@@ -24,7 +24,7 @@ suite('issue #250: команды навигатора и захват корн�
         const configRoot = configKind === 'cf' ? ws.configRoot : path.join(ws.workspaceRoot, 'src', 'cfe', 'EVOLC');
         const name = configKind === 'cf' ? 'Контрагенты' : 'ев_РабочийПроцесс';
         if (configKind === 'cfe') {
-          const fixture = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+          const fixture = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
           fs.mkdirSync(path.dirname(configRoot), { recursive: true });
           fs.cpSync(fixture, configRoot, { recursive: true });
           const cfRoot = getRootLockName(ws.target);

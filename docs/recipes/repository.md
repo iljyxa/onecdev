@@ -143,7 +143,7 @@
   `HTTP_CORPUS_MESSAGES`) — правятся вместе с корпусом.
 - **Интеграционный тест с настоящим crserver** (устройство стенда — [repository-crs.md](../repository-crs.md#стенд-и-интеграционные-тесты)):
   файл `src/test/suite/crs<Область>.crserver.test.ts` поверх support-модулей `crsLocalServer.ts` (пустой
-  `crserver`), `crsApache.ts` (публикация http), `crsTestDepot.ts` (хранилище из `example/2.21/src/cf`) →
+  `crserver`), `crsApache.ts` (публикация http), `crsTestDepot.ts` (хранилище из `example/2.20/src/cf`) →
   pending **только** по отсутствию файлов платформы/apache (сбой сборки при наличии платформы — красный тест) →
   хранилище собирается один раз в родительском suite файла (около 17 с), вложенные suite tcp/http используют его
   → стенд запускается только дочерним процессом, `import()` `stand.mjs` в extension host запрещён → ожидаемый

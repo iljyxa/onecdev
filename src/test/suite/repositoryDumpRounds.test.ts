@@ -42,7 +42,7 @@ interface FoundUnit { fullName: string; dir: string }
  * `RepositoryDumpRounds` — раздел 10, Р4: оптимистичная выгрузка подчинённых
  * единиц раундами вместо трёхфазной схемы. Обычный случай — 1 запуск CLI вместо
  * 2–3; редкий (несовпадение проекта с базой) — ровно +1 запуск с откатом до
- * якорей. Все проверки — на реальной копии `example/2.21/src/cf`
+ * якорей. Все проверки — на реальной копии `example/2.20/src/cf`
  * (Контрагенты/Начисления/ИнтернетМагазин), имитация выгрузки платформы —
  * `partialDumpFixture` (10.5), НЕ production-код.
  *
@@ -68,7 +68,7 @@ interface FoundUnit { fullName: string; dir: string }
  *    процесс 1С не запускается.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const cfTarget: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: 'ТорговыйУчет' };
 
 function createFakeSecretStore(): SecretStore {

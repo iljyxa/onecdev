@@ -35,7 +35,7 @@ import { registerRepositoryOperations } from '../../ui/mcp/registration/McpRepos
 import { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import { bumpConfigDumpInfoVersion } from './support/configDumpInfoFixture';
 import { createPartialDumpFixture } from './support/partialDumpFixture';
-import { createLockWorkspace, EXAMPLE_CF_221, lockFixturePath, PARTIAL_LOCKS_ROOT, scenarioFixturePath } from './support/repositoryLockFixtures';
+import { createLockWorkspace, EXAMPLE_CF_220, lockFixturePath, PARTIAL_LOCKS_ROOT, scenarioFixturePath } from './support/repositoryLockFixtures';
 import { UiInteractionGuard } from './support/uiInteractionGuard';
 
 const CATALOG = 'Справочники.Контрагенты';
@@ -163,7 +163,7 @@ suite('MCP-операции хранилища (#191, #315)', function () {
     sync = false;
     request = new AbortController();
     cliResult = { status: 'done' };
-    dump = createPartialDumpFixture(EXAMPLE_CF_221, target.displayName);
+    dump = createPartialDumpFixture(EXAMPLE_CF_220, target.displayName);
     const server = {
       registerTool: (name: string, _schema: unknown, handler: (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<CallToolResult>) => {
         handlers.set(name, handler);
@@ -248,7 +248,7 @@ suite('MCP-операции хранилища (#191, #315)', function () {
   function setFullDump(mutate?: (dir: string) => void): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-mcp-full-dump-'));
     fullDumpDirs.push(dir);
-    fs.cpSync(EXAMPLE_CF_221, dir, { recursive: true });
+    fs.cpSync(EXAMPLE_CF_220, dir, { recursive: true });
     mutate?.(dir);
     dumpDisposed = 0;
     fullDump = {
@@ -1507,7 +1507,7 @@ suite('MCP-операции хранилища (#191, #315)', function () {
     assert.ok(fs.existsSync(pendingSessionDir(oldPendingId)));
 
     for (const rel of [REL_MOD, REL_SILENT, REL_DEL, REL_BIN]) {
-      const source = path.join(EXAMPLE_CF_221, rel);
+      const source = path.join(EXAMPLE_CF_220, rel);
       fs.mkdirSync(path.dirname(path.join(workspace.configRoot, rel)), { recursive: true });
       fs.copyFileSync(source, path.join(workspace.configRoot, rel));
     }
@@ -1627,7 +1627,7 @@ suite('MCP-операции хранилища (#191, #315)', function () {
   });
 
   test('full: true на корне расширения (EVOLC): успешное обновление без подтверждения и UI', async () => {
-    const exampleEvolc = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+    const exampleEvolc = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
     const extensionWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-mcp-cfe-'));
     const configRoot = path.join(extensionWorkspace, 'src', 'cfe', 'EVOLC');
     const dumpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-mcp-cfe-dump-'));

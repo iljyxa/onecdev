@@ -61,7 +61,7 @@ function countOccurrences(text: string, fragment: string): number {
   return text.split(fragment).length - 1;
 }
 
-for (const version of ['2.20', '2.21']) {
+for (const version of ['2.20']) {
   suite(`BorrowedChildXml — $-последовательности в тексте исходного элемента (${version}, issue #27)`, () => {
     const placeholders = { synonym: '@@SYNONYM@@', comment: '@@COMMENT@@', attribute: '@@ATTRIBUTE@@' };
     const neutralXml = withTexts(sourceObjectXml(version), placeholders.synonym, placeholders.comment, placeholders.attribute);
@@ -99,7 +99,7 @@ for (const version of ['2.20', '2.21']) {
         fs.mkdirSync(path.join(cfDir, 'Documents'));
         fs.writeFileSync(path.join(cfDir, 'Documents', `${OBJECT_NAME}.xml`), dollarXml, 'utf-8');
         // Расширение берётся реальное (EVOLC): Document в нём ещё не заимствован, оболочку создаёт сервис.
-        fs.cpSync(path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC'), extDir, { recursive: true });
+        fs.cpSync(path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC'), extDir, { recursive: true });
         objFile = path.join(extDir, 'Documents', `${OBJECT_NAME}.xml`);
       });
 

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { XMLParser } from 'fast-xml-parser';
 import { META_TYPES } from '../../../domain/MetaTypes';
+import { EXAMPLE_BASE_ROOTS } from './corpus';
 import { EXAMPLE_GENERATIONS, hasExampleCorpus } from './typedFieldCorpus';
 
 /**
@@ -36,9 +37,9 @@ const KNOWN_POLLUTED_SET = new Set(KNOWN_POLLUTED_FIXTURES.map((p) => path.norma
 /**
  * Канон порядка ПРЯМЫХ детей `<ChildObjects>` по виду владельца — снят с
  * эталона `fast-xml-parser` (`preserveOrder: true`) в РАМКАХ ЭТОЙ задачи:
- * 0 контрпримеров по ВСЕМУ корпусу `example/2.20` + `example/2.21` (cf и
- * cfe/EVOLC) на КАЖДУЮ пару тегов внутри строки (не только соседних — весь
- * корпус проверен полным попарным сравнением, не только цепочкой соседей).
+ * 0 контрпримеров по ВСЕМУ базовому корпусу `example/2.20` (cf и cfe/EVOLC)
+ * на КАЖДУЮ пару тегов внутри строки (не только соседних — весь корпус
+ * проверен полным попарным сравнением, не только цепочкой соседей).
  *
  * ЭТО ЕДИНСТВЕННЫЙ ИСТОЧНИК ПРАВДЫ для тестов T-1/T-4/T-5/T-6/T-17 — а НЕ
  * продакшен-модуль `infra/xml/childObjects/ChildObjectsOrder.ts` (которого на
@@ -77,23 +78,23 @@ export const CANON_CHILD_ORDER: Readonly<Record<string, readonly string[]>> = {
 export const ORDERED_OWNER_KINDS: readonly string[] = Object.keys(CANON_CHILD_ORDER);
 
 /**
- * Минимум файлов КОРПУСА (across cf20+cf21+cfe21, за вычетом
+ * Минимум файлов КОРПУСА (cf20 + cfe20, за вычетом
  * {@link KNOWN_POLLUTED_FIXTURES}) для вида, при котором проверка полноты
  * выборки (T-1) считается пройденной, а не «зелёной на пустом корпусе».
- * Значения сняты с корпуса форка (платформенная выгрузка `example/2.20` +
- * `example/2.21`, 436 XML) и равны фактическому счёту: корпус собирается
- * скриптом `example/tools/build-supported-cf.mjs` и не растёт сам по себе,
- * поэтому падение ниже замера означает потерю файлов, а не «малую выборку».
+ * Значения сняты с полного базового корпуса `example/2.20` и равны
+ * фактическому счёту: корпус собирается скриптом
+ * `example/tools/build-supported-cf.mjs` и не растёт сам по себе, поэтому
+ * падение ниже замера означает потерю файлов, а не «малую выборку».
  * Для видов, представленных единицами файлов, — порог 1.
  */
 export const MIN_FILES_FOR_KIND: Readonly<Record<string, number>> = {
-  Catalog: 35,
-  Document: 10,
-  InformationRegister: 8,
+  Catalog: 23,
+  Document: 5,
+  InformationRegister: 4,
   DataProcessor: 2,
-  Report: 6,
-  Enum: 2,
-  AccumulationRegister: 6,
+  Report: 4,
+  Enum: 1,
+  AccumulationRegister: 3,
   AccountingRegister: 1,
   Task: 1,
   ChartOfAccounts: 1,
@@ -102,7 +103,7 @@ export const MIN_FILES_FOR_KIND: Readonly<Record<string, number>> = {
   ChartOfCalculationTypes: 1,
   BusinessProcess: 1,
   ExchangePlan: 1,
-  DocumentJournal: 1,
+  DocumentJournal: 2,
   HTTPService: 1,
 };
 
@@ -281,8 +282,8 @@ export interface CorpusOwnerFile {
 const scanCache = new Map<string, readonly CorpusOwnerFile[]>();
 
 /**
- * Все файлы владельца `kind` из корпуса (cf20+cf21+cfe21), за вычетом
- * {@link KNOWN_POLLUTED_FIXTURES}, с уже извлечённой последовательностью
+ * Все файлы владельца `kind` из полного базового корпуса (cf20 + cfe20), за
+ * вычетом {@link KNOWN_POLLUTED_FIXTURES}, с уже извлечённой последовательностью
  * прямых тегов `<ChildObjects>`. Кэшируется по виду на процесс (корпус не
  * меняется между тестами одного прогона).
  */
@@ -298,7 +299,7 @@ export function scanOwnerFiles(kind: string): readonly CorpusOwnerFile[] {
   const folder = (META_TYPES as Partial<Record<string, { folder?: string }>>)[kind]?.folder;
   const result: CorpusOwnerFile[] = [];
   if (folder) {
-    for (const root of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21, EXAMPLE_GENERATIONS.cfe21]) {
+    for (const root of EXAMPLE_BASE_ROOTS) {
       for (const filePath of listXmlFilesDirect(path.join(root, folder))) {
         if (KNOWN_POLLUTED_SET.has(path.normalize(filePath))) {
           continue;

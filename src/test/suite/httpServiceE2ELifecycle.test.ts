@@ -56,7 +56,7 @@ suite('E2E: полный жизненный цикл HTTP-сервиса (соз
       path.join(configRoot, 'Configuration.xml'),
       [
         '<?xml version="1.0" encoding="utf-8"?>',
-        '<MetaDataObject version="2.21">',
+        '<MetaDataObject version="2.20">',
         '\t<Configuration>',
         '\t\t<Properties>',
         '\t\t\t<Name>Тест</Name>',
@@ -197,7 +197,7 @@ suite('E2E: roundtrip донора ServiceEntry.xml', () => {
     skipWithoutCorpus(this);
   });
 
-  const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/HTTPServices/ServiceEntry.xml');
+  const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/HTTPServices/ServiceEntry.xml');
 
   function copyDonor(): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-http-roundtrip-'));

@@ -16,7 +16,7 @@ import { skipWithoutCorpus } from './support/corpus';
  * осмысленно (снята с поддержки) и остаётся.
  */
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
-const EXAMPLE_21 = path.resolve(__dirname, '../../../example/2.21/src');
+const EXAMPLE_21 = path.resolve(__dirname, '../../../example/2.20/src');
 
 class TestLogger implements Logger {
   readonly messages: string[] = [];

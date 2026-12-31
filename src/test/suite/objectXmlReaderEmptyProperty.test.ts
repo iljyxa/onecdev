@@ -5,7 +5,7 @@ import * as path from 'path';
 import { ConfigurationXmlEditor } from '../../infra/xml/ConfigurationXmlEditor';
 import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
 import { isEmptyPropertyValue } from '../../infra/xml/XmlUtils';
-import { skipWithoutCorpus, EXAMPLE_ROOT, EXAMPLE_GENERATIONS } from './support/corpus';
+import { skipWithoutCorpus, EXAMPLE_ROOT, EXAMPLE_BASE_ROOTS } from './support/corpus';
 
 /**
  * Пустое значение свойства платформа сериализует САМОЗАКРЫТЫМ тегом
@@ -19,7 +19,7 @@ import { skipWithoutCorpus, EXAMPLE_ROOT, EXAMPLE_GENERATIONS } from './support/
  */
 
 const CATALOG_XML = `\uFEFF<?xml version="1.0" encoding="UTF-8"?>\r
-<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">\r
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">\r
 \t<Catalog uuid="0b4a2a1e-0000-0000-0000-000000000001">\r
 \t\t<Properties>\r
 \t\t\t<Name>Контрагенты</Name>\r
@@ -230,7 +230,7 @@ suite('isEmptyPropertyValue — граница пустоты', () => {
 
 suite('Пустое значение свойства КОРНЯ конфигурации — тот же самозакрытый тег', () => {
   const CONFIG_XML = `\uFEFF<?xml version="1.0" encoding="UTF-8"?>\r
-<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">\r
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">\r
 \t<Configuration uuid="0b4a2a1e-0000-0000-0000-000000000002">\r
 \t\t<Properties>\r
 \t\t\t<Name>УправлениеТорговлей</Name>\r
@@ -314,7 +314,7 @@ suite('Эталон example/ — парного пустого тега не б�
     let selfClosing = 0;
     const violations: string[] = [];
 
-    for (const base of Object.values(EXAMPLE_GENERATIONS)) {
+    for (const base of EXAMPLE_BASE_ROOTS) {
       if (!fs.existsSync(base)) {
         continue;
       }
@@ -336,8 +336,9 @@ suite('Эталон example/ — парного пустого тега не б�
     }
 
     // Защита от вакуумного зелёного: ноль нарушений что-то доказывает только
-    // на непустой выборке. На корпусе форка самозакрытых 4163 (замер), у автора ~475 тысяч.
-    assert.ok(selfClosing >= 4163, `выборка подозрительно мала: ${String(selfClosing)} самозакрытых тегов`);
+    // на непустой выборке. На базовом корпусе 2.20 (cf и cfe) самозакрытых 2255
+    // (замер), у автора ~475 тысяч.
+    assert.ok(selfClosing >= 2255, `выборка подозрительно мала: ${String(selfClosing)} самозакрытых тегов`);
     assert.deepStrictEqual(violations, [], 'платформа парный пустой тег не пишет');
   });
 });

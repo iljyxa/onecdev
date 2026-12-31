@@ -26,7 +26,7 @@ import {
 /**
  * Команды «Подключить к хранилищу» и «Создать хранилище» через vscode.commands (issue #106):
  * после успешной привязки команда дожидается завершения (пост-синхронизация и определение своих
- * захватов). Реальные RepositoryService над копией example/2.21 и ConfigurationOperationGuard;
+ * захватов). Реальные RepositoryService над копией example/2.20 и ConfigurationOperationGuard;
  * заглушки — процесс 1С (runRepositoryCli отдаёт реальный вывод привязки из
  * example/repository/2.21-bind), пост-синхронизация, форма подключения и vscode.window.show*Message.
  * Регистрация — один раз на suite (id команд нельзя зарегистрировать повторно без dispose),

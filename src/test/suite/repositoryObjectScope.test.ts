@@ -17,8 +17,8 @@ import { CONFIGURATION_ROOT_LOCK_NAME, getRootLockName } from '../../infra/repos
 import type { RepositoryTarget } from '../../infra/repository/RepositoryService';
 import { fixtureUuid, writeConfigurationXml, writeObjectXml } from './support/flatMetadataFixtures';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 const cfTarget: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: 'ТорговыйУчет' };
 

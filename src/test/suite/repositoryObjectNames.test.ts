@@ -156,12 +156,12 @@ suite('RepositoryObjectNames — getRootLockName/isRootLockName', () => {
  * Раздел 10 плана: D1 — платформа 1С 8.5.1 (10.12) принимает только
  * `ПараметрФункциональныхОпций`, старое значение `ПараметрФункциональнойОпции`
  * (единственное число) она отбивает. Проверка на реальном объекте выгрузки
- * (`example/2.21/src/cf/FunctionalOptionsParameters/ПараметрФункциональныхОпций.xml`,
+ * (`example/2.20/src/cf/FunctionalOptionsParameters/ПараметрФункциональныхОпций.xml`,
  * его собственное `<Name>` совпадает с исправленным русским именем типа —
  * совпадение фикстуры, а не подгонка теста).
  */
 suite('RepositoryObjectNames — D1: ONE_C_TYPE_NAMES.FunctionalOptionsParameter (issue #1, раздел 10)', () => {
-  const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+  const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
   test('исправленное значение — "ПараметрФункциональныхОпций" (множественное число), проверено на платформе', () => {
     assert.strictEqual(ONE_C_TYPE_NAMES.FunctionalOptionsParameter, 'ПараметрФункциональныхОпций');
@@ -171,7 +171,7 @@ suite('RepositoryObjectNames — D1: ONE_C_TYPE_NAMES.FunctionalOptionsParameter
     assert.notStrictEqual(ONE_C_TYPE_NAMES.FunctionalOptionsParameter, 'ПараметрФункциональнойОпции');
   });
 
-  test('реальный объект example/2.21: fullName по исправленной таблице резолвится к существующему файлу выгрузки', () => {
+  test('реальный объект example/2.20: fullName по исправленной таблице резолвится к существующему файлу выгрузки', () => {
     const fullName = `${String(ONE_C_TYPE_NAMES.FunctionalOptionsParameter)}.ПараметрФункциональныхОпций`;
     const parsed = parseRepositoryFullName(fullName);
     assert.deepStrictEqual(parsed, { kind: 'FunctionalOptionsParameter', name: 'ПараметрФункциональныхОпций' });
@@ -186,7 +186,7 @@ suite('RepositoryObjectNames — D1: ONE_C_TYPE_NAMES.FunctionalOptionsParameter
  * измерения/вложенная подсистема). `REPOSITORY_SUBORDINATE_LAYOUT` — единственная
  * таблица перевода тега подчинённого элемента в папку выгрузки и русское имя типа
  * для `-listFile`/ConfigDumpInfo. Значения проверены попарно с реальной раскладкой
- * `example/2.21/src/cf` (Контрагенты — Forms/Templates, Начисления —
+ * `example/2.20/src/cf` (Контрагенты — Forms/Templates, Начисления —
  * Recalculations, ИнтернетМагазин — Tables/Cubes/DimensionTables) и с фактами
  * платформы 10.12 («Имена подчинённых»).
  */

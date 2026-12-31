@@ -12,7 +12,7 @@ import { skipWithoutCorpus } from './support/corpus';
  * местах и отдельной регуляркой в `WorkspaceTempDir`. Теперь путь один. Фикстура — реальное
  * расширение EVOLC (как выгрузка расширения из базы) во временном каталоге.
  */
-const EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 function listFiles(dir: string): string[] {
   const result: string[] = [];

@@ -59,12 +59,11 @@ import { MetadataNode } from '../../../ui/tree/TreeNode';
 import { createTestProjectSecretStorage } from './projectSecrets';
 import { installFakeBuildPlatform } from './fakeExternalBuildPlatform';
 import { createPartialDumpFixture } from './partialDumpFixture';
-import { createLockWorkspace, EXAMPLE_CF_221, lockFixturePath } from './repositoryLockFixtures';
+import { createLockWorkspace, EXAMPLE_CF_220, lockFixturePath } from './repositoryLockFixtures';
 import { createTempDir, removeTempDir } from './tempDirectory';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const EXAMPLE_CF_220 = path.join(REPO_ROOT, 'example', '2.20', 'src', 'cf');
-const EXAMPLE_CFE_EVOLC = path.join(REPO_ROOT, 'example', '2.21', 'src', 'cfe', 'EVOLC');
+const EXAMPLE_CFE_EVOLC = path.join(REPO_ROOT, 'example', '2.20', 'src', 'cfe', 'EVOLC');
 const DEBUG_PROBE = path.resolve(__dirname, '../../../../src/test/fixtures/debug-probe');
 
 const CF_NAME = 'ТорговыйУчет';
@@ -338,7 +337,7 @@ interface AuditFixtures {
 }
 
 function createAuditFixtures(options: {
-  readonly fixture?: '2.21' | '2.20' | 'debug';
+  readonly fixture?: 'debug';
   readonly includeCfeInTree?: boolean;
   readonly includeCfeTreeOnly?: boolean;
 } = {}): AuditFixtures {
@@ -349,10 +348,8 @@ function createAuditFixtures(options: {
   fs.mkdirSync(path.dirname(cfRoot), { recursive: true });
   if (options.fixture === 'debug') {
     fs.cpSync(DEBUG_PROBE, cfRoot, { recursive: true });
-  } else if (options.fixture === '2.20') {
-    fs.cpSync(EXAMPLE_CF_220, cfRoot, { recursive: true });
   } else {
-    fs.cpSync(EXAMPLE_CF_221, cfRoot, { recursive: true });
+    fs.cpSync(EXAMPLE_CF_220, cfRoot, { recursive: true });
   }
   if (options.fixture !== 'debug') {
     fs.mkdirSync(path.dirname(cfeRoot), { recursive: true });
@@ -888,7 +885,7 @@ export async function createRepositoryAuditHarness(): Promise<McpAuditContext> {
   } as unknown as McpRegistrationDeps;
 
   const calls: { readonly command: string; readonly flags: readonly string[]; readonly objects: string }[] = [];
-  const dump = createPartialDumpFixture(EXAMPLE_CF_221, target.displayName);
+  const dump = createPartialDumpFixture(EXAMPLE_CF_220, target.displayName);
   const controls: RepositoryAuditControls = {
     workspaceRoot,
     configRoot,

@@ -3,21 +3,19 @@ import * as path from 'path';
 import { createTempDir, removeTempDir } from './tempDirectory';
 
 /**
- * Пути к реальным выгрузкам платформы 1С в `example/`, используемым как эталон
- * при тестировании разбора `Ext/ParentConfigurations.bin`. Обе выгрузки собраны
- * одним и тем же скриптом (`example/tools/build-supported-cf.mjs`) из одной и той
- * же поставки — набор объектов на поддержке и коды режимов совпадают, см.
- * `example/tools/support-rules.json`.
+ * Пути к реальной выгрузке платформы 1С в `example/`, используемой как эталон
+ * при тестировании разбора `Ext/ParentConfigurations.bin`. Корень — базовый
+ * полный корпус 2.20 (`example/tools/support-rules.json`); 2.21 хранит только
+ * компактный набор файлов отличий формата и для проверок поддержки не используется.
  */
-export const EXAMPLE_CF_ROOTS: Readonly<Record<'2.20' | '2.21', string>> = {
+export const EXAMPLE_CF_ROOTS: Readonly<Record<'2.20', string>> = {
   '2.20': path.resolve(__dirname, '../../../../example/2.20/src/cf'),
-  '2.21': path.resolve(__dirname, '../../../../example/2.21/src/cf'),
 };
 
 /**
  * Реальный `ParentConfigurations.bin` конфигурации с флагом «изменения
  * запрещены» (заголовок `{6,1,…}`) — собран тем же скриптом из поставки
- * example/2.21 с правилами `support-rules-forbidden.json`, см. шапку
+ * example/2.20 с правилами `support-rules-forbidden.json`, см. шапку
  * `example/tools/build-supported-cf.mjs`.
  */
 export const CHANGES_FORBIDDEN_BIN_PATH = path.resolve(
@@ -72,7 +70,7 @@ export interface SupportFixtureRoot {
   readonly prihodTovaraXmlPath: string;
   /**
    * Реальный Catalog «СобственныйСправочник» вне поставки (issue #37): добавлен
-   * через Конфигуратор после установки поддержки, его
+   * в `example/2.20/src/cf` через Конфигуратор после установки поддержки, его
    * uuid отсутствует в `ParentConfigurations.bin`.
    */
   readonly ownCatalogXmlPath: string;
@@ -80,7 +78,7 @@ export interface SupportFixtureRoot {
 }
 
 /**
- * Временный корень конфигурации, собранный из реальных XML выбранного формата
+ * Временный корень конфигурации, собранный из реальных XML `example/2.20/src/cf`
  * (Configuration.xml + три объекта трёх разных кодов `.bin` + СобственныйСправочник
  * вне поставки) и реального `Ext/ParentConfigurations.bin` — обычного (`normal`,
  * `example/tools/support-rules.json`) или с флагом «изменения запрещены» в
@@ -88,10 +86,10 @@ export interface SupportFixtureRoot {
  * `support-rules-forbidden.json`). Используется тестами, которым нужен
  * полноценный корень с несколькими объектами разных кодов режима, а не единичный XML.
  */
-export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden', format: '2.20' | '2.21' = '2.20'): SupportFixtureRoot {
+export function buildSupportFixtureRoot(variant: 'normal' | 'forbidden'): SupportFixtureRoot {
   const tempDir = createTempDir('onecdev-support-fixture-');
   const configRoot = path.join(tempDir, 'cf');
-  const source = EXAMPLE_CF_ROOTS[format];
+  const source = EXAMPLE_CF_ROOTS['2.20'];
 
   fs.mkdirSync(path.join(configRoot, 'Catalogs'), { recursive: true });
   fs.mkdirSync(path.join(configRoot, 'Documents'), { recursive: true });
@@ -141,7 +139,7 @@ export interface MalformedBinCase {
 }
 
 const realBinText = fs.readFileSync(
-  path.join(EXAMPLE_CF_ROOTS['2.21'], 'Ext', 'ParentConfigurations.bin'),
+  path.join(EXAMPLE_CF_ROOTS['2.20'], 'Ext', 'ParentConfigurations.bin'),
   'utf-8'
 );
 

@@ -22,7 +22,7 @@ suite('FormToolsService.addForm — колонки табличной части
     skipWithoutCorpus(this);
   });
 
-  for (const version of ['2.20', '2.21']) {
+  for (const version of ['2.20']) {
     suite(`формат ${version}`, () => {
       let root: string;
       let objectPath: string;

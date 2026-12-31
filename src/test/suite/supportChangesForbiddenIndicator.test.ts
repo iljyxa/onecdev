@@ -246,7 +246,7 @@ suite('MetadataTreeProvider — applySupportDecoration идемпотентна 
         // Тот же configRoot, но .bin перезаписан обычным (без флага) — реальный
         // сценарий снятия запрета изменений администратором поддержки.
         fs.copyFileSync(
-          path.join(EXAMPLE_CF_ROOTS['2.21'], 'Ext', 'ParentConfigurations.bin'),
+          path.join(EXAMPLE_CF_ROOTS['2.20'], 'Ext', 'ParentConfigurations.bin'),
           path.join(fixture.configRoot, 'Ext', 'ParentConfigurations.bin')
         );
         supportService.loadConfig(fixture.configRoot);
@@ -296,7 +296,7 @@ suite('MetadataTreeProvider — applySupportDecoration: ранние выход�
       const configRoot = path.join(tempDir, 'cf');
       fs.mkdirSync(path.join(configRoot, 'Catalogs'), { recursive: true });
       fs.copyFileSync(
-        path.join(EXAMPLE_CF_ROOTS['2.21'], 'Catalogs', 'Контрагенты.xml'),
+        path.join(EXAMPLE_CF_ROOTS['2.20'], 'Catalogs', 'Контрагенты.xml'),
         path.join(configRoot, 'Catalogs', 'Контрагенты.xml')
       );
       // ParentConfigurations.bin намеренно не создаётся — loadConfig не

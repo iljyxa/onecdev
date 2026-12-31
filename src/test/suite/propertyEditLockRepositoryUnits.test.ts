@@ -33,10 +33,10 @@ import { BasedOnXmlService } from '../../infra/xml/BasedOnXmlService';
  * (`metaContext.ownerObjectXmlPath`), который раньше подставлялся напрямую и
  * лишал `isEditRestricted` информации о вложенности.
  *
- * Фикстура — реальная временная копия `example/2.21/src/cf` (CLAUDE.md TDD п.3).
+ * Фикстура — реальная временная копия `example/2.20/src/cf` (CLAUDE.md TDD п.3).
  */
 
-const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 function createFakeSecretStore(): SecretStore {
   const map = new Map<string, string>();

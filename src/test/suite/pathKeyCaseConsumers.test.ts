@@ -60,9 +60,9 @@ function copyCorpus(prefix: string, withExtension: boolean): { root: string; cfD
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const cfDir = path.join(root, 'src', 'cf');
   const extDir = path.join(root, 'src', 'cfe', 'EVOLC');
-  fs.cpSync(EXAMPLE_GENERATIONS.cf21, cfDir, { recursive: true });
+  fs.cpSync(EXAMPLE_GENERATIONS.cf20, cfDir, { recursive: true });
   if (withExtension) {
-    fs.cpSync(EXAMPLE_GENERATIONS.cfe21, extDir, { recursive: true });
+    fs.cpSync(EXAMPLE_GENERATIONS.cfe20, extDir, { recursive: true });
   }
   return { root, cfDir, extDir };
 }
@@ -123,7 +123,7 @@ suite('MetadataCache — добавление дочернего элемент�
   let entry: ConfigEntry;
 
   setup(function () {
-    skipWithoutCorpus(this, EXAMPLE_GENERATIONS.cf21);
+    skipWithoutCorpus(this, EXAMPLE_GENERATIONS.cf20);
     ({ root, cfDir } = copyCorpus('onecdev-cache-child-', false));
     entry = { rootPath: cfDir, kind: 'cf' };
     saveMetadataCache(root, buildMetadataCacheSnapshot(scopeKeyOf(entry), entry));
@@ -190,7 +190,7 @@ suite('BorrowToExtensionCommand — сравнение корней и узло�
   let root: string | undefined;
 
   setup(function () {
-    skipWithoutCorpus(this, EXAMPLE_GENERATIONS.cf21, EXAMPLE_GENERATIONS.cfe21);
+    skipWithoutCorpus(this, EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20);
     warnings = [];
     infos = [];
     originals = {
@@ -317,7 +317,7 @@ suite('RemoveMetadataCommand — пересборка кэша записи по
   let root: string | undefined;
 
   setup(function () {
-    skipWithoutCorpus(this, EXAMPLE_GENERATIONS.cf21);
+    skipWithoutCorpus(this, EXAMPLE_GENERATIONS.cf20);
     errors = [];
     originals = {
       showQuickPick: vscode.window.showQuickPick,
@@ -437,7 +437,7 @@ suite('ExtensionCommandRunner — ключ кэша сервиса агента 
 });
 
 suite('PropertiesViewSession — сброс свойств удалённого объекта по pathKey (#123)', () => {
-  const configRoot = EXAMPLE_GENERATIONS.cf21;
+  const configRoot = EXAMPLE_GENERATIONS.cf20;
   let session: PropertiesViewSession;
 
   setup(() => {

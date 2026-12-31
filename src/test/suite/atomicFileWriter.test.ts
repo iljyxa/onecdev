@@ -278,7 +278,7 @@ suite('Дедупликация temp+rename: кэши используют об�
     const configRoot = tmpDir('onecdev-meta-atomic-cfg-');
     fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), [
       '<?xml version="1.0" encoding="utf-8"?>',
-      '<MetaDataObject version="2.21">',
+      '<MetaDataObject version="2.20">',
       '\t<Configuration>',
       '\t\t<Properties><Name>Тест</Name><Synonym/></Properties>',
       '\t\t<ChildObjects/>',

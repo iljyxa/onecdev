@@ -20,12 +20,12 @@ import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 /**
  * Реальный временный git-репозиторий со штатной структурой `src/cf`, собранной
- * из подмножества реальных фикстур `example/2.21/src/cf/Catalogs`. Проверяем
+ * из подмножества реальных фикстур `example/2.20/src/cf/Catalogs`. Проверяем
  * агрегацию изменений `git status --porcelain` в объектные группы на РЕАЛЬНОМ
  * git-процессе — без моков.
  */
-const FIXTURES_DIR = path.resolve(__dirname, '../../../example/2.21/src/cf/Catalogs');
-const CONFIGURATION_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/Configuration.xml');
+const FIXTURES_DIR = path.resolve(__dirname, '../../../example/2.20/src/cf/Catalogs');
+const CONFIGURATION_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/Configuration.xml');
 
 function git(repo: string, args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf-8' });

@@ -21,8 +21,8 @@ import { skipWithoutCorpus } from './support/corpus';
  * xml.etree над example/), а не угаданы — см. комментарии у каждого блока.
  */
 
-const RASHODY_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Documents', 'РасходыПриИмпорте', 'Forms', 'ФормаДокумента', 'Ext', 'Form.xml');
-const POLZOVATELI_CFE_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC', 'Catalogs', 'Пользователи', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
+const RASHODY_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Documents', 'РасходыПриИмпорте', 'Forms', 'ФормаДокумента', 'Ext', 'Form.xml');
+const POLZOVATELI_CFE_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC', 'Catalogs', 'Пользователи', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
 
 function readFixture(p: string): string {
   return fs.readFileSync(p, 'utf-8');
@@ -73,13 +73,13 @@ suite('FormIdSpaces — splitBaseForm', () => {
     assert.notStrictEqual(baseForm, null);
   });
 
-  test('T-1d: синтетика — незакрытый <BaseForm version="2.21"> уводит весь остаток в base', () => {
+  test('T-1d: синтетика — незакрытый <BaseForm version="2.20"> уводит весь остаток в base', () => {
     const donor = readFixture(DONOR_FORM);
     const cutIdx = donor.indexOf('</Form>');
     assert.ok(cutIdx > 0);
     // Обрезаем документ прямо на открывающем теге BaseForm и добавляем маркер —
     // ни закрывающего </BaseForm>, ни закрывающего </Form> не будет вовсе.
-    const truncated = donor.slice(0, cutIdx) + '<BaseForm version="2.21"><Marker id="999"/>';
+    const truncated = donor.slice(0, cutIdx) + '<BaseForm version="2.20"><Marker id="999"/>';
     const { own, baseForm } = splitBaseForm(truncated);
     assert.strictEqual(own, donor.slice(0, cutIdx), 'own должен быть точным префиксом до <BaseForm');
     assert.ok(baseForm !== null);
@@ -296,7 +296,7 @@ suite('FormIdSpaces — maxIdByKind', () => {
     // id=9999 ТОЛЬКО внутри BaseForm обязана быть учтена maxIdByKind целиком
     // по документу — иначе allocator сгенерирует коллизию с базовой формой.
     const donor = readFixture(DONOR_FORM);
-    const withBase = donor.replace('</Form>', '\t<BaseForm version="2.21">\n\t\t<Button name="ИзБазовой" id="9999"/>\n\t</BaseForm>\n</Form>');
+    const withBase = donor.replace('</Form>', '\t<BaseForm version="2.20">\n\t\t<Button name="ИзБазовой" id="9999"/>\n\t</BaseForm>\n</Form>');
     assert.notStrictEqual(withBase, donor);
     const m = maxIdByKind(withBase);
     assert.ok(m.element >= 9999, `ожидали учёт BaseForm (id=9999), получили element=${String(m.element)}`);
@@ -341,7 +341,6 @@ suite('FormIdSpaces — широкий sweep по корпусу example/ (ре�
     // поднимается, а порог ниже защищает от тихого обнуления обхода.
     const allPaths = [
       ...findAllFormXmlFiles(path.join(EXAMPLE_ROOT, '2.20', 'src')),
-      ...findAllFormXmlFiles(path.join(EXAMPLE_ROOT, '2.21', 'src')),
     ].sort();
     assert.ok(allPaths.length >= 12, `ожидали весь корпус example/ (12 файлов Form.xml), нашли ${String(allPaths.length)}`);
     const SAMPLE_STEP = 1;
@@ -373,10 +372,10 @@ suite('FormIdSpaces — широкий sweep по корпусу example/ (ре�
 
 suite('FormIdSpaces — синтетика без корпуса (защитные ветки)', () => {
   test('splitBaseForm: закрытый <BaseForm>…</BaseForm> вырезается из own и целиком попадает в baseForm', () => {
-    const xml = '<Form><A id="1"/><BaseForm version="2.21"><B id="2"/></BaseForm><C id="3"/></Form>';
+    const xml = '<Form><A id="1"/><BaseForm version="2.20"><B id="2"/></BaseForm><C id="3"/></Form>';
     const { own, baseForm } = splitBaseForm(xml);
     assert.strictEqual(own, '<Form><A id="1"/><C id="3"/></Form>');
-    assert.strictEqual(baseForm, '<BaseForm version="2.21"><B id="2"/></BaseForm>');
+    assert.strictEqual(baseForm, '<BaseForm version="2.20"><B id="2"/></BaseForm>');
   });
 
   test('maxIdByKind: колонки AdditionalColumns не входят в максимум элементов/реквизитов/команд', () => {

@@ -6,13 +6,13 @@ import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
 import { skipWithoutCorpus } from './support/corpus';
 
 /**
- * Донор: `example/2.21/src/cf/HTTPServices/ServiceEntry.xml` — HTTPService
+ * Донор: `example/2.20/src/cf/HTTPServices/ServiceEntry.xml` — HTTPService
  * «ServiceEntry» с двумя URLTemplate (PostEntries → Method POST/PostEntriesPOST;
  * ping → Method GET/pingGET). `ObjectXmlReader.parseChildren` разбирает ветку
  * 'URLTemplate' через `toUrlTemplateChild` (по образцу `toTabularSectionChild`),
  * где `columns` переиспользуется под вложенные Method.
  */
-const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/HTTPServices/ServiceEntry.xml');
+const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/HTTPServices/ServiceEntry.xml');
 
 suite('ObjectXmlReader.parse — HTTPService → URLTemplate → Method (донор ServiceEntry.xml)', () => {
   // `example/` не отслеживается git — без корпуса сьют пропускается, а не падает
@@ -72,7 +72,7 @@ suite('ObjectXmlReader.parse — HTTPService → URLTemplate → Method (дон�
       xmlPath,
       [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+        '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
         '\t<HTTPService uuid="00000000-0000-0000-0000-000000000000">',
         '\t\t<Properties>',
         '\t\t\t<Name>Пустой</Name>',

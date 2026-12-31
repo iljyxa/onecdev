@@ -11,7 +11,7 @@ import type { SecretStore } from '../../infra/ai/AiSecretStorage';
  * Issue #61: вопрос о рекурсивном режиме операции хранилища задаётся, только если
  * у единицы узла есть подчинённые объекты хранилища (формы, макеты, перерасчёты,
  * таблицы/кубы источника данных, вложенные подсистемы). Состав берётся из РЕАЛЬНЫХ
- * фикстур `example/2.21/src/cf` и `example/2.21/src/cfe/EVOLC` (сверен по XML):
+ * фикстур `example/2.20/src/cf` и `example/2.20/src/cfe/EVOLC` (сверен по XML):
  * у Контрагентов есть формы и макет, у Начислений — перерасчёт, у ИнтернетМагазин —
  * таблица и куб; у общего модуля, роли, справочника Банки и объектов EVOLC
  * подчинённых единиц нет.
@@ -26,8 +26,8 @@ function createFakeSecretStore(): SecretStore {
   };
 }
 
-const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_EVOLC_21 = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_EVOLC_21 = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 type Root = 'cf' | 'cfe';
 

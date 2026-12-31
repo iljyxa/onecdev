@@ -3,11 +3,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FormValidateService } from '../../infra/xml';
 import { EXAMPLE_ROOT, findAllFormXmlFiles, hasFormCorpus, skipWithoutFormFixture, writeFormCopy } from './support/formFixtures';
+import { EXAMPLE_BASE_ROOTS } from './support/corpus';
 
 /**
  * Гейт «validate_form не объявляет невалидной платформенную выгрузку».
  *
- * До исправления прогон по эталону `example/` (6329 форм, 2.20 и 2.21, cf и cfe)
+ * До исправления прогон по полному авторскому эталону (6329 форм, 2.20 и 2.21, cf и cfe)
  * давал 186 ошибок в 122 формах и 6249 предупреждений о версии формата — то есть
  * валидатор ругался на 98,7% настоящих форм. Такой вывод приучает его
  * игнорировать, что опаснее отсутствия проверки.
@@ -37,13 +38,13 @@ const service = new FormValidateService();
 const DONOR_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Catalogs', 'ПричиныВозврата', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
 
 /** Реальная форма с командой без `<Action>` (эталон, выгрузка платформы). */
-const COMMAND_WITHOUT_ACTION_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Catalogs', 'КлассификаторЗанятийУНФ', 'Forms', 'ФормаСписка', 'Ext', 'Form.xml');
+const COMMAND_WITHOUT_ACTION_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Catalogs', 'КлассификаторЗанятийУНФ', 'Forms', 'ФормаСписка', 'Ext', 'Form.xml');
 
 /** Реальная форма с `AutoCommandBar id='607'` — одна из двух на весь эталон. */
-const ATYPICAL_ACB_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Documents', 'ЭлектроннаяСопроводительнаяВедомость', 'Forms', 'ОсновнаяФорма', 'Ext', 'Form.xml');
+const ATYPICAL_ACB_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Documents', 'ЭлектроннаяСопроводительнаяВедомость', 'Forms', 'ОсновнаяФорма', 'Ext', 'Form.xml');
 
 /** Реальная форма с вложенной таблицей: `Items.<Таблица>.CurrentData.<ТЧ>`. */
-const NESTED_TABLE_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'DataProcessors', 'НастройкаПравилОбработкиЗаявокСотрудников', 'Forms', 'НастройкаПравилОбработкиЗаявокСотрудников', 'Ext', 'Form.xml');
+const NESTED_TABLE_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'DataProcessors', 'НастройкаПравилОбработкиЗаявокСотрудников', 'Forms', 'НастройкаПравилОбработкиЗаявокСотрудников', 'Ext', 'Form.xml');
 
 /**
  * Предупреждения, сознательно оставленные «мягкими» (см. комментарии в сервисе),
@@ -111,12 +112,12 @@ function inputFieldXml(name: string, id: number, dataPath: string): string {
     + '\t\t</InputField>\n';
 }
 
-function buildForm(items: string, version: string | null = '2.21'): string {
+function buildForm(items: string, version: string | null = '2.20'): string {
   return `${formHead(version)}\t<ChildItems>\n${items}\t</ChildItems>\n${FORM_ATTRIBUTES}</Form>\n`;
 }
 
 /** Минимальная корректная форма: ноль ошибок и ноль предупреждений по построению. */
-function buildCleanForm(version: string | null = '2.21'): string {
+function buildCleanForm(version: string | null = '2.20'): string {
   return buildForm(inputFieldXml('Поле', 100, 'Корень'), version);
 }
 
@@ -146,11 +147,11 @@ suite('validate_form — корпусный гейт по эталону example
   });
 
   test('ноль ошибок, ноль предупреждений о версии и точные суммы смягчённых на всех Form.xml эталона', function () {
-    // Полный обход корпуса (у автора 6329 форм, ~12 с; у форка 12); дефолтные 2 с Mocha не хватило бы,
+    // Полный обход базового корпуса 2.20 (у автора 6329 форм, ~12 с; у форка 12); дефолтные 2 с Mocha не хватило бы,
     // а дробить гейт по формам нельзя: смысл именно в суммарном числе.
     this.timeout(300_000);
 
-    const files = findAllFormXmlFiles(EXAMPLE_ROOT);
+    const files = EXAMPLE_BASE_ROOTS.flatMap((root) => findAllFormXmlFiles(root));
     assert.ok(files.length >= 12, `эталон найден, но форм подозрительно мало: ${String(files.length)}`);
 
     let totalErrors = 0;
@@ -200,7 +201,7 @@ suite('validate_form — корпусный гейт по эталону example
     assert.deepStrictEqual(
       versionWarnings,
       [],
-      'версии формата эталона (2.20 и 2.21) обязаны считаться известными'
+      'известные версии формата эталона (2.20 и 2.21) обязаны считаться известными'
     );
     assert.deepStrictEqual(
       otherWarnings,

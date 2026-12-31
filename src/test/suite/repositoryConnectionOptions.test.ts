@@ -10,7 +10,7 @@ import {
 /**
  * Опции формы хранилища (issues #184, #185): набор опций по режиму и аргументы Конфигуратора.
  * Значения правил поддержки сверены с платформой 8.5.1 и 8.3.27 на конфигурации на поддержке
- * (`Ext/ParentConfigurations/ТорговыйУчет.cf` фикстур example/2.21 и example/2.20): `/ConfigurationRepositoryCreate
+ * (`Ext/ParentConfigurations/ТорговыйУчет.cf` фикстуры example/2.20): `/ConfigurationRepositoryCreate
  * -AllowConfigurationChanges -ChangesAllowedRule allow …` завершается с кодом 1, значения ниже —
  * «Создание хранилища конфигурации успешно завершено».
  */

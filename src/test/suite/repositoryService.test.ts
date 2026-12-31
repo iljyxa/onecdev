@@ -448,7 +448,7 @@ suite('RepositoryService — плоская и вложенная расклад
 /**
  * Раздел 10, Р9: `isEditRestricted` учитывает суффикс ЕДИНИЦЫ (форма/макет/…)
  * после каталога объекта — критерии приёмки 10.1.3/10.1.9. Используется
- * реальная копия `example/2.21/src/cf/Catalogs/Контрагенты` — предсказуемый
+ * реальная копия `example/2.20/src/cf/Catalogs/Контрагенты` — предсказуемый
  * состав (2 формы + 1 макет), не совпадающий по структуре с объектами,
  * которые мог найти `findFirstCatalogWithModule`/`findFirstCatalogWithForm`
  * в 2.20 (эти helper'ы используются test'ами выше и не меняются).
@@ -459,7 +459,7 @@ suite('RepositoryService — плоская и вложенная расклад
  * хранилища не резолвит.
  */
 suite('RepositoryService — isEditRestricted: суффикс единицы (issue #1, раздел 10, Р9)', () => {
-  const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+  const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
   const tempDirs: string[] = [];
 
   teardown(() => {
@@ -483,7 +483,7 @@ suite('RepositoryService — isEditRestricted: суффикс единицы (is
 
     const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot));
     const target = service.resolveTargetByXmlPath(path.join(configRoot, 'Catalogs', 'Контрагенты.xml'));
-    assert.ok(target, 'Не удалось определить цель хранилища для копии example/2.21/src/cf.');
+    assert.ok(target, 'Не удалось определить цель хранилища для копии example/2.20/src/cf.');
     await service.saveBinding(target, { repoPath: '\\\\repo\\storage', repoUser: 'tester', repoPassword: 'secret' });
     service.setConnected(target, true);
     return {
@@ -579,7 +579,7 @@ function restoreFile(filePath: string, backup: string | undefined): void {
 
 /**
  * Issue #64 — служебные файлы хранилища во временной рабочей области: две реальные
- * цели (копии example/2.21/src/cf и example/2.21/src/cfe/EVOLC), чтобы проверить, что
+ * цели (копии example/2.20/src/cf и example/2.20/src/cfe/EVOLC), чтобы проверить, что
  * отвязка и новая привязка чистят снимки только своей цели.
  */
 suite('RepositoryService — временные файлы и снимки (issue #64)', () => {
@@ -600,7 +600,7 @@ suite('RepositoryService — временные файлы и снимки (issu
     createdRoots.push(workspaceRoot);
     const cfRoot = path.join(workspaceRoot, 'src', 'cf');
     const cfeRoot = path.join(workspaceRoot, 'src', 'cfe', 'EVOLC');
-    const example21 = path.resolve(__dirname, '../../../example/2.21/src');
+    const example21 = path.resolve(__dirname, '../../../example/2.20/src');
     fs.cpSync(path.join(example21, 'cf'), cfRoot, { recursive: true });
     fs.cpSync(path.join(example21, 'cfe', 'EVOLC'), cfeRoot, { recursive: true });
     const service = new RepositoryService(workspaceRoot, new ProjectSecretStorage(createFakeSecretStore(), workspaceRoot));

@@ -234,10 +234,10 @@ suite('validate_metadata по всему корпусу example/ (T-A2.0.3, T-A2
    * написания (5 × `property-not-allowed`). Правка допустимости child-тегов не
    * вправе порождать новые ошибки: число не растёт, новых кодов нет.
    */
-  const PROPERTY_NOT_ALLOWED_BASELINE = 5;
+  const PROPERTY_NOT_ALLOWED_BASELINE = 0;
 
-  /** Число XML объектов-владельцев в корпусе форка (замер); меньше — потеря файлов. */
-  const CORPUS_OWNER_FILES = 173;
+  /** Число XML объектов-владельцев в полном базовом корпусе 2.20 (замер); меньше — потеря файлов. */
+  const CORPUS_OWNER_FILES = 96;
 
   test('ноль disallowed-child уровня error; прочих error не больше, чем до правки; новых кодов нет', () => {
     const service = new MetadataValidationService();
@@ -245,7 +245,7 @@ suite('validate_metadata по всему корпусу example/ (T-A2.0.3, T-A2
     const errorsByCode = new Map<string, number>();
     const disallowedByKind = new Map<string, number>();
     let files = 0;
-    for (const root of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21, EXAMPLE_GENERATIONS.cfe21]) {
+    for (const root of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20]) {
       for (const folder of folders) {
         const dir = path.join(root, folder);
         if (!fs.existsSync(dir)) {

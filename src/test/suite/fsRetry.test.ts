@@ -50,7 +50,7 @@ function originalRename(): (oldPath: string, newPath: string) => void {
 function writeMinimalConfig(configRoot: string, childObjects = '<ChildObjects/>'): string {
   const configXml = [
     '<?xml version="1.0" encoding="utf-8"?>',
-    '<MetaDataObject version="2.21">',
+    '<MetaDataObject version="2.20">',
     '\t<Configuration>',
     '\t\t<Properties><Name>Тест</Name><Synonym/></Properties>',
     `\t\t${childObjects}`,

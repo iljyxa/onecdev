@@ -15,8 +15,8 @@ import { skipWithoutCorpus } from './support/corpus';
  */
 
 const OSTATKI_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Reports', 'ОстаткиТоваровНаСкладах', 'Forms', 'ФормаОтчета', 'Ext', 'Form.xml');
-const RASHODY_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cf', 'Documents', 'РасходыПриИмпорте', 'Forms', 'ФормаДокумента', 'Ext', 'Form.xml');
-const POLZOVATELI_CFE_FORM = path.join(EXAMPLE_ROOT, '2.21', 'src', 'cfe', 'EVOLC', 'Catalogs', 'Пользователи', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
+const RASHODY_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cf', 'Documents', 'РасходыПриИмпорте', 'Forms', 'ФормаДокумента', 'Ext', 'Form.xml');
+const POLZOVATELI_CFE_FORM = path.join(EXAMPLE_ROOT, '2.20', 'src', 'cfe', 'EVOLC', 'Catalogs', 'Пользователи', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
 
 function readFixture(p: string): string {
   return fs.readFileSync(p, 'utf-8');
@@ -90,7 +90,7 @@ suite('createIdAllocator — T-20: BaseForm-форма', () => {
 
   test('максимум по документу включает id, существующий ТОЛЬКО внутри BaseForm (выше пола расширения)', () => {
     const donor = readFixture(DONOR_FORM);
-    const withBase = donor.replace('</Form>', '\t<BaseForm version="2.21">\n\t\t<Button name="ИзБазовой" id="1500000"/>\n\t</BaseForm>\n</Form>');
+    const withBase = donor.replace('</Form>', '\t<BaseForm version="2.20">\n\t\t<Button name="ИзБазовой" id="1500000"/>\n\t</BaseForm>\n</Form>');
     assert.notStrictEqual(withBase, donor);
     const allocator = createIdAllocator(withBase);
     const next = allocator.nextElement();

@@ -20,7 +20,7 @@ import { directChildObjectsTagSequence } from './support/childObjectsCorpus';
 function buildOwnerFixture(rootTag: string, childrenXmlLines: readonly string[], indent = '\t\t\t'): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">`,
+    `<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">`,
     `\t<${rootTag} uuid="00000000-0000-0000-0000-000000000000">`,
     '\t\t<Properties>',
     '\t\t\t<Name>Тест</Name>',
@@ -91,7 +91,7 @@ suite('FormAddService.registerFormInObjectXml — T-13: канон позици�
   test('пустой <ChildObjects/> — форма становится единственным элементом (регресс, уже работает)', () => {
     const xml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<Catalog uuid="00000000-0000-0000-0000-000000000000">',
       '\t\t<Properties><Name>Тест</Name></Properties>',
       '\t\t<ChildObjects/>',
@@ -116,7 +116,7 @@ suite('FormAddService.registerFormInObjectXml — T-13: канон позици�
   test('отсутствие <ChildObjects> в XML владельца → throw (регресс, уже работает)', () => {
     const xml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+      '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
       '\t<Catalog uuid="00000000-0000-0000-0000-000000000000">',
       '\t\t<Properties><Name>Тест</Name></Properties>',
       '\t</Catalog>',

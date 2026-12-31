@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { XMLParser } from 'fast-xml-parser';
 import { META_TYPES, type MetaKind } from '../../../domain/MetaTypes';
-import { EXAMPLE_GENERATIONS, hasCorpus } from './corpus';
+import { EXAMPLE_BASE_ROOTS, EXAMPLE_GENERATIONS, hasCorpus } from './corpus';
 
 /**
  * Разведочный доступ к эталонному корпусу `example/` для тестов задачи
@@ -21,17 +21,13 @@ import { EXAMPLE_GENERATIONS, hasCorpus } from './corpus';
  */
 
 // Пути корпуса и признак его наличия — из общего `support/corpus.ts`
-// (единственный источник правды о корпусе на проект). Здесь остаётся только
-// специфика этой задачи: корпусу нужны ОБЕ генерации формата, иначе правило
-// «вид владельца × роль» снималось бы с половины эталона.
+// (единственный источник правды о корпусе на проект). Правила снимаются с
+// полного базового корпуса 2.20 (cf и cfe/EVOLC).
 export { EXAMPLE_GENERATIONS };
 
-/**
- * Доступен ли эталонный корпус в объёме, нужном для снятия правил: обе
- * генерации формата. Пропуск вместо падения — см. `support/corpus.ts`.
- */
+/** Доступен ли эталонный корпус для сканов: полный базовый 2.20 (cf и cfe). */
 export function hasExampleCorpus(): boolean {
-  return hasCorpus(EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21);
+  return hasCorpus(...EXAMPLE_BASE_ROOTS);
 }
 
 /** Заведомо испорченный нашим же дефектом файл — вход для теста «повреждённый файл», не эталон. */
@@ -311,15 +307,15 @@ let cache: readonly CorpusField[] | null = null;
  * Полный скан корпуса (~2-3с, кэшируется на процесс — все тестовые файлы,
  * требующие корпус, переиспользуют один и тот же результат благодаря
  * `require`-кэшу Node). Полный обход, без подвыборки: единичный проход по
- * `example/2.20` + `example/2.21` (cf и cfe/EVOLC) укладывается в секунды —
- * подвыборка не требуется (см. CLAUDE.md про ~20с порог).
+ * `example/2.20` (cf и cfe/EVOLC) укладывается в секунды — подвыборка не
+ * требуется (см. CLAUDE.md про ~20с порог).
  */
 export function scanCorpusFields(): readonly CorpusField[] {
   if (cache) {
     return cache;
   }
   const result: CorpusField[] = [];
-  const roots = [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21, EXAMPLE_GENERATIONS.cfe21];
+  const roots = EXAMPLE_BASE_ROOTS;
   for (const root of roots) {
     for (const ownerKind of fieldOwnerKinds()) {
       const folder = META_TYPES[ownerKind].folder;

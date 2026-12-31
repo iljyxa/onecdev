@@ -26,7 +26,7 @@ suite('ConfigFinder', () => {
     const entries = findConfigurations(EXAMPLE_PATH);
     const cfe = entries.find((e) => e.kind === 'cfe');
     if (!cfe) {
-      // example/2.21/src/cfe сейчас может быть пустым — тест применим лишь когда в выгрузке есть CFE.
+      // example/2.20/src/cfe сейчас может быть пустым — тест применим лишь когда в выгрузке есть CFE.
       this.skip();
     }
   });

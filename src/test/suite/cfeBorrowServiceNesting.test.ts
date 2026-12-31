@@ -17,7 +17,7 @@ import {
  * вложенного блока: пустом `<ChildObjects/>` и непустом, с колонками.
  */
 
-const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example/2.21/src');
+const EXAMPLE_ROOT = path.resolve(__dirname, '../../../example/2.20/src');
 const CF_DIR = path.join(EXAMPLE_ROOT, 'cf');
 const EVOLC_DIR = path.join(EXAMPLE_ROOT, 'cfe', 'EVOLC');
 const BOM = '﻿';
@@ -31,7 +31,7 @@ const BOM = '﻿';
  */
 const MINIMAL_EXT_CONFIGURATION_XML = [
   '<?xml version="1.0" encoding="UTF-8"?>',
-  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.21">',
+  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.20">',
   '\t<Configuration uuid="7a7bf1b9-1eed-4ad9-900d-dcf993f26869">',
   '\t\t<Properties>',
   '\t\t\t<Name>EVOLC</Name>',

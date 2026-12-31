@@ -12,7 +12,7 @@ import { skipWithoutCorpus } from './support/corpus';
 // городить синтетический XML с нуля и не терять реалистичность остальных тегов.
 const CFE_CONFIG_XML_PATH = path.resolve(
   __dirname,
-  '../../../example/2.21/src/cfe/EVOLC/Configuration.xml'
+  '../../../example/2.20/src/cfe/EVOLC/Configuration.xml'
 );
 
 /**

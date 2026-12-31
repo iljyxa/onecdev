@@ -28,7 +28,7 @@ import {
 const PROLOG = '<?xml version="1.0" encoding="UTF-8"?>';
 const CATALOG_XML = [
   PROLOG,
-  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.21">',
+  '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">',
   '\t<Catalog uuid="11111111-1111-1111-1111-111111111111">',
   '\t\t<Properties><Name>Товары</Name></Properties>',
   '\t\t<ChildObjects>',

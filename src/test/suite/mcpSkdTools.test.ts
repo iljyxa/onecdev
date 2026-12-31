@@ -53,7 +53,7 @@ suite('MCP-инструменты СКД (#287)', () => {
       templateType: 'DataCompositionSchema',
     });
     assert.ok(template.success, template.errors.join('\n'));
-    const fixture = path.join(REPO_ROOT, 'example', '2.21', 'src', 'cf');
+    const fixture = path.join(REPO_ROOT, 'example', '2.20', 'src', 'cf');
     fs.copyFileSync(path.join(fixture, BODY_PATH), body);
     fs.copyFileSync(path.join(fixture, DESCRIPTOR_PATH), descriptor);
 

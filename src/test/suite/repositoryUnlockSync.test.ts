@@ -66,10 +66,10 @@ interface Harness {
 }
 
 /** Корень реальной выгрузки-эталона (см. CLAUDE.md TDD п.3 — только реальные фикстуры). */
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 /**
- * Рабочая область — РЕАЛЬНАЯ копия `example/2.21/src/cf` (displayName в
+ * Рабочая область — РЕАЛЬНАЯ копия `example/2.20/src/cf` (displayName в
  * Configuration.xml — «ТорговыйУчет»). Тесты используют реальный `Справочник.Валюты`
  * (плоский XML, `Ext/ObjectModule.bsl`, без подчинённых с собственным XML) как
  * простой объект для happy-path/конфликтных сценариев, не завязанных на состав

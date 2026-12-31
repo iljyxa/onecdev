@@ -13,7 +13,7 @@ import { skipWithoutCorpus } from './support/corpus';
  * поэтому одноимённые Method в разных URLTemplate различить не может — именно
  * это и должна закрыть новая ветка `removeMethodFromUrlTemplateXml`.
  */
-const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/HTTPServices/ServiceEntry.xml');
+const SERVICE_ENTRY_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/HTTPServices/ServiceEntry.xml');
 
 function copyDonor(): { root: string; xmlPath: string; original: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-http-remove-'));

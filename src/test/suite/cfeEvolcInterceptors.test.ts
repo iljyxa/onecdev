@@ -10,7 +10,7 @@ import {
   extractChildMetaElementXml, extractNestingAwareBlock, extractSimpleTag, findNestingAwareElementRange,
 } from '../../infra/xml/XmlUtils';
 
-const EXAMPLE = path.resolve(__dirname, '../../../example/2.21/src');
+const EXAMPLE = path.resolve(__dirname, '../../../example/2.20/src');
 const FIXTURE = path.resolve(__dirname, '../../../src/test/fixtures/cfe-interceptors');
 const OWNER = 'Catalogs/Контрагенты.xml';
 const OBJECT_MODULE = path.join('Catalogs', 'Контрагенты', 'Ext', 'ObjectModule.bsl');

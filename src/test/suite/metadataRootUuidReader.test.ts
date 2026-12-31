@@ -10,8 +10,8 @@ import { readMetadataRootUuid, readMetadataRootUuidFile } from '../../infra/xml/
  * независимо от production-кода.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 function dumpInfoId(root: string, name: string): string {
   const text = fs.readFileSync(path.join(root, 'ConfigDumpInfo.xml'), 'utf-8');

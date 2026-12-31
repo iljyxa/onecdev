@@ -19,9 +19,9 @@ suite('DebugSources', () => {
   setup(() => {
     // native-вариант даёт канонический длинный путь, совпадающий с fs.promises.realpath.
     root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'debug-sources-')));
-    cf = copyEntry('2.21/src/cf', 'main', 'cf');
+    cf = copyEntry('2.20/src/cf', 'main', 'cf');
     other = copyEntry('2.20/src/cf', 'other', 'cf');
-    cfe = copyEntry('2.21/src/cfe/EVOLC', 'extension', 'cfe');
+    cfe = copyEntry('2.20/src/cfe/EVOLC', 'extension', 'cfe');
   });
   teardown(() => fs.rmSync(root, { recursive: true, force: true }));
   const modulePath = 'Ext/ManagedApplicationModule.bsl';
@@ -56,7 +56,7 @@ suite('DebugSources', () => {
   test('две выгрузки одного расширения не передаются адаптеру', async () => {
     const nested = path.join(cf.rootPath, 'first');
     fs.renameSync(cfe.rootPath, nested);
-    const duplicate = copyEntry('2.21/src/cfe/EVOLC', 'main/second', 'cfe');
+    const duplicate = copyEntry('2.20/src/cfe/EVOLC', 'main/second', 'cfe');
     await assert.rejects(resolveDebugSources([cf, {...cfe, rootPath: nested}, duplicate], undefined), /Неоднозначное имя/);
   });
   test('для формы проверяются дескриптор и тело; устаревший путь не принимается', async () => {

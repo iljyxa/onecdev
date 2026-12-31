@@ -167,7 +167,7 @@ suite('ЭТАП 2 — ObjectXmlReader.updateTypeInObject: отсутствующ
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>';
 const MD_OPEN =
   '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" ' +
-  'xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">';
+  'xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">';
 
 /**
  * Два вида `<Comment>` у поля без `<Type>`: платформа пишет пустой комментарий

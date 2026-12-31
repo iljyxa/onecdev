@@ -10,8 +10,8 @@ import { readDbLaunchContextForRun } from '../../infra/environment/DbLaunchConte
 import { resolveDesignerRepositoryBinding, runDbClientFromWorkspace } from '../../ui/commands/db/DbRunCommandRunner';
 import { createArgsRecordingDesigner, type ArgsRecordingDesigner } from './support/argsRecordingDesigner';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_CFE = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_CFE = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 function createSecrets(workspaceRoot: string): ProjectSecretStorage {
   const map = new Map<string, string>();

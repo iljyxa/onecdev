@@ -13,7 +13,7 @@ import { skipWithoutCorpus } from './support/corpus';
  * (таблица «КонтактныеЛица») и расширение EVOLC.
  */
 suite('CfeBorrowService.borrowForm — форма с вложенными ChildItems (#132)', () => {
-  for (const version of ['2.20', '2.21']) {
+  for (const version of ['2.20']) {
     test(`${version}: BaseForm содержит элементы формы целиком, Form.xml корректен`, function () {
       this.timeout(15_000);
       skipWithoutCorpus(this);
@@ -23,8 +23,8 @@ suite('CfeBorrowService.borrowForm — форма с вложенными ChildI
         const cfDir = path.join(root, 'cf');
         const extDir = path.join(root, 'cfe');
         fs.cpSync(path.join(example, 'cf'), cfDir, { recursive: true });
-        // Расширение в корпусе только 2.21; проверяется разбор исходной формы обоих форматов.
-        fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC'), extDir, { recursive: true });
+        // Расширение берётся из базового корпуса 2.20 (EVOLC).
+        fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC'), extDir, { recursive: true });
 
         new CfeBorrowService().borrowForm(cfDir, extDir, 'Catalog', 'Контрагенты', 'ФормаЭлемента');
 
@@ -51,8 +51,8 @@ suite('CfeBorrowService.borrowForm — форма с вложенными ChildI
     try {
       const cfDir = path.join(root, 'cf');
       const extDir = path.join(root, 'cfe');
-      fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), cfDir, { recursive: true });
-      fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC'), extDir, { recursive: true });
+      fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), cfDir, { recursive: true });
+      fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC'), extDir, { recursive: true });
       const sourceForm = path.join(cfDir, 'Catalogs', 'Контрагенты', 'Forms', 'ФормаЭлемента', 'Ext', 'Form.xml');
       fs.writeFileSync(sourceForm, '<?xml version="1.0" encoding="UTF-8"?>\n<ChildItems><Table name="Т"/></ChildItems>\n', 'utf-8');
 

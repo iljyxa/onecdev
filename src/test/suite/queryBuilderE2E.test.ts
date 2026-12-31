@@ -13,7 +13,7 @@ import { type FakeWebviewPanelFactory, installFakeWebviewPanels, readInitialStat
 
 const ROOT = path.resolve(__dirname, '../../../');
 const EXTENSION_URI = vscode.Uri.file(ROOT);
-const ENTRIES: readonly ConfigEntry[] = [{ rootPath: path.resolve(ROOT, 'example/2.21/src/cf'), kind: 'cf' }];
+const ENTRIES: readonly ConfigEntry[] = [{ rootPath: path.resolve(ROOT, 'example/2.20/src/cf'), kind: 'cf' }];
 
 async function waitFor(predicate: () => boolean, description: string): Promise<void> {
   const deadline = Date.now() + 5000;
@@ -55,7 +55,7 @@ function sourceTableName(source: QuerySource | null | undefined): string {
   return source?.kind === 'table' ? source.table : '';
 }
 
-suite('Конструктор запросов 1С: E2E на временных файлах и example/2.21 (#256, #328)', () => {
+suite('Конструктор запросов 1С: E2E на временных файлах и example/2.20 (#256, #328)', () => {
   let panels: FakeWebviewPanelFactory;
   let provider: QueryBuilderViewProvider;
   let tempDir: string;
@@ -393,7 +393,7 @@ suite('Конструктор запросов 1С: E2E на временных 
 
   test('E2E с метаданными расширения EVOLC: таблица расширения доступна и сохраняется', async () => {
     const cfeEntries: readonly ConfigEntry[] = [
-      { rootPath: path.resolve(ROOT, 'example/2.21/src/cfe/EVOLC'), kind: 'cfe' },
+      { rootPath: path.resolve(ROOT, 'example/2.20/src/cfe/EVOLC'), kind: 'cfe' },
     ];
     const query = [
       '// запрос к расширению',

@@ -10,7 +10,7 @@
  * `a,b,uuid,uuid` с ОДИНАКОВЫМИ uuid; пара РАЗНЫХ uuid записью не является.
  *
  * Фикстуры реальные: `example/2.20/src/cf/Ext/ParentConfigurations.bin` и
- * `example/2.21/src/cf/Ext/ParentConfigurations.bin` (230 записей одной и той же
+ * `example/2.20/src/cf/Ext/ParentConfigurations.bin` (230 записей одной и той же
  * поставки, флаг запрета изменений = 0) и
  * `example/support/changes-forbidden/ParentConfigurations.bin` (та же поставка,
  * флаг = 1). Синтетические тексты — только там, где реальной фикстуры для
@@ -45,7 +45,7 @@ function countByCode(records: readonly ParentConfigurationsRecord[]): Record<num
   return counts;
 }
 
-const REAL_VERSIONS: ('2.20' | '2.21')[] = ['2.20', '2.21'];
+const REAL_VERSIONS: readonly '2.20'[] = ['2.20'];
 
 suite('parseParentConfigurations', () => {
   suite('реальная фикстура (230 записей одной поставки)', () => {
@@ -91,8 +91,8 @@ suite('parseParentConfigurations', () => {
     assert.strictEqual(result.info.declaredRecordCount, 230);
     assert.strictEqual(result.info.records.length, 230);
 
-    const configUuid = readRootUuid(path.join(EXAMPLE_CF_ROOTS['2.21'], 'Configuration.xml'));
-    const kontragentyUuid = readRootUuid(path.join(EXAMPLE_CF_ROOTS['2.21'], 'Catalogs', 'Контрагенты.xml'));
+    const configUuid = readRootUuid(path.join(EXAMPLE_CF_ROOTS['2.20'], 'Configuration.xml'));
+    const kontragentyUuid = readRootUuid(path.join(EXAMPLE_CF_ROOTS['2.20'], 'Catalogs', 'Контрагенты.xml'));
 
     const first = result.info.records[0];
     assert.strictEqual(first.uuid, configUuid);
@@ -111,7 +111,7 @@ suite('parseParentConfigurations', () => {
 
     for (const { label, bom } of withBomVariants) {
       test(`копия реального текста ${label} — тот же результат`, () => {
-        const raw = readBin(EXAMPLE_CF_ROOTS['2.21']);
+        const raw = readBin(EXAMPLE_CF_ROOTS['2.20']);
         const withoutBom = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
         // BOM через String.fromCharCode — без литерального невидимого символа в исходнике.
         const text = bom ? String.fromCharCode(0xfeff) + withoutBom : withoutBom;
@@ -125,7 +125,7 @@ suite('parseParentConfigurations', () => {
   });
 
   test('CRLF и пробелы между токенами (производная копия реального текста) — тот же список записей', () => {
-    const raw = readBin(EXAMPLE_CF_ROOTS['2.21']);
+    const raw = readBin(EXAMPLE_CF_ROOTS['2.20']);
     const baseline = parseParentConfigurations(raw);
     assert.strictEqual(baseline.ok, true);
 

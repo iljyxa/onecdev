@@ -19,11 +19,11 @@ import type { SecretStore } from '../../infra/ai/AiSecretStorage';
  * замка на форме не совпадал с реальным локальным захватом самой формы).
  *
  * Узлы берутся через РЕАЛЬНЫЙ `getChildren()` (не строятся вручную) — на
- * временной копии `example/2.21/src/cf`, чтобы `metaContext.ownerObjectXmlPath`
+ * временной копии `example/2.20/src/cf`, чтобы `metaContext.ownerObjectXmlPath`
  * и раскладка узлов совпадали с тем, что видит настоящий навигатор.
  */
 
-const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
 
 function createFakeSecretStore(): SecretStore {

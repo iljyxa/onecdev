@@ -327,7 +327,7 @@ suite('RepositoryMergePlanner — diffScopeAgainstEtalon', () => {
   });
 });
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const cfTarget: RepositoryTarget = { configRoot: EXAMPLE_CF, configKind: 'cf', displayName: 'ТорговыйУчет' };
 
 suite('RepositoryMergePlanner — collectMergeFileStates (реальная ФС)', () => {

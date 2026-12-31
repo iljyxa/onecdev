@@ -28,7 +28,8 @@ import { EXAMPLE_ROOT, skipWithoutCorpus } from './support/corpus';
 /**
  * Гейт «схема не отстаёт от платформы»: состав свойств выбора форм у каждого вида
  * метаданных обязан совпадать с тем, что платформа реально пишет в эталонной
- * выгрузке `example/` (генерации 2.20 и 2.21, cf и cfe).
+ * выгрузке `example/` (полный базовый корпус 2.20 cf и cfe + компактный набор
+ * отличий формата 2.21 + example/crs/config).
  *
  * Обе оси проверяются явно и по отдельности:
  *  - прямая: тег `*Form`, встреченный в корпусе, обязан быть в наборе ключей
@@ -186,19 +187,19 @@ suite('Свойства выбора форм — гейт по эталону e
   test('числа замера: у каждого вида таблицы есть заявленное количество объектов-носителей', function () {
     this.timeout(120_000);
     const facts = collectCorpusFacts();
-    // Опорные числа скана корпуса форка (присутствие тега, обе генерации, cf+cfe, частичные выгрузки repo-next, плюс исходная
-    // конфигурация корпуса crs в example/crs/config — объект каждого вида). Держат
-    // комментарий к FORM_PROPERTY_KEYS_BY_KIND честным: если корпус подменят или
-    // обход сломается, тест упадёт раньше, чем «гейт» станет пустой формальностью.
+    // Опорные числа скана корпуса форка (присутствие тега, базовый 2.20 cf+cfe, компактный
+    // набор отличий 2.21 и исходная конфигурация корпуса crs в example/crs/config — объект
+    // каждого вида). Держат комментарий к FORM_PROPERTY_KEYS_BY_KIND честным: если корпус
+    // подменят или обход сломается, тест упадёт раньше, чем «гейт» станет пустой формальностью.
     const expectedCarriers: Readonly<Record<string, number>> = {
-      Catalog: 42,
-      InformationRegister: 9,
+      Catalog: 26,
+      InformationRegister: 7,
       Enum: 3,
       Constant: 3,
       Report: 7,
-      DataProcessor: 3,
-      Document: 11,
-      AccumulationRegister: 7,
+      DataProcessor: 2,
+      Document: 8,
+      AccumulationRegister: 6,
       DocumentJournal: 3,
       ExchangePlan: 3,
       FilterCriterion: 3,
@@ -373,7 +374,7 @@ function createTempConfigRoot(): string {
   fs.writeFileSync(
     path.join(configRoot, 'Configuration.xml'),
     '<?xml version="1.0" encoding="utf-8"?>\n'
-    + '<MetaDataObject version="2.21">\n'
+    + '<MetaDataObject version="2.20">\n'
     + '  <Configuration>\n'
     + '    <Properties>\n'
     + '      <Name>ТестоваяКонфигурация</Name>\n'

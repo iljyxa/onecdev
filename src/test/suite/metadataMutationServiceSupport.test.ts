@@ -8,7 +8,7 @@
  * репозиторный захват и не знает про `supportService` вовсе — эти тесты
  * фиксируют ожидаемое поведение и должны падать до реализации фикса.
  *
- * Фикстуры реальные, синтетики нет: объекты копируются из `example/2.21/src/cf`,
+ * Фикстуры реальные, синтетики нет: объекты копируются из `example/2.20/src/cf`,
  * а `Ext/ParentConfigurations.bin` — РЕАЛЬНЫЙ файл той же выгрузки (см.
  * `parentConfigurationsParser.test.ts`): в нём справочник
  * `АвансовыйОтчетПрисоединенныеФайлы` имеет код `a=0` (не редактируется →
@@ -57,7 +57,7 @@ function createFakeProjectSecretStorage(root: string): ProjectSecretStorage {
   return new ProjectSecretStorage(createFakeSecretStore(), root);
 }
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const SAMPLE_CATALOG_XML = path.join(EXAMPLE_CF, 'Catalogs', 'АвансовыйОтчетПрисоединенныеФайлы.xml');
 const KONTRAGENTY_XML = path.join(EXAMPLE_CF, 'Catalogs', 'Контрагенты.xml');
 
@@ -88,7 +88,7 @@ suite('MetadataMutationService — проверка SupportMode.Locked при ad
     // чтобы не триггерить no-irregular-whitespace: реальные XML 1С
     // начинаются с UTF-8 BOM, и это нужно сохранить в фикстуре как есть.
     const xml = `\uFEFF<?xml version="1.0" encoding="UTF-8"?>
-<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.21">
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
   <Configuration uuid="${configUuid}">
     <Properties>
       <Name>ТестоваяКонфигурация</Name>
@@ -100,7 +100,7 @@ suite('MetadataMutationService — проверка SupportMode.Locked при ad
     fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), xml, 'utf-8');
   }
 
-  /** Копирует реальный XML-объект из example/2.21 в подготовленный configRoot и возвращает его uuid. */
+  /** Копирует реальный XML-объект из example/2.20 в подготовленный configRoot и возвращает его uuid. */
   function copyRealObject(sourceXmlPath: string, folder: string, destName: string): { xmlPath: string; uuid: string } {
     const dir = path.join(configRoot, folder);
     fs.mkdirSync(dir, { recursive: true });
@@ -111,13 +111,13 @@ suite('MetadataMutationService — проверка SupportMode.Locked при ad
     return { xmlPath: path.join(dir, destName), uuid: uuidMatch[1].toLowerCase() };
   }
 
-  /** Копирует реальный справочник из example/2.21 в подготовленный configRoot и возвращает его uuid. */
+  /** Копирует реальный справочник из example/2.20 в подготовленный configRoot и возвращает его uuid. */
   function copySampleCatalog(): { xmlPath: string; uuid: string } {
     return copyRealObject(SAMPLE_CATALOG_XML, 'Catalogs', 'ТестовыйСправочник.xml');
   }
 
   /**
-   * Копирует РЕАЛЬНЫЙ `Ext/ParentConfigurations.bin` из `example/2.21/src/cf`
+   * Копирует РЕАЛЬНЫЙ `Ext/ParentConfigurations.bin` из `example/2.20/src/cf`
    * (та же поставка, что и `SAMPLE_CATALOG_XML`) — без синтеза: справочник
    * `АвансовыйОтчетПрисоединенныеФайлы` имеет в нём код `a=0` (не
    * редактируется → `SupportMode.Locked`), см. `parentConfigurationsParser.test.ts`.

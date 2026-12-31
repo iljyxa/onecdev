@@ -11,5 +11,6 @@ example/** -text
 src/test/fixtures/borrowed-form/** -text
 src/test/fixtures/borrowed-object/** -text
 src/test/fixtures/cfe-interceptors/** -text
+src/test/fixtures/platform-golden-220/** -text
 # Снятый трафик crserver: машинные данные, построчный diff бесполезен.
 example/crs/** -diff linguist-generated

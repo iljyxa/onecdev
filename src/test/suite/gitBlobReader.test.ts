@@ -15,7 +15,7 @@ import { createTempDir, removeTempDir } from './support/tempDirectory';
 
 const FIXTURE_BSL = path.resolve(
   __dirname,
-  '../../../example/2.21/src/cf/Catalogs/ПричиныВозврата/Commands/ПричиныВозврата/Ext/CommandModule.bsl'
+  '../../../example/2.20/src/cf/Catalogs/ПричиныВозврата/Commands/ПричиныВозврата/Ext/CommandModule.bsl'
 );
 
 function git(repo: string, args: string[]): string {

@@ -6,12 +6,12 @@ import { ConfigXmlReader } from '../../infra/xml/ConfigXmlReader';
 import { ObjectXmlReader } from '../../infra/xml/ObjectXmlReader';
 import { skipWithoutCorpus } from './support/corpus';
 
-const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe');
+const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe');
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const configReader = new ConfigXmlReader();
 const objectReader = new ObjectXmlReader();
 
-// Тесты CFE применимы только когда в example/2.21/src/cfe есть хоть одно расширение.
+// Тесты CFE применимы только когда в example/2.20/src/cfe есть хоть одно расширение.
 // Возвращает корневой каталог первого найденного расширения или null.
 function findFirstCfeRoot(): string | null {
   if (!fs.existsSync(EXAMPLE_CFE_ROOT)) {

@@ -30,10 +30,10 @@ import { createPartialDumpFixture, KNOWN_FIXTURE_UNITS, type PartialDumpFixture 
  * Сбой совместного доступа Windows на Linux не воспроизводим (chmod даёт EACCES и не
  * работает под root), поэтому моделируется внедрённым в хранилище снимков примитивом
  * RemoveTree по конкретному пути; остальные операции ФС — настоящие, проект — реальная
- * копия example/2.21/src/cf, выгрузка — partialDumpFixture.
+ * копия example/2.20/src/cf, выгрузка — partialDumpFixture.
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const NOW = new Date('2024-01-01T00:00:00.000Z');
 const FORM = KNOWN_FIXTURE_UNITS.kontragentyFormaSpiska;
 const FORM_REL = path.join('Catalogs', 'Контрагенты', 'Forms', 'ФормаСписка', 'Ext', 'Form.xml');

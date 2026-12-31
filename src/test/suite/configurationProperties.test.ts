@@ -9,7 +9,7 @@ import { formatXmlPropertyDisplay } from '../../ui/views/properties/PropertyPres
 import type { EnumPropertyValue, MultiEnumPropertyValue } from '../../ui/views/properties/_types';
 import { skipWithoutCorpus } from './support/corpus';
 
-const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe');
+const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe');
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 function findFirstCfeRoot(): string | null {
@@ -63,7 +63,7 @@ suite('Properties — Configuration.xml', () => {
   test('Показывает свойства расширения и список ролей по умолчанию', function () {
     const cfeRoot = findFirstCfeRoot();
     if (!cfeRoot) {
-      // Тест применим только при наличии CFE-расширения в example/2.21/src/cfe.
+      // Тест применим только при наличии CFE-расширения в example/2.20/src/cfe.
       this.skip();
     }
     const xml = fs.readFileSync(path.join(cfeRoot, 'Configuration.xml'), 'utf-8');

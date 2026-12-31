@@ -30,7 +30,7 @@ import {
 
 const ROOT = path.resolve(__dirname, '../../../');
 const EXTENSION_URI = vscode.Uri.file(ROOT);
-const CF_ROOT = path.resolve(ROOT, 'example/2.21/src/cf');
+const CF_ROOT = path.resolve(ROOT, 'example/2.20/src/cf');
 const ENTRIES = [{ rootPath: CF_ROOT, kind: 'cf' as const }];
 
 function parseOk(source: string): QueryDocument {

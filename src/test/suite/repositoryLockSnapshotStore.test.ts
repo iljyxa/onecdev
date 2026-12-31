@@ -423,7 +423,7 @@ suite('RepositoryLockSnapshotStore — captureRootManifest/diffRootManifest (iss
   });
 });
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 /**
  * Раздел 10, Р8: манифест снимка v3 (`{version:3, files, hashes, depth,
@@ -434,7 +434,7 @@ const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
  * Конфигуратора» (Р8, п.3: у ближайшего предка снимок v3 с `subordinates` БЕЗ
  * этой единицы → единица создана локально, эталон «пусто»).
  * Манифесты v1/v2 (без поля `depth`) читаются как `depth:'tree'`, без
- * `subordinates` — тест на реальном примере из `example/2.21/src/cf`
+ * `subordinates` — тест на реальном примере из `example/2.20/src/cf`
  * (Контрагенты) с уже существующей глубокой раскладкой.
  */
 suite('RepositoryLockSnapshotStore — readSnapshotInfo и манифест v3 (issue #1, раздел 10, Р8)', () => {
@@ -592,7 +592,7 @@ suite('RepositoryLockSnapshotStore — diffOwnersAgainstBaseline: группир
  * Issue #103 — «manifest-first»: снимок без манифеста не читается, поэтому манифест
  * удаляется первым и пишется последним. Сбой удаления каталога (на Windows — EPERM от
  * антивируса/индексатора, на Linux не воспроизводим) моделируется внедрённым примитивом
- * RemoveTree: остальные операции ФС — настоящие, на реальной копии example/2.21/src/cf.
+ * RemoveTree: остальные операции ФС — настоящие, на реальной копии example/2.20/src/cf.
  */
 suite('RepositoryLockSnapshotStore — удаление через RemoveTree, manifest-first (issue #103)', () => {
   const FORM = 'Справочник.Контрагенты.Форма.ФормаСписка';

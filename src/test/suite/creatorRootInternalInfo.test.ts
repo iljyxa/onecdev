@@ -9,7 +9,7 @@ import { skipWithoutCorpus } from './support/corpus';
 /**
  * #129: без `InternalInfo` (и, где нужен, пустого `<ChildObjects/>`) платформа не загружает
  * созданный объект и отбивает импорт всей конфигурации. Состав `GeneratedType`:
- * ExternalDataSource и IntegrationService — как в реальной выгрузке `example/2.21`,
+ * ExternalDataSource и IntegrationService — как в реальной выгрузке `example/2.20`,
  * Sequence и WSReference — снят выгрузкой платформы 8.5.1 после импорта.
  */
 const CASES: { kind: MetaKind; folder: string; types: string[]; childObjects: boolean; corpusXml?: string }[] = [
@@ -27,7 +27,7 @@ const CASES: { kind: MetaKind; folder: string; types: string[]; childObjects: bo
   { kind: 'WSReference', folder: 'WSReferences', childObjects: false, types: ['WSReferenceManager:Manager'] },
 ];
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 function generatedTypes(xml: string): string[] {
   return Array.from(xml.matchAll(/<xr:GeneratedType name="([^".]+)\.[^"]+" category="([^"]+)">/g), (match) => `${match[1]}:${match[2]}`);

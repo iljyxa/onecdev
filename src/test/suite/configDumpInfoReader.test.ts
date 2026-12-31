@@ -17,26 +17,11 @@ import {
  * реквизиты/колонки без `configVersion` не участвуют в сравнении версий.
  */
 
-const EXAMPLE_2_21_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
 const EXAMPLE_2_20_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const EXAMPLE_2_20_REPO_NEXT = path.resolve(__dirname, '../../../example/2.20/repo-next');
-const EXAMPLE_2_21_REPO_NEXT = path.resolve(__dirname, '../../../example/2.21/repo-next');
 const EXAMPLE_2_20_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
-const EXAMPLE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
 
 suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () => {
-  test('2.21 cf: 158 записей с configVersion, Catalog.Валюты и Configuration.*.SessionModule присутствуют', () => {
-    const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_21_CF, 'ConfigDumpInfo.xml'));
-    assert.ok(map, 'Файл фикстуры должен разбираться.');
-    assert.strictEqual(map.size, 158);
-    assert.strictEqual(map.get('Catalog.Валюты'), '1a40c1e04607b24b99e0254f131b116000000000');
-    assert.strictEqual(map.get('Configuration.ТорговыйУчет.SessionModule'), '1c0565a424569744bedddd95b1ebe60d00000000');
-    assert.ok(map.has('Catalog.СобственныйСправочник'));
-    assert.ok(map.has('Subsystem.Продажи.Subsystem.Розница.Subsystem.Интернет'));
-    // Вложенная ссылка на реквизит без атрибута configVersion не должна попасть в карту.
-    assert.strictEqual(map.has('AccumulationRegister.БонусныеБаллы.Attribute.ВидОперации'), false);
-  });
-
   test('2.20 cf: 158 записей с configVersion, Catalog.Валюты, Configuration.*.SessionModule и вложенная подсистема присутствуют', () => {
     const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'));
     assert.ok(map);
@@ -45,6 +30,7 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
     assert.strictEqual(map.get('Configuration.ТорговыйУчет.SessionModule'), '92fe011721dca88a21b97d5ace33c0dd00000000');
     assert.strictEqual(map.has('Catalog.СобственныйСправочник'), true);
     assert.strictEqual(map.has('Subsystem.Продажи.Subsystem.Розница.Subsystem.Интернет'), true);
+    assert.strictEqual(map.has('AccumulationRegister.БонусныеБаллы.Attribute.ВидОперации'), false);
   });
 
   test('2.20 EVOLC (cfe, F2): 24 записи с configVersion, собственная форма ев_РабочийПроцесс присутствует', () => {
@@ -56,32 +42,24 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
     assert.ok(map.has('Catalog.ев_РабочийПроцесс.ObjectModule'));
   });
 
-  for (const [format, cfRoot, nextRoot] of [
-    ['2.20', EXAMPLE_2_20_CF, EXAMPLE_2_20_REPO_NEXT],
-    ['2.21', EXAMPLE_2_21_CF, EXAMPLE_2_21_REPO_NEXT],
-  ]) {
-    test(`${format} repo-next (F4): ConfigDumpInfo следующей версии отражает удалённые и добавленные единицы`, () => {
-      const base = readConfigDumpInfoFile(path.join(cfRoot, 'ConfigDumpInfo.xml'));
-      const map = readConfigDumpInfoFile(path.join(nextRoot, 'ConfigDumpInfo.xml'));
-      assert.ok(base);
-      assert.ok(map);
-      assert.strictEqual(map.size, 157);
-      assert.ok(map.has('Catalog.Контрагенты.Form.ФормаВыбора'));
-      assert.strictEqual(map.has('Catalog.Контрагенты.Form.ФормаСписка'), false);
-      assert.ok(map.has('ExternalDataSource.ИнтернетМагазин.Table.Клиенты'));
-      assert.strictEqual(map.has('ExternalDataSource.ИнтернетМагазин.Cube.Продажи.DimensionTable.Регионы'), false);
-      assert.strictEqual(map.get('Catalog.Валюты'), base.get('Catalog.Валюты'));
-      assert.notStrictEqual(map.get('Catalog.Контрагенты'), base.get('Catalog.Контрагенты'));
-    });
-  }
-
-  test('EVOLC (cfe): 24 записи с configVersion, Configuration.EVOLC и единицы справочника Склады присутствуют', () => {
-    const map = readConfigDumpInfoFile(path.join(EXAMPLE_EVOLC, 'ConfigDumpInfo.xml'));
+  test('2.20 repo-next (F4): ConfigDumpInfo следующей версии отражает удалённые и добавленные единицы', () => {
+    const base = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'));
+    const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_REPO_NEXT, 'ConfigDumpInfo.xml'));
+    assert.ok(base);
     assert.ok(map);
-    assert.strictEqual(map.size, 24);
-    assert.strictEqual(map.get('Configuration.EVOLC'), '61ae22731467731720263928405d9b8964a98e82');
-    assert.strictEqual(map.get('Catalog.Контрагенты'), '765c182ed8840d3a96ed7aa761ea83b8479b4108');
-    assert.ok(map.has('Catalog.ев_РабочийПроцесс.Form.ФормаЭлемента'));
+    assert.strictEqual(map.size, 157);
+    assert.ok(map.has('Catalog.Контрагенты.Form.ФормаВыбора'));
+    assert.strictEqual(map.has('Catalog.Контрагенты.Form.ФормаСписка'), false);
+    assert.ok(map.has('ExternalDataSource.ИнтернетМагазин.Table.Клиенты'));
+    assert.strictEqual(map.has('ExternalDataSource.ИнтернетМагазин.Cube.Продажи.DimensionTable.Регионы'), false);
+    assert.strictEqual(map.get('Catalog.Валюты'), base.get('Catalog.Валюты'));
+    assert.notStrictEqual(map.get('Catalog.Контрагенты'), base.get('Catalog.Контрагенты'));
+  });
+
+  test('2.20 EVOLC (cfe): Configuration.EVOLC и единицы справочника Склады присутствуют', () => {
+    const map = readConfigDumpInfoFile(path.join(EXAMPLE_2_20_EVOLC, 'ConfigDumpInfo.xml'));
+    assert.ok(map);
+    assert.strictEqual(map.get('Configuration.EVOLC'), 'f88a590e7f6443274698b86aa9e2724455292710');
     assert.ok(map.has('Catalog.Склады.Form.ев_ФормаЭлемента'));
     assert.ok(map.has('Catalog.Склады.Template.ев_Макет'));
     // У Catalog.Контрагенты есть дочерний Attribute.КПП без configVersion — не должен попасть в карту.
@@ -89,7 +67,7 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
   });
 
   test('readConfigDumpInfoFile — несуществующий файл даёт null', () => {
-    assert.strictEqual(readConfigDumpInfoFile(path.join(EXAMPLE_EVOLC, 'НетТакогоФайла.xml')), null);
+    assert.strictEqual(readConfigDumpInfoFile(path.join(EXAMPLE_2_20_EVOLC, 'НетТакогоФайла.xml')), null);
   });
 
   test('parseConfigDumpInfo снимает BOM перед разбором', () => {
@@ -159,7 +137,7 @@ suite('ConfigDumpInfoReader — parseConfigDumpInfo/readConfigDumpInfoFile', () 
  * ссылки без версии единицами не являются.
  */
 suite('ConfigDumpInfoReader — parseConfigDumpInfoUnitIds (issue #6)', () => {
-  const text = fs.readFileSync(path.join(EXAMPLE_2_21_CF, 'ConfigDumpInfo.xml'), 'utf-8');
+  const text = fs.readFileSync(path.join(EXAMPLE_2_20_CF, 'ConfigDumpInfo.xml'), 'utf-8');
 
   test('uuid → имя единицы: справочник и его форма', () => {
     const ids = parseConfigDumpInfoUnitIds(text);

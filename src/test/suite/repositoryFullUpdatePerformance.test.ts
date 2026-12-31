@@ -29,7 +29,7 @@ import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
 import type { SecretStore } from '../../infra/ai/AiSecretStorage';
 import { bumpConfigDumpInfoVersion } from './support/configDumpInfoFixture';
 
-const EXAMPLE_CF_221 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_220 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 const EXTRA_SUPPORTED_FILES = 900;
 const CONFIG_DUMP_INFO_FILE = 'ConfigDumpInfo.xml';
 
@@ -109,7 +109,7 @@ function createHarness(extraSupportedFiles: number): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-full-update-perf-'));
   const configRoot = path.join(workspaceRoot, 'src', 'cf', 'cf');
   fs.mkdirSync(path.dirname(configRoot), { recursive: true });
-  fs.cpSync(EXAMPLE_CF_221, configRoot, { recursive: true });
+  fs.cpSync(EXAMPLE_CF_220, configRoot, { recursive: true });
 
   const catalogObjects = fs.readdirSync(path.join(configRoot, 'Catalogs'))
     .filter((name) => name.toLowerCase().endsWith('.xml'))

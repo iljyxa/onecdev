@@ -126,7 +126,7 @@ function createDump(commonForms: readonly string[], options: { withOwnForm?: boo
   fs.writeFileSync(
     configXmlPath,
     '<?xml version="1.0" encoding="utf-8"?>\n'
-    + '<MetaDataObject version="2.21">\n'
+    + '<MetaDataObject version="2.20">\n'
     + '  <Configuration>\n'
     + '    <Properties>\n'
     + '      <Name>ТестоваяКонфигурация</Name>\n'

@@ -10,7 +10,7 @@ import type { RepositoryTarget } from '../../infra/repository/RepositoryService'
 import { decodeLogFile } from '../../ui/commands/repository/RepositoryCommandRunner';
 import {
   BIND_LOCKS_ROOT,
-  EXAMPLE_CF_221,
+  EXAMPLE_CF_220,
   LOCK_FIXTURE_VERSIONS,
   lockFixturePath,
   must,
@@ -24,8 +24,8 @@ import {
  * bind-not-empty.out.txt обеих платформ (example/repository/2.21-bind).
  */
 
-const TRADE: RepositoryTarget = { configRoot: EXAMPLE_CF_221, configKind: 'cf', displayName: 'ТорговыйУчет' };
-const EMPTY: RepositoryTarget = { configRoot: EXAMPLE_CF_221, configKind: 'cf', displayName: 'Пустая' };
+const TRADE: RepositoryTarget = { configRoot: EXAMPLE_CF_220, configKind: 'cf', displayName: 'ТорговыйУчет' };
+const EMPTY: RepositoryTarget = { configRoot: EXAMPLE_CF_220, configKind: 'cf', displayName: 'Пустая' };
 const FORM_ITEM = 'Справочник.Контрагенты.Форма.ФормаЭлемента';
 const FORM_LIST = 'Справочник.Контрагенты.Форма.ФормаСписка';
 

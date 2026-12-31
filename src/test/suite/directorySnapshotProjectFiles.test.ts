@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { collectSnapshotProjectFiles } from '../../infra/agent/DirectorySnapshot';
 
-const EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 
 /**
  * Набор файлов проекта, затронутых заменой каталога выгрузкой (подавление перезагрузки дерева и

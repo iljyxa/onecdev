@@ -16,12 +16,12 @@ import { createConfigurationChangeStateHarness } from './support/configurationCh
 
 /**
  * #189: фильтр дерева «изменённые и захваченные» — реальный `MetadataTreeProvider`,
- * `RepositoryService` и сканер хеш-кэша на копии `example/2.21/src/cf` (и EVOLC для расширения).
+ * `RepositoryService` и сканер хеш-кэша на копии `example/2.20/src/cf` (и EVOLC для расширения).
  * Видимое дерево читается настоящим `getChildren()`.
  */
 
 const EXTENSION_ROOT = path.resolve(__dirname, '../../../');
-const EXAMPLE_EVOLC = path.resolve(EXTENSION_ROOT, 'example/2.21/src/cfe/EVOLC');
+const EXAMPLE_EVOLC = path.resolve(EXTENSION_ROOT, 'example/2.20/src/cfe/EVOLC');
 
 interface Harness {
   readonly ws: LockWorkspace;

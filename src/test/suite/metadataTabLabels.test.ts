@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { textTabsOf, waitUntil } from './support/editorTabsHarness';
 
 suite('Заголовки вкладок метаданных', () => {
-  const fixtures = path.resolve(__dirname, '../../../example/2.21/src');
+  const fixtures = path.resolve(__dirname, '../../../example/2.20/src');
   const settings = vscode.workspace.getConfiguration('workbench.editor.customLabels');
   const cases: readonly (readonly [string, string])[] = [
     ['cf/CommonModules/ОбновлениеЦен/Ext/Module.bsl', 'ОбновлениеЦен [cf]'],

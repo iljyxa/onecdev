@@ -7,7 +7,7 @@
 //
 // Запускается тестами дочерним процессом через src/test/suite/support/crsTestDepot.ts; вручную:
 //   node example/tools/crs/test-depot.mjs [--config <выгрузка>] <рабочий каталог>
-// Выгрузка по умолчанию — example/2.21/src/cf (только чтение). Строка готовности:
+// Выгрузка по умолчанию — example/2.20/src/cf (только чтение, полный базовый корпус). Строка готовности:
 // {"ready":true,"port":…,"alias":"exp…"}. Рабочий каталог создаётся заново (стенд очищает его) и удаляется
 // вызывающей стороной.
 /* global process */
@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import { REPO_ROOT, createStand } from './stand.mjs';
 
 const args = process.argv.slice(2);
-let config = path.join(REPO_ROOT, 'example', '2.21', 'src', 'cf');
+let config = path.join(REPO_ROOT, 'example', '2.20', 'src', 'cf');
 let workArg;
 for (let i = 0; i < args.length; i += 1) {
   if (args[i] === '--config') {

@@ -5,7 +5,7 @@ import * as path from 'path';
 import { classifyFileAccessError, FileRepositoryLockStatusSource, readStableRepositoryFile } from '../../infra/repository/FileRepositoryLockStatusSource';
 import { classifyRepositoryLocation, RepositoryLockStatusError, type RepositoryLockStatusSource, type RepositoryServerLockRecord } from '../../infra/repository/RepositoryLockStatusSource';
 import { parseConfigDumpInfoUnitIds } from '../../infra/xml/ConfigDumpInfoReader';
-import { EXAMPLE_CF_221, LOCK_FIXTURE_VERSIONS, lockFixturePath, readRun, readScenario } from './support/repositoryLockFixtures';
+import { EXAMPLE_CF_220, LOCK_FIXTURE_VERSIONS, lockFixturePath, readRun, readScenario } from './support/repositoryLockFixtures';
 
 /** Файловый источник статусов: соединение USERS × OBJECTS реального файла хранилища. */
 
@@ -23,7 +23,7 @@ async function expectStatusError(promise: Promise<unknown>, code: RepositoryLock
 }
 
 function asDumpLocks(records: readonly RepositoryServerLockRecord[]): string[] {
-  const unitIds = parseConfigDumpInfoUnitIds(fs.readFileSync(path.join(EXAMPLE_CF_221, 'ConfigDumpInfo.xml'), 'utf-8'));
+  const unitIds = parseConfigDumpInfoUnitIds(fs.readFileSync(path.join(EXAMPLE_CF_220, 'ConfigDumpInfo.xml'), 'utf-8'));
   return records.map((record) => `${String(unitIds.get(record.objectId))}=${record.user}`).sort();
 }
 
@@ -83,8 +83,8 @@ suite('FileRepositoryLockStatusSource — ошибки', () => {
   });
 
   test('чужой файл → unsupported-format («не является 1CD»)', async () => {
-    const databaseFile = path.join(EXAMPLE_CF_221, 'ConfigDumpInfo.xml');
-    await expectStatusError(source.readLocks({ kind: 'file', repoPath: EXAMPLE_CF_221, databaseFile }, context), 'unsupported-format', /не является/);
+    const databaseFile = path.join(EXAMPLE_CF_220, 'ConfigDumpInfo.xml');
+    await expectStatusError(source.readLocks({ kind: 'file', repoPath: EXAMPLE_CF_220, databaseFile }, context), 'unsupported-format', /не является/);
   });
 
   test('усечённый файл → corrupted («повторите обновление»)', async () => {

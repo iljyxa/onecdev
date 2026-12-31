@@ -3,8 +3,8 @@
  * (`src/ui/commands/ext/configurationTargetSelection.ts`).
  *
  * Модуль без `vscode`/`fs`/`path`: чистые функции над списком кандидатов.
- * Кандидаты — реальные имена и корни фикстур `example/2.21/src/cf`
- * (`ТорговыйУчет`) и `example/2.21/src/cfe/EVOLC`; интерактивный выбор
+ * Кандидаты — реальные имена и корни фикстур `example/2.20/src/cf`
+ * (`ТорговыйУчет`) и `example/2.20/src/cfe/EVOLC`; интерактивный выбор
  * передаётся параметром, поэтому вместо QuickPick — записывающая функция.
  */
 import * as assert from 'assert';
@@ -21,8 +21,8 @@ import {
   selectConfigurationTargets,
 } from '../../ui/commands/ext/configurationTargetSelection';
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
-const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
+const EXAMPLE_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 const CF: ConfigurationTarget = { kind: 'cf', name: 'ТорговыйУчет', rootPath: EXAMPLE_CF };
 const CFE: ConfigurationTarget = { kind: 'cfe', name: 'EVOLC', rootPath: EXAMPLE_CFE_EVOLC };
 

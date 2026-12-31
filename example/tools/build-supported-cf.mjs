@@ -37,8 +37,8 @@
 // Без дисплея Конфигуратор запускается через xvfb-run.
 //
 // Фикстура «изменения запрещены» (example/support/changes-forbidden/ParentConfigurations.bin —
-// флаг запрета в заголовке = 1 при правилах объектов 1/2, поставка та же, что у example/2.21):
-//   CF=example/2.21/src/cf/Ext/ParentConfigurations/ТорговыйУчет.cf
+// флаг запрета в заголовке = 1 при правилах объектов 1/2, поставка та же, что у example/2.20):
+//   CF=example/2.20/src/cf/Ext/ParentConfigurations/ТорговыйУчет.cf
 //   node example/tools/build-supported-cf.mjs --source $CF --vendor $CF \
 //     --rules example/tools/support-rules-forbidden.json --out <каталог>
 //   cp <каталог>/work/check/Ext/ParentConfigurations.bin example/support/changes-forbidden/

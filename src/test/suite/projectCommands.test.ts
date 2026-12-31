@@ -1241,7 +1241,7 @@ interface PanelStateMessageLike {
 
 suite('Панель навигатора — устаревшее поколение снимка дерева (#402)', () => {
   const panelCommand = 'onecdev.test.panelStaleCommand';
-  const cfeEvolcRoot = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+  const cfeEvolcRoot = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
   let registration: vscode.Disposable | undefined;
 
   setup(() => {

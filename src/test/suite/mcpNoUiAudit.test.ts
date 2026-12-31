@@ -46,7 +46,7 @@ import {
   type McpAuditHarnessKind,
   type McpToolAudit,
 } from './support/mcpNoUiScenarios';
-import { EXAMPLE_CF_221 } from './support/repositoryLockFixtures';
+import { EXAMPLE_CF_220 } from './support/repositoryLockFixtures';
 import { createTempDir, removeTempDir } from './support/tempDirectory';
 import { UiInteractionGuard } from './support/uiInteractionGuard';
 
@@ -209,7 +209,7 @@ registerSuite('MCP no-UI audit: инструменты отладки', 'debug',
 
 // ─── Отдельный блок UI-регрессии пользовательских команд ───────────────────
 
-const UI_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC');
+const UI_CFE_EVOLC = path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC');
 const UI_DEBUG_PROBE = path.resolve(__dirname, '../../../src/test/fixtures/debug-probe');
 
 function createUiExtensionDeps(overrides: Partial<ExtensionCommandsDeps> = {}): ExtensionCommandsDeps {
@@ -276,7 +276,7 @@ function createUiWorkspace(): { readonly root: string; readonly cfRoot: string; 
   const cfRoot = path.join(root, 'src', 'cf');
   const cfeRoot = path.join(root, 'src', 'cfe', 'EVOLC');
   fs.mkdirSync(path.dirname(cfRoot), { recursive: true });
-  fs.cpSync(EXAMPLE_CF_221, cfRoot, { recursive: true });
+  fs.cpSync(EXAMPLE_CF_220, cfRoot, { recursive: true });
   fs.mkdirSync(path.dirname(cfeRoot), { recursive: true });
   fs.cpSync(UI_CFE_EVOLC, cfeRoot, { recursive: true });
   return { root, cfRoot, cfeRoot, dispose: () => removeTempDir(root) };

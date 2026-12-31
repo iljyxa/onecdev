@@ -175,7 +175,7 @@ suite('RepositoryDumpPlan — resolveSubsystemMemberFullNames', () => {
 });
 
 suite('RepositoryDumpPlan — buildRepositoryDumpPlan (issue #1, раздел 10)', () => {
-  const configRoot = path.resolve(__dirname, '../../../example/2.21/src/cf');
+  const configRoot = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
   function objectNode(xmlPath: string): RepositoryNodeRef {
     return { nodeKind: 'Catalog', label: 'Контрагенты', xmlPath };

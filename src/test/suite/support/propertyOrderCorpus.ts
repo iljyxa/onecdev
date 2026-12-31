@@ -14,9 +14,10 @@ import { tryRequireProductionModule } from './tryRequireProductionModule';
  *
  * Метод снятия правила — тот же, что у `CHILD_OBJECTS_ORDER`: прямые дети
  * `<Properties>` корня каждого файла выгрузки, сканом КОНТРПРИМЕРОВ, а не
- * «сто подтверждений». Обходятся ровно три корня выгрузки (`EXAMPLE_GENERATIONS`):
- * остальное содержимое `example/2.20` (`examples`, `fixtures`, `tests`) — не
- * платформенная выгрузка, а рабочие материалы, и порядок там не эталонный.
+ * «сто подтверждений». Обходятся ровно два корня полного базового корпуса
+ * (`cf20` и `cfe20`): остальное содержимое `example/2.20` (`examples`,
+ * `fixtures`, `tests`) — не платформенная выгрузка, а рабочие материалы, и
+ * порядок там не эталонный.
  *
  * Скан корпуса и оракулы ниже намеренно НЕ читают production-таблицу порядка:
  * гейты, снимающие правило с корпуса, обязаны оставаться независимыми от переноса
@@ -26,7 +27,7 @@ import { tryRequireProductionModule } from './tryRequireProductionModule';
 
 export { EXAMPLE_GENERATIONS };
 
-export type CorpusRootName = keyof typeof EXAMPLE_GENERATIONS;
+export type CorpusRootName = 'cf20' | 'cfe20';
 
 /** Один файл корпуса: корень XML, вид, прямые дети `<Properties>` в порядке документа. */
 export interface RootPropertyFile {
@@ -95,9 +96,13 @@ export function scanRootPropertyFacts(): ReadonlyMap<string, XmlRootFacts> {
     return cachedFacts;
   }
   const facts = new Map<string, XmlRootFacts>();
-  for (const root of Object.keys(EXAMPLE_GENERATIONS) as CorpusRootName[]) {
+  const roots: readonly [CorpusRootName, string][] = [
+    ['cf20', EXAMPLE_GENERATIONS.cf20],
+    ['cfe20', EXAMPLE_GENERATIONS.cfe20],
+  ];
+  for (const [root, rootPath] of roots) {
     const files: string[] = [];
-    walkXmlFiles(EXAMPLE_GENERATIONS[root], files);
+    walkXmlFiles(rootPath, files);
     for (const file of files) {
       const xml = fs.readFileSync(file, 'utf-8');
       const xmlRoot = detectRootObjectKind(xml);

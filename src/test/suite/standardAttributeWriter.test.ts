@@ -65,7 +65,6 @@ const KIND_FIXTURES: readonly (readonly [MetaKind, string])[] = [
 
 const GENERATIONS: readonly (readonly [string, keyof typeof EXAMPLE_GENERATIONS, FormatRuleset])[] = [
   ['2.20', 'cf20', FORMAT_2_20_RULESET],
-  ['2.21', 'cf21', BASELINE_RULESET],
 ];
 
 const tempDirs: string[] = [];
@@ -142,7 +141,7 @@ function assertCanonicalRootOrder(objectXml: string, kind: MetaKind): void {
 }
 
 /** Минимальный корень объекта вида (LF, без BOM); `properties` — строки после `<Name>`. */
-function objectXml(kind: string, properties: string, version = '2.21'): string {
+function objectXml(kind: string, properties: string, version = '2.20'): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="${version}">\n\t<${kind} uuid="00000000-0000-0000-0000-000000000000">\n\t\t<Properties>\n\t\t\t<Name>Тест</Name>\n${properties}\t\t</Properties>\n\t</${kind}>\n</MetaDataObject>\n`;
 }
 
@@ -230,8 +229,8 @@ suite('Писатель стандартных реквизитов: файлы 
     }
   }
 
-  test('golden 8.5.1: Catalog 2.21 Description FillChecking=DontCheck + ToolTip — блок побайтно как у платформы', function () {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs/Регионы.xml');
+  test('golden платформы: блок стандартных реквизитов Catalog байт-в-байт как у эталона', function () {
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs/Регионы.xml');
     skipWithoutCorpus(this, source);
     const copy = copyToTemp(source);
     const reader = new ObjectXmlReader();
@@ -253,7 +252,7 @@ suite('Писатель стандартных реквизитов: файлы 
   });
 
   test('значение = умолчанию на объекте без блока — unchanged, файл не тронут', function () {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs/Регионы.xml');
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs/Регионы.xml');
     skipWithoutCorpus(this, source);
     const copy = copyToTemp(source);
     const before = fs.readFileSync(copy);
@@ -265,8 +264,8 @@ suite('Писатель стандартных реквизитов: файлы 
     assert.ok(fs.readFileSync(copy).equals(before));
   });
 
-  test('виды значений на Catalog 2.21: boolean, localizedString (вставка/правка/очистка), пустая строка', function () {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs/Регионы.xml');
+  test('виды значений на Catalog 2.20: boolean, localizedString (вставка/правка/очистка), пустая строка', function () {
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs/Регионы.xml');
     skipWithoutCorpus(this, source);
     const copy = copyToTemp(source);
     const reader = new ObjectXmlReader();
@@ -312,7 +311,7 @@ suite('Писатель стандартных реквизитов: файлы 
   });
 
   test('существующий блок (EVOLC ев_РабочийПроцесс): меняется одна строка, возврат значения не удаляет блок', function () {
-    const source = path.join(EXAMPLE_GENERATIONS.cfe21, 'Catalogs/ев_РабочийПроцесс.xml');
+    const source = path.join(EXAMPLE_GENERATIONS.cfe20, 'Catalogs/ев_РабочийПроцесс.xml');
     skipWithoutCorpus(this, source);
     const copy = copyToTemp(source);
     const reader = new ObjectXmlReader();
@@ -416,7 +415,7 @@ suite('Писатель стандартных реквизитов: отказ�
   }
 
   test('tabular-section: реквизит табличной части (Documents/Заказ, ТЧ ТабличнаяЧасть1)', function () {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, 'Documents/Заказ.xml');
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, 'Documents/Заказ.xml');
     skipWithoutCorpus(this, source);
     assertRefusedOnFile(
       copyToTemp(source),
@@ -455,7 +454,7 @@ suite('Писатель стандартных реквизитов: отказ�
 
   for (const name of ['Номенклатура.xml', 'Контрагенты.xml']) {
     test(`adopted-object: заимствованный EVOLC/Catalogs/${name}`, function () {
-      const source = path.join(EXAMPLE_GENERATIONS.cfe21, 'Catalogs', name);
+      const source = path.join(EXAMPLE_GENERATIONS.cfe20, 'Catalogs', name);
       skipWithoutCorpus(this, source);
       assertRefusedOnFile(
         copyToTemp(source),
@@ -632,7 +631,7 @@ suite('ConfigurationXmlEditor.modifyObjectProperty: StandardAttribute (#145)', (
   });
 
   test('changed → changedFiles=[xmlPath]; повтор → success без изменений; отказ → текст причины', function () {
-    const source = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs/Регионы.xml');
+    const source = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs/Регионы.xml');
     skipWithoutCorpus(this, source);
     const copy = copyToTemp(source);
     const editor = new ConfigurationXmlEditor();

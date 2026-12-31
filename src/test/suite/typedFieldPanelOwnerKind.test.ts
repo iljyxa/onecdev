@@ -151,7 +151,7 @@ function writeBorrowedShell(cfeRoot: string, folder: string, name: string, kind:
   fs.mkdirSync(dir, { recursive: true });
   const xmlPath = path.join(dir, `${name}.xml`);
   fs.writeFileSync(xmlPath, [
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
     `\t<${kind} uuid="60000000-0000-0000-0000-000000000000">`,
     '\t\t<Properties>',
     `\t\t\t<Name>${name}</Name>`,
@@ -173,7 +173,7 @@ function writeInformationRegister(configRoot: string, kind = 'InformationRegiste
     ? '\t\t\t<ObjectBelonging>Adopted</ObjectBelonging>\n\t\t\t<ExtendedConfigurationObject>ее_Тест</ExtendedConfigurationObject>'
     : '';
   fs.writeFileSync(xmlPath, [
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
     `\t<${kind} uuid="10000000-0000-0000-0000-000000000000">`,
     '\t\t<Properties>',
     '\t\t\t<Name>ее_Тест</Name>',
@@ -195,7 +195,7 @@ function writeTask(configRoot: string): string {
   fs.mkdirSync(dir, { recursive: true });
   const xmlPath = path.join(dir, 'ее_Задача.xml');
   fs.writeFileSync(xmlPath, [
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
     '\t<Task uuid="20000000-0000-0000-0000-000000000000">',
     '\t\t<Properties>',
     '\t\t\t<Name>ее_Задача</Name>',
@@ -214,7 +214,7 @@ function writeCatalogWithTabularSection(configRoot: string): string {
   fs.mkdirSync(dir, { recursive: true });
   const xmlPath = path.join(dir, 'ее_Товары.xml');
   fs.writeFileSync(xmlPath, [
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
     '\t<Catalog uuid="30000000-0000-0000-0000-000000000000">',
     '\t\t<Properties>',
     '\t\t\t<Name>ее_Товары</Name>',

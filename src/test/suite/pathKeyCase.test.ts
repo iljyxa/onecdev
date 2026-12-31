@@ -68,7 +68,7 @@ suite('MetadataXmlRemover — коллизия путей по регистру 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-path-case-'));
     try {
       const configRoot = path.join(root, 'cf');
-      fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), configRoot, { recursive: true });
+      fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), configRoot, { recursive: true });
       // Каталог объекта Catalogs/Контрагенты исключается из поиска ссылок; рядом — другой
       // каталог Catalogs/КОНТРАГЕНТЫ со ссылкой на удаляемый объект.
       const foreignModule = path.join(configRoot, 'Catalogs', 'КОНТРАГЕНТЫ', 'Ext', 'ObjectModule.bsl');
@@ -90,7 +90,7 @@ suite('MetadataXmlRemover — коллизия путей по регистру 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-path-case-flat-'));
     try {
       const configRoot = path.join(root, 'cf');
-      fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), configRoot, { recursive: true });
+      fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), configRoot, { recursive: true });
       const constantXml = path.join(configRoot, 'Constants', 'ИспользоватьВозвраты.xml');
       assert.ok(!fs.existsSync(path.join(configRoot, 'Constants', 'ИспользоватьВозвраты')), 'фикстура: у константы нет каталога');
 

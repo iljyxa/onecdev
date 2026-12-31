@@ -38,7 +38,7 @@ import type { MetadataTreeProvider } from '../../ui/tree/MetadataTreeProvider';
  * дешевле и детерминированнее проверяются напрямую, без полной аренды guard'а).
  */
 
-const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 function createFakeSecretStore(): SecretStore {
   const map = new Map<string, string>();

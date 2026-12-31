@@ -137,7 +137,7 @@ suite('Properties — справочник', () => {
   });
 
   test('Стандартный реквизит табличной части показывается без записи в файл', () => {
-    const sourcePath = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs', 'Контрагенты.xml');
+    const sourcePath = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs', 'Контрагенты.xml');
     const xml = fs.readFileSync(sourcePath, 'utf-8');
     const tsName = /<TabularSection uuid="[^"]+">[\s\S]*?<Properties>\s*<Name>([^<]+)<\/Name>/.exec(xml)?.[1];
     assert.ok(tsName, 'у справочника нет табличной части');
@@ -158,8 +158,8 @@ suite('Properties — справочник', () => {
 });
 
 suite('Properties — стандартный реквизит заимствованного справочника', () => {
-  const extensionSource = path.join(EXAMPLE_GENERATIONS.cfe21, 'Catalogs', 'Номенклатура.xml');
-  const baseSource = path.join(EXAMPLE_GENERATIONS.cf21, 'Catalogs', 'Номенклатура.xml');
+  const extensionSource = path.join(EXAMPLE_GENERATIONS.cfe20, 'Catalogs', 'Номенклатура.xml');
+  const baseSource = path.join(EXAMPLE_GENERATIONS.cf20, 'Catalogs', 'Номенклатура.xml');
   suiteSetup(function () {
     skipWithoutCorpus(this, extensionSource, baseSource);
   });
@@ -173,8 +173,8 @@ suite('Properties — стандартный реквизит заимствов
       const cfeRoot = path.join(tempRoot, 'cfe', 'EVOLC');
       fs.mkdirSync(path.join(cfRoot, 'Catalogs'), { recursive: true });
       fs.mkdirSync(path.join(cfeRoot, 'Catalogs'), { recursive: true });
-      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cf21, 'Configuration.xml'), path.join(cfRoot, 'Configuration.xml'));
-      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cfe21, 'Configuration.xml'), path.join(cfeRoot, 'Configuration.xml'));
+      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cf20, 'Configuration.xml'), path.join(cfRoot, 'Configuration.xml'));
+      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cfe20, 'Configuration.xml'), path.join(cfeRoot, 'Configuration.xml'));
       const basePath = path.join(cfRoot, 'Catalogs', 'Номенклатура.xml');
       const extensionPath = path.join(cfeRoot, 'Catalogs', 'Номенклатура.xml');
       fs.copyFileSync(baseSource, basePath);
@@ -203,8 +203,8 @@ suite('Properties — стандартный реквизит заимствов
       const cfeRoot = path.join(tempRoot, 'cfe', 'EVOLC');
       fs.mkdirSync(path.join(cfRoot, 'Catalogs'), { recursive: true });
       fs.mkdirSync(path.join(cfeRoot, 'Catalogs'), { recursive: true });
-      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cf21, 'Configuration.xml'), path.join(cfRoot, 'Configuration.xml'));
-      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cfe21, 'Configuration.xml'), path.join(cfeRoot, 'Configuration.xml'));
+      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cf20, 'Configuration.xml'), path.join(cfRoot, 'Configuration.xml'));
+      fs.copyFileSync(path.join(EXAMPLE_GENERATIONS.cfe20, 'Configuration.xml'), path.join(cfeRoot, 'Configuration.xml'));
       fs.copyFileSync(baseSource, path.join(cfRoot, 'Catalogs', 'Номенклатура.xml'));
       const extensionPath = path.join(cfeRoot, 'Catalogs', 'Номенклатура.xml');
       fs.copyFileSync(extensionSource, extensionPath);

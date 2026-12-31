@@ -21,15 +21,15 @@ import {
 /**
  * Задача «порядок дочерних элементов в `<ChildObjects>` по виду владельца +
  * регистр `UTF-8` в XML-декларации» — часть T-1/T-2/T-17: снятие правил С
- * ЭТАЛОНА `example/` (полный корпус 2.20+2.21, cf и cfe/EVOLC) и независимая
+ * ЭТАЛОНА `example/` (полный базовый корпус 2.20, cf и cfe/EVOLC) и независимая
  * (не по хардкоженной строке golden-теста) проверка сгенерированных файлов
  * против него.
  *
  * `example/` не отслеживается git (см. CLAUDE.md) — на чистом клоне сьют
  * пропускается целиком (`this.skip()`), а не падает.
  */
-/** Число XML-файлов корпуса форка (cf 2.20 + cf 2.21 + cfe EVOLC), замер; падение ниже — потеря файлов. */
-const CORPUS_XML_FILES = 251;
+/** Число XML-файлов полного базового корпуса (cf 2.20 + cfe EVOLC), замер; падение ниже — потеря файлов. */
+const CORPUS_XML_FILES = 151;
 
 suite('ChildObjects: порядок и декларация — снятие правил с эталона example/ (T-1, T-2, T-17)', function () {
   suiteSetup(function () {
@@ -60,19 +60,16 @@ suite('ChildObjects: порядок и декларация — снятие п�
       });
     }
 
-    test('AccountingRegister: тонкая выборка (2 файла из РАЗНЫХ генераций/конфигураций), согласие полное', () => {
+    test('AccountingRegister: тонкая выборка (1 файл базового корпуса), согласие полное', () => {
       const files = scanOwnerFiles('AccountingRegister');
-      const relPaths = files.map((f) => path.relative(process.cwd(), f.filePath));
-      assert.strictEqual(files.length, 2, 'ожидалось РОВНО 2 файла в корпусе (см. отчёт задачи) — если больше, порог MIN_FILES_FOR_KIND можно поднять');
-      assert.ok(relPaths.some((p) => p.includes('2.20')), 'один файл обязан быть из генерации 2.20');
-      assert.ok(relPaths.some((p) => p.includes('2.21')), 'второй файл обязан быть из генерации 2.21');
+      assert.strictEqual(files.length, 1, 'ожидалось РОВНО 1 файл в полном базовом корпусе 2.20');
     });
 
     test('CalculationRegister: Recalculation в канон не входит, а в эталоне всегда последний — вставка в конец блока совпадает с выгрузкой платформы', () => {
       // Канон не задаёт места перерасчёта относительно Form/Template/Command (в корпусе форка у
       // регистров расчёта нет форм), поэтому resolveInsertOffset для него возвращает null и запись
-      // дописывается в конец <ChildObjects>. Это совпадает с эталоном: в обеих генерациях
-      // Начисления.xml перерасчёт — последний прямой ребёнок.
+      // дописывается в конец <ChildObjects>. Это совпадает с эталоном базового корпуса 2.20:
+      // в Начисления.xml перерасчёт — последний прямой ребёнок.
       const files = scanOwnerFiles('CalculationRegister');
       const withRecalculation = files.filter((f) => (f.tags ?? []).includes('Recalculation'));
       assert.ok(withRecalculation.length > 0, 'в корпусе форка регистр расчёта с перерасчётом обязан быть');
@@ -85,7 +82,7 @@ suite('ChildObjects: порядок и декларация — снятие п�
   });
 
   suite('T-2: XML-декларация — все файлы корпуса объявляют encoding="UTF-8", кроме заведомых артефактов', () => {
-    test('example/2.20 + example/2.21 (cf и cfe/EVOLC): 0 файлов с encoding, отличным от "UTF-8" (за исключением KNOWN_POLLUTED_FIXTURES)', function () {
+    test('example/2.20 (cf и cfe/EVOLC): 0 файлов с encoding, отличным от "UTF-8" (за исключением KNOWN_POLLUTED_FIXTURES)', function () {
       // Полный рекурсивный обход ~45k файлов корпуса (все .xml, включая формы/
       // макеты, не только объекты-владельцы) укладывается в единицы секунд
       // (см. типовой замер в typedFieldCorpus.ts), но превышает дефолтный
@@ -93,7 +90,7 @@ suite('ChildObjects: порядок и декларация — снятие п�
       // не нужна (обход детерминирован и полон).
       this.timeout(30000);
       const pollutedSet = new Set(KNOWN_POLLUTED_FIXTURES.map((p) => path.normalize(p)));
-      const allFiles = [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21, EXAMPLE_GENERATIONS.cfe21]
+      const allFiles = [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20]
         .flatMap((root) => listXmlFilesRecursive(root));
       assert.ok(allFiles.length >= CORPUS_XML_FILES, `корпус неожиданно мал (${String(allFiles.length)} xml-файлов) — похоже на неполный example/`);
 
@@ -155,7 +152,7 @@ suite('ChildObjects: порядок и декларация — снятие п�
         // платформы (#165), поэтому ослаблений нет.
         const sampleDeclarationLine = sample.xml.split('\n')[0];
 
-        const configRoot = newConfigRoot('2.21');
+        const configRoot = newConfigRoot('2.20');
         const result = new MetadataXmlCreator().addRootObject({ configRoot, kind, name: 'ТестСвязки' });
         assert.strictEqual(result.success, true, result.errors.join('; '));
         const generatedXmlPath = result.changedFiles.find((f) => f.endsWith('.xml') && !f.endsWith('Configuration.xml'));
@@ -173,7 +170,7 @@ suite('ChildObjects: порядок и декларация — снятие п�
     }
 
     test('Catalog: после добавления Attribute→TabularSection→Form→Template→Command сгенерированная последовательность — ПОДПОСЛЕДОВАТЕЛЬНОСТЬ канона из T-1 (не хардкод, а сверка с CANON_CHILD_ORDER)', () => {
-      const configRoot = newConfigRoot('2.21');
+      const configRoot = newConfigRoot('2.20');
       const creator = new MetadataXmlCreator();
       creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Тест' });
       const ownerXml = path.join(configRoot, 'Catalogs', 'Тест.xml');

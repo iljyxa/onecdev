@@ -29,7 +29,7 @@ function createFakeSecretStore(): SecretStore {
   };
 }
 
-const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.21/src/cf');
+const EXAMPLE_CF_21 = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 interface Harness {
   workspaceRoot: string;
@@ -38,7 +38,7 @@ interface Harness {
   dispose(): void;
 }
 
-/** Изолированная РЕАЛЬНАЯ копия example/2.21/src/cf — createObjectsFileForNode пишет файлы под workspaceRoot. */
+/** Изолированная РЕАЛЬНАЯ копия example/2.20/src/cf — createObjectsFileForNode пишет файлы под workspaceRoot. */
 function createHarness(): Harness {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-repo-units-'));
   const configRoot = path.join(workspaceRoot, 'src', 'cf');

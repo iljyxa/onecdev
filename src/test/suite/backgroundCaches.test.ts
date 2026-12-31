@@ -40,8 +40,8 @@ suite('Фоновые операции с выгрузкой', function () {
 
   test('пакеты двух конфигураций сохраняют порядок и связи внутри каждого дерева', async function () {
     skipWithoutCorpus(this);
-    fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), source, { recursive: true });
-    fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cfe/EVOLC'), target, { recursive: true });
+    fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), source, { recursive: true });
+    fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cfe/EVOLC'), target, { recursive: true });
     const entries = [{ kind: 'cf', rootPath: source }, { kind: 'cfe', rootPath: target }] as const;
     const { snapshots } = await prepareCaches(project, [...entries]);
     assert.deepStrictEqual([...snapshots.keys()], [source, target]);
@@ -85,7 +85,7 @@ suite('Фоновые операции с выгрузкой', function () {
 
   test('холодный и готовый кэши доступны к завершению подготовки дерева', async function () {
     skipWithoutCorpus(this);
-    fs.cpSync(path.resolve(__dirname, '../../../example/2.21/src/cf'), source, { recursive: true });
+    fs.cpSync(path.resolve(__dirname, '../../../example/2.20/src/cf'), source, { recursive: true });
     const entry = { rootPath: source, kind: 'cf' as const };
     let ticks = 0;
     const timer = setInterval(() => ticks++, 5);

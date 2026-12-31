@@ -65,8 +65,8 @@ suite('metadataXmlCreator', () => {
 
   test('наследует версию формата XML из текущей выгрузки', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-format-version-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
-    fs.writeFileSync(path.join(configRoot, 'ConfigDumpInfo.xml'), buildDumpInfoXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'ConfigDumpInfo.xml'), buildDumpInfoXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
@@ -91,14 +91,14 @@ suite('metadataXmlCreator', () => {
 
     for (const xmlPath of generatedXmlPaths) {
       const xml = fs.readFileSync(xmlPath, 'utf-8');
-      assert.ok(xml.includes('version="2.21"'), `${xmlPath} не содержит version="2.21"`);
+      assert.ok(xml.includes('version="2.20"'), `${xmlPath} не содержит version="2.20"`);
       assert.ok(!xml.includes('version="2.18"'), `${xmlPath} содержит устаревшую версию 2.18`);
     }
   });
 
   test('создаёт дочерний макет с выбранным типом и правильным файлом содержимого', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-template-types-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'DataProcessor', name: 'Обработка' }).success, true);
@@ -152,7 +152,7 @@ suite('metadataXmlCreator', () => {
 
   test('добавляет макет в корневый ChildObjects объекта после табличных частей', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-template-after-ts-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
@@ -180,7 +180,7 @@ suite('metadataXmlCreator', () => {
 
   test('повторная регистрация макета чинит вложенную запись и не перетирает содержимое', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-template-repair-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Catalog', name: 'Товары' }).success, true);
@@ -214,7 +214,7 @@ suite('metadataXmlCreator', () => {
 
   test('создаёт общий макет с выбранным типом', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-common-template-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     const result = creator.addRootObject({
@@ -233,7 +233,7 @@ suite('metadataXmlCreator', () => {
 
   test('создаёт файл текстового макета при ленивом открытии', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-open-text-template-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'DataProcessor', name: 'Обработка' }).success, true);
@@ -258,7 +258,7 @@ suite('metadataXmlCreator', () => {
 
   test('заполняет основной макет СКД отчёта при создании схемы компоновки', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-report-dcs-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Report', name: 'Продажи' }).success, true);
@@ -282,7 +282,7 @@ suite('metadataXmlCreator', () => {
 
   test('объявляет namespace xs для стандартных типов XDTO', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-xs-namespace-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Document', name: 'Заказ' }).success, true);
@@ -296,7 +296,7 @@ suite('metadataXmlCreator', () => {
 
   test('не добавляет <ChildObjects/> для объектов без дочерних элементов (SessionParameter, Constant, Style, и т.п.)', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-no-children-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
     const creator = new MetadataXmlCreator();
 
     // SessionParameter — самый частый кейс: ломает загрузку конфигурации,
@@ -313,7 +313,7 @@ suite('metadataXmlCreator', () => {
 
   test('создаёт InternalInfo для объектов и табличных частей по правилам meta-compile', () => {
     const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-internal-info-'));
-    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.21'), 'utf-8');
+    fs.writeFileSync(path.join(configRoot, 'Configuration.xml'), buildConfigXml('2.20'), 'utf-8');
 
     const creator = new MetadataXmlCreator();
     assert.strictEqual(creator.addRootObject({ configRoot, kind: 'Document', name: 'Заказ' }).success, true);
@@ -418,7 +418,7 @@ suite('metadataXmlCreator', () => {
     // getGeneratedPropertyKeys для number дописывает его впервые.
     assert.ok(nextXml.includes('<MarkNegatives>false</MarkNegatives>'));
     // RoundingMode не входит в состав реквизита: свойства нет ни у одного
-    // типизированного поля эталонных выгрузок example/2.20 и example/2.21.
+    // типизированного поля эталонной выгрузки example/2.20.
     assert.ok(!nextXml.includes('<RoundingMode>'));
     assert.ok(nextXml.includes('<FillChecking>ShowError</FillChecking>'));
     assert.ok(nextXml.includes('<DataHistory>DontUse</DataHistory>'));

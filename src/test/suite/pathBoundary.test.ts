@@ -6,7 +6,7 @@ import { isPathInsideConfigurationRoot, isPathInsideRoot } from '../../infra/fs/
 import { RepositoryService } from '../../infra/repository/RepositoryService';
 import { createTestProjectSecretStorage } from './support/projectSecrets';
 
-const EXAMPLE_CF_XML = path.resolve(__dirname, '../../../example/2.21/src/cf/Configuration.xml');
+const EXAMPLE_CF_XML = path.resolve(__dirname, '../../../example/2.20/src/cf/Configuration.xml');
 
 suite('PathKey.isPathInsideRoot — границы пути проекта (issue #234)', () => {
   test('корень и потомок принадлежат корню, сосед с общим префиксом — нет', () => {

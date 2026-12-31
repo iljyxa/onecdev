@@ -58,20 +58,20 @@ const CHILD_ROLES = ['Attribute', 'AddressingAttribute', 'Dimension', 'Resource'
 /**
  * Гейт эталонного корпуса: `example/` в `.gitignore`, на чистом клоне его нет —
  * такие тесты пропускаются, а не красят прогон. Проверка наличия — общая
- * (`support/corpus.ts`), здесь только требование «обе генерации формата»:
- * правило владелец×роль снимается с обеих, половина корпуса его не подтверждает.
+ * (`support/corpus.ts`), здесь требование полного базового корпуса 2.20 (cf + cfe):
+ * правило владелец×роль снимается с него целиком.
  * Проверки полноты корпуса ВНУТРИ тестов сохранены: корпус есть, но
  * подозрительно мал — падение.
  */
 function requireExampleCorpus(context: Mocha.Context): void {
-  skipWithoutCorpus(context, EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21);
+  skipWithoutCorpus(context, EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20);
 }
 
 /** Число типизированных полей корпуса форка (вместе с заимствованными полями расширения), замер. */
-const CORPUS_TYPED_FIELDS = 139;
+const CORPUS_TYPED_FIELDS = 76;
 
-/** Число неповреждённых объектов Catalogs/Documents/регистров корпуса форка, замер. */
-const CORPUS_VALIDATED_OBJECTS = 58;
+/** Число неповреждённых объектов Catalogs/Documents/регистров базового корпуса 2.20, замер. */
+const CORPUS_VALIDATED_OBJECTS = 36;
 
 suite('typedFieldOwnerRoleRules — страховка реестра: роли типизированного поля не расходятся с META_TYPES', () => {
   // `isTypedFieldRole` — type-predicate на union TypeAwarePropertyOwnerKind, но
@@ -139,7 +139,7 @@ suite('typedFieldOwnerRoleRules — GOLDEN A: идемпотентность н�
   });
 
   test('normalizeTypedFieldPropertiesAfterTypeChange(el, role, ownTypeInner, ownerKind) === el для дочерних полей корпуса', function () {
-    // Сам scanCorpusFields() занимает ~3.6с (полный обход example/2.20+2.21+cfe) —
+    // Сам scanCorpusFields() занимает ~3.6с (полный обход example/2.20: cf и cfe) —
     // дольше дефолтного мокка-таймаута 2с. Как и соседний тест на валидацию
     // корпуса — увеличиваем таймаут, а не ослабляем выборку (инвариант проверен
     // на всех 14 630 полях корпуса за ~195мс, см. бриф).
@@ -182,7 +182,7 @@ suite('typedFieldOwnerRoleRules — GOLDEN A: идемпотентность н�
 
   test('normalizeTypedFieldPropertiesAfterTypeChange идемпотентна для Constant/CommonAttribute (self-owning роль)', () => {
     let checked = 0;
-    for (const generation of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21]) {
+    for (const generation of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20]) {
       for (const [folder, kind] of [['Constants', 'Constant'], ['CommonAttributes', 'CommonAttribute']] as const) {
         const dir = path.join(generation, folder);
         if (!fs.existsSync(dir)) {
@@ -285,9 +285,8 @@ suite('typedFieldOwnerRoleRules — матрица владелец×роль: �
     }
 
     assert.deepStrictEqual(intermediate, [], `найдены промежуточные доли — правило снято неверно:\n${intermediate.join('\n')}`);
-    // Замер на корпусе форка: пары с выборкой ≥ 3 полей — справочник и документ (реквизит, колонка),
-    // регистры сведений и накопления (измерение, ресурс).
-    assert.ok(comparedGroups >= 8, `сверено слишком мало пар владелец×роль: ${String(comparedGroups)}`);
+    // Замер на базовом корпусе 2.20: 7 пар владелец×роль с выборкой ≥ 3 полей.
+    assert.ok(comparedGroups >= 7, `сверено слишком мало пар владелец×роль: ${String(comparedGroups)}`);
   });
 
   test('getGeneratedPropertyKeys(role, ownerKind, typeInner) ⊆ getMemberPropertyKeys(role, ownerKind) для всех владельцев, ролей и типов', () => {
@@ -572,7 +571,7 @@ suite('typedFieldOwnerRoleRules — GOLDEN B: реальная смена тип
   test('EVOLC Catalogs/Контрагенты.КПП (заимствованный реквизит расширения): меняется только <Type>, owner-свойства не дописываются (#114)', () => {
     // Платформа выгружает заимствованное поле усечённо (ObjectBelonging/Name/Comment/
     // ExtendedConfigurationObject/Type); полный owner×role-состав ему не положен.
-    const xmlPath = copyExampleObjectToTmp(path.join(EXAMPLE_GENERATIONS.cf21, '../cfe/EVOLC/Catalogs/Контрагенты.xml'), 'Catalogs');
+    const xmlPath = copyExampleObjectToTmp(path.join(EXAMPLE_GENERATIONS.cfe20, 'Catalogs/Контрагенты.xml'), 'Catalogs');
     const before = fs.readFileSync(xmlPath, 'utf-8');
     const oldType = /<Name>КПП<\/Name>[\s\S]*?<Type>(\r?\n)([\s\S]*?)\r?\n(\t*)<\/Type>/.exec(before);
     assert.ok(oldType, 'в фикстуре ожидается реквизит КПП с развёрнутым <Type>');
@@ -922,7 +921,7 @@ suite('typedFieldOwnerRoleRules — validate_metadata: критерий property
     const service = new MetadataValidationService();
     let checked = 0;
     const folders = ['Catalogs', 'Documents', 'InformationRegisters', 'AccumulationRegisters', 'AccountingRegisters'];
-    for (const generation of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cf21]) {
+    for (const generation of [EXAMPLE_GENERATIONS.cf20, EXAMPLE_GENERATIONS.cfe20]) {
       for (const folder of folders) {
         const dir = path.join(generation, folder);
         if (!fs.existsSync(dir)) {
@@ -1128,7 +1127,7 @@ function writeMinimalCatalogWithColumn(): string {
   fs.mkdirSync(dir, { recursive: true });
   const xmlPath = path.join(dir, 'Тест.xml');
   fs.writeFileSync(xmlPath, [
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
     '\t<Catalog uuid="70000000-0000-0000-0000-000000000000">',
     '\t\t<Properties>',
     '\t\t\t<Name>Тест</Name>',
@@ -1163,7 +1162,7 @@ function writeRootTypeTargetXml(targetKind: 'SessionParameter' | 'DefinedType'):
   fs.mkdirSync(dir, { recursive: true });
   const xmlPath = path.join(dir, 'Параметр.xml');
   fs.writeFileSync(xmlPath, [
-    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.21">',
+    '<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">',
     `\t<${targetKind} uuid="80000000-0000-0000-0000-000000000000">`,
     '\t\t<Properties>',
     '\t\t\t<Name>Параметр</Name>',
@@ -1183,7 +1182,7 @@ function makeRootObjectForOwnerRulesTest(kind: MetaKind): { configRoot: string; 
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onecdev-ownerrules-'));
   fs.writeFileSync(
     path.join(configRoot, 'Configuration.xml'),
-    '<?xml version="1.0" encoding="utf-8"?>\n<MetaDataObject version="2.21">\n\t<Configuration>\n\t\t<Properties>\n\t\t\t<Name>Тест</Name>\n\t\t\t<Synonym/>\n\t\t</Properties>\n\t\t<ChildObjects/>\n\t</Configuration>\n</MetaDataObject>',
+    '<?xml version="1.0" encoding="utf-8"?>\n<MetaDataObject version="2.20">\n\t<Configuration>\n\t\t<Properties>\n\t\t\t<Name>Тест</Name>\n\t\t\t<Synonym/>\n\t\t</Properties>\n\t\t<ChildObjects/>\n\t</Configuration>\n</MetaDataObject>',
     'utf-8'
   );
   const result = new MetadataXmlCreator().addRootObject({ configRoot, kind, name: 'Р' });

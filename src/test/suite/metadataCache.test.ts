@@ -16,7 +16,7 @@ import { parseConfigXml } from '../../infra/xml';
 import { MetadataXmlCreator } from '../../infra/xml/MetadataXmlCreator';
 import { EXAMPLE_GENERATIONS, skipWithoutCorpus } from './support/corpus';
 
-const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.21/src/cfe');
+const EXAMPLE_CFE_ROOT = path.resolve(__dirname, '../../../example/2.20/src/cfe');
 const EXAMPLE_CF = path.resolve(__dirname, '../../../example/2.20/src/cf');
 
 function findFirstCfeRoot(): string | null {
@@ -42,10 +42,13 @@ suite('MetadataCache', () => {
     skipWithoutCorpus(this);
   });
 
-  for (const [generation, rootPath] of Object.entries(EXAMPLE_GENERATIONS)) {
+  for (const [generation, rootPath] of [
+    ['cf20', EXAMPLE_GENERATIONS.cf20],
+    ['cfe20', EXAMPLE_GENERATIONS.cfe20],
+  ] as const) {
     test(`Компактный снимок восстанавливает исходное дерево ${generation}`, function () {
       skipWithoutCorpus(this, path.join(rootPath, 'Configuration.xml'));
-      const entry: ConfigEntry = { rootPath, kind: generation === 'cfe21' ? 'cfe' : 'cf' };
+      const entry: ConfigEntry = { rootPath, kind: generation === 'cfe20' ? 'cfe' : 'cf' };
       const configXml = path.join(rootPath, 'Configuration.xml');
       const scope = buildMetadataCacheScopeKey(entry, parseConfigXml(configXml));
       const snapshot = buildMetadataCacheSnapshot(scope, entry);
@@ -78,7 +81,7 @@ suite('MetadataCache', () => {
   }
 
   test('Для объектов с плоским XML Git-декорация учитывает XML и каталог объекта', function () {
-    // Проверяем инвариант на любой доступной конфигурации: либо CFE из example/2.21/src/cfe,
+    // Проверяем инвариант на любой доступной конфигурации: либо CFE из example/2.20/src/cfe,
     // либо CF из example/2.20/src/cf — оба сценария содержат плоские XML объекты с боковым каталогом.
     const cfeRoot = findFirstCfeRoot();
     const entry: ConfigEntry = cfeRoot
