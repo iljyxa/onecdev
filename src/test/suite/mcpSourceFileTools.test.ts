@@ -366,7 +366,7 @@ suite('MCP-инструменты файлов исходных метаданн
       const filePath = path.join(CF_ROOT, 'Configuration.xml');
       const expected = expectedFixtureFile(filePath);
       assert.strictEqual(expected.hasBom, true);
-      assert.strictEqual(expected.lines.length, 355);
+      assert.strictEqual(expected.lines.length, 341);
 
       const read = await callOk<ReadJson>(READ_TOOL, {
         path: 'Конфигурация',
@@ -383,7 +383,7 @@ suite('MCP-инструменты файлов исходных метаданн
       assert.strictEqual(read.sizeBytes, expected.bytes.length);
       assert.strictEqual(read.hasBom, true);
       assert.strictEqual(read.eol, 'crlf');
-      assert.strictEqual(read.totalLines, 355);
+      assert.strictEqual(read.totalLines, 341);
       assert.strictEqual(read.offset, 10);
       assert.strictEqual(read.limit, 5);
       assert.strictEqual(read.returnedLines, 5);
@@ -445,7 +445,7 @@ suite('MCP-инструменты файлов исходных метаданн
       assert.strictEqual(descriptor.relativePath, 'Catalogs/Контрагенты/Forms/ФормаЭлемента.xml');
       assert.strictEqual(descriptor.fileKind, 'formDescriptor');
       assert.strictEqual(descriptor.content, expectedDescriptor.text);
-      assert.strictEqual(descriptor.totalLines, 22);
+      assert.strictEqual(descriptor.totalLines, 21);
       assert.strictEqual(descriptor.hasBom, true);
       assert.strictEqual(descriptor.eol, 'crlf');
       assert.strictEqual(descriptor.truncated, false);
@@ -459,7 +459,7 @@ suite('MCP-инструменты файлов исходных метаданн
       assert.strictEqual(body.relativePath, 'Catalogs/Контрагенты/Forms/ФормаЭлемента/Ext/Form.xml');
       assert.strictEqual(body.fileKind, 'formBody');
       assert.strictEqual(body.content, expectedBody.text);
-      assert.strictEqual(body.totalLines, 108);
+      assert.strictEqual(body.totalLines, 99);
       assert.notStrictEqual(body.content, expectedFixtureFile(ownerPath).text);
     });
 
