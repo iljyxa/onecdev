@@ -1,3 +1,4 @@
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { SupportMode } from '../../../infra/support/SupportInfoService';
 import { supportLockedReasonOf } from '../../support/supportLockReason';
@@ -21,8 +22,24 @@ export function registerFormToolsCommands(
     }),
     vscode.commands.registerCommand('onecdev.form.remove', async (node: MetadataNode | undefined) => {
       await removeForm(node, services);
+    }),
+    vscode.commands.registerCommand('onecdev.form.editor', async (node: MetadataNode | undefined) => {
+      await openFormEditor(node, services);
     })
   );
+}
+
+async function openFormEditor(node: MetadataNode | undefined, services: CommandServices): Promise<void> {
+  const formPath = await resolveFormBodyForCommand(node, services);
+  if (!formPath) {
+    return;
+  }
+  const label = node?.textLabel ?? path.basename(path.dirname(path.dirname(formPath)));
+  try {
+    services.formEditorViewProvider.show(label, formPath);
+  } catch (error) {
+    await failCommand(services, 'Не удалось открыть редактор формы', error);
+  }
 }
 
 /**

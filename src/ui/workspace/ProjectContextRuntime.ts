@@ -150,6 +150,7 @@ type SharedServiceKey =
   | 'repositoryCommitViewProvider'
   | 'formatStringViewProvider'
   | 'mxlEditorViewProvider'
+  | 'formEditorViewProvider'
   | 'queryBuilderViewProvider'
   | 'skdEditorViewProvider'
   | 'repositoryHistoryViewProvider'

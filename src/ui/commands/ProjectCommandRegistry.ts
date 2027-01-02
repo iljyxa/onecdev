@@ -213,6 +213,7 @@ const UNSCOPED_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.formMenu.metadata.validate',
   'onecdev.formMenu.form.info',
   'onecdev.formMenu.form.validate',
+  'onecdev.formMenu.form.editor',
 ]);
 
 const ALWAYS_PROMPT_COMMANDS: ReadonlySet<string> = new Set([

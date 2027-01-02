@@ -30,7 +30,7 @@ export function emitCommands(lines: string[], cmds: readonly FormCommandDefiniti
       lines.push(`${inner}</Picture>`);
     }
     if (cmd.action) {
-      lines.push(`${inner}<Action>${escapeXml(cmd.action)}</Action>`);
+      lines.push(buildActionXml(inner, cmd.action));
     }
     const representation = (cmd as { representation?: string }).representation;
     if (representation) {
@@ -39,6 +39,12 @@ export function emitCommands(lines: string[], cmds: readonly FormCommandDefiniti
     lines.push(`${indent}\t</Command>`);
   }
   lines.push(`${indent}</Commands>`);
+}
+
+/** Каноническая запись действия команды: необязательный callType и обработчик. */
+export function buildActionXml(indent: string, handler: string, callType?: string): string {
+  const callTypeAttr = callType ? ` callType="${escapeXml(callType)}"` : '';
+  return `${indent}<Action${callTypeAttr}>${escapeXml(handler)}</Action>`;
 }
 
 // ─── Legacy edit helper (используется FormEditService) ──────────────────────
@@ -56,10 +62,10 @@ export function buildCommandXml(cmd: FormCommandDefinition, indent: string, id: 
   }
   if (cmd.actions?.length) {
     for (const action of cmd.actions) {
-      lines.push(`${inner}<Action${action.callType ? ` callType="${escapeXml(action.callType)}"` : ''}>${escapeXml(action.handler)}</Action>`);
+      lines.push(buildActionXml(inner, action.handler, action.callType));
     }
   } else {
-    lines.push(`${inner}<Action${cmd.callType ? ` callType="${escapeXml(cmd.callType)}"` : ''}>${escapeXml(cmd.action ?? `${cmd.name}Обработка`)}</Action>`);
+    lines.push(buildActionXml(inner, cmd.action ?? `${cmd.name}Обработка`, cmd.callType));
   }
   lines.push(`${indent}</Command>`);
   return lines.join('\n');

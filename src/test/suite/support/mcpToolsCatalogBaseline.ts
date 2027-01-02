@@ -72,6 +72,7 @@ export function createCatalogBaselineServices(overrides: Partial<CommandServices
     reloadEntries: () => undefined,
     propertiesViewProvider: { handleMetadataRemoved: () => undefined } as never,
     subsystemEditorViewProvider: { handleMetadataRemoved: () => undefined } as never,
+    formEditorViewProvider: { show: () => undefined } as never,
     outputChannel: { appendLine: () => undefined } as unknown as vscode.OutputChannel,
     supportService: undefined,
     repositoryService: { isEditRestricted: () => false } as never,

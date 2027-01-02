@@ -9,6 +9,7 @@ import { resolveFormatRuleset } from '../../format/formatRegistry';
 import { buildLocalizedTag, createIdAllocator } from '../FormShared';
 import type { FormAttributeDefinition, FormDefinition, FormElementDefinition } from '../types';
 import {
+  buildEventXml,
   emitType,
   escapeXml,
   isPlainObject,
@@ -150,7 +151,7 @@ export function buildFormXmlFromDefinition(
     }
     lines.push('\t<Events>');
     for (const [name, handler] of sortFormEvents(Object.entries(defn.events))) {
-      lines.push(`\t\t<Event name="${escapeXml(name)}">${escapeXml(handler)}</Event>`);
+      lines.push(buildEventXml('\t\t', { name, handler }));
     }
     lines.push('\t</Events>');
   }
@@ -298,17 +299,30 @@ function isObjectLikeType(t: string): boolean {
   return objectSuffixes.some((s) => t.startsWith(s + '.')) || recordSetPrefixes.some((s) => t.startsWith(s + '.'));
 }
 
+export function buildParameterXml(
+  indent: string,
+  param: { readonly name: string; readonly type?: string; readonly key?: boolean },
+): string {
+  const lines: string[] = [];
+  lines.push(`${indent}<Parameter name="${escapeXml(param.name)}">`);
+  const inner = `${indent}\t`;
+  emitType(lines, param.type ?? '', inner);
+  if (param.key === true) {
+    lines.push(`${inner}<KeyParameter>true</KeyParameter>`);
+  }
+  lines.push(`${indent}</Parameter>`);
+  return lines.join('\n');
+}
+
 function emitParameters(lines: string[], params: readonly Record<string, unknown>[] | undefined, indent: string): void {
   if (!params || params.length === 0) {return;}
   lines.push(`${indent}<Parameters>`);
   for (const param of params) {
-    lines.push(`${indent}\t<Parameter name="${escapeXml(xmlStr(param.name))}">`);
-    const inner = `${indent}\t\t`;
-    emitType(lines, xmlStr(param.type), inner);
-    if (param.key === true) {
-      lines.push(`${inner}<KeyParameter>true</KeyParameter>`);
-    }
-    lines.push(`${indent}\t</Parameter>`);
+    lines.push(buildParameterXml(`${indent}\t`, {
+      name: xmlStr(param.name),
+      type: xmlStr(param.type),
+      key: param.key === true,
+    }));
   }
   lines.push(`${indent}</Parameters>`);
 }

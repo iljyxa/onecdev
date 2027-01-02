@@ -48,6 +48,13 @@ export interface FormMcpHarnessOptions {
   readonly supportMode?: SupportMode;
   /** Стаб хранилища: `true` — объект не захвачен (`isEditRestricted`). */
   readonly repositoryRestricted?: boolean;
+  /** Искусственная ошибка открытия визуального редактора формы. */
+  readonly formEditorShowError?: string;
+}
+
+export interface FormEditorOpenCall {
+  readonly label: string;
+  readonly formPath: string;
 }
 
 export interface FormMcpHarness {
@@ -70,6 +77,8 @@ export interface FormMcpHarness {
    * не по чему.
    */
   readonly logLines: string[];
+  /** Вызовы `formEditorViewProvider.show` из команды `onecdev.form.editor`. */
+  readonly formEditorOpens: FormEditorOpenCall[];
   call(tool: string, args: Record<string, unknown>): Promise<CallToolResult>;
   dispose(): void;
 }
@@ -83,6 +92,7 @@ export function createFormMcpHarnessOverEntry(entry: ConfigEntry, options: FormM
   const supportQueries: string[] = [];
   const repositoryQueries: string[] = [];
   const logLines: string[] = [];
+  const formEditorOpens: FormEditorOpenCall[] = [];
   const supportMode = options.supportMode;
   const services = {
     treeProvider,
@@ -115,6 +125,14 @@ export function createFormMcpHarnessOverEntry(entry: ConfigEntry, options: FormM
     markChangedConfigurationByFiles: (files: string[]) => { postMutation.markChanged.push([...files]); },
     refreshActionsView: () => { postMutation.refreshActionsView += 1; },
     outputChannel: { appendLine: (line: string) => { logLines.push(line); } },
+    formEditorViewProvider: {
+      show: (label: string, formPath: string) => {
+        if (options.formEditorShowError !== undefined) {
+          throw new Error(options.formEditorShowError);
+        }
+        formEditorOpens.push({ label, formPath });
+      },
+    },
   } as unknown as McpCommandServices;
 
   const gate = new McpMutationGate(services);
@@ -136,6 +154,7 @@ export function createFormMcpHarnessOverEntry(entry: ConfigEntry, options: FormM
     supportQueries,
     repositoryQueries,
     logLines,
+    formEditorOpens,
     call: async (tool, args) => {
       const handler = handlers.get(tool);
       if (!handler) {

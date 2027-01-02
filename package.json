@@ -274,6 +274,10 @@
         "title": "Форма: валидировать"
       },
       {
+        "command": "onecdev.formMenu.form.editor",
+        "title": "Визуальный редактор формы"
+      },
+      {
         "command": "onecdev.refresh",
         "title": "Обновить",
         "icon": "$(refresh)"
@@ -484,6 +488,11 @@
         "command": "onecdev.form.remove",
         "title": "Форма: удалить",
         "icon": "$(trash)"
+      },
+      {
+        "command": "onecdev.form.editor",
+        "title": "Форма: визуальный редактор",
+        "icon": "$(window)"
       },
       {
         "command": "onecdev.configureEnvironment",
@@ -816,6 +825,11 @@
           "group": "1_open@2"
         },
         {
+          "command": "onecdev.formMenu.form.editor",
+          "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.form.editor",
+          "group": "1_open@3"
+        },
+        {
           "command": "onecdev.formMenu.addMetadata",
           "when": "webviewId == 'onecdevUniversal' && onecdevFormMenuNodeId && onecdev.formMenu.addMetadata",
           "group": "2_edit@1"
@@ -981,6 +995,10 @@
         },
         {
           "command": "onecdev.formMenu.form.validate",
+          "when": "false"
+        },
+        {
+          "command": "onecdev.formMenu.form.editor",
           "when": "false"
         },
         {

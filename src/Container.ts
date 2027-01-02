@@ -27,6 +27,7 @@ import { LspManager } from './lsp/LspManager';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
 import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
 import { MxlEditorViewProvider, type MxlEditorProjectServices } from './ui/views/mxl/MxlEditorViewProvider';
+import { FormEditorViewProvider } from './ui/views/formEditor/FormEditorViewProvider';
 import { QueryBuilderViewProvider } from './ui/views/queryBuilder/QueryBuilderViewProvider';
 import { SkdEditorViewProvider } from './ui/views/skd/SkdEditorViewProvider';
 import { QueryMetadataService } from './infra/query/QueryMetadataService';
@@ -99,6 +100,7 @@ export class Container {
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
   private formatStringViewProvider!: FormatStringViewProvider;
   private mxlEditorViewProvider: MxlEditorViewProvider | undefined;
+  private formEditorViewProvider!: FormEditorViewProvider;
   private queryBuilderViewProvider!: QueryBuilderViewProvider;
   private skdEditorViewProvider!: SkdEditorViewProvider;
   private repositoryHistoryViewProvider!: RepositoryHistoryViewProvider;
@@ -644,6 +646,7 @@ export class Container {
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
       formatStringViewProvider: this.formatStringViewProvider,
       mxlEditorViewProvider: this.mxlEditorViewProvider,
+      formEditorViewProvider: this.formEditorViewProvider,
       queryBuilderViewProvider: this.queryBuilderViewProvider,
       skdEditorViewProvider: this.skdEditorViewProvider,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
@@ -800,6 +803,14 @@ export class Container {
       afterMutation: (changedFiles) => this.afterMxlMutation(runtime, changedFiles),
     });
     this.context.subscriptions.push(this.mxlEditorViewProvider);
+    this.formEditorViewProvider = new FormEditorViewProvider(
+      runtime.supportService,
+      runtime.repositoryService,
+      this.context.extensionUri,
+      this.outputChannel,
+      (changedFiles) => this.afterSubsystemContentMutation(runtime, [...changedFiles], refreshProperties)
+    );
+    this.context.subscriptions.push(this.formEditorViewProvider);
     this.queryBuilderViewProvider = new QueryBuilderViewProvider(
       this.context.extensionUri,
       new QueryMetadataService()
