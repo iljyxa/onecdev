@@ -36,7 +36,7 @@ export function registerSourceFileTools(server: McpServer, deps: McpRegistration
     'onecdev_read_metadata_file',
     {
       title: 'Чтение файла исходных метаданных',
-      description: 'Читает сырой текст файла исходных метаданных по каноническому path. Укажи ровно одно: fileKind или relativePath (из onecdev_list_metadata_files). Пагинация offset/limit; возвращает размер, BOM, EOL, усечение. .bsl и бинарные файлы не читаются.',
+      description: 'Читает текст файла метаданных по path: ровно одно из fileKind/relativePath (из onecdev_list_metadata_files), offset/limit; размер, BOM, EOL, усечение; .bsl и бинарные нельзя.',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

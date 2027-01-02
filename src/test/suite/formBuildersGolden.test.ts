@@ -3,28 +3,73 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { formatNewExportText } from '../../infra/fs/NewExportFile';
 import {
+  buildAttributeXml,
   buildFormXmlFromDefinition,
   withCollectedWarnings,
 } from '../../infra/xml/form/FormBuilders';
 import type { FormDefinition } from '../../infra/xml/form/types';
 
+type PlatformFormId = 'minimal' | 'empty' | 'attributes' | 'commands' | 'elements';
+
+const PLATFORM_FORMS: Record<PlatformFormId, string> = {
+  minimal: 'Эталон58Форма1',
+  empty: 'Эталон58Форма2',
+  attributes: 'Эталон58Форма3',
+  commands: 'Эталон427Команды',
+  elements: 'Эталон427Элементы',
+};
+
 /**
- * Form.xml получены на 8.3.27.2342: новые общие формы в копии CF 2.20,
- * построение тела по определениям ниже, затем ibcmd import/export. Платформа
- * дописывает пустые Attributes и параметры DynamicList по умолчанию.
+ * Form.xml получены на 8.3.27 (выгрузки 8.3.27.1606 и 8.3.27.2342 совпали
+ * побайтно): новые общие формы в копии CF 2.20, построение тела по
+ * определениям ниже, затем импорт/выгрузка платформой. Для «команды» в
+ * временную копию добавлена ОбщаяКартинка.Печать (в example/ её нет).
+ * Платформа дописывает пустые Attributes, канонизирует DynamicList, а для
+ * сложной формы ещё и недостающие по умолчанию companion-элементы/свойства —
+ * они перечислены точечными заменами ниже.
  */
-function assertPlatformForm20(actual: string, index: 1 | 2 | 3): void {
+function assertPlatformForm20(actual: string, id: PlatformFormId): void {
   const fixture = path.resolve(__dirname, '../../../src/test/fixtures/platform-golden-220/CommonForms',
-    `Эталон58Форма${String(index)}/Ext/Form.xml`);
+    `${PLATFORM_FORMS[id]}/Ext/Form.xml`);
   let canonical = formatNewExportText(fixture, actual);
-  if (index === 3) {
-    canonical = canonical.replace('\t<AutoTitle>false</AutoTitle>\r\n',
-      '\t<AutoTitle>false</AutoTitle>\r\n\t<UseForFoldersAndItems>Items</UseForFoldersAndItems>\r\n');
-    canonical = canonical.replace('\t\t\t\t<MainTable>Справочник.Контрагенты</MainTable>\r\n', '');
-    canonical = canonical.replace('\t\t\t\t<DynamicDataRead>true</DynamicDataRead>\r\n',
-      '\t\t\t\t<DynamicDataRead>true</DynamicDataRead>\r\n\t\t\t\t<MainTable>Catalog.Контрагенты</MainTable>\r\n\t\t\t\t<ListSettings/>\r\n');
-  } else {
-    canonical = canonical.replace('</Form>', '\t<Attributes/>\r\n</Form>');
+  if (id === 'elements') {
+    canonical = canonical.replace('\t\t\t<Representation>WeakSeparation</Representation>\r\n', '');
+    canonical = canonical.replace(
+      '\t\t\t\t\t<TitleLocation>Right</TitleLocation>\r\n\t\t\t\t\t<ContextMenu name="АктивностьКонтекстноеМеню"',
+      '\t\t\t\t\t<TitleLocation>Right</TitleLocation>\r\n\t\t\t\t\t<CheckBoxType>Auto</CheckBoxType>\r\n\t\t\t\t\t<ContextMenu name="АктивностьКонтекстноеМеню"');
+    canonical = canonical.replace(
+      '\t\t\t<DataPath>Таблица</DataPath>\r\n\t\t\t<ChangeRowSet>true</ChangeRowSet>\r\n\t\t\t<CommandBarLocation>Top</CommandBarLocation>\r\n',
+      '\t\t\t<CommandBarLocation>Top</CommandBarLocation>\r\n\t\t\t<DataPath>Таблица</DataPath>\r\n\t\t\t<RowFilter xsi:nil="true"/>\r\n');
+    canonical = canonical.replace(
+      '\t\t\t<AutoCommandBar name="ТаблицаКоманднаяПанель" id="31"/>\r\n',
+      '\t\t\t<AutoCommandBar name="ТаблицаКоманднаяПанель" id="31"/>\r\n'
+      + '\t\t\t<ExtendedTooltip name="ТаблицаРасширеннаяПодсказка" id="47"/>\r\n');
+    canonical = canonical.replace(
+      '\t\t\t<SearchStringAddition name="ТаблицаСтрокаПоиска" id="32"/>\r\n'
+      + '\t\t\t<ViewStatusAddition name="ТаблицаСостояниеПросмотра" id="33"/>\r\n'
+      + '\t\t\t<SearchControlAddition name="ТаблицаУправлениеПоиском" id="34"/>\r\n',
+      '\t\t\t<SearchStringAddition name="ТаблицаСтрокаПоиска" id="32">\r\n'
+      + '\t\t\t\t<AdditionSource>\r\n\t\t\t\t\t<Item>Таблица</Item>\r\n\t\t\t\t\t<Type>SearchStringRepresentation</Type>\r\n\t\t\t\t</AdditionSource>\r\n'
+      + '\t\t\t\t<ContextMenu name="ТаблицаСтрокаПоискаКонтекстноеМеню" id="48"/>\r\n'
+      + '\t\t\t\t<ExtendedTooltip name="ТаблицаСтрокаПоискаРасширеннаяПодсказка" id="49"/>\r\n'
+      + '\t\t\t</SearchStringAddition>\r\n'
+      + '\t\t\t<ViewStatusAddition name="ТаблицаСостояниеПросмотра" id="33">\r\n'
+      + '\t\t\t\t<AdditionSource>\r\n\t\t\t\t\t<Item>Таблица</Item>\r\n\t\t\t\t\t<Type>ViewStatusRepresentation</Type>\r\n\t\t\t\t</AdditionSource>\r\n'
+      + '\t\t\t\t<ContextMenu name="ТаблицаСостояниеПросмотраКонтекстноеМеню" id="50"/>\r\n'
+      + '\t\t\t\t<ExtendedTooltip name="ТаблицаСостояниеПросмотраРасширеннаяПодсказка" id="51"/>\r\n'
+      + '\t\t\t</ViewStatusAddition>\r\n'
+      + '\t\t\t<SearchControlAddition name="ТаблицаУправлениеПоиском" id="34">\r\n'
+      + '\t\t\t\t<AdditionSource>\r\n\t\t\t\t\t<Item>Таблица</Item>\r\n\t\t\t\t\t<Type>SearchControl</Type>\r\n\t\t\t\t</AdditionSource>\r\n'
+      + '\t\t\t\t<ContextMenu name="ТаблицаУправлениеПоискомКонтекстноеМеню" id="52"/>\r\n'
+      + '\t\t\t\t<ExtendedTooltip name="ТаблицаУправлениеПоискомРасширеннаяПодсказка" id="53"/>\r\n'
+      + '\t\t\t</SearchControlAddition>\r\n');
+    canonical = canonical.replace(
+      '\t\t<CommandBar name="ПанельКоманд" id="41">\r\n',
+      '\t\t<CommandBar name="ПанельКоманд" id="41">\r\n'
+      + '\t\t\t<ExtendedTooltip name="ПанельКомандРасширеннаяПодсказка" id="54"/>\r\n');
+    canonical = canonical.replace(
+      '\t\t\t</Title>\r\n\t\t\t<ChildItems>\r\n\t\t\t\t<Button name="Печать"',
+      '\t\t\t</Title>\r\n\t\t\t<ExtendedTooltip name="ЕщёМенюРасширеннаяПодсказка" id="55"/>\r\n\t\t\t<ChildItems>\r\n\t\t\t\t<Button name="Печать"');
   }
   assert.strictEqual(canonical, fs.readFileSync(fixture, 'utf8'));
 }
@@ -70,12 +115,13 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t</Title>\n' +
       '\t<AutoTitle>false</AutoTitle>\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
+      '\t<Attributes/>\n' +
       '</Form>\n';
     const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
     if (version === '2.20') {
-      assertPlatformForm20(actual, 1);
+      assertPlatformForm20(actual, 'minimal');
     }
   });
   }
@@ -91,12 +137,13 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.21">\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
+      '\t<Attributes/>\n' +
       '</Form>\n';
     const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
     if (version === '2.20') {
-      assertPlatformForm20(actual, 2);
+      assertPlatformForm20(actual, 'empty');
     }
   });
   }
@@ -139,6 +186,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t</v8:item>\n' +
       '\t</Title>\n' +
       '\t<AutoTitle>false</AutoTitle>\n' +
+      '\t<UseForFoldersAndItems>Items</UseForFoldersAndItems>\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
       '\t<Attributes>\n' +
       '\t\t<Attribute name="Объект" id="1">\n' +
@@ -243,9 +291,10 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t\t\t<v8:Type>cfg:DynamicList</v8:Type>\n' +
       '\t\t\t</Type>\n' +
       '\t\t\t<Settings xsi:type="DynamicList">\n' +
-      '\t\t\t\t<MainTable>Справочник.Контрагенты</MainTable>\n' +
       '\t\t\t\t<ManualQuery>false</ManualQuery>\n' +
       '\t\t\t\t<DynamicDataRead>true</DynamicDataRead>\n' +
+      '\t\t\t\t<MainTable>Catalog.Контрагенты</MainTable>\n' +
+      '\t\t\t\t<ListSettings/>\n' +
       '\t\t\t</Settings>\n' +
       '\t\t</Attribute>\n' +
       '\t</Attributes>\n' +
@@ -254,7 +303,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
 
     assert.strictEqual(actual, expected);
     if (version === '2.20') {
-      assertPlatformForm20(actual, 3);
+      assertPlatformForm20(actual, 'attributes');
     }
   });
   }
@@ -291,10 +340,11 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t<AutoTitle>false</AutoTitle>\n' +
       '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>\n' +
       '\t<Events>\n' +
-      '\t\t<Event name="OnCreateAtServer">ПриСозданииНаСервере</Event>\n' +
       '\t\t<Event name="OnOpen">ПриОткрытии</Event>\n' +
       '\t\t<Event name="BeforeClose">ПередЗакрытием</Event>\n' +
+      '\t\t<Event name="OnCreateAtServer">ПриСозданииНаСервере</Event>\n' +
       '\t</Events>\n' +
+      '\t<Attributes/>\n' +
       '\t<Commands>\n' +
       '\t\t<Command name="ЗаписатьИЗакрыть" id="1">\n' +
       '\t\t\t<Title>\n' +
@@ -303,8 +353,8 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t\t\t\t<v8:content>Записать и закрыть</v8:content>\n' +
       '\t\t\t\t</v8:item>\n' +
       '\t\t\t</Title>\n' +
-      '\t\t\t<Action>ЗаписатьИЗакрытьОбработка</Action>\n' +
       '\t\t\t<Shortcut>Ctrl+Enter</Shortcut>\n' +
+      '\t\t\t<Action>ЗаписатьИЗакрытьОбработка</Action>\n' +
       '\t\t</Command>\n' +
       '\t\t<Command name="Печать" id="2">\n' +
       '\t\t\t<Title>\n' +
@@ -314,7 +364,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       '\t\t\t\t</v8:item>\n' +
       '\t\t\t</Title>\n' +
       '\t\t\t<Picture>\n' +
-      '\t\t\t\t<xr:Ref>ОбщаяКартинка.Печать</xr:Ref>\n' +
+      '\t\t\t\t<xr:Ref>CommonPicture.Печать</xr:Ref>\n' +
       '\t\t\t\t<xr:LoadTransparent>true</xr:LoadTransparent>\n' +
       '\t\t\t</Picture>\n' +
       '\t\t</Command>\n' +
@@ -331,6 +381,9 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     const expected = version === '2.20' ? downgradeHeaderFrom21(expected21) : expected21;
 
     assert.strictEqual(actual, expected);
+    if (version === '2.20') {
+      assertPlatformForm20(actual, 'commands');
+    }
   });
   }
 
@@ -347,6 +400,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     attributes: [
       { name: 'Объект', type: 'CatalogObject.Контрагенты', main: true },
       { name: 'СпособОплаты', type: 'string(20)' },
+      { name: 'ДатаДокумента', type: 'date' },
       {
         name: 'Таблица', type: 'ValueTable', columns: [
           { name: 'Дата', type: 'date' },
@@ -354,30 +408,34 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
         ],
       },
     ],
+    commands: [
+      { name: 'ОбновитьДанные', action: 'ОбновитьДанныеОбработка' },
+      { name: 'Печать', title: 'Печать документа', picture: 'ОбщаяКартинка.ОбщаяКартинка1' },
+    ],
     elements: [
       {
         autoCmdBar: 'ФормаКоманднаяПанель', horizontalAlign: 'Right', children: [
-          { button: 'Записать', stdCommand: 'Записать', defaultButton: true },
+          { button: 'Записать', stdCommand: 'Write', defaultButton: true },
         ],
       },
       {
         group: 'Основное', representation: 'weak', children: [
-          { input: 'Наименование', path: 'Объект.Наименование' },
-          { check: 'Активность', path: 'Объект.ПометкаУдаления' },
+          { input: 'Наименование', path: 'Объект.Description' },
+          { check: 'Активность', path: 'Объект.DeletionMark' },
           { label: 'Заголовок', title: 'Реквизиты контрагента' },
-          { picture: 'Логотип', src: 'ОбщаяКартинка.Логотип' },
+          { picture: 'Логотип', src: 'ОбщаяКартинка.ОбщаяКартинка1' },
         ],
       },
       {
         columnGroup: 'Колонки', children: [
-          { labelField: 'СпособОплатыПоле', path: 'СпособОплата' },
+          { labelField: 'СпособОплатыПоле', path: 'СпособОплаты' },
         ],
       },
       {
         pages: 'Страницы', children: [
           {
             page: 'СтраницаОсновная', children: [
-              { calendar: 'ДатаДокумента', path: 'Объект.Дата' },
+              { calendar: 'ДатаДокумента', path: 'ДатаДокумента' },
             ],
           },
         ],
@@ -408,15 +466,16 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t<v8:content>Форма с элементами</v8:content>\n' +
     '\t\t</v8:item>\n' +
     '\t</Title>\n' +
-    '\t<AutoTitle>false</AutoTitle>\n' +
     '\t<WindowOpeningMode>LockOwnerWindow</WindowOpeningMode>\n' +
+    '\t<AutoTitle>false</AutoTitle>\n' +
+    '\t<UseForFoldersAndItems>Items</UseForFoldersAndItems>\n' +
     '\t<AutoCommandBar name="ФормаКоманднаяПанель" id="-1">\n' +
     '\t\t<HorizontalAlign>Right</HorizontalAlign>\n' +
     '\t\t<ChildItems>\n' +
     '\t\t\t<Button name="Записать" id="1">\n' +
     '\t\t\t\t<Type>CommandBarButton</Type>\n' +
-    '\t\t\t\t<CommandName>Form.StandardCommand.Записать</CommandName>\n' +
     '\t\t\t\t<DefaultButton>true</DefaultButton>\n' +
+    '\t\t\t\t<CommandName>Form.StandardCommand.Write</CommandName>\n' +
     '\t\t\t\t<ExtendedTooltip name="ЗаписатьРасширеннаяПодсказка" id="2"/>\n' +
     '\t\t\t</Button>\n' +
     '\t\t</ChildItems>\n' +
@@ -427,12 +486,12 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t<ExtendedTooltip name="ОсновноеРасширеннаяПодсказка" id="4"/>\n' +
     '\t\t\t<ChildItems>\n' +
     '\t\t\t\t<InputField name="Наименование" id="5">\n' +
-    '\t\t\t\t\t<DataPath>Объект.Наименование</DataPath>\n' +
+    '\t\t\t\t\t<DataPath>Объект.Description</DataPath>\n' +
     '\t\t\t\t\t<ContextMenu name="НаименованиеКонтекстноеМеню" id="6"/>\n' +
     '\t\t\t\t\t<ExtendedTooltip name="НаименованиеРасширеннаяПодсказка" id="7"/>\n' +
     '\t\t\t\t</InputField>\n' +
     '\t\t\t\t<CheckBoxField name="Активность" id="8">\n' +
-    '\t\t\t\t\t<DataPath>Объект.ПометкаУдаления</DataPath>\n' +
+    '\t\t\t\t\t<DataPath>Объект.DeletionMark</DataPath>\n' +
     '\t\t\t\t\t<TitleLocation>Right</TitleLocation>\n' +
     '\t\t\t\t\t<ContextMenu name="АктивностьКонтекстноеМеню" id="9"/>\n' +
     '\t\t\t\t\t<ExtendedTooltip name="АктивностьРасширеннаяПодсказка" id="10"/>\n' +
@@ -449,7 +508,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t\t</LabelDecoration>\n' +
     '\t\t\t\t<PictureDecoration name="Логотип" id="14">\n' +
     '\t\t\t\t\t<Picture>\n' +
-    '\t\t\t\t\t\t<xr:Ref>ОбщаяКартинка.Логотип</xr:Ref>\n' +
+    '\t\t\t\t\t\t<xr:Ref>CommonPicture.ОбщаяКартинка1</xr:Ref>\n' +
     '\t\t\t\t\t\t<xr:LoadTransparent>true</xr:LoadTransparent>\n' +
     '\t\t\t\t\t</Picture>\n' +
     '\t\t\t\t\t<ContextMenu name="ЛоготипКонтекстноеМеню" id="15"/>\n' +
@@ -461,7 +520,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t<ExtendedTooltip name="КолонкиРасширеннаяПодсказка" id="18"/>\n' +
     '\t\t\t<ChildItems>\n' +
     '\t\t\t\t<LabelField name="СпособОплатыПоле" id="19">\n' +
-    '\t\t\t\t\t<DataPath>СпособОплата</DataPath>\n' +
+    '\t\t\t\t\t<DataPath>СпособОплаты</DataPath>\n' +
     '\t\t\t\t\t<ContextMenu name="СпособОплатыПолеКонтекстноеМеню" id="20"/>\n' +
     '\t\t\t\t\t<ExtendedTooltip name="СпособОплатыПолеРасширеннаяПодсказка" id="21"/>\n' +
     '\t\t\t\t</LabelField>\n' +
@@ -480,7 +539,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t\t\t<ExtendedTooltip name="СтраницаОсновнаяРасширеннаяПодсказка" id="25"/>\n' +
     '\t\t\t\t\t<ChildItems>\n' +
     '\t\t\t\t\t\t<CalendarField name="ДатаДокумента" id="26">\n' +
-    '\t\t\t\t\t\t\t<DataPath>Объект.Дата</DataPath>\n' +
+    '\t\t\t\t\t\t\t<DataPath>ДатаДокумента</DataPath>\n' +
     '\t\t\t\t\t\t\t<ContextMenu name="ДатаДокументаКонтекстноеМеню" id="27"/>\n' +
     '\t\t\t\t\t\t\t<ExtendedTooltip name="ДатаДокументаРасширеннаяПодсказка" id="28"/>\n' +
     '\t\t\t\t\t\t</CalendarField>\n' +
@@ -558,7 +617,21 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t\t</v8:StringQualifiers>\n' +
     '\t\t\t</Type>\n' +
     '\t\t</Attribute>\n' +
-    '\t\t<Attribute name="Таблица" id="3">\n' +
+    '\t\t<Attribute name="ДатаДокумента" id="3">\n' +
+    '\t\t\t<Title>\n' +
+    '\t\t\t\t<v8:item>\n' +
+    '\t\t\t\t\t<v8:lang>ru</v8:lang>\n' +
+    '\t\t\t\t\t<v8:content>Дата документа</v8:content>\n' +
+    '\t\t\t\t</v8:item>\n' +
+    '\t\t\t</Title>\n' +
+    '\t\t\t<Type>\n' +
+    '\t\t\t\t<v8:Type>xs:dateTime</v8:Type>\n' +
+    '\t\t\t\t<v8:DateQualifiers>\n' +
+    '\t\t\t\t\t<v8:DateFractions>Date</v8:DateFractions>\n' +
+    '\t\t\t\t</v8:DateQualifiers>\n' +
+    '\t\t\t</Type>\n' +
+    '\t\t</Attribute>\n' +
+    '\t\t<Attribute name="Таблица" id="4">\n' +
     '\t\t\t<Title>\n' +
     '\t\t\t\t<v8:item>\n' +
     '\t\t\t\t\t<v8:lang>ru</v8:lang>\n' +
@@ -569,7 +642,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t\t<v8:Type>v8:ValueTable</v8:Type>\n' +
     '\t\t\t</Type>\n' +
     '\t\t\t<Columns>\n' +
-    '\t\t\t\t<Column name="Дата" id="4">\n' +
+    '\t\t\t\t<Column name="Дата" id="5">\n' +
     '\t\t\t\t\t<Type>\n' +
     '\t\t\t\t\t\t<v8:Type>xs:dateTime</v8:Type>\n' +
     '\t\t\t\t\t\t<v8:DateQualifiers>\n' +
@@ -577,7 +650,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t\t\t\t</v8:DateQualifiers>\n' +
     '\t\t\t\t\t</Type>\n' +
     '\t\t\t\t</Column>\n' +
-    '\t\t\t\t<Column name="Сумма" id="5">\n' +
+    '\t\t\t\t<Column name="Сумма" id="6">\n' +
     '\t\t\t\t\t<Type>\n' +
     '\t\t\t\t\t\t<v8:Type>xs:decimal</v8:Type>\n' +
     '\t\t\t\t\t\t<v8:NumberQualifiers>\n' +
@@ -590,6 +663,29 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     '\t\t\t</Columns>\n' +
     '\t\t</Attribute>\n' +
     '\t</Attributes>\n' +
+    '\t<Commands>\n' +
+    '\t\t<Command name="ОбновитьДанные" id="1">\n' +
+    '\t\t\t<Title>\n' +
+    '\t\t\t\t<v8:item>\n' +
+    '\t\t\t\t\t<v8:lang>ru</v8:lang>\n' +
+    '\t\t\t\t\t<v8:content>Обновить данные</v8:content>\n' +
+    '\t\t\t\t</v8:item>\n' +
+    '\t\t\t</Title>\n' +
+    '\t\t\t<Action>ОбновитьДанныеОбработка</Action>\n' +
+    '\t\t</Command>\n' +
+    '\t\t<Command name="Печать" id="2">\n' +
+    '\t\t\t<Title>\n' +
+    '\t\t\t\t<v8:item>\n' +
+    '\t\t\t\t\t<v8:lang>ru</v8:lang>\n' +
+    '\t\t\t\t\t<v8:content>Печать документа</v8:content>\n' +
+    '\t\t\t\t</v8:item>\n' +
+    '\t\t\t</Title>\n' +
+    '\t\t\t<Picture>\n' +
+    '\t\t\t\t<xr:Ref>CommonPicture.ОбщаяКартинка1</xr:Ref>\n' +
+    '\t\t\t\t<xr:LoadTransparent>true</xr:LoadTransparent>\n' +
+    '\t\t\t</Picture>\n' +
+    '\t\t</Command>\n' +
+    '\t</Commands>\n' +
     '</Form>\n';
 
   // Корни сняты со строки 2 эталона CommonForms/АЛКОВводРеквизитовОП/Ext/Form.xml
@@ -607,7 +703,7 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     // собственным AutoCommandBar (companion-элементы), отдельный CommandBar,
     // Popup, кнопки со stdCommand/command, декорации Label/Picture — вместе с
     // последовательной ID-аллокацией через вложенность (id растёт монотонно
-    // 1..46 для элементов и 1..5 для атрибутов/колонок).
+    // 1..46 для элементов и 1..6 для атрибутов/колонок).
     const actual = buildFormXmlFromDefinition(richElementsDefinition, '2.21');
     // В 2.21 «блокировать окно владельца» пишется LockOwner (эталон
     // example/2.20/src/cf/Catalogs/ПричиныВозврата/Forms/ФормаЭлемента/Ext/Form.xml).
@@ -627,6 +723,99 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     const expected = buildRichHeader('2.20') + richElementsExpectedBody;
 
     assert.strictEqual(actual, expected);
+    assertPlatformForm20(actual, 'elements');
+  });
+
+  test('канонизация 2.20: Picture-ссылки, DynamicList и порядок событий/свойств', () => {
+    const definition: FormDefinition = {
+      // Порядок свойств и событий — канонический для платформы; два неизвестных
+      // свойства/события проверяют стабильный хвост сортировки (#427).
+      properties: { constructor: 'x', hasOwnProperty: 'y', windowOpeningMode: 'LockOwner' },
+      events: {
+        НеизвестноеСобытие1: 'Обработчик1',
+        OnCreateAtServer: 'ПриСозданииНаСервере',
+        НеизвестноеСобытие2: 'Обработчик2',
+        OnOpen: 'ПриОткрытии',
+      },
+      attributes: [
+        {
+          name: 'Список', type: 'DynamicList',
+          settings: { mainTable: 'ВнешнийИсточникДанных.Магазин.Таблица.Заказы', manualQuery: true, dynamicDataRead: false },
+        },
+        { name: 'ПустойСписок', type: 'DynamicList', settings: {} },
+        { name: 'БезТипа' },
+      ],
+      elements: [
+        { button: 'Печать', command: 'Печать', picture: 'СтандартнаяКартинка.Print', representation: 'Picture' },
+        { picture: 'Логотип', src: 'ОбщаяКартинка.Логотип' },
+        { picture: 'БезТочки', src: 'СтандартнаяКартинка' },
+        { name: 'Иконка', picture: 'ОбщаяКартинка.Иконка' },
+        { popup: 'Меню', picture: 'CommonPicture.Меню' },
+      ],
+    };
+
+    const xml = buildFormXmlFromDefinition(definition, '2.20');
+
+    assert.ok(xml.includes('<PictureDecoration name="Иконка"'), xml);
+    assert.ok(xml.includes('<xr:Ref>CommonPicture.Иконка</xr:Ref>'), xml);
+    assert.ok(xml.includes('<Representation>Picture</Representation>'), xml);
+    assert.ok(xml.includes('<Attribute name="БезТипа" id="3">'), xml);
+    assert.ok(xml.includes('\t\t\t<Type/>\n\t\t</Attribute>\n\t</Attributes>'), xml);
+
+    assert.ok(xml.includes('<xr:Ref>StdPicture.Print</xr:Ref>'), xml);
+    assert.ok(xml.includes('<xr:Ref>CommonPicture.Логотип</xr:Ref>'), xml);
+    assert.ok(xml.includes('<xr:Ref>СтандартнаяКартинка</xr:Ref>'), xml);
+    assert.ok(xml.includes('<xr:Ref>CommonPicture.Меню</xr:Ref>'), xml);
+    assert.ok(xml.includes('<Popup name="Меню"'), xml);
+    assert.ok(!xml.includes('<PictureDecoration name="Меню"'), xml);
+    assert.ok(xml.includes(
+      '\t\t\t<Settings xsi:type="DynamicList">\n'
+      + '\t\t\t\t<ManualQuery>true</ManualQuery>\n'
+      + '\t\t\t\t<DynamicDataRead>false</DynamicDataRead>\n'
+      + '\t\t\t\t<MainTable>ExternalDataSource.Магазин.Table.Заказы</MainTable>\n'
+      + '\t\t\t\t<ListSettings/>\n'
+      + '\t\t\t</Settings>\n'), xml);
+    assert.ok(xml.includes(
+      '\t\t\t<Settings xsi:type="DynamicList">\n'
+      + '\t\t\t\t<ManualQuery>false</ManualQuery>\n'
+      + '\t\t\t\t<DynamicDataRead>false</DynamicDataRead>\n'
+      + '\t\t\t\t<ListSettings/>\n'
+      + '\t\t\t</Settings>\n'), xml);
+    const events = /\t<Events>\n([\s\S]*?)\t<\/Events>/.exec(xml)?.[1] ?? '';
+    assert.deepStrictEqual(
+      [...events.matchAll(/<Event name="([^"]+)"/g)].map((m) => m[1]),
+      ['OnOpen', 'OnCreateAtServer', 'НеизвестноеСобытие1', 'НеизвестноеСобытие2']);
+    assert.ok(xml.indexOf('<WindowOpeningMode>') < xml.indexOf('<Constructor>'), xml);
+    assert.ok(xml.indexOf('<Constructor>') < xml.indexOf('<HasOwnProperty>'), xml);
+
+    const legacyAttr = buildAttributeXml({
+      name: 'Список', type: 'DynamicList',
+      settings: { mainTable: 'Справочник.Контрагенты', manualQuery: false, dynamicDataRead: true },
+    }, '\t', 1);
+    assert.ok(legacyAttr.includes(
+      '\t\t<Settings xsi:type="DynamicList">\n'
+      + '\t\t\t<ManualQuery>false</ManualQuery>\n'
+      + '\t\t\t<DynamicDataRead>true</DynamicDataRead>\n'
+      + '\t\t\t<MainTable>Catalog.Контрагенты</MainTable>\n'
+      + '\t\t\t<ListSettings/>\n'
+      + '\t\t</Settings>'), legacyAttr);
+  });
+
+  test('главный реквизит: UseForFoldersAndItems только для CatalogObject и не перетирает явное свойство', () => {
+    const nonCatalog = buildFormXmlFromDefinition({
+      attributes: [
+        { name: 'Данные', type: 'DynamicList', main: true },
+        { name: 'БезТипа', main: true },
+      ],
+    }, '2.20');
+    assert.ok(!nonCatalog.includes('<UseForFoldersAndItems>'), nonCatalog);
+
+    const explicit = buildFormXmlFromDefinition({
+      properties: { useForFoldersAndItems: 'FoldersAndItems' },
+      attributes: [{ name: 'Объект', type: 'CatalogObject.Контрагенты', main: true }],
+    }, '2.20');
+    assert.ok(explicit.includes('<UseForFoldersAndItems>FoldersAndItems</UseForFoldersAndItems>'), explicit);
+    assert.ok(!explicit.includes('<UseForFoldersAndItems>Items</UseForFoldersAndItems>'), explicit);
   });
 
   test('withCollectedWarnings собирает предупреждения и изолирует WARN_SINK между вызовами', () => {

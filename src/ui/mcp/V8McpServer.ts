@@ -23,6 +23,7 @@ import { registerSourceFileTools } from './registration/McpSourceFileTools';
 import { registerConfigLifecycleTools } from './registration/McpConfigLifecycleTools';
 import { registerEnvironmentTools } from './registration/McpEnvironmentTools';
 import { registerDatabaseExtensionTools } from './registration/McpDatabaseExtensionTools';
+import { registerPlatformCheckTools } from './registration/McpPlatformCheckTools';
 import { registerPropertyTools } from './registration/McpPropertyTools';
 import { registerRepositoryTools } from './registration/McpRepositoryTools';
 import { McpMetadataPathService } from './McpMetadataPathService';
@@ -256,6 +257,7 @@ export class V8McpServer implements vscode.Disposable {
     registerConfigLifecycleTools(server, deps);
     registerEnvironmentTools(server, deps);
     registerDatabaseExtensionTools(server, deps);
+    registerPlatformCheckTools(server, deps);
     registerPropertyTools(server, deps);
     registerSourceFileTools(server, deps);
     registerRepositoryTools(server, deps);

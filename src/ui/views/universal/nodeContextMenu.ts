@@ -305,6 +305,8 @@ function addCheckActions(node: MetadataNode, ctxValue: string, isRoot: boolean, 
   if (isRoot) {
     add('check', 'onecdev.configuration.info', 'Информация', codicon('info'));
     add('check', 'onecdev.configuration.validate', 'Валидировать', codicon('check'));
+    add('check', 'onecdev.platformCheck.syntax', 'Синтаксический контроль платформой', codicon('checklist'));
+    add('check', 'onecdev.platformCheck.configuration', 'Проверка конфигурации платформой', codicon('verified'));
   } else {
     add('check', 'onecdev.metadata.info', 'Структура объекта', codicon('info'));
     add('check', 'onecdev.metadata.validate', 'Валидировать объект', codicon('check'));
