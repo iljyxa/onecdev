@@ -305,6 +305,36 @@
         "icon": "$(folder-opened)"
       },
       {
+        "command": "onecdev.support.changeMode",
+        "title": "Поддержка: изменить режим объекта/конфигурации",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "onecdev.support.disable",
+        "title": "Поддержка: снять конфигурацию с поддержки",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "onecdev.support.compare",
+        "title": "Поддержка: сравнить с конфигурацией поставщика",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "onecdev.support.loadUpdate",
+        "title": "Поддержка: загрузить обновление поставщика (.cfu/.cf)",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "onecdev.support.createDistribution",
+        "title": "Поддержка: создать файлы поставки (.cf/.cfu)",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(package)"
+      },
+      {
         "command": "onecdev.dumpAllExtensionsToCfe",
         "title": "Выгрузить все расширения базы в CFE-файлы",
         "enablement": "!onecdev.isUpdatingConfigurations",
@@ -1554,6 +1584,7 @@
     "test:e2e": "node ./out/test/e2e/runE2ETests.js",
     "test:e2e:multi-root": "npm run pretest:e2e && node ./out/test/e2e/runMultiRootE2ETests.js",
     "test:scenario:platform": "npm run test:compile && node ./out/test/scenarioPlatform/runRepositoryPlatformScenario.js",
+    "test:scenario:support-platform": "npm run test:compile && node ./out/test/scenarioPlatform/runSupportPlatformScenario.js",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

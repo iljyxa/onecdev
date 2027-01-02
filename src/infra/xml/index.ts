@@ -22,6 +22,8 @@ export * from './DataCompositionSchemaService';
 export * from './ExternalObjectService';
 export * from './FormToolsService';
 export * from './ConfigurationInfoService';
+export * from './ConfigurationIdentity';
+export * from './MetadataRootUuidReader';
 export * from './ConfigurationScaffoldService';
 export * from './ConfigurationValidationService';
 export * from './MetadataInfoService';
