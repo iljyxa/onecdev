@@ -116,6 +116,7 @@ function createServices(overrides: Partial<CommandServices>): CommandServices {
     reloadEntries: () => undefined,
     propertiesViewProvider: { handleMetadataRemoved: () => undefined } as never,
     subsystemEditorViewProvider: { handleMetadataRemoved: () => undefined } as never,
+    formEditorViewProvider: { show: () => undefined } as never,
     outputChannel: { appendLine: () => undefined } as unknown as vscode.OutputChannel,
     supportService: undefined,
     repositoryService: notImplemented('repositoryService') as never,

@@ -192,6 +192,9 @@ function addOpenActions(node: MetadataNode, isRoot: boolean, add: AddAction): vo
     if (action) {add('open', action.command, action.title, action.icon);}
   }
   add('open', 'onecdev.openXmlFile', 'Открыть XML', codicon('file-code'));
+  if (node.nodeKind === 'Form' || node.nodeKind === 'CommonForm') {
+    add('open', 'onecdev.form.editor', 'Визуальный редактор формы', codicon('window'));
+  }
   if (node.command?.command) {
     add('open', node.command.command, node.command.title, codicon('code'));
   }

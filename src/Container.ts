@@ -25,6 +25,7 @@ import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadata
 import { LspManager } from './lsp/LspManager';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
 import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
+import { FormEditorViewProvider } from './ui/views/formEditor/FormEditorViewProvider';
 import { QueryBuilderViewProvider } from './ui/views/queryBuilder/QueryBuilderViewProvider';
 import { QueryMetadataService } from './infra/query/QueryMetadataService';
 import { RepositoryConnectionViewProvider } from './ui/views/RepositoryConnectionViewProvider';
@@ -94,6 +95,7 @@ export class Container {
   private repositoryConnectionViewProvider!: RepositoryConnectionViewProvider;
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
   private formatStringViewProvider!: FormatStringViewProvider;
+  private formEditorViewProvider!: FormEditorViewProvider;
   private queryBuilderViewProvider!: QueryBuilderViewProvider;
   private repositoryHistoryViewProvider!: RepositoryHistoryViewProvider;
   private projectEnvironmentViewProvider!: ProjectEnvironmentViewProvider;
@@ -632,6 +634,7 @@ export class Container {
       repositoryConnectionViewProvider: this.repositoryConnectionViewProvider,
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
       formatStringViewProvider: this.formatStringViewProvider,
+      formEditorViewProvider: this.formEditorViewProvider,
       queryBuilderViewProvider: this.queryBuilderViewProvider,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       lspManager: this.lspManagerValue,
@@ -749,6 +752,14 @@ export class Container {
     this.repositoryCommitViewProvider = new RepositoryCommitViewProvider(this.context.extensionUri);
     this.formatStringViewProvider = new FormatStringViewProvider(this.context.extensionUri);
     this.context.subscriptions.push(this.formatStringViewProvider);
+    this.formEditorViewProvider = new FormEditorViewProvider(
+      runtime.supportService,
+      runtime.repositoryService,
+      this.context.extensionUri,
+      this.outputChannel,
+      (changedFiles) => this.afterSubsystemContentMutation(runtime, [...changedFiles], refreshProperties)
+    );
+    this.context.subscriptions.push(this.formEditorViewProvider);
     this.queryBuilderViewProvider = new QueryBuilderViewProvider(
       this.context.extensionUri,
       new QueryMetadataService()

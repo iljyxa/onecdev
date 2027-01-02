@@ -147,6 +147,7 @@ type SharedServiceKey =
   | 'repositoryConnectionViewProvider'
   | 'repositoryCommitViewProvider'
   | 'formatStringViewProvider'
+  | 'formEditorViewProvider'
   | 'queryBuilderViewProvider'
   | 'repositoryHistoryViewProvider'
   | 'lspManager'

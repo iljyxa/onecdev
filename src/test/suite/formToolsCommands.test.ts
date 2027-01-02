@@ -34,6 +34,7 @@ const COMMAND = {
   validate: 'onecdev.form.validate',
   add: 'onecdev.form.add',
   remove: 'onecdev.form.remove',
+  editor: 'onecdev.form.editor',
 } as const;
 
 // ── Подмена диалогов VS Code ──────────────────────────────────────────────
@@ -168,10 +169,13 @@ suite('Команды навигатора: формы — регистраци�
   });
   teardown(restoreDialogStubs);
 
-  fixtureTest('registerFormToolsCommands регистрирует ровно четыре команды и складывает их в subscriptions', {}, (fx) => {
+  fixtureTest('registerFormToolsCommands регистрирует ровно пять команд и складывает их в subscriptions', {}, (fx) => {
     const stand = createFormCommandsStand(fx.harness);
-    assert.deepStrictEqual([...stand.registered].sort(), [COMMAND.add, COMMAND.info, COMMAND.remove, COMMAND.validate].sort());
-    assert.strictEqual(stand.subscriptions, 4, 'все disposable-команды отданы контексту расширения');
+    assert.deepStrictEqual(
+      [...stand.registered].sort(),
+      [COMMAND.add, COMMAND.info, COMMAND.remove, COMMAND.validate, COMMAND.editor].sort(),
+    );
+    assert.strictEqual(stand.subscriptions, 5, 'все disposable-команды отданы контексту расширения');
   });
 });
 
@@ -536,5 +540,65 @@ suite('Команды навигатора: формы — добавление'
       fs.rmSync(inTree.configRoot, { recursive: true, force: true });
       fs.rmSync(outside.configRoot, { recursive: true, force: true });
     }
+  });
+});
+
+suite('Команды навигатора: формы — визуальный редактор', () => {
+  setup(() => {
+    resetDialogState();
+    installDialogStubs();
+  });
+  teardown(restoreDialogStubs);
+
+  for (const kind of [
+    {
+      label: 'форма объекта',
+      node: objectFormNode,
+      body: (fx: FormMcpFixture) => fx.catalogFormBody,
+    },
+    {
+      label: 'общая форма',
+      node: commonFormNode,
+      body: (fx: FormMcpFixture) => fx.commonFormBody,
+    },
+  ] as const) {
+    fixtureTest(`${kind.label}: команда редактора открывает форму по узлу навигатора`, {}, async (fx, run) => {
+      const node = kind.node(fx);
+      await run(COMMAND.editor, node);
+      assertNoErrors();
+      assert.deepStrictEqual(fx.harness.formEditorOpens, [{ label: node.textLabel, formPath: kind.body(fx) }]);
+      assert.strictEqual(openDialogCalls, 0);
+    });
+  }
+
+  fixtureTest('без узла: путь выбирается диалогом, подпись — имя формы', {}, async (fx, run) => {
+    openDialogAnswers = [[vscode.Uri.file(fx.catalogFormBody)]];
+    await run(COMMAND.editor);
+    assertNoErrors();
+    assert.strictEqual(openDialogCalls, 1);
+    assert.strictEqual(fx.harness.formEditorOpens.length, 1);
+    assert.strictEqual(fx.harness.formEditorOpens[0].label, fx.catalogFormName);
+    assert.strictEqual(fx.harness.formEditorOpens[0].formPath.toLowerCase(), fx.catalogFormBody.toLowerCase());
+  });
+
+  fixtureTest('без узла и отмена диалога: редактор не открывается', {}, async (fx, run) => {
+    openDialogAnswers = [undefined];
+    await run(COMMAND.editor);
+    assertNoErrors();
+    assert.deepStrictEqual(fx.harness.formEditorOpens, []);
+  });
+
+  fixtureTest('узел без формы: ошибка и редактор не открывается', {}, async (fx, run) => {
+    await run(COMMAND.editor, catalogNode(fx));
+    assert.strictEqual(errorMessages.length, 1, errorMessages.join('\n'));
+    assert.deepStrictEqual(fx.harness.formEditorOpens, []);
+  });
+
+  fixtureTest('ошибка открытия панели: сообщение и запись в канал', { formEditorShowError: 'boom' }, async (fx, run) => {
+    await run(COMMAND.editor, objectFormNode(fx));
+    assert.deepStrictEqual(fx.harness.formEditorOpens, []);
+    assert.strictEqual(errorMessages.length, 1, errorMessages.join('\n'));
+    assert.match(errorMessages[0], /Не удалось открыть редактор формы/);
+    assert.ok(fx.harness.logLines.some((line) => line.includes('[form][error]') && line.includes('boom')), fx.harness.logLines.join('\n'));
   });
 });

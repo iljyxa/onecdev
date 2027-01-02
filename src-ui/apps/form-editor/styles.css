@@ -1,0 +1,233 @@
+.form-editor {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  color: var(--vscode-foreground);
+}
+
+.form-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  padding-bottom: 8px;
+}
+
+.form-editor-toolbar .title {
+  font-weight: 600;
+  font-size: 15px;
+  margin-right: 8px;
+}
+
+.badge {
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  font-size: 11px;
+}
+
+.badge.locked {
+  background: var(--vscode-inputValidation-errorBackground);
+}
+
+.form-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(280px, 1fr) minmax(280px, 1.2fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.pane {
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pane h3 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground);
+}
+
+.element-tree {
+  list-style: none;
+  margin: 0;
+  padding-left: 12px;
+}
+
+.pane > .element-tree {
+  padding-left: 0;
+}
+
+.element-node {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 2px 4px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.element-node:hover,
+.element-node.selected,
+.list-row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.element-kind {
+  color: var(--vscode-descriptionForeground);
+  min-width: 68px;
+}
+
+.list-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 4px;
+  border-radius: 2px;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 6px;
+  align-items: center;
+}
+
+.field-row label {
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.form-editor input,
+.form-editor select {
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  padding: 3px 5px;
+  font-family: inherit;
+  font-size: inherit;
+  min-width: 0;
+}
+
+.actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px dashed var(--vscode-panel-border);
+  padding-top: 6px;
+}
+
+.add-form .field-row {
+  grid-template-columns: 90px 1fr;
+}
+
+.preview-canvas {
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  padding: 10px;
+  background: var(--vscode-editor-background);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preview-group,
+.preview-pages,
+.preview-page {
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  padding: 6px;
+}
+
+.preview-page {
+  border-style: dashed;
+}
+
+.preview-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.preview-label {
+  font-size: 12px;
+}
+
+.preview-binding {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  margin-left: 6px;
+}
+
+.preview-input {
+  height: 20px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 2px;
+  background: var(--vscode-input-background);
+}
+
+.preview-button,
+.preview-button .preview-node-head {
+  display: inline-flex;
+  border: 1px solid var(--vscode-button-border, var(--vscode-panel-border));
+  padding: 3px 8px;
+  border-radius: 2px;
+  background: var(--vscode-button-secondaryBackground);
+}
+
+.preview-table {
+  border: 1px solid var(--vscode-panel-border);
+}
+
+.preview-table-placeholder {
+  border: 1px dashed var(--vscode-panel-border);
+  padding: 8px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.preview-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.preview-decoration {
+  font-style: italic;
+}
+
+.error-banner {
+  color: var(--vscode-errorForeground);
+  font-size: 12px;
+}

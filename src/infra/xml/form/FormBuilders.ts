@@ -13,12 +13,12 @@
  */
 import type { ElementEventPatch, FormEventPatch } from './types';
 
-export { buildFormXmlFromDefinition } from './builders/formDocument';
+export { buildFormXmlFromDefinition, buildParameterXml } from './builders/formDocument';
 export { emitElement, buildElementXml } from './builders/formElements';
-export type { EmitContext } from './builders/formBuilderShared';
-export { KNOWN_FORM_EVENTS, withCollectedWarnings } from './builders/formBuilderShared';
+export type { EmitContext, FormEventXml } from './builders/formBuilderShared';
+export { buildEventXml, KNOWN_FORM_EVENTS, withCollectedWarnings } from './builders/formBuilderShared';
 export { buildAttributeXml } from './builders/formAttributes';
-export { buildCommandXml } from './builders/formCommands';
+export { buildActionXml, buildCommandXml } from './builders/formCommands';
 export type { IdAllocator } from './FormShared';
 
 // сохраняем прежние реэкспорты типов для обратной совместимости потребителей

@@ -346,6 +346,20 @@ suite('Нативное контекстное меню форм (#244)', () => 
   });
 });
 
+suite('Контекстное меню узла — визуальный редактор формы (issue #433)', () => {
+  test('Form и CommonForm: команда редактора в группе <open>, у других узлов её нет', () => {
+    for (const kind of ['Form', 'CommonForm'] as const) {
+      const open = menuOf(makeNode(kind, `${kind}-hasXml`)).filter((item) => item.group === 'open');
+      assert.ok(open.some((item) => item.command === 'onecdev.form.editor'), kind);
+    }
+    const catalog = flattenMenu(menuOf(makeNode('Catalog', 'Catalog-hasXml'))).map((item) => item.command);
+    assert.ok(!catalog.includes('onecdev.form.editor'));
+    const leaf = flattenMenu(menuOf(makeNode('CommonForm', 'CommonForm-hasXml'))).find((item) => item.command === 'onecdev.form.editor');
+    assert.ok(leaf);
+    assert.match(leaf.id, /^onecdev\.form\.editor$/);
+  });
+});
+
 suite('Контекстное меню узла на реальном дереве (issue #187)', function () {
   this.timeout(60_000);
   let fixture: UniversalPanelFixture;

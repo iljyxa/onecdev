@@ -8,6 +8,7 @@
 import { buildLocalizedTag, type IdAllocator } from '../FormShared';
 import type { FormDefinition, FormElementDefinition } from '../types';
 import {
+  buildEventXml,
   type EmitContext,
   escapeXml,
   ENUM_VALUE_SYNONYMS,
@@ -714,7 +715,7 @@ function emitEvents(lines: string[], el: Record<string, unknown>, elementName: s
     const handler = typeof handlerVal === 'string' && handlerVal
       ? handlerVal
       : getHandlerName(elementName, evtName);
-    lines.push(`${indent}\t<Event name="${escapeXml(evtName)}">${escapeXml(handler)}</Event>`);
+    lines.push(buildEventXml(`${indent}\t`, { name: evtName, handler }));
   }
   lines.push(`${indent}</Events>`);
 }

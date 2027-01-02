@@ -16,6 +16,7 @@ const entries = {
   'repository-history': 'src-ui/apps/repository-history/main.ts',
   subsystem: 'src-ui/apps/subsystem/main.ts',
   'format-string': 'src-ui/apps/format-string/main.ts',
+  'form-editor': 'src-ui/apps/form-editor/main.ts',
   universal: 'src-ui/apps/universal/main.ts',
   properties: 'src-ui/apps/properties/main.ts',
   'query-builder': 'src-ui/apps/query-builder/main.ts',
