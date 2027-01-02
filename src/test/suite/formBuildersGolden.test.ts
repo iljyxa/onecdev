@@ -766,6 +766,8 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     assert.ok(xml.includes('<xr:Ref>CommonPicture.Логотип</xr:Ref>'), xml);
     assert.ok(xml.includes('<xr:Ref>СтандартнаяКартинка</xr:Ref>'), xml);
     assert.ok(xml.includes('<xr:Ref>CommonPicture.Меню</xr:Ref>'), xml);
+    assert.ok(xml.includes('<Popup name="Меню"'), xml);
+    assert.ok(!xml.includes('<PictureDecoration name="Меню"'), xml);
     assert.ok(xml.includes(
       '\t\t\t<Settings xsi:type="DynamicList">\n'
       + '\t\t\t\t<ManualQuery>true</ManualQuery>\n'
