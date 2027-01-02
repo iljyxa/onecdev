@@ -15,6 +15,7 @@ import {
   isPlainObject,
   KNOWN_FORM_EVENTS,
   ownEntry,
+  sortFormEvents,
   warn,
   xmlStr,
 } from './formBuilderShared';
@@ -25,6 +26,44 @@ import {
   emitMainAutoCommandBar,
   type NormalizedDefinition,
 } from './formElements';
+
+/**
+ * Канонический порядок свойств корня формы в XDTO-схеме/выгрузке платформы.
+ * Остальные свойства (в том числе неизвестные DSL) идут после известных в
+ * порядке определения.
+ */
+const ROOT_PROPERTY_ORDER: readonly string[] = [
+  'title',
+  'width',
+  'height',
+  'windowOpeningMode',
+  'enterKeyBehavior',
+  'autoSaveDataInSettings',
+  'saveDataInSettings',
+  'autoTitle',
+  'autoURL',
+  'group',
+  'autoFillCheck',
+  'customizable',
+  'commandBarLocation',
+  'verticalScroll',
+  'scalingMode',
+  'autoTime',
+  'reportResult',
+  'detailsData',
+  'reportFormType',
+  'useForFoldersAndItems',
+  'usePostingMode',
+  'repostOnWrite',
+  'autoShowState',
+];
+
+function sortProperties(entries: readonly [string, unknown][]): [string, unknown][] {
+  return entries
+    .map((entry, index) => ({ entry, index, rank: ROOT_PROPERTY_ORDER.indexOf(entry[0]) }))
+    .sort((a, b) => (a.rank < 0 ? Infinity : a.rank) - (b.rank < 0 ? Infinity : b.rank) || a.index - b.index)
+    .map((item) => item.entry);
+}
 
 const PROP_MAP: Record<string, string> = {
   autoTitle: 'AutoTitle',
@@ -78,6 +117,12 @@ export function buildFormXmlFromDefinition(
   if (title && !('autoTitle' in props)) {
     propsClone.autoTitle = false;
   }
+  const mainCatalog = (defn.attributes ?? []).some((a) => a.main === true && (a.type ?? '').startsWith('CatalogObject.'));
+  if (mainCatalog && !('useForFoldersAndItems' in props)) {
+    // Платформа при выгрузке дописывает это значение формам с главным
+    // реквизитом CatalogObject; пишем сразу, чтобы round-trip был неподвижным.
+    propsClone.useForFoldersAndItems = 'Items';
+  }
   for (const [k, v] of Object.entries(props)) {
     if (k !== 'title') {
       propsClone[k] = v;
@@ -105,7 +150,7 @@ export function buildFormXmlFromDefinition(
       }
     }
     lines.push('\t<Events>');
-    for (const [name, handler] of Object.entries(defn.events)) {
+    for (const [name, handler] of sortFormEvents(Object.entries(defn.events))) {
       lines.push(buildEventXml('\t\t', { name, handler }));
     }
     lines.push('\t</Events>');
@@ -284,7 +329,7 @@ function emitParameters(lines: string[], params: readonly Record<string, unknown
 
 function emitProperties(lines: string[], props: Record<string, unknown>, indent: string, ruleset: FormatRuleset): void {
   if (Object.keys(props).length === 0) {return;}
-  for (const [pName, pValue] of Object.entries(props)) {
+  for (const [pName, pValue] of sortProperties(Object.entries(props))) {
     const xmlName = ownEntry(PROP_MAP, pName) ?? `${pName.charAt(0).toUpperCase()}${pName.slice(1)}`;
     const raw = typeof pValue === 'boolean' ? (pValue ? 'true' : 'false') : xmlStr(pValue);
     // DSL принимает написание любого поколения; приводим к формату выгрузки.

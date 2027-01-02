@@ -15,6 +15,7 @@ import {
   getHandlerName,
   isPlainObject,
   KNOWN_EVENTS,
+  normalizePictureRef,
   ownEntry,
   REF_ROOT_SYNONYMS,
   titleFromName,
@@ -63,8 +64,7 @@ export const ELEMENT_TYPE_SYNONYMS: Record<string, string> = {
 
 export const TYPE_KEYS = [
   'columnGroup', 'group', 'input', 'check', 'radio', 'label', 'labelField',
-  'table', 'pages', 'page', 'button', 'picture', 'picField', 'calendar',
-  'cmdBar', 'popup',
+  'table', 'pages', 'page', 'button', 'cmdBar', 'popup', 'picture', 'picField', 'calendar',
 ] as const;
 
 export interface NormalizedDefinition extends FormDefinition {
@@ -541,7 +541,8 @@ function emitButton(lines: string[], el: Record<string, unknown>, name: string, 
   if (btnType) {
     lines.push(`${inner}<Type>${escapeXml(btnType)}</Type>`);
   }
-
+  if (el.representation) {lines.push(`${inner}<Representation>${escapeXml(xmlStr(el.representation))}</Representation>`);}
+  if (el.defaultButton === true) {lines.push(`${inner}<DefaultButton>true</DefaultButton>`);}
   if (el.command) {
     lines.push(`${inner}<CommandName>Form.Command.${escapeXml(xmlStr(el.command))}</CommandName>`);
   }
@@ -556,14 +557,12 @@ function emitButton(lines: string[], el: Record<string, unknown>, name: string, 
   }
   emitTitle(lines, el, name, inner, !(el.command ?? el.stdCommand));
   emitCommonFlags(lines, el, inner);
-  if (el.defaultButton === true) {lines.push(`${inner}<DefaultButton>true</DefaultButton>`);}
   if (el.picture) {
     lines.push(`${inner}<Picture>`);
-    lines.push(`${inner}\t<xr:Ref>${escapeXml(xmlStr(el.picture))}</xr:Ref>`);
+    lines.push(`${inner}\t<xr:Ref>${escapeXml(normalizePictureRef(xmlStr(el.picture)))}</xr:Ref>`);
     lines.push(`${inner}\t<xr:LoadTransparent>true</xr:LoadTransparent>`);
     lines.push(`${inner}</Picture>`);
   }
-  if (el.representation) {lines.push(`${inner}<Representation>${escapeXml(xmlStr(el.representation))}</Representation>`);}
   if (el.locationInCommandBar) {lines.push(`${inner}<LocationInCommandBar>${escapeXml(xmlStr(el.locationInCommandBar))}</LocationInCommandBar>`);}
   emitCompanion(lines, 'ExtendedTooltip', `${name}РасширеннаяПодсказка`, inner, id);
   emitEvents(lines, el, name, inner, 'button');
@@ -576,7 +575,7 @@ function emitPictureDecoration(lines: string[], el: Record<string, unknown>, nam
   emitTitle(lines, el, name, inner);
   emitCommonFlags(lines, el, inner);
   if (el.picture || el.src) {
-    const ref = xmlStr(el.src ?? el.picture);
+    const ref = normalizePictureRef(xmlStr(el.src ?? el.picture));
     lines.push(`${inner}<Picture>`);
     lines.push(`${inner}\t<xr:Ref>${escapeXml(ref)}</xr:Ref>`);
     lines.push(`${inner}\t<xr:LoadTransparent>true</xr:LoadTransparent>`);
@@ -643,7 +642,7 @@ function emitPopup(lines: string[], el: Record<string, unknown>, name: string, e
   emitCommonFlags(lines, el, inner);
   if (el.picture) {
     lines.push(`${inner}<Picture>`);
-    lines.push(`${inner}\t<xr:Ref>${escapeXml(xmlStr(el.picture))}</xr:Ref>`);
+    lines.push(`${inner}\t<xr:Ref>${escapeXml(normalizePictureRef(xmlStr(el.picture)))}</xr:Ref>`);
     lines.push(`${inner}\t<xr:LoadTransparent>true</xr:LoadTransparent>`);
     lines.push(`${inner}</Picture>`);
   }

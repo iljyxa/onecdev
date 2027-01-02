@@ -350,9 +350,8 @@ export function registerAddRootTool(server: McpServer, ctx: RegistrationContext)
     ROOT_ADD_TOOL_NAME,
     {
       title: 'Добавить корневой объект метаданных',
-      description: 'Добавляет корневой объект метаданных: kind — русское название из enum (например, "Справочник"), '
-        + 'name; configuration при нескольких корнях; для "Общий макет" templateType; '
-        + 'synonym, comment, properties, type — сразу при создании. '
+      description: 'Добавляет корневой объект: kind (русское название из enum), name, configuration при нескольких корнях, '
+        + 'templateType для "Общий макет", synonym/comment/properties/type. '
         + 'Дочерние — onecdev_add_*, подсистемы — onecdev_compile_subsystem.',
       inputSchema: z.object({
         kind: z.enum(ROOT_ADD_KIND_LABELS),
@@ -649,8 +648,7 @@ function creationArgumentsHint(withType: boolean): string {
 
 function buildChildDescriptionBody(descriptor: ChildAddToolDescriptor): string {
   if (descriptor.inTabularSection) {
-    return 'Добавляет колонку (реквизит ТЧ). path — канонический путь табличной части '
-      + '(Справочники.Контрагенты.КонтактныеЛица); name — имя колонки.';
+    return 'Добавляет колонку ТЧ: path табличной части (Справочники.X.КонтактныеЛица), name.';
   }
   if (descriptor.inUrlTemplate) {
     return 'Добавляет метод HTTP-сервиса. path — канонический путь URL-шаблона '
@@ -661,8 +659,7 @@ function buildChildDescriptionBody(descriptor: ChildAddToolDescriptor): string {
       + '(HTTPСервисы.Обмен); name — имя шаблона.';
   }
   if (descriptor.childTag === 'Template') {
-    return 'Добавляет макет объекту. path — канонический путь владельца (Справочники.Контрагенты); '
-      + 'name; templateType — тип содержимого (Табличный документ, СКД, …).';
+    return 'Добавляет макет объекту: path владельца, name, templateType (Табличный документ, СКД, …).';
   }
   if (descriptor.childTag === 'AddressingAttribute') {
     return 'Добавляет реквизит адресации задаче. path — канонический путь задачи '

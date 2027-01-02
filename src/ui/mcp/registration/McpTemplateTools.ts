@@ -167,7 +167,7 @@ export function registerTemplateTools(server: McpServer, deps: McpRegistrationDe
     'onecdev_edit_skd',
     {
       title: 'Изменить СКД',
-      description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление. Формат value и примеры: onecdev_get_dsl_schema(kind="skd-edit"). path: Отчеты.X.Макет.ОсновнаяСхема.',
+      description: 'Точечно правит Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление; value и примеры — onecdev_get_dsl_schema(kind="skd-edit").',
       inputSchema: z.object({
         path: z.string(),
         configuration: z.string().optional(),

@@ -94,7 +94,10 @@ suite('Контекстное меню узла — группы и подмен
       '|', 'repository.addUser', 'repository.copyUsers',
       '|', 'repository.disconnect',
     ]);
-    assert.deepStrictEqual(withSeparators(submenu(menu, 'Проверка')), ['configuration.info', 'configuration.validate']);
+    assert.deepStrictEqual(withSeparators(submenu(menu, 'Проверка')), [
+      'configuration.info', 'configuration.validate',
+      'platformCheck.syntax', 'platformCheck.configuration',
+    ]);
   });
 
   test('корень конфигурации: «Команд конфигурации/расширения» в меню нет — их заменяют подменю', () => {
@@ -122,7 +125,9 @@ suite('Контекстное меню узла — группы и подмен
       'importConfigurationFromDb', 'updateConfigurationInDb', 'compileAndUpdateExtensionInDb',
     ]);
     assert.deepStrictEqual(withSeparators(submenu(menu, 'Проверка')), [
-      'configuration.info', 'configuration.validate', 'cfe.analyzeExtension',
+      'configuration.info', 'configuration.validate',
+      'platformCheck.syntax', 'platformCheck.configuration',
+      'cfe.analyzeExtension',
     ]);
     assert.deepStrictEqual(topLevel(menu), [
       'onecdev.showProperties', 'onecdev.openXmlFile', '▸ База', '▸ Файлы', '▸ Хранилище', '▸ Проверка',

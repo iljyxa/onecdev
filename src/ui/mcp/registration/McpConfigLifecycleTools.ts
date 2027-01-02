@@ -250,8 +250,8 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     {
       title: 'Выгрузить все расширения базы в CFE-файлы',
       description: [
-        'Выгружает все расширения базы в отдельные .cfe каталога outputDir с манифестом cfe-dump.json;',
-        'отказ одного расширения возвращает его в failed и не прерывает остальные; overwrite.',
+        'Выгружает все расширения базы в .cfe каталога outputDir с манифестом cfe-dump.json;',
+        'ошибка одного — в failed, остальные продолжаются; overwrite.',
         writePathHint,
       ].join(' '),
       inputSchema: z.object({
@@ -477,9 +477,9 @@ export function registerConfigLifecycleTools(server: McpServer, deps: McpRegistr
     'onecdev_execute_command',
     {
       title: 'Выполнить команду расширения',
-      description: 'refresh без аргументов; importConfigurations — из базы в проект с перезаписью исходников, нужен confirm: true; '
-        + 'updateChangedConfigurations — из проекта в базу, сначала без confirm; configurations/all (одна — сама, иначе invalid-selection); '
-        + 'decision-required: continueWith/оставшиеся имена.',
+      description: 'refresh без аргументов; importConfigurations — из базы в проект (нужен confirm: true); '
+        + 'updateChangedConfigurations — из проекта в базу, сначала без confirm; configurations/all; '
+        + 'decision-required: continueWith.',
       inputSchema: z.object({
         command: z.enum(ALLOWED_COMMANDS),
         configurations: z.array(z.string()).optional(),

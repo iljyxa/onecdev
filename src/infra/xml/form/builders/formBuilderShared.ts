@@ -145,6 +145,93 @@ export const REF_ROOT_SYNONYMS: Record<string, string> = {
 };
 export const ENUM_VALUE_SYNONYMS = new Set(['EnumValue', 'ЗначениеПеречисления']);
 
+/**
+ * Канонические корни ссылок метаданных в XML платформы. `xr:Ref` картинки
+ * разрешается XDTO только по английскому типу (`CommonPicture.*`/`StdPicture.*`):
+ * русский корень `ОбщаяКартинка.*` платформа отвергает исключением XDTO
+ * `Свойство: 'Picture'`. `MainTable` у `DynamicList` устроен так же (см. #427).
+ */
+const XML_REF_ROOT_SYNONYMS: Record<string, string> = {
+  ...REF_ROOT_SYNONYMS,
+  ОбщаяКартинка: 'CommonPicture',
+  СтандартнаяКартинка: 'StdPicture',
+  ЖурналДокументов: 'DocumentJournal',
+  ВнешнийИсточникДанных: 'ExternalDataSource',
+};
+
+function normalizeRefRoot(value: string): string {
+  const dot = value.indexOf('.');
+  if (dot <= 0) {
+    return value;
+  }
+  const root = value.slice(0, dot);
+  const canonical = ownEntry(XML_REF_ROOT_SYNONYMS, root);
+  return canonical !== undefined ? `${canonical}${value.slice(dot)}` : value;
+}
+
+/** Каноническая ссылка на картинку для `<Picture><xr:Ref>…`: русский корень → `CommonPicture`/`StdPicture`. */
+export function normalizePictureRef(value: string): string {
+  return normalizeRefRoot(value);
+}
+
+/** Каноническая ссылка на основную таблицу `DynamicList` (`Справочник.X` → `Catalog.X`, `…Таблица.` → `…Table.`). */
+export function normalizeMainTableRef(value: string): string {
+  let normalized = normalizeRefRoot(value);
+  const parts = normalized.split('.');
+  if (parts[0] === 'ExternalDataSource') {
+    normalized = parts
+      .map((part, index) => (index >= 2 && part === 'Таблица' ? 'Table' : part))
+      .join('.');
+  }
+  return normalized;
+}
+
+/**
+ * Канонический порядок событий формы в выгрузке платформы 8.3.27 (XDTO-схема
+ * `Form.Events`): платформа переупорядочивает `<Event>` при экспорте. Незнакомые
+ * события остаются после известных в исходном порядке.
+ */
+export const FORM_EVENT_ORDER: readonly string[] = [
+  'AfterWrite',
+  'OnSaveDataInSettingsAtServer',
+  'ChoiceProcessing',
+  'AfterWriteAtServer',
+  'NotificationProcessing',
+  'OnReadAtServer',
+  'NewWriteProcessing',
+  'OnOpen',
+  'ExternalEvent',
+  'BeforeLoadUserSettingsAtServer',
+  'URLListGetProcessing',
+  'BeforeClose',
+  'OnSaveVariantAtServer',
+  'OnLoadDataFromSettingsAtServer',
+  'OnLoadUserSettingsAtServer',
+  'OnReopen',
+  'OnLoadVariantAtServer',
+  'BeforeWrite',
+  'NavigationProcessing',
+  'OnSaveUserSettingsAtServer',
+  'BeforeWriteAtServer',
+  'OnCreateAtServer',
+  'OnWriteAtServer',
+  'OnMainServerAvailabilityChange',
+  'OnClose',
+  'OnUpdateUserSettingSetAtServer',
+  'URLGetProcessing',
+  'URLProcessing',
+  'FillCheckProcessingAtServer',
+  'BeforeLoadVariantAtServer',
+  'BeforeLoadDataFromSettingsAtServer',
+];
+
+export function sortFormEvents(entries: readonly [string, string][]): [string, string][] {
+  return entries
+    .map((entry, index) => ({ entry, index, rank: FORM_EVENT_ORDER.indexOf(entry[0]) }))
+    .sort((a, b) => (a.rank < 0 ? Infinity : a.rank) - (b.rank < 0 ? Infinity : b.rank) || a.index - b.index)
+    .map((item) => item.entry);
+}
+
 // ─── WARN_SINK — единственный экземпляр, общий для всех билдеров ─────────────
 
 const WARN_SINK: { warnings: string[] | null } = { warnings: null };

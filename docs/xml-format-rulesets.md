@@ -183,6 +183,18 @@ golden/заимствования). Полной копии 2.21 и патч-о�
 | `WindowOpeningMode` | `LockOwnerWindow` | `LockOwner` | `managedFormPropertyValueAliases` |
 | `UseInInterfaceCompatibilityMode` в дескрипторе формы и общей формы | нет | `Any` после `</UsePurposes>` | `includeFormUseInInterfaceCompatibilityMode` |
 
+Каноническая сериализация частей формы не зависит от версии формата и сверена с
+выгрузкой 8.3.27 (#427): пустой блок реквизитов пишется `<Attributes/>`; у
+`DynamicList` порядок `ManualQuery`, `DynamicDataRead`, `MainTable` (корень типа
+английский — `Catalog.*`, `ExternalDataSource.*.Table.*`) и `<ListSettings/>`;
+ссылки `<Picture><xr:Ref>` переводятся из русских синонимов (`ОбщаяКартинка.*` →
+`CommonPicture.*`, `СтандартнаяКартинка.*` → `StdPicture.*`) — иначе XDTO-чтение
+формы падает с `Несовместимость свойства и элемента данных XDTO: Свойство: 'Picture'`;
+события, свойства команд и корня формы пишутся в порядке XDTO-схемы платформы,
+а формам с главным реквизитом `CatalogObject` дописывается `UseForFoldersAndItems=Items`.
+Эталоны — `src/test/fixtures/platform-golden-220/CommonForms/Эталон58Форма*` и
+`Эталон427Команды`/`Эталон427Элементы`, тест — `formBuildersGolden.test.ts`.
+
 Сравнение файлов из `example/2.21/src/cf` и `example/crs/config` выявило различия в
 `WindowOpeningMode`, корневом `Group`, `AutoEditMode`, табличных `RowSelectionMode`,
 `VerticalLinesBWA`, `UseAlternationRowColorBWA` и `Representation` группы. Контрольный

@@ -210,8 +210,8 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_update', {
     title: 'Получить из хранилища',
-    description: 'Получает версию единицы хранилища (или version) без подтверждения. Конфликты → decision-required с conflictDetails/decision '
-      + '(compare/replace/keep-local), продолжение — conflictDecisionId/conflictResolution. full: true — полное обновление корня с pendingId/resolution.',
+    description: 'Получает версию единицы хранилища (version) без confirm. Конфликты → decision-required '
+      + '(conflictDetails/decision; compare/replace/keep-local), продолжение — conflictDecisionId/conflictResolution. full: true — полное обновление корня.',
     inputSchema: z.object({
       ...subjectInput,
       version: z.number().int().positive().optional(),
@@ -231,8 +231,8 @@ export function registerRepositoryOperations(
 
   server.registerTool('onecdev_repository_commit', {
     title: 'Поместить в хранилище',
-    description: 'Помещает изменения единицы с непустым comment. Запуск Конфигуратора требует confirm: true, иначе decision-required с continueWith; '
-      + 'keepLocked сохраняет захват; незагруженные изменения при confirm сначала тихо загружаются в базу.',
+    description: 'Помещает изменения единицы с comment; Конфигуратор — confirm: true (иначе decision-required: continueWith); '
+      + 'keepLocked сохраняет захват; незагруженные изменения при confirm загружаются в базу.',
     inputSchema: z.object({
       ...subjectInput,
       comment: z.string(),

@@ -4,7 +4,7 @@
  */
 import { buildLocalizedTag, validateName, type IdAllocator } from '../FormShared';
 import type { FormCommandDefinition } from '../types';
-import { escapeXml, titleFromName } from './formBuilderShared';
+import { escapeXml, normalizePictureRef, titleFromName } from './formBuilderShared';
 
 export function emitCommands(lines: string[], cmds: readonly FormCommandDefinition[] | undefined, indent: string, id: IdAllocator): void {
   if (!cmds || cmds.length === 0) {return;}
@@ -18,17 +18,19 @@ export function emitCommands(lines: string[], cmds: readonly FormCommandDefiniti
     if (cmdTitle) {
       lines.push(...buildLocalizedTag(inner, 'Title', cmdTitle).split('\n'));
     }
-    if (cmd.action) {
-      lines.push(buildActionXml(inner, cmd.action));
-    }
+    // Порядок свойств команды — как в XDTO-схеме и выгрузке платформы:
+    // Title, Shortcut, Picture, Action, Representation.
     if (cmd.shortcut) {
       lines.push(`${inner}<Shortcut>${escapeXml(cmd.shortcut)}</Shortcut>`);
     }
     if (cmd.picture) {
       lines.push(`${inner}<Picture>`);
-      lines.push(`${inner}\t<xr:Ref>${escapeXml(cmd.picture)}</xr:Ref>`);
+      lines.push(`${inner}\t<xr:Ref>${escapeXml(normalizePictureRef(cmd.picture))}</xr:Ref>`);
       lines.push(`${inner}\t<xr:LoadTransparent>true</xr:LoadTransparent>`);
       lines.push(`${inner}</Picture>`);
+    }
+    if (cmd.action) {
+      lines.push(buildActionXml(inner, cmd.action));
     }
     const representation = (cmd as { representation?: string }).representation;
     if (representation) {

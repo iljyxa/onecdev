@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import { PlatformDiagnosticsPublisher } from './ui/diagnostics/PlatformDiagnosticsPublisher';
 import type { ConfigEntry } from './domain/Configuration';
 import { updateMetadataCacheAfterRename } from './infra/cache/MetadataCache';
 import { refreshWithProgress } from './ui/commands/operationProgress';
@@ -75,6 +76,7 @@ import type { GitApiLike, GitExtensionLike } from './ui/git/gitExtensionApi';
 export class Container {
   readonly outputChannel: vscode.OutputChannel;
   readonly configurationOperationGuard: ConfigurationOperationGuard;
+  private readonly platformDiagnosticsPublisher: PlatformDiagnosticsPublisher;
   private readonly workspaceProjects: WorkspaceProjects;
   private readonly commandRegistry: ProjectCommandRegistry;
   private readonly routingCommandServices: CommandServices;
@@ -117,6 +119,8 @@ export class Container {
   private constructor(private readonly context: vscode.ExtensionContext) {
     this.outputChannel = vscode.window.createOutputChannel('1С Редактор');
     context.subscriptions.push(this.outputChannel);
+    this.platformDiagnosticsPublisher = new PlatformDiagnosticsPublisher();
+    context.subscriptions.push(this.platformDiagnosticsPublisher);
     this.debugAdapterService = new DebugAdapterService({
       storageDir: path.join(context.globalStorageUri.fsPath, 'debug'),
       outputChannel: this.outputChannel,
@@ -645,6 +649,7 @@ export class Container {
       fileCompareController: this.fileCompareControllerFor(runtime),
       revealTreeNode: (predicate, rootPath) =>
         Promise.resolve(this.universalPanelViewProvider.revealNode(predicate, rootPath) === 'revealed'),
+      platformDiagnosticsPublisher: this.platformDiagnosticsPublisher,
     };
   }
 
