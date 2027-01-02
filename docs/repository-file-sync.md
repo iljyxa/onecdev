@@ -1158,3 +1158,26 @@ Extension Host (`sessionReadonly.test.ts`, `readonlyTabSelection.test.ts`, `open
 `editorReadonlyController.test.ts`). Остаётся проверить в интерактивном
 VS Code: `files.readonlyInclude`, диалог конфликта с реальным сценарием двух пользователей, режим агента
 конфигуратора, расширение (cfe) с формами.
+
+## Связь с поддержкой поставщика и обновлением `.cf`/`.cfu` (issue #432)
+
+Команды поддержки поставщика (`onecdev.support.*` и CLI `support-*`) меняют файлы проекта, но
+используют собственную модель транзакций и **не** смешиваются с pending-сессиями и снимками хранилища:
+
+- блокировка Конфигуратора — общий `ConfigurationOperationGuard` (`tryAcquire`/`release`) у UI-команд
+  перед запуском внутреннего CLI, без собственного реестра; при занятости показывается общее
+  уведомление `notifyConfigurationOperationBusy`. Standalone CLI (`onec-tools`) общий guard Extension
+  Host не использует (как и остальные CLI-команды) — не запускайте его параллельно с операциями
+  Конфигуратора в VS Code;
+- временные каталоги подготовки — автоматически созданные `.onecdev/support/pending/run-*`
+  (`SupportUpdateWorkflow`) очищаются после применения, отмены или ошибки (включая ошибку подготовки);
+  явно переданный `-WorkDir` управляется вызывающим. План обновления — JSON в этом каталоге;
+- резервные копии — `.onecdev/support/backups/<время>-<метка>` (`SupportTransaction`), откат при сбое
+  записи; после изменения UI сбрасывает кэш `SupportInfoService`, дерево/изменённые файлы и
+  readonly-состояние редакторов (`EditorReadonlyController.refreshRoot`);
+- обновление поставщика трёхстороннее (база — старая копия `.cf`, цель — новая `.cf`/`.cfu`, локальная
+  сторона — проект) и не переиспользует `RepositoryFullUpdatePending`/`planRepositoryMerge`; общие с
+  хранилищем только UI-guard, подавление reload и post-mutation-обновление состояния;
+- MCP-инструменты хранилища и `onecdev_execute_command` не получают команды поддержки: смена режимов,
+  обновление и конфликты требуют UI-подтверждений и явного выбора. Автоматизация — CLI с
+  `-ConflictPolicy`/`-DecisionsFile`. Подробности — [support-update-delivery.md](./support-update-delivery.md).

@@ -25,6 +25,14 @@ import {
 } from './repositoryCommands';
 import { updateConfiguration } from './updateConfiguration';
 import { syncConfigurationFull, syncConfigurationPartial } from './syncConfiguration';
+import { supportDisableSupport, supportSetMode } from './supportModeCommands';
+import {
+  supportApplyUpdate,
+  supportCompare,
+  supportPrepareUpdate,
+  supportUpdate,
+} from './supportUpdateCommands';
+import { supportCreateDistribution } from './supportDistributionCommand';
 
 type CommandHandler = (args: CliArgs) => number | Promise<number>;
 
@@ -54,6 +62,13 @@ export const CLI_COMMANDS: Partial<Record<string, CommandHandler>> = {
   'repository-dump': dumpRepositoryConfiguration,
   'repository-report': reportRepository,
   'repository-set-label': setRepositoryLabel,
+  'support-set-mode': supportSetMode,
+  'support-disable-support': supportDisableSupport,
+  'support-compare': supportCompare,
+  'support-prepare-update': supportPrepareUpdate,
+  'support-apply-update': supportApplyUpdate,
+  'support-update': supportUpdate,
+  'support-create-distribution': supportCreateDistribution,
 
   // Алиасы для обратной совместимости.
   'db-dump-xml': exportConfiguration,

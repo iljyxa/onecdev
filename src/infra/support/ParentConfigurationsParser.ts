@@ -51,8 +51,18 @@ const HEADER_RE = new RegExp(
  */
 const RECORD_SOURCE = `(?:^|,)\\s*(\\d+)${SEP}(\\d+)${SEP}(${UUID})${SEP}\\3(?=\\s*[,}])`;
 
+/** Пустой `.bin`, который платформа пишет после снятия конфигурации с поддержки. */
+const EMPTY_SUPPORT_BIN_RE = /^\s*\{\s*6\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s*,\s*0\s*\}\s*$/;
+
 export function parseParentConfigurations(text: string): ParentConfigurationsParseResult {
   const content = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+
+  if (EMPTY_SUPPORT_BIN_RE.test(content)) {
+    return {
+      ok: true,
+      info: { changesForbidden: false, vendorCount: 0, declaredRecordCount: 0, records: [] },
+    };
+  }
 
   const header = HEADER_RE.exec(content);
   if (!header) {

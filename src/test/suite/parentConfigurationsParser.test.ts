@@ -124,6 +124,17 @@ suite('parseParentConfigurations', () => {
     }
   });
 
+  test('пустой .bin после снятия с поддержки распознаётся без записей', () => {
+    for (const text of ['{6,0,0,0,1,0}', '\uFEFF{6,0,0,0,1,0}', ' { 6 , 0 , 0 , 0 , 1 , 0 } ']) {
+      const result = parseParentConfigurations(text);
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.info.changesForbidden, false);
+      assert.strictEqual(result.info.vendorCount, 0);
+      assert.strictEqual(result.info.declaredRecordCount, 0);
+      assert.deepStrictEqual(result.info.records, []);
+    }
+  });
+
   test('CRLF и пробелы между токенами (производная копия реального текста) — тот же список записей', () => {
     const raw = readBin(EXAMPLE_CF_ROOTS['2.20']);
     const baseline = parseParentConfigurations(raw);
