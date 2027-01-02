@@ -164,7 +164,7 @@ function extractBaseFormVersion(xml: string): string | undefined {
 
 // ─── Type rendering ─────────────────────────────────────────────────────────
 
-function formatType(typeBlock: string | null): string {
+export function formatType(typeBlock: string | null): string {
   if (!typeBlock) {return '';}
   const typeSetMatch = /<v8:TypeSet\b[^>]*>([^<]+)<\/v8:TypeSet>/.exec(typeBlock);
   if (typeSetMatch) {

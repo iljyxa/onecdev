@@ -23,6 +23,7 @@ export const NATIVE_FORM_MENU_COMMANDS: readonly string[] = [
   'onecdev.metadata.validate',
   'onecdev.form.info',
   'onecdev.form.validate',
+  'onecdev.form.editor',
 ];
 
 export function nativeFormMenuCommandId(command: string): string {

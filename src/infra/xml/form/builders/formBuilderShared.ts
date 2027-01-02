@@ -300,6 +300,18 @@ export function getHandlerName(elementName: string, eventName: string): string {
   return suffix ? `${elementName}${suffix}` : `${elementName}${eventName}`;
 }
 
+export interface FormEventXml {
+  readonly name: string;
+  readonly handler: string;
+  readonly callType?: string;
+}
+
+/** Каноническая запись `<Event>`: имя, необязательный callType, обработчик. */
+export function buildEventXml(indent: string, event: FormEventXml): string {
+  const callType = event.callType ? ` callType="${escapeXml(event.callType)}"` : '';
+  return `${indent}<Event name="${escapeXml(event.name)}"${callType}>${escapeXml(event.handler)}</Event>`;
+}
+
 export function titleFromName(name: string): string {
   if (!name) {return '';}
   let s = name.replace(/([А-ЯA-Z])([А-ЯA-Z][а-яa-z])/g, '$1 $2');

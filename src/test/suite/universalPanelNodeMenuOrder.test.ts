@@ -139,6 +139,7 @@ suite('Навигатор — порядок меню объекта метад�
     assert.deepStrictEqual(menu('CommonForm', 'CommonForms/АЛКОВводРеквизитовОП.xml', 'CommonForm-hasXml'), [
       'onecdev.openFormModule',
       'onecdev.openXmlFile',
+      'onecdev.form.editor',
       'onecdev.help.add',
       'onecdev.metadata.info',
       'onecdev.metadata.validate',
@@ -179,6 +180,7 @@ suite('Навигатор — порядок меню объекта метад�
     assert.deepStrictEqual(actionsOf(childOfKind('Form')), [
       'onecdev.openFormModule',
       'onecdev.openXmlFile',
+      'onecdev.form.editor',
       'onecdev.help.add',
       'onecdev.metadata.info',
       'onecdev.metadata.validate',
