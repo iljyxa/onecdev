@@ -17,7 +17,9 @@ src/
 │   ├── ConfigurationProgress.ts      # этапы импорта и загрузки в базу
 │   ├── MetaObject.ts                 # MetaObject, MetaChild (результат парсинга XML объекта)
 │   ├── StandardAttribute.ts          # стандартные реквизиты по видам
-│   └── Ownership.ts                  # «свой/заимствованный» по namePrefix для CFE
+│   ├── Ownership.ts                  # «свой/заимствованный» по namePrefix для CFE
+│   └── mxl/                          # Модель MXL и операции визуального редактора (MxlModel,
+│                                     # MxlEditorProtocol, MxlEditOperations, MxlModelQueries)
 │
 ├── infra/                            # ФС, XML, окружение, git, хранилище, CFE, роли; vscode не импортировать
 │   ├── xml/                          # ридеры/эдиторы XML
@@ -38,6 +40,8 @@ src/
 │   │   │   ├── InputByStringFields.ts # поля ввода по строке (вынесены из PropertiesViewController)
 │   │   │   ├── PropertyOrder.ts      # ДАННЫЕ: ROOT_PROPERTY_ORDER (по MetaKind), rootPropertyRank, hasRootPropertyOrderRule
 │   │   │   └── PropertyInsert.ts     # МЕХАНИКА: insertPropertyBlockInOrder — не знает ни одного вида метаданных
+│   │   ├── mxl/                      # MxlXmlParser/MxlXmlRenderer (патч-сохранение Template.xml),
+│   │   │                             # MxlCellPropertySchema — свойства ячейки для общей панели свойств
 │   │   ├── crs/                      # XML протокола crserver (docs/repository-crs.md):
 │   │   │   ├── CrsXmlReader.ts       # узкий ридер (пространства имён, 5 сущностей)
 │   │   │   ├── CrsEnvelope.ts        # конверт crs:call, разбор ответа, VRS-исключения, maskCrsSecrets
@@ -136,6 +140,7 @@ src/
 │   │                                  # ВЛАДЕЛЬЦА, а не форма; docs/metadata-navigator.md)
 │   ├── views/                        # webview-провайдеры
 │   │   ├── universal/                # UniversalPanelViewProvider — ОСНОВНОЙ UI навигатора
+│   │   ├── mxl/                      # MxlEditorViewProvider, разбор сообщений webview, DTO свойств ячейки
 │   │   ├── properties/               # PropertyBuilder по PropertySchema
 │   │   ├── changes/                  # changesDtoBuilder (листья, чистый) + changesTreeAssembler
 │   │   │                              # (сборка навигаторной иерархии секции, чистый) +
@@ -193,4 +198,4 @@ src/
 
 ## Webview (`src-ui/`)
 
-Vue-приложения (сборка `vite.webview.config.ts`, проверка типов `vue-tsc`/`tsconfig.ui.json`). `src-ui/apps/*` — отдельные панели (`universal`, `properties` (свойства выбранного узла), `environment`, `subsystem`, `repository-*` (в т.ч. `repository-history` — «История хранилища»; зеркало DTO — `shared/types/repositoryHistory.ts`, форматирование и тексты готовит расширение, во Vue логики нет), `standalone`, `ai`, `tree-search`, `changes` — панель «Изменения метаданных»: ДВА сворачиваемых блока — «Изменения» (SCM-шапка + дерево, повторяющее навигаторную иерархию, обрезанную по изменениям) и «История» (граф git-коммитов `CommitGraph.vue` с inline-раскрытием коммита: детали + дерево изменений через общий `UniversalTree`, read-only, ленивая загрузка при первом раскрытии, см. `docs/git-history-graph.md`); отдельного приложения `apps/history` больше нет — граф целиком часть `apps/changes`). `src-ui/shared/` — общий код: `protocol/` (контракт сообщений webview ↔ расширение), `state/`, `components/` (в т.ч. `components/tree/UniversalTree*.vue` — дерево, общее для навигатора и панели изменений, включая её блок истории), `api/`. При изменении взаимодействия панели и расширения правьте обе стороны протокола.
+Vue-приложения (сборка `vite.webview.config.ts`, проверка типов `vue-tsc`/`tsconfig.ui.json`). `src-ui/apps/*` — отдельные панели (`universal`, `properties` (свойства выбранного узла), `mxl-editor` — визуальный редактор MXL, см. `docs/mxl-editor.md`, `environment`, `subsystem`, `repository-*` (в т.ч. `repository-history` — «История хранилища»; зеркало DTO — `shared/types/repositoryHistory.ts`, форматирование и тексты готовит расширение, во Vue логики нет), `standalone`, `ai`, `tree-search`, `changes` — панель «Изменения метаданных»: ДВА сворачиваемых блока — «Изменения» (SCM-шапка + дерево, повторяющее навигаторную иерархию, обрезанную по изменениям) и «История» (граф git-коммитов `CommitGraph.vue` с inline-раскрытием коммита: детали + дерево изменений через общий `UniversalTree`, read-only, ленивая загрузка при первом раскрытии, см. `docs/git-history-graph.md`); отдельного приложения `apps/history` больше нет — граф целиком часть `apps/changes`). `src-ui/shared/` — общий код: `protocol/` (контракт сообщений webview ↔ расширение), `state/`, `components/` (в т.ч. `components/tree/UniversalTree*.vue` — дерево, общее для навигатора и панели изменений, включая её блок истории), `api/`. При изменении взаимодействия панели и расширения правьте обе стороны протокола.

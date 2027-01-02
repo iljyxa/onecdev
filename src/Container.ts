@@ -26,6 +26,7 @@ import { GitMetadataDecorationProvider } from './ui/tree/decorations/GitMetadata
 import { LspManager } from './lsp/LspManager';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
 import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
+import { MxlEditorViewProvider, type MxlEditorProjectServices } from './ui/views/mxl/MxlEditorViewProvider';
 import { FormEditorViewProvider } from './ui/views/formEditor/FormEditorViewProvider';
 import { QueryBuilderViewProvider } from './ui/views/queryBuilder/QueryBuilderViewProvider';
 import { SkdEditorViewProvider } from './ui/views/skd/SkdEditorViewProvider';
@@ -98,6 +99,7 @@ export class Container {
   private repositoryConnectionViewProvider!: RepositoryConnectionViewProvider;
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
   private formatStringViewProvider!: FormatStringViewProvider;
+  private mxlEditorViewProvider: MxlEditorViewProvider | undefined;
   private formEditorViewProvider!: FormEditorViewProvider;
   private queryBuilderViewProvider!: QueryBuilderViewProvider;
   private skdEditorViewProvider!: SkdEditorViewProvider;
@@ -630,6 +632,9 @@ export class Container {
       onProcessingStateChanged: () => {
         this.universalPanelViewProvider.refresh();
       },
+      onSourceFileChanged: (filePath) => {
+        this.mxlEditorViewProvider?.handleFileChange(filePath);
+      },
     };
   }
 
@@ -640,6 +645,7 @@ export class Container {
       repositoryConnectionViewProvider: this.repositoryConnectionViewProvider,
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
       formatStringViewProvider: this.formatStringViewProvider,
+      mxlEditorViewProvider: this.mxlEditorViewProvider,
       formEditorViewProvider: this.formEditorViewProvider,
       queryBuilderViewProvider: this.queryBuilderViewProvider,
       skdEditorViewProvider: this.skdEditorViewProvider,
@@ -657,6 +663,30 @@ export class Container {
   }
 
   /** Контроллер сравнения файла для конкретного проекта окна. */
+  private mxlProjectRuntimeForPath(descriptorPath: string): ProjectContextRuntime | undefined {
+    const owner = this.workspaceProjects.ownerOf(vscode.Uri.file(descriptorPath));
+    if (owner !== undefined && !owner.closing) {
+      return owner as ProjectContextRuntime;
+    }
+    return undefined;
+  }
+
+  private mxlProjectServicesFor(runtime: ProjectContextRuntime): MxlEditorProjectServices {
+    return {
+      mxlTemplateService: runtime.mxlTemplateService,
+      supportService: runtime.supportService,
+      repositoryService: runtime.repositoryService,
+      afterMutation: (changedFiles) => this.afterMxlMutation(runtime, changedFiles),
+    };
+  }
+
+  private afterMxlMutation(runtime: ProjectContextRuntime, changedFiles: readonly string[]): void {
+    runtime.suppressConfigurationReloadForFiles([...changedFiles]);
+    runtime.markChangedConfigurationByFiles([...changedFiles]);
+    runtime.treeProvider.refresh();
+    this.refreshActionsView();
+  }
+
   private fileCompareControllerFor(runtime: ProjectContextRuntime): FileCompareController {
     const cached = this.fileCompareControllers.get(runtime);
     if (cached) {
@@ -760,6 +790,19 @@ export class Container {
     this.repositoryCommitViewProvider = new RepositoryCommitViewProvider(this.context.extensionUri);
     this.formatStringViewProvider = new FormatStringViewProvider(this.context.extensionUri);
     this.context.subscriptions.push(this.formatStringViewProvider);
+    this.mxlEditorViewProvider = new MxlEditorViewProvider({
+      mxlTemplateService: runtime.mxlTemplateService,
+      supportService: runtime.supportService,
+      repositoryService: runtime.repositoryService,
+      resolveProject: (descriptorPath) => {
+        const owner = this.mxlProjectRuntimeForPath(descriptorPath);
+        return owner === undefined ? undefined : this.mxlProjectServicesFor(owner);
+      },
+      extensionUri: this.context.extensionUri,
+      outputChannel: this.outputChannel,
+      afterMutation: (changedFiles) => this.afterMxlMutation(runtime, changedFiles),
+    });
+    this.context.subscriptions.push(this.mxlEditorViewProvider);
     this.formEditorViewProvider = new FormEditorViewProvider(
       runtime.supportService,
       runtime.repositoryService,

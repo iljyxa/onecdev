@@ -22,7 +22,7 @@ export interface NodeDescriptor {
 }
 
 /** Идентификаторы поддерживаемых команд навигатора берутся из доменного реестра слотов модулей. */
-export type CommandId = OpenModuleCommandId | 'openTemplateContent' | 'openSkdEditor';
+export type CommandId = OpenModuleCommandId | 'openTemplateContent' | 'openMxlEditor' | 'openSkdEditor';
 
 /** Конфигурация отображения дочернего тега */
 export interface ChildTagConfig {

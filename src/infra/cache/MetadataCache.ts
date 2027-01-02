@@ -16,7 +16,7 @@ import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 import { packNode, restoreNode, relativeCachePath, type CompactNode } from './MetadataCacheFormat';
 
-export type MetadataCacheSingleClickAction = 'openTemplateContent' | 'openSkdEditor';
+export type MetadataCacheSingleClickAction = 'openTemplateContent' | 'openMxlEditor' | 'openSkdEditor';
 
 export interface MetadataCacheNode {
   type: MetaKind;
@@ -514,6 +514,9 @@ function resolveTemplateSingleClickAction(xmlPath: string): MetadataCacheSingleC
   const type = readTemplateTypeFromXml(xmlPath);
   if (type === 'TextDocument') {
     return 'openTemplateContent';
+  }
+  if (type === 'SpreadsheetDocument') {
+    return 'openMxlEditor';
   }
   return type === 'DataCompositionSchema' ? 'openSkdEditor' : undefined;
 }

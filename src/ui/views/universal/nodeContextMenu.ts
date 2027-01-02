@@ -199,6 +199,9 @@ function addOpenActions(node: MetadataNode, isRoot: boolean, add: AddAction): vo
   if (node.command?.command) {
     add('open', node.command.command, node.command.title, codicon('code'));
   }
+  if (node.nodeKind === 'Template' || node.nodeKind === 'CommonTemplate') {
+    add('open', 'onecdev.mxl.openEditor', 'Открыть MXL-макет', codicon('table'));
+  }
   if (isSkdTemplateNode(node) && node.command?.command !== 'onecdev.openSkdEditor') {
     add('open', 'onecdev.openSkdEditor', 'Открыть редактор СКД', codicon('edit'));
   }

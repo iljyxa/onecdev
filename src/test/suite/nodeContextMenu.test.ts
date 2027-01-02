@@ -233,9 +233,10 @@ suite('Контекстное меню узла — группы и подмен
   test('текстовый макет: «Открыть XML» остаётся перед «Открыть макет»', () => {
     const node = makeNode('CommonTemplate', 'CommonTemplate-hasXml');
     node.command = { command: 'onecdev.openTemplateContent', title: 'Открыть макет' };
-    assert.deepStrictEqual(topLevel(menuOf(node)).slice(0, 2), [
+    assert.deepStrictEqual(topLevel(menuOf(node)).slice(0, 3), [
       'onecdev.openXmlFile',
       'onecdev.openTemplateContent',
+      'onecdev.mxl.openEditor',
     ]);
   });
 

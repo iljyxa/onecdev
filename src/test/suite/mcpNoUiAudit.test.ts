@@ -663,7 +663,9 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
     const internals = controller as unknown as {
       prepare(options: { readonly interactive?: boolean }): Promise<unknown>;
     };
+    const activeEditorDescriptor = Object.getOwnPropertyDescriptor(vscode.window, 'activeTextEditor');
     try {
+      Object.defineProperty(vscode.window, 'activeTextEditor', { configurable: true, value: undefined });
       warningAnswers = [undefined];
       const first = await internals.prepare({ interactive: true });
 
@@ -698,6 +700,9 @@ suite('MCP no-UI audit: UI-регрессия пользовательских �
         (vscode.commands as unknown as { executeCommand: unknown }).executeCommand = originalExecute;
       }
     } finally {
+      if (activeEditorDescriptor) {
+        Object.defineProperty(vscode.window, 'activeTextEditor', activeEditorDescriptor);
+      }
       removeTempDir(root);
     }
   });

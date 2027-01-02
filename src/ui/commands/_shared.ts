@@ -46,6 +46,7 @@ import type { SkdEditorViewProvider } from '../views/skd/SkdEditorViewProvider';
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 import type { FormatStringViewProvider } from '../views/formatString/FormatStringViewProvider';
+import type { MxlEditorViewProvider } from '../views/mxl/MxlEditorViewProvider';
 import type { FormEditorViewProvider } from '../views/formEditor/FormEditorViewProvider';
 import type { FileCompareController } from './fileCompare/FileCompareController';
 import type { DebugSessionController } from '../debug/DebugSessionController';
@@ -93,6 +94,7 @@ export interface CommandServices {
   aiMcpViewProvider?: AiMcpViewProvider;
   universalPanelViewProvider?: UniversalPanelViewProvider;
   formatStringViewProvider?: FormatStringViewProvider;
+  mxlEditorViewProvider?: MxlEditorViewProvider;
   formEditorViewProvider: FormEditorViewProvider;
   skdEditorViewProvider?: SkdEditorViewProvider;
   fileCompareController?: FileCompareController;

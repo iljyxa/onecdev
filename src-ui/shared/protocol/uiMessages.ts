@@ -4,6 +4,7 @@ import type { RepositoryHistoryUiMessage } from '../types/repositoryHistory';
 import type { StandaloneServerUiMessage } from '../types/standalone';
 import type { QueryBuilderUiMessage } from '../types/queryBuilder';
 import type { FormatStringUiMessage } from '../types/formatString';
+import type { MxlEditorUiMessage } from '../types/mxlEditor';
 import type { FormEditorUiMessage } from '../types/formEditor';
 import type { SkdEditorUiMessage } from '../types/skdEditor';
 
@@ -16,6 +17,7 @@ export type UiToHostMessage =
   | RepositoryHistoryUiMessage
   | QueryBuilderUiMessage
   | FormatStringUiMessage
+  | MxlEditorUiMessage
   | FormEditorUiMessage
   | SkdEditorUiMessage
   | {

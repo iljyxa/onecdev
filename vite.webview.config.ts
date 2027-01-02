@@ -20,6 +20,7 @@ const entries = {
   universal: 'src-ui/apps/universal/main.ts',
   properties: 'src-ui/apps/properties/main.ts',
   'query-builder': 'src-ui/apps/query-builder/main.ts',
+  'mxl-editor': 'src-ui/apps/mxl-editor/main.ts',
   'skd-editor': 'src-ui/apps/skd-editor/main.ts',
 };
 

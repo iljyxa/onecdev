@@ -445,6 +445,11 @@
         "icon": "$(check)"
       },
       {
+        "command": "onecdev.mxl.openEditor",
+        "title": "MXL: открыть визуальный редактор",
+        "icon": "$(table)"
+      },
+      {
         "command": "onecdev.skd.info",
         "title": "СКД: структура схемы",
         "icon": "$(symbol-structure)"

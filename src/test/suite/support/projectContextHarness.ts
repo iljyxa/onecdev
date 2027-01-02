@@ -62,6 +62,7 @@ export interface CountingProjectHooks extends ProjectContextHooks {
     gitRootChanged: number;
     workingSetStatus: number;
     processingState: number;
+    sourceFileChanged: number;
   };
 }
 
@@ -76,6 +77,7 @@ export function createCountingHooks(): CountingProjectHooks {
     gitRootChanged: 0,
     workingSetStatus: 0,
     processingState: 0,
+    sourceFileChanged: 0,
   };
   return {
     ...createNoopProjectHooks(),
@@ -89,6 +91,7 @@ export function createCountingHooks(): CountingProjectHooks {
     onGitRootChanged: () => { counts.gitRootChanged += 1; },
     onWorkingSetStatusChanged: () => { counts.workingSetStatus += 1; },
     onProcessingStateChanged: () => { counts.processingState += 1; },
+    onSourceFileChanged: () => { counts.sourceFileChanged += 1; },
   };
 }
 

@@ -125,6 +125,7 @@ suite('Навигатор — порядок меню объекта метад�
   test('общий макет: MXL/СКД — в конечной группе перед «Свойства»', () => {
     assert.deepStrictEqual(menu('CommonTemplate', 'CommonTemplates/Макет.xml', 'CommonTemplate-hasXml'), [
       'onecdev.openXmlFile',
+      'onecdev.mxl.openEditor',
       'onecdev.metadata.info',
       'onecdev.metadata.validate',
       'onecdev.mxl.info',
@@ -193,6 +194,7 @@ suite('Навигатор — порядок меню объекта метад�
   test('макет справочника: MXL/СКД перед «Свойства»', () => {
     assert.deepStrictEqual(actionsOf(childOfKind('Template')), [
       'onecdev.openXmlFile',
+      'onecdev.mxl.openEditor',
       'onecdev.metadata.info',
       'onecdev.metadata.validate',
       'onecdev.mxl.info',

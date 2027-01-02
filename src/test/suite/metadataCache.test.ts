@@ -138,15 +138,23 @@ suite('MetadataCache', () => {
       name: 'Таблица',
       templateType: 'SpreadsheetDocument',
     }).success, true);
+    assert.strictEqual(creator.addChildElement({
+      ownerObjectXmlPath: ownerXmlPath,
+      childTag: 'Template',
+      name: 'Схема',
+      templateType: 'DataCompositionSchema',
+    }).success, true);
 
     const snapshot = buildMetadataCacheSnapshot('test-text-template-click', { rootPath: configRoot, kind: 'cf' });
     const textTemplate = findNode(snapshot.root, (node) => node.type === 'Template' && node.name === 'Текст');
     const spreadsheetTemplate = findNode(snapshot.root, (node) => node.type === 'Template' && node.name === 'Таблица');
+    const schemaTemplate = findNode(snapshot.root, (node) => node.type === 'Template' && node.name === 'Схема');
     const commonTemplate = findNode(snapshot.root, (node) => node.type === 'CommonTemplate' && node.name === 'ОбщийТекст');
 
     assert.strictEqual(textTemplate?.singleClickAction, 'openTemplateContent');
     assert.strictEqual(commonTemplate?.singleClickAction, 'openTemplateContent');
-    assert.strictEqual(spreadsheetTemplate?.singleClickAction, undefined);
+    assert.strictEqual(spreadsheetTemplate?.singleClickAction, 'openMxlEditor');
+    assert.strictEqual(schemaTemplate?.singleClickAction, 'openSkdEditor');
   });
 
   test('Макеты справочника отображаются в дереве после табличных частей', () => {
