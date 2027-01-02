@@ -501,10 +501,14 @@ suite('settingsVariant — compile/edit/info/validate на реальной вы
         return { result, xml: toLf(fs.readFileSync(templatePath, 'utf-8')) };
       };
 
-      test('modify-filter заменяет первый элемент: viewMode уходит, right — xs:string', () => {
+      test('modify-filter правит первый элемент хирургически: right — xs:string, viewMode сохраняется', () => {
         const { result, xml } = run('modify-filter', 'Пользователь = Иванов');
         assert.strictEqual(result.changedFiles.length, 1);
-        assert.strictEqual(xml, replaceOnce(originalLf(), '\t\t\t\t\t<dcsset:viewMode>Inaccessible</dcsset:viewMode>', '\t\t\t\t\t<dcsset:right xsi:type="xs:string">Иванов</dcsset:right>'));
+        assert.strictEqual(xml, replaceOnce(
+          originalLf(),
+          '\t\t\t\t\t<dcsset:viewMode>Inaccessible</dcsset:viewMode>',
+          '\t\t\t\t\t<dcsset:right xsi:type="xs:string">Иванов</dcsset:right>\n\t\t\t\t\t<dcsset:viewMode>Inaccessible</dcsset:viewMode>'
+        ));
       });
 
       test('remove-filter по полю удаляет опустевшую секцию целиком', () => {

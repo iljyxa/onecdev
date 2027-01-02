@@ -1,6 +1,270 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { escapeRegExp, escapeXmlText, findDirectElementRanges, findNestingAwareElementRange, unescapeXml } from '../XmlUtils';
+import { escapeRegExp, escapeXmlText, findDirectElementEntries, findDirectElementRanges, findNestingAwareElementRange, unescapeXml } from '../XmlUtils';
+
+export interface LocatedBlock {
+  readonly start: number;
+  readonly end: number;
+  readonly block: string;
+}
+
+/** Содержимое блока между открывающим и закрывающим тегом; у самозакрытого — пусто. */
+export function innerOf(block: string): string {
+  return block.endsWith('/>') ? '' : block.slice(block.indexOf('>') + 1, block.lastIndexOf('<'));
+}
+
+export function isSelfClosingBlock(block: string): boolean {
+  return block.endsWith('/>');
+}
+
+/** Разворачивает самозакрытый `<tag …/>` в `<tag …>\n<closeIndent></tag>` (блок уже самозакрытый). */
+export function expandSelfClosingBlock(block: string, closeIndent: string): string {
+  const openTag = block.slice(0, -2).trimEnd();
+  const tagName = openTag.slice(1).split(/[\s/>]/, 1)[0];
+  return `${openTag}>\n${closeIndent}</${tagName}>`;
+}
+
+export function xsiTypeOf(block: string): string {
+  const openTag = block.slice(0, block.indexOf('>') + 1);
+  return /xsi:type="([^"]+)"/.exec(openTag)?.[1] ?? '';
+}
+
+/** Меняет `xsi:type` в открывающем теге развёрнутого блока, не трогая остальные атрибуты. */
+export function setXsiType(block: string, type: string): string {
+  const openEnd = block.indexOf('>');
+  const openTag = block.slice(0, openEnd);
+  const updated = /xsi:type="[^"]*"/.test(openTag)
+    ? openTag.replace(/xsi:type="[^"]*"/, `xsi:type="${type}"`)
+    : `${openTag} xsi:type="${type}"`;
+  return `${updated}${block.slice(openEnd)}`;
+}
+
+export function spliceText(text: string, start: number, end: number, replacement: string): string {
+  return `${text.slice(0, start)}${replacement}${text.slice(end)}`;
+}
+
+/** Удаляет диапазон вместе с предшествующим переводом строки и отступом — без пустых строк. */
+export function removeWithLeadingBreak(text: string, start: number, end: number): string {
+  const head = text.slice(0, start).replace(/(?:\r?\n)?[ \t]*$/, '');
+  return `${head}${text.slice(end)}`;
+}
+
+/** Прямые (верхнего уровня) дети `DataCompositionSchema` с координатами в исходном XML. */
+export function findRootChildren(xml: string, tag: string): LocatedBlock[] {
+  const root = findNestingAwareElementRange(xml, 'DataCompositionSchema');
+  if (!root) {
+    return [];
+  }
+  const inner = xml.slice(root.openEnd, root.closeStart);
+  return findDirectElementRanges(inner, tag).map((range) => ({
+    start: root.openEnd + range.start,
+    end: root.openEnd + range.end,
+    block: inner.slice(range.start, range.end),
+  }));
+}
+
+export function rootChildBlocks(xml: string, tag: string): string[] {
+  return findRootChildren(xml, tag).map((item) => item.block);
+}
+
+/** Первый прямой ребёнок `tag` блока вместе с координатами внутри блока. */
+export function findDirectChild(block: string, tag: string): LocatedBlock | null {
+  const openEnd = block.indexOf('>') + 1;
+  if (openEnd === 0 || block.endsWith('/>')) {
+    return null;
+  }
+  const inner = innerOf(block);
+  const entry = findDirectElementEntries(inner).find((item) => item.tag === tag);
+  if (!entry) {
+    return null;
+  }
+  return {
+    start: openEnd + entry.start,
+    end: openEnd + entry.end,
+    block: inner.slice(entry.start, entry.end),
+  };
+}
+
+export function findDirectChildren(block: string, tag: string): LocatedBlock[] {
+  const openEnd = block.indexOf('>') + 1;
+  if (openEnd === 0 || block.endsWith('/>')) {
+    return [];
+  }
+  const inner = innerOf(block);
+  return findDirectElementRanges(inner, tag).map((range) => ({
+    start: openEnd + range.start,
+    end: openEnd + range.end,
+    block: inner.slice(range.start, range.end),
+  }));
+}
+
+export function directChildBlocks(block: string, tag: string): string[] {
+  return findDirectChildren(block, tag).map((item) => item.block);
+}
+
+export function directChildBlock(block: string, tag: string): string | null {
+  return findDirectChild(block, tag)?.block ?? null;
+}
+
+export function directChildText(block: string, tag: string): string {
+  const child = findDirectChild(block, tag);
+  return child ? readText(child.block, tag) : '';
+}
+
+export function directChildMlText(block: string, tag: string): string {
+  const child = findDirectChild(block, tag);
+  return child ? readMlText(child.block, tag) : '';
+}
+
+function readElementInner(block: string): string {
+  const inner = innerOf(block);
+  const content = /<v8:content>([\s\S]*?)<\/v8:content>/.exec(inner)?.[1];
+  return unescapeXml((content ?? inner).trim());
+}
+
+/** Значение простого или LocalStringType-элемента без учёта обёртки. */
+export function readElementValue(block: string | null | undefined): string {
+  return block ? readElementInner(block) : '';
+}
+
+/** Текст элемента с сохранением его открывающего / закрывающего тегов и атрибутов. */
+export function setElementText(block: string, value: string): string {
+  if (block.includes('<v8:content>')) {
+    return block.replace(/<v8:content>[\s\S]*?<\/v8:content>/, `<v8:content>${escapeXmlText(value)}</v8:content>`);
+  }
+  if (isSelfClosingBlock(block)) {
+    const openTag = `${block.slice(0, -2).trimEnd()}>`;
+    const tagName = block.slice(1).split(/[\s/>]/, 1)[0];
+    return `${openTag}${escapeXmlText(value)}</${tagName}>`;
+  }
+  const openEnd = block.indexOf('>') + 1;
+  const closeStart = block.lastIndexOf('<');
+  return `${block.slice(0, openEnd)}${escapeXmlText(value)}${block.slice(closeStart)}`;
+}
+
+export function readRole(block: string): string {
+  const role = findDirectChild(block, 'role');
+  return role ? /<dcscom:([A-Za-z0-9_]+)>true<\/dcscom:\1>/.exec(innerOf(role.block))?.[1] ?? '' : '';
+}
+
+const RESTRICTION_TAG_TO_DSL: Readonly<Record<string, string>> = {
+  field: 'noField',
+  condition: 'noCondition',
+  group: 'noGroup',
+  order: 'noOrder',
+};
+
+export function readRestrictions(block: string): string[] {
+  const restriction = findDirectChild(block, 'useRestriction');
+  if (!restriction) {
+    return [];
+  }
+  return [...innerOf(restriction.block).matchAll(/<(field|condition|group|order)>true<\/\1>/g)].map((match) => RESTRICTION_TAG_TO_DSL[match[1]]);
+}
+
+export function childIndentOf(block: string): string {
+  const match = /\r?\n([ \t]+)</.exec(block);
+  return match?.[1] ?? '\t\t\t';
+}
+
+export function appendBeforeClose(block: string, tagXml: string, childIndent: string): string {
+  const closeStart = block.lastIndexOf('<');
+  const before = block.slice(0, closeStart);
+  let closingIndent = '';
+  for (let index = before.length - 1; index >= 0 && (before[index] === ' ' || before[index] === '\t'); index -= 1) {
+    closingIndent = `${before[index]}${closingIndent}`;
+  }
+  const head = before.slice(0, before.length - closingIndent.length);
+  return `${head}${childIndent}${tagXml}\n${closingIndent}${block.slice(closeStart)}`;
+}
+
+/**
+ * Вставляет прямой ребёнок по каноническому порядку `order`: перед первым ребёнком,
+ * который идёт позже; неизвестные теги считаются последними, чтобы известные не
+ * дописывались после них. Нет якоря — перед закрывающим тегом.
+ */
+export function insertDirectChildByOrder(
+  block: string,
+  tag: string,
+  tagXml: string,
+  childIndent: string,
+  order: readonly string[]
+): string {
+  const closeIndent = childIndent.replace(/\t$/, '');
+  const normalized = block.replace(
+    /^(<[A-Za-z_][\w:.-]*)([^>]*)\/>$/,
+    (_match: string, open: string, attrs: string) => `${open}${attrs}>\n${closeIndent}</${open.slice(1)}>`
+  );
+  const openEnd = normalized.indexOf('>') + 1;
+  const entries = findDirectElementEntries(innerOf(normalized));
+  const rank = order.indexOf(tag);
+  if (rank >= 0) {
+    const higher = entries.find((entry) => order.indexOf(entry.tag) > rank);
+    const unknown = entries.find((entry) => !order.includes(entry.tag));
+    const anchor = higher ?? unknown;
+    if (anchor) {
+      const at = openEnd + anchor.start;
+      return `${normalized.slice(0, at)}${tagXml}\n${childIndent}${normalized.slice(at)}`;
+    }
+  }
+  return appendBeforeClose(normalized, tagXml, childIndent);
+}
+
+export function upsertDirectChildByOrder(
+  block: string,
+  tag: string,
+  tagXml: string,
+  childIndent: string,
+  order: readonly string[]
+): string {
+  const existing = findDirectChild(block, tag);
+  if (existing) {
+    return spliceText(block, existing.start, existing.end, tagXml);
+  }
+  return insertDirectChildByOrder(block, tag, tagXml, childIndent, order);
+}
+
+export function removeDirectChild(block: string, tag: string): string {
+  const child = findDirectChild(block, tag);
+  return child ? removeWithLeadingBreak(block, child.start, child.end) : block;
+}
+
+/**
+ * Обновляет значение прямого ребёнка `tag` (с сохранением его xsi:type и обёртки
+ * LocalStringType). Нет элемента — создаёт `createXml(value)` в каноническом порядке.
+ */
+export function updateDirectChildValue(
+  block: string,
+  tag: string,
+  value: string,
+  childIndent: string,
+  order: readonly string[],
+  createXml: (value: string) => string
+): string {
+  const existing = findDirectChild(block, tag);
+  if (!existing) {
+    return insertDirectChildByOrder(block, tag, createXml(value), childIndent, order);
+  }
+  const current = existing.block;
+  if (readElementInner(current) === value && !current.includes('xsi:nil="true"')) {
+    return block;
+  }
+  let replacement: string;
+  if (current.includes('<v8:content>')) {
+    replacement = setElementText(current, value).replace(/\s+xsi:nil="true"/, '');
+  } else if (isSelfClosingBlock(current)) {
+    const openWithoutNil = current.slice(0, -2).replace(/\s+xsi:nil="true"/, '').trimEnd();
+    replacement = /xsi:type="[^"]+"/.test(openWithoutNil)
+      ? `${openWithoutNil}>${escapeXmlText(value)}</${tag}>`
+      : createXml(value);
+  } else {
+    const openEnd = current.indexOf('>') + 1;
+    const openTag = current.slice(0, openEnd).replace(/\s+xsi:nil="true"/, '');
+    const closeStart = current.lastIndexOf('<');
+    replacement = `${openTag}${escapeXmlText(value)}${current.slice(closeStart)}`;
+  }
+  return spliceText(block, existing.start, existing.end, replacement);
+}
 
 export function resolveTemplateContentPath(inputPath: string): string {
   let target = path.resolve(inputPath);

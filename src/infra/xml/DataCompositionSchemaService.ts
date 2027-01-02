@@ -8,9 +8,10 @@ import {
   skdEditOperationSchema,
   validateSkdEditValue,
   type SkdDslOperation,
+  type SkdEditorDslOperation,
 } from '../mcp/DslSchemas';
 import { hasRealChange, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
-import { matchBlocks, resolveTemplateContentPath } from './dcs/dcsShared';
+import { directChildText, findRootChildren, matchBlocks, resolveTemplateContentPath } from './dcs/dcsShared';
 import { hasPlatformSettings } from './dcs/settingsVariant';
 import { buildSchemaXml } from './dcs/schemaBuilders';
 import { applyEdit } from './dcs/editOperations';
@@ -156,9 +157,43 @@ export interface SkdEditOptions {
   readonly dataSet?: string;
   readonly variant?: string;
   readonly noSelection?: boolean;
+  readonly index?: number;
 }
 
-export type SkdEditOperation = SkdDslOperation;
+export type SkdEditOperation = SkdDslOperation | SkdEditorDslOperation;
+
+export interface SkdXmlEditResult {
+  readonly xml: string;
+  readonly changed: boolean;
+  readonly warnings: readonly string[];
+  readonly lines: readonly string[];
+}
+
+export interface SkdReadXmlResult {
+  readonly templatePath: string;
+  readonly xml: string;
+}
+
+export interface SkdValidateXmlContentOptions {
+  readonly templatePath: string;
+  readonly xml: string;
+  readonly detailed?: boolean;
+  readonly maxErrors?: number;
+}
+
+export interface SkdSaveXmlOptions {
+  readonly templatePath: string;
+  readonly originalXml: string;
+  readonly xml: string;
+}
+
+export interface SkdSaveXmlResult {
+  readonly templatePath: string;
+  readonly written: boolean;
+  readonly reason: 'invalid' | 'external-change' | 'unchanged' | null;
+  readonly changedFiles: readonly string[];
+  readonly validation: SkdValidationResult;
+}
 
 export interface SkdEditResult {
   readonly templatePath: string;
@@ -220,12 +255,150 @@ export class DataCompositionSchemaService {
   }
 
   edit(options: SkdEditOptions): SkdEditResult {
-    const operation = skdEditOperationSchema.safeParse(options.operation);
-    if (!operation.success) {
-      throw new Error(formatDslError('skd-edit', operation.error, 'operation'));
-    }
+    this.assertOperation(options.operation);
     const templatePath = resolveTemplateContentPath(options.templatePath);
     const original = fs.readFileSync(templatePath, 'utf-8');
+    const applied = this.applyEditBatch(original, options);
+    if (applied.changed) {
+      writeTextFilePreservingBomAndEol(templatePath, original, applied.xml);
+    }
+    return {
+      templatePath,
+      changedFiles: applied.changed ? [templatePath] : [],
+      warnings: [...applied.warnings],
+      lines: [...applied.lines],
+    };
+  }
+
+  /** Применяет правку к XML в памяти, не записывая файл. */
+  applyEditToXml(xml: string, options: SkdEditOptions): SkdXmlEditResult {
+    this.assertOperation(options.operation);
+    return this.applyEditBatch(xml, options);
+  }
+
+  /** Читает Template.xml СКД (путь к макету или Ext/Template.xml) для визуального редактора. */
+  readXml(templatePath: string): SkdReadXmlResult {
+    const resolved = resolveTemplateContentPath(templatePath);
+    return { templatePath: resolved, xml: fs.readFileSync(resolved, 'utf-8') };
+  }
+
+  validate(options: SkdValidationOptions): SkdValidationResult {
+    const templatePath = resolveTemplateContentPath(options.templatePath);
+    const xml = fs.readFileSync(templatePath, 'utf-8');
+    return this.validateXmlContent({
+      templatePath,
+      xml,
+      detailed: options.detailed,
+      maxErrors: options.maxErrors,
+    });
+  }
+
+  validateXmlContent(options: SkdValidateXmlContentOptions): SkdValidationResult {
+    const maxErrors = options.maxErrors ?? 20;
+    const detailed = options.detailed ?? false;
+    const issues: SkdValidationIssue[] = [];
+    const push = (severity: SkdValidationIssue['severity'], message: string) => {
+      if (severity !== 'ok' || detailed) {
+        issues.push({ severity, message });
+      }
+    };
+    const syntax = validateXml(options.xml);
+    if (syntax !== true) {
+      push('error', `XML не разобран: ${syntax.err.msg}`);
+      return buildValidationResult(options.templatePath, issues, maxErrors);
+    }
+    push('ok', 'XML корректно разобран.');
+    if (!/<DataCompositionSchema\b/.test(options.xml) || !options.xml.includes(`xmlns="${SCHEMA_NS}"`)) {
+      push('error', `Ожидается DataCompositionSchema в пространстве имён ${SCHEMA_NS}.`);
+    }
+    const info = parseSchema(options.xml);
+    const dataSetNames = info.dataSets.map((dataSet) => dataSet.name);
+    pushDuplicates('Набор данных', dataSetNames, issues);
+    for (const dataSet of info.dataSets) {
+      if (!dataSet.name) {
+        push('error', 'Набор данных без имени.');
+      }
+      if (dataSet.type === 'Query' && !dataSet.query.trim()) {
+        push('warning', `Набор данных ${dataSet.name} содержит пустой запрос.`);
+      }
+      pushDuplicates(`Поля набора ${dataSet.name}`, dataSet.fields.map((field) => field.dataPath), issues);
+    }
+    pushDuplicates('Параметр', info.parameters.map((parameter) => parameter.name), issues);
+    pushDuplicates('Вычисляемое поле', info.calculatedFields.map((field) => field.dataPath), issues);
+    pushDuplicates('Вариант настроек', info.variants.map((variant) => variant.name), issues);
+    pushDuplicates('Макет', findRootChildren(options.xml, 'template').map((item) => directChildText(item.block, 'name')), issues);
+    // Прежний compile писал вариант без dcsset:settings; платформа такой Template.xml не
+    // загружает, а edit его не правит — validate обязан это показать, а не молчать.
+    matchBlocks(options.xml, 'settingsVariant').forEach((block, index) => {
+      if (!hasPlatformSettings(block)) {
+        push('error', `Вариант настроек №${String(index + 1)} не содержит dcsset:settings: платформа такой вариант не загрузит.`);
+      }
+    });
+    return buildValidationResult(options.templatePath, issues, maxErrors);
+  }
+
+  /**
+   * Сохраняет рабочий XML через сервис: не пишет невалидную схему, при внешнем
+   * изменении файла и отсутствии реальных отличий, сохраняет BOM/EOL исходника.
+   */
+  saveXml(options: SkdSaveXmlOptions): SkdSaveXmlResult {
+    const validation = this.validateXmlContent({ templatePath: options.templatePath, xml: options.xml });
+    if (validation.errors > 0) {
+      return {
+        templatePath: options.templatePath,
+        written: false,
+        reason: 'invalid',
+        changedFiles: [],
+        validation,
+      };
+    }
+    if (!fs.existsSync(options.templatePath)) {
+      return {
+        templatePath: options.templatePath,
+        written: false,
+        reason: 'external-change',
+        changedFiles: [],
+        validation,
+      };
+    }
+    const resolved = resolveTemplateContentPath(options.templatePath);
+    const diskXml = fs.readFileSync(resolved, 'utf-8');
+    if (hasRealChange(options.originalXml, diskXml)) {
+      return {
+        templatePath: resolved,
+        written: false,
+        reason: 'external-change',
+        changedFiles: [],
+        validation,
+      };
+    }
+    if (!hasRealChange(options.originalXml, options.xml)) {
+      return {
+        templatePath: resolved,
+        written: false,
+        reason: 'unchanged',
+        changedFiles: [],
+        validation,
+      };
+    }
+    writeTextFilePreservingBomAndEol(resolved, options.originalXml, options.xml);
+    return {
+      templatePath: resolved,
+      written: true,
+      reason: null,
+      changedFiles: [resolved],
+      validation,
+    };
+  }
+
+  private assertOperation(operation: SkdEditOperation): void {
+    const parsed = skdEditOperationSchema.safeParse(operation);
+    if (!parsed.success) {
+      throw new Error(formatDslError('skd-edit', parsed.error, 'operation'));
+    }
+  }
+
+  private applyEditBatch(original: string, options: SkdEditOptions): SkdXmlEditResult {
     let xml = original;
     const warnings: string[] = [];
     const lines: string[] = [];
@@ -243,61 +416,7 @@ export class DataCompositionSchemaService {
         lines.push(`${options.operation}: ${value}`);
       }
     }
-
-    const changed = hasRealChange(original, xml);
-    if (changed) {
-      writeTextFilePreservingBomAndEol(templatePath, original, xml);
-    }
-    return {
-      templatePath,
-      changedFiles: changed ? [templatePath] : [],
-      warnings,
-      lines,
-    };
-  }
-
-  validate(options: SkdValidationOptions): SkdValidationResult {
-    const templatePath = resolveTemplateContentPath(options.templatePath);
-    const xml = fs.readFileSync(templatePath, 'utf-8');
-    const maxErrors = options.maxErrors ?? 20;
-    const issues: SkdValidationIssue[] = [];
-    const push = (severity: SkdValidationIssue['severity'], message: string) => {
-      if (severity !== 'ok' || options.detailed) {
-        issues.push({ severity, message });
-      }
-    };
-    const syntax = validateXml(xml);
-    if (syntax !== true) {
-      push('error', `XML не разобран: ${syntax.err.msg}`);
-      return buildValidationResult(templatePath, issues, maxErrors);
-    }
-    push('ok', 'XML корректно разобран.');
-    if (!/<DataCompositionSchema\b/.test(xml) || !xml.includes(`xmlns="${SCHEMA_NS}"`)) {
-      push('error', `Ожидается DataCompositionSchema в пространстве имён ${SCHEMA_NS}.`);
-    }
-    const info = parseSchema(xml);
-    const dataSetNames = info.dataSets.map((dataSet) => dataSet.name);
-    pushDuplicates('Набор данных', dataSetNames, issues);
-    for (const dataSet of info.dataSets) {
-      if (!dataSet.name) {
-        push('error', 'Набор данных без имени.');
-      }
-      if (dataSet.type === 'Query' && !dataSet.query.trim()) {
-        push('warning', `Набор данных ${dataSet.name} содержит пустой запрос.`);
-      }
-      pushDuplicates(`Поля набора ${dataSet.name}`, dataSet.fields.map((field) => field.dataPath), issues);
-    }
-    pushDuplicates('Параметр', info.parameters.map((parameter) => parameter.name), issues);
-    pushDuplicates('Вычисляемое поле', info.calculatedFields.map((field) => field.dataPath), issues);
-    pushDuplicates('Вариант настроек', info.variants.map((variant) => variant.name), issues);
-    // Прежний compile писал вариант без dcsset:settings; платформа такой Template.xml не
-    // загружает, а edit его не правит — validate обязан это показать, а не молчать.
-    matchBlocks(xml, 'settingsVariant').forEach((block, index) => {
-      if (!hasPlatformSettings(block)) {
-        push('error', `Вариант настроек №${String(index + 1)} не содержит dcsset:settings: платформа такой вариант не загрузит.`);
-      }
-    });
-    return buildValidationResult(templatePath, issues, maxErrors);
+    return { xml, changed: hasRealChange(original, xml), warnings, lines };
   }
 }
 

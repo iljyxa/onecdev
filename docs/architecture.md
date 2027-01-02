@@ -128,16 +128,34 @@ UI-команды (`ui/commands/configuration/PlatformCheckCommands.ts` чере
   `externalObjectBuild`) — работа с EPF/ERF, включая импорт и сборку через
   Конфигуратор 1С.
 - `infra/xml/DataCompositionSchemaService.ts` (фасад) + `infra/xml/dcs/*`
-  (`dcsShared`, `schemaParse`, `schemaBuilders`, `editOperations`, `settingsVariant`) — СКД.
+  (`dcsShared`, `schemaParse`, `schemaBuilders`, `editOperations`, `settingsVariant`,
+  `variantItemEdits`, `editorModel`, `editorOperations`) — СКД. `dcsShared` содержит общие
+  XML-хелперы блоков (поиск/вставка/удаление прямых детей, канонический порядок, значения);
+  `variantItemEdits` — хирургические правки элементов варианта (отбор, сортировка, условное
+  оформление), сохраняющие `viewMode`, `userSettingID`, типы значений и unknown-узлы.
+  `editorModel` разбирает `Template.xml` в DTO визуального редактора (в условном оформлении —
+  все параметры и условия/группы правила); `editorOperations` — операции редактора
+  (`update-field`, `update-calculated-field`, `update-total`, `update-parameter`,
+  `modify-variant`, `remove-variant`, `update-filter`, `modify-order`, `remove-order`,
+  `remove-selection`, `remove-dataParameter`, `remove-outputParameter`,
+  `modify-conditionalAppearance`, `remove-conditionalAppearance`, `add-template`,
+  `modify-template`, `remove-template`), сохраняющие неизвестные и неотредактированные узлы XML.
+  `validateXmlContent` проверяет дубликаты наборов, полей, параметров, вычисляемых полей,
+  вариантов и макетов; `add-template` отклоняет дубль имени макета с предупреждением.
   `settingsVariant` — вариант настроек в формате платформы (`dcsset:`/`dcscor:`): порядок секций
   `dcsset:settings` (selection, filter, dataParameters, order, conditionalAppearance,
   outputParameters, затем `dcsset:item` структуры) снят с платформы; билдеры варианта/секций/элементов,
   детерминированный `userSettingID` (`stableUserSettingId`, GUID v5 от затравки вариант/секция/имя),
-  редактор секций по диапазонам, `parseVariantInfo`, `readDirectChildText`. Каноническая форма
+  редактор секций по диапазонам, `parseVariantInfo`, `directChildText` (из `dcsShared`). Каноническая форма
   подтверждена round-trip через 8.5.1/8.3.27: `dataParameters` с `<dcscor:value xsi:nil="true"/>`,
   элемент `conditionalAppearance` всегда с `selection`/`filter` (пустые — самозакрытые). Эталон —
   `src/test/fixtures/dcs-settings-variant/zapasy-variant-roundtrip-8.5.1.xml`. Билдеры и парсер
   правятся вместе; `xmlns:pal` на `dcsset:settings` 8.3.27 при выгрузке не пишет (косметика).
+  Визуальный редактор СКД (`SkdEditorViewProvider` в `src/ui/views/skd/`, Vue-приложение
+  `src-ui/apps/skd-editor/`, контракт сообщений `src/domain/skd/SkdEditorProtocol.ts`) держит
+  рабочую копию XML, undo/redo и состояние readonly/внешнего изменения/валидации; правки
+  применяются через `DataCompositionSchemaService.applyEditToXml`, а файл пишется только
+  `saveXml` после проверки валидности и отсутствия внешнего изменения.
 - `infra/xml/form/FormBuilders.ts` (реэкспорт-барель) + `infra/xml/form/builders/*`
   (`formBuilderShared`, `formElements`, `formAttributes`, `formCommands`,
   `formDocument`) — построение XML управляемых форм.

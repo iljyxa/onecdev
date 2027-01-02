@@ -2,6 +2,7 @@ import { META_TYPES } from '../../../domain/MetaTypes';
 import type { ConfigEntry } from '../../../domain/Configuration';
 import { isPathInsideRoot } from '../../../infra/fs/PathKey';
 import { canShowRepositoryHistory } from '../../../infra/repository/history/RepositoryHistoryTarget';
+import { readTemplateTypeFromXml } from '../../../infra/xml/TemplateXml';
 import type { MetadataNode } from '../../tree/TreeNode';
 
 /**
@@ -195,6 +196,17 @@ function addOpenActions(node: MetadataNode, isRoot: boolean, add: AddAction): vo
   if (node.command?.command) {
     add('open', node.command.command, node.command.title, codicon('code'));
   }
+  if (isSkdTemplateNode(node) && node.command?.command !== 'onecdev.openSkdEditor') {
+    add('open', 'onecdev.openSkdEditor', 'Открыть редактор СКД', codicon('edit'));
+  }
+}
+
+function isSkdTemplateNode(node: MetadataNode): boolean {
+  return Boolean(
+    node.xmlPath
+    && (node.nodeKind === 'Template' || node.nodeKind === 'CommonTemplate')
+    && readTemplateTypeFromXml(node.xmlPath) === 'DataCompositionSchema'
+  );
 }
 
 function addPropertiesAction(node: MetadataNode, section: 'open' | 'check' | 'properties', add: AddAction): void {
