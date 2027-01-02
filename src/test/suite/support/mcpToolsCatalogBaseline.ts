@@ -102,6 +102,11 @@ export function createCatalogBaselineServices(overrides: Partial<CommandServices
     // поле обязательно в CommandServices, гейт мутаций сюда не заглядывает,
     // поэтому реальный (а не notImplemented) экземпляр.
     configurationOperationGuard: new ConfigurationOperationGuard(),
+    platformDiagnosticsPublisher: {
+      clear: () => undefined,
+      publish: () => undefined,
+      dispose: () => undefined,
+    } as unknown as CommandServices['platformDiagnosticsPublisher'],
   };
   return { ...base, ...overrides };
 }

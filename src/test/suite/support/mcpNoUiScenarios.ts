@@ -195,7 +195,7 @@ export function expectDecision(result: CallToolResult, label: string): Record<st
 /**
  * Настоящий `V8McpServer.registerTools` на мок-транспорте. Для сбора имён
  * достаточно минимальных сервисов: тела инструментов при регистрации не
- * вызываются. Без debug-контроллера возвращает 75 прямых + 12 add-tools.
+ * вызываются. Без debug-контроллера возвращает 76 прямых + 12 add-tools.
  */
 export function collectRegisteredToolNames(): { readonly direct: string[]; readonly add: string[]; readonly debug: string[] } {
   const noop = (): never => {
@@ -1142,7 +1142,7 @@ for (const tool of ADD_CHILD_TOOL_NAMES) {
   });
 }
 
-// Явный перечень 75 прямых инструментов registerTools.
+// Явный перечень 76 прямых инструментов registerTools.
 export const DIRECT_TOOL_NAMES = [
   'onecdev_workspace_overview',
   'onecdev_search_metadata',
@@ -1211,6 +1211,7 @@ export const DIRECT_TOOL_NAMES = [
   'onecdev_set_environment',
   'onecdev_set_db_password',
   'onecdev_list_database_extensions',
+  'onecdev_check_platform',
   'onecdev_repository_history',
   'onecdev_repository_lock',
   'onecdev_repository_unlock',
@@ -2040,6 +2041,19 @@ directAudit('onecdev_set_db_password', 'cf', [
 directAudit('onecdev_list_database_extensions', 'cf', [
   error('list_database_extensions: нет env.json — ошибка без UI', async (ctx) => {
     await callError(ctx, 'onecdev_list_database_extensions', {});
+  }),
+]);
+
+// Проверка платформой 1С
+directAudit('onecdev_check_platform', 'cf', [
+  error('check_platform: target=cfe без extension — ошибка без UI', async (ctx) => {
+    await callError(ctx, 'onecdev_check_platform', { target: 'cfe' });
+  }),
+  error('check_platform: отсутствует платформа — явная ошибка без UI', async (ctx) => {
+    await callError(ctx, 'onecdev_check_platform', {
+      target: 'cf',
+      v8Path: path.join(ctx.root, 'missing-1cv8.exe'),
+    });
   }),
 ]);
 

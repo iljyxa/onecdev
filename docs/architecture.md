@@ -52,6 +52,10 @@ src/
 │   │                                  # McpConflictPrompt/McpHost — чистая логика жизненного цикла
 │   │                                  # встроенного MCP-сервера (без vscode), см.
 │   │                                  # docs/mcp-server-lifecycle.md
+│   ├── platform/                     # PlatformCheckParser/Paths/Runner/Targets —
+│   │                                  # /CheckModules и /CheckConfig платформы 1С во временной
+│   │                                  # файловой ИБ, разбор журнала в диагностики, см.
+│   │                                  # docs/platform-checks.md
 │   └── git/                          # GitMetadataStatusService (декорации навигатора) +
 │                                      # GitPorcelainReader/MetadataChangeResolver/
 │                                      # MetadataChangeAggregator/GitBlobReader/GitStatusReader/
@@ -84,6 +88,17 @@ src/
 
 Встроенного LSP-сервера в `src/lsp/server` нет. Языковые возможности
 предоставляет только внешний процесс `bsl-analyzer lsp`.
+
+### Проверка платформой 1С
+
+`infra/platform/` запускает штатные `/CheckModules` и `/CheckConfig` Конфигуратора 1С во временной
+файловой ИБ через `runProcessWithOnecParamFile` (`CREATEINFOBASE` → `LoadConfigFromFiles` →
+проверка, без `UpdateDBCfg`), разбирает `/Out` в `PlatformCheckDiagnostic` с маппингом предметных
+путей в файлы XML-выгрузки и гарантированно удаляет временный каталог. Один runner используют
+UI-команды (`ui/commands/configuration/PlatformCheckCommands.ts` через
+`ConfigurationOperationGuard`, прогресс/отмену и отдельную коллекцию диагностик
+`ui/diagnostics/PlatformDiagnosticsPublisher.ts`), CLI `check-configuration` и MCP-инструмент
+`onecdev_check_platform`. Детали форматов и ограничений — в [platform-checks.md](./platform-checks.md).
 
 ### Декомпозиция God-классов на тонкий фасад + подмодули
 

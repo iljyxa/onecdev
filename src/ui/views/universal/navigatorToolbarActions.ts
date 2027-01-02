@@ -71,6 +71,8 @@ export function buildNavigatorToolbarMenus(context: NavigatorToolbarContext): Na
       group('configuration', 'Конфигурация и расширения', [
         action('connectExtension', 'Подключить расширение', !context.busy),
         action('configuration.validate', 'Валидировать конфигурацию', !context.busy),
+        action('platformCheck.syntax', 'Синтаксический контроль платформой', !context.busy),
+        action('platformCheck.configuration', 'Проверка конфигурации платформой', !context.busy),
         action('dumpConfigurationToCf', 'Выгрузить конфигурацию в CF', !context.busy),
         action('loadConfigurationFromCf', 'Загрузить конфигурацию из CF', !context.busy),
         action('dumpAllExtensionsToCfe', 'Выгрузить все расширения в CFE', !context.busy),
@@ -82,6 +84,8 @@ export function buildNavigatorToolbarMenus(context: NavigatorToolbarContext): Na
 
 export const TOOLBAR_ROOT_COMMANDS: ReadonlySet<string> = new Set([
   'onecdev.configuration.validate',
+  'onecdev.platformCheck.syntax',
+  'onecdev.platformCheck.configuration',
   'onecdev.dumpConfigurationToCf',
   'onecdev.loadConfigurationFromCf',
 ]);

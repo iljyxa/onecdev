@@ -73,6 +73,12 @@ export const MCP_GUIDE_TEXT: string = [
     + 'пишется в `env.json` — в ответе только `dbPasswordSet`.',
   '- `onecdev_list_database_extensions` читает список расширений, подключённых к базе проекта, и отмечает '
     + '`connectedToProject` для уже выгруженных в `src/cfe`; инструмент только читает и не показывает UI.',
+  '',
+  '## Проверка платформой 1С',
+  '- `onecdev_check_platform` запускает `/CheckModules` (`mode: "syntax"`) или `/CheckConfig` '
+    + '(`mode: "configuration"`) во временной файловой ИБ: возвращает `clean` и `diagnostics` '
+    + '(relativePath, line, column, severity, message). Проект и база не изменяются, UI не показывается; '
+    + 'для расширения укажите `target: "cfe"` и `extension`.',
 ].join('\n');
 
 export const MCP_SERVER_INSTRUCTIONS: string =

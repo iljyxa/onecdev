@@ -143,6 +143,11 @@ function createServices(overrides: Partial<CommandServices>): CommandServices {
     setTreeProcessingState: () => undefined,
     refreshActionsView: () => undefined,
     configurationOperationGuard: new ConfigurationOperationGuard(),
+    platformDiagnosticsPublisher: {
+      clear: () => undefined,
+      publish: () => undefined,
+      dispose: () => undefined,
+    } as unknown as CommandServices['platformDiagnosticsPublisher'],
   };
   return { ...base, ...overrides };
 }
