@@ -63,8 +63,7 @@ export const ELEMENT_TYPE_SYNONYMS: Record<string, string> = {
 
 export const TYPE_KEYS = [
   'columnGroup', 'group', 'input', 'check', 'radio', 'label', 'labelField',
-  'table', 'pages', 'page', 'button', 'picture', 'picField', 'calendar',
-  'cmdBar', 'popup',
+  'table', 'pages', 'page', 'button', 'cmdBar', 'popup', 'picture', 'picField', 'calendar',
 ] as const;
 
 export interface NormalizedDefinition extends FormDefinition {

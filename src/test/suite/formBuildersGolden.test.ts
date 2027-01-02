@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { formatNewExportText } from '../../infra/fs/NewExportFile';
 import {
+  buildAttributeXml,
   buildFormXmlFromDefinition,
   withCollectedWarnings,
 } from '../../infra/xml/form/FormBuilders';
@@ -742,9 +743,10 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
           settings: { mainTable: 'ВнешнийИсточникДанных.Магазин.Таблица.Заказы', manualQuery: true, dynamicDataRead: false },
         },
         { name: 'ПустойСписок', type: 'DynamicList', settings: {} },
+        { name: 'БезТипа' },
       ],
       elements: [
-        { button: 'Печать', command: 'Печать', picture: 'СтандартнаяКартинка.Print' },
+        { button: 'Печать', command: 'Печать', picture: 'СтандартнаяКартинка.Print', representation: 'Picture' },
         { picture: 'Логотип', src: 'ОбщаяКартинка.Логотип' },
         { picture: 'БезТочки', src: 'СтандартнаяКартинка' },
         { popup: 'Меню', picture: 'CommonPicture.Меню' },
@@ -752,6 +754,10 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
     };
 
     const xml = buildFormXmlFromDefinition(definition, '2.20');
+
+    assert.ok(xml.includes('<Representation>Picture</Representation>'), xml);
+    assert.ok(xml.includes('<Attribute name="БезТипа" id="3">'), xml);
+    assert.ok(xml.includes('\t\t\t<Type/>\n\t\t</Attribute>\n\t</Attributes>'), xml);
 
     assert.ok(xml.includes('<xr:Ref>StdPicture.Print</xr:Ref>'), xml);
     assert.ok(xml.includes('<xr:Ref>CommonPicture.Логотип</xr:Ref>'), xml);
@@ -776,6 +782,18 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       ['OnOpen', 'OnCreateAtServer', 'НеизвестноеСобытие1', 'НеизвестноеСобытие2']);
     assert.ok(xml.indexOf('<WindowOpeningMode>') < xml.indexOf('<Constructor>'), xml);
     assert.ok(xml.indexOf('<Constructor>') < xml.indexOf('<HasOwnProperty>'), xml);
+
+    const legacyAttr = buildAttributeXml({
+      name: 'Список', type: 'DynamicList',
+      settings: { mainTable: 'Справочник.Контрагенты', manualQuery: false, dynamicDataRead: true },
+    }, '\t', 1);
+    assert.ok(legacyAttr.includes(
+      '\t\t<Settings xsi:type="DynamicList">\n'
+      + '\t\t\t<ManualQuery>false</ManualQuery>\n'
+      + '\t\t\t<DynamicDataRead>true</DynamicDataRead>\n'
+      + '\t\t\t<MainTable>Catalog.Контрагенты</MainTable>\n'
+      + '\t\t\t<ListSettings/>\n'
+      + '\t\t</Settings>'), legacyAttr);
   });
 
   test('withCollectedWarnings собирает предупреждения и изолирует WARN_SINK между вызовами', () => {
