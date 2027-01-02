@@ -749,12 +749,15 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
         { button: 'Печать', command: 'Печать', picture: 'СтандартнаяКартинка.Print', representation: 'Picture' },
         { picture: 'Логотип', src: 'ОбщаяКартинка.Логотип' },
         { picture: 'БезТочки', src: 'СтандартнаяКартинка' },
+        { name: 'Иконка', picture: 'ОбщаяКартинка.Иконка' },
         { popup: 'Меню', picture: 'CommonPicture.Меню' },
       ],
     };
 
     const xml = buildFormXmlFromDefinition(definition, '2.20');
 
+    assert.ok(xml.includes('<PictureDecoration name="Иконка"'), xml);
+    assert.ok(xml.includes('<xr:Ref>CommonPicture.Иконка</xr:Ref>'), xml);
     assert.ok(xml.includes('<Representation>Picture</Representation>'), xml);
     assert.ok(xml.includes('<Attribute name="БезТипа" id="3">'), xml);
     assert.ok(xml.includes('\t\t\t<Type/>\n\t\t</Attribute>\n\t</Attributes>'), xml);
@@ -794,6 +797,23 @@ suite('FormBuilders — golden byte-for-byte эталон', () => {
       + '\t\t\t<MainTable>Catalog.Контрагенты</MainTable>\n'
       + '\t\t\t<ListSettings/>\n'
       + '\t\t</Settings>'), legacyAttr);
+  });
+
+  test('главный реквизит: UseForFoldersAndItems только для CatalogObject и не перетирает явное свойство', () => {
+    const nonCatalog = buildFormXmlFromDefinition({
+      attributes: [
+        { name: 'Данные', type: 'DynamicList', main: true },
+        { name: 'БезТипа', main: true },
+      ],
+    }, '2.20');
+    assert.ok(!nonCatalog.includes('<UseForFoldersAndItems>'), nonCatalog);
+
+    const explicit = buildFormXmlFromDefinition({
+      properties: { useForFoldersAndItems: 'FoldersAndItems' },
+      attributes: [{ name: 'Объект', type: 'CatalogObject.Контрагенты', main: true }],
+    }, '2.20');
+    assert.ok(explicit.includes('<UseForFoldersAndItems>FoldersAndItems</UseForFoldersAndItems>'), explicit);
+    assert.ok(!explicit.includes('<UseForFoldersAndItems>Items</UseForFoldersAndItems>'), explicit);
   });
 
   test('withCollectedWarnings собирает предупреждения и изолирует WARN_SINK между вызовами', () => {
