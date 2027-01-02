@@ -12,7 +12,7 @@
  * провалить именно этот тест.
  *
  * Зафиксировано:
- *  1) Полный каталог из 75 прямых tool, регистрируемых через
+ *  1) Полный каталог из 76 прямых tool, регистрируемых через
  *     `registerTools` (`server.registerTool(...)` в V8McpServer.ts и registration/*),
  *     включая 5 инструментов #356/#357 и справку DSL #351. Для каждого — имя, title, description
  *     (построчно, дословно; после сжатия описаний #352) и набор ключей
@@ -277,7 +277,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_edit_skd',
     title: 'Изменить СКД',
-    description: 'Точечно редактирует Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление. Формат value и примеры: onecdev_get_dsl_schema(kind="skd-edit"). path: Отчеты.X.Макет.ОсновнаяСхема.',
+    description: 'Точечно правит Template.xml СКД: поля, итоги, параметры, запрос, выборку, фильтры, оформление; value и примеры — onecdev_get_dsl_schema(kind="skd-edit").',
     schemaKeys: {
       path: false, configuration: true, operation: false, value: false,
       dataSet: true, variant: true, noSelection: true,
@@ -475,7 +475,7 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_dump_all_cfe',
     title: 'Выгрузить все расширения базы в CFE-файлы',
-    description: "Выгружает все расширения базы в отдельные .cfe каталога outputDir с манифестом cfe-dump.json; отказ одного расширения возвращает его в failed и не прерывает остальные; overwrite." + ' ' + WRITE_PATH_HINT,
+    description: "Выгружает все расширения базы в .cfe каталога outputDir с манифестом cfe-dump.json; ошибка одного — в failed, остальные продолжаются; overwrite." + ' ' + WRITE_PATH_HINT,
     schemaKeys: { outputDir: false, overwrite: true },
   },
   {
@@ -554,9 +554,9 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_execute_command',
     title: 'Выполнить команду расширения',
-    description: 'refresh без аргументов; importConfigurations — из базы в проект с перезаписью исходников, нужен confirm: true; '
-      + 'updateChangedConfigurations — из проекта в базу, сначала без confirm; configurations/all (одна — сама, иначе invalid-selection); '
-      + 'decision-required: continueWith/оставшиеся имена.',
+    description: 'refresh без аргументов; importConfigurations — из базы в проект (нужен confirm: true); '
+      + 'updateChangedConfigurations — из проекта в базу, сначала без confirm; configurations/all; '
+      + 'decision-required: continueWith.',
     schemaKeys: { command: false, configurations: true, all: true, confirm: true },
   },
   {
@@ -610,13 +610,13 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_repository_update',
     title: 'Получить из хранилища',
-    description: "Получает версию единицы хранилища (или version) без подтверждения. Конфликты → decision-required с conflictDetails/decision (compare/replace/keep-local), продолжение — conflictDecisionId/conflictResolution. full: true — полное обновление корня с pendingId/resolution.",
+    description: "Получает версию единицы хранилища (version) без confirm. Конфликты → decision-required (conflictDetails/decision; compare/replace/keep-local), продолжение — conflictDecisionId/conflictResolution. full: true — полное обновление корня.",
     schemaKeys: { path: false, configuration: true, recursive: true, version: true, confirm: true, conflictDecisionId: true, conflictResolution: true, full: true, pendingId: true, resolution: true },
   },
   {
     name: 'onecdev_repository_commit',
     title: 'Поместить в хранилище',
-    description: "Помещает изменения единицы с непустым comment. Запуск Конфигуратора требует confirm: true, иначе decision-required с continueWith; keepLocked сохраняет захват; незагруженные изменения при confirm сначала тихо загружаются в базу.",
+    description: "Помещает изменения единицы с comment; Конфигуратор — confirm: true (иначе decision-required: continueWith); keepLocked сохраняет захват; незагруженные изменения при confirm загружаются в базу.",
     schemaKeys: { path: false, configuration: true, recursive: true, comment: false, keepLocked: true, confirm: true },
   },
   {
@@ -628,27 +628,33 @@ const EXPECTED_TOOLS: readonly ExpectedTool[] = [
   {
     name: 'onecdev_read_metadata_file',
     title: 'Чтение файла исходных метаданных',
-    description: "Читает сырой текст файла исходных метаданных по каноническому path. Укажи ровно одно: fileKind или relativePath (из onecdev_list_metadata_files). Пагинация offset/limit; возвращает размер, BOM, EOL, усечение. .bsl и бинарные файлы не читаются.",
+    description: "Читает текст файла метаданных по path: ровно одно из fileKind/relativePath (из onecdev_list_metadata_files), offset/limit; размер, BOM, EOL, усечение; .bsl и бинарные нельзя.",
     schemaKeys: { path: false, configuration: true, fileKind: true, relativePath: true, offset: true, limit: true },
+  },
+  {
+    name: 'onecdev_check_platform',
+    title: 'Проверка платформой 1С',
+    description: '/CheckModules или /CheckConfig платформой 1С во временной ИБ: диагностики relativePath/line/column; проект и база не меняются.',
+    schemaKeys: { mode: true, target: true, extension: true, v8Path: true },
   },
 ];
 
 suite('V8McpServer.registerTools — golden-каталог перед декомпозицией (характеризационный)', () => {
-  test('регистрирует ровно 75 прямых tool (без учёта registerAllAddTools)', () => {
+  test('регистрирует ровно 76 прямых tool (без учёта registerAllAddTools)', () => {
     const { tools } = registerAllTools(createCatalogBaselineServices());
     // registerAllAddTools добавляет ещё 1 корневой onecdev_add_metadata + 11 дочерних
-    // = 12 tool-ов поверх этих 75 — их каталог отдельно застрахован mcpAddTools.test.ts.
+    // = 12 tool-ов поверх этих 76 — их каталог отдельно застрахован mcpAddTools.test.ts.
     // Здесь фиксируем именно прямые регистрации, чтобы дробление не потеряло и не
     // задвоило ни одну из них.
     assert.strictEqual(tools.size, EXPECTED_TOOLS.length + 12,
-      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (75 прямых + 12 add-tools)`);
+      `фактический размер каталога (${String(tools.size)}) разошёлся с ожидаемым (76 прямых + 12 add-tools)`);
     for (const expected of EXPECTED_TOOLS) {
       assert.ok(tools.has(expected.name), `должен быть зарегистрирован tool "${expected.name}"`);
     }
   });
 
-  test('ровно 75 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
-    assert.strictEqual(EXPECTED_TOOLS.length, 75);
+  test('ровно 76 прямых tool описаны в эталоне EXPECTED_TOOLS (защита от рассинхронизации самого теста)', () => {
+    assert.strictEqual(EXPECTED_TOOLS.length, 76);
     const uniqueNames = new Set(EXPECTED_TOOLS.map((tool) => tool.name));
     assert.strictEqual(uniqueNames.size, EXPECTED_TOOLS.length, 'имена tools в эталоне не должны повторяться');
   });

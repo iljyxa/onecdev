@@ -614,7 +614,7 @@ MCP-инструменты принимают только канон. Люба�
 `instructions` сеанса — их клиент читает по запросу, и они не входят в `tools/list`.
 Описания инструментов поэтому краткие и не дублируют общие правила. Состав `tools/list`
 ограничен жёстким бюджетом (проверяется тестом `mcpToolsListBudget.test.ts` на реальном
-SDK): **101 инструмент** (75 прямых + 1 корневой add `onecdev_add_metadata` +
+SDK): **102 инструмента** (76 прямых + 1 корневой add `onecdev_add_metadata` +
 11 дочерних add-tools + 14 `onecdev_debug_*`), сериализованный JSON `tools/list`
 ≤ **80 000 байт**, сумма длин `description` ≤ **18 000 символов**, длина одного
 `description` ≤ **300 символов**. Новые инструменты входят в тот же бюджет; описания
@@ -724,6 +724,7 @@ SDK): **101 инструмент** (75 прямых + 1 корневой add `on
 | `onecdev_set_environment` | Записывает несекретные поля `env.json`: `ibConnection`, `dbUser`, `platformPath`, `v8Version`; переданные поля заменяются, остальные и формат файла сохраняются. Смена `ibConnection` или `dbUser` сбрасывает сохранённый пароль; `platformPath` и `v8Version` — только из установленных платформ 1С. Пароль не пишется — только `onecdev_set_db_password`. См. §6.9. | — (env.json проекта) |
 | `onecdev_set_db_password` | Сохраняет пароль подключения к базе в `SecretStorage` проекта; пустая строка очищает; явная смена/очистка затирает legacy `--db-pwd`. В ответе только `dbPasswordSet`, значение не возвращается и не логируется. См. §6.9. | — (SecretStorage проекта) |
 | `onecdev_list_database_extensions` | Расширения, подключённые к базе проекта: имена и `connectedToProject` (наличие в `src/cfe`), `total`, `allConnected`. Только чтение; тот же путь, что у `connectExtension`. См. §6.11. | — (env.json проекта) |
+| `onecdev_check_platform` | Синтаксический контроль `/CheckModules` (`mode: "syntax"`) или проверка конфигурации `/CheckConfig` (`mode: "configuration"`) во временной файловой ИБ: `clean`, `errors`, `warnings`, диагностики `relativePath`/`line`/`column`. См. §6.12. | — (`target`, `extension`, `v8Path`; исходники `src/cf` / `src/cfe/<имя>`) |
 
 Несколько инструментов (`create_epf`/`create_erf`/`validate_external_object`/
 `build_external_object`/`epf_bsp_*`/`cfe_borrow`/`cfe_diff`) работают с EPF/ERF/CFE по обычному
@@ -1616,6 +1617,22 @@ Read-only инструмент `onecdev_list_database_extensions` возвращ
 `connectedToProject` — есть ли в проекте каталог `src/cfe/<имя>`; `allConnected` — все расширения базы уже подключены в проект (для пустого списка `false`). Сравнение имён регистронезависимое. Инструмент ничего не пишет на диск и в базу, post-mutation путь не задействован; пассивный `withProgress` существующего runner'а допустим.
 
 Ошибка (`isError`): при недоступном списке (нет/некорректный `env.json`, нет подключения к базе, платформа старее 8.3.11, ошибка CLI или исключение) возвращается общее сообщение «Не удалось получить список расширений из базы. Проверьте подключение к базе (env.json) и версию платформы — список расширений доступен начиная с 8.3.11.» без исходного текста ошибки, путей, пароля, записей в журнал и UI.
+
+### 6.12. Проверка платформой 1С
+
+`onecdev_check_platform` (`McpPlatformCheckTools.ts` → `infra/platform/PlatformCheckRunner.ts`) запускает
+`/CheckModules` (`mode: "syntax"`) или `/CheckConfig` (`mode: "configuration"`, по умолчанию) над
+XML-исходниками проекта во временной файловой ИБ, не подключаясь к рабочей базе и не меняя файлы.
+
+Аргументы: `mode`, `target` (`cf`/`cfe`; выводится из `extension`, если не задан), `extension`
+(обязателен при `target: "cfe"` и запрещён при `cf`), `v8Path` (иначе из `env.json`/автоопределения).
+Инструмент занимает `ConfigurationOperationGuard`, не показывает UI и `confirm` не требует. Ответ:
+`mode`, `target`, `extensionName?`, `configRoot`, `clean`, `errors`, `warnings`, `diagnostics`
+(элементы `PlatformCheckDiagnostic`: `objectPath`, `relativePath?`, `line?`, `column?`, `severity`,
+`message`, `checkScope?`, `snippet?`, `extensionName?`). Ошибки запуска, лицензии,
+неподдерживаемого ключа/версии (`unsupported` при exit 0 без диагностик и маркера успеха),
+пустого имени расширения и занятого guard'а возвращаются как `isError`. Подробности формата
+журнала и маппинга путей — в [platform-checks.md](./platform-checks.md).
 
 ## 7. Дополнительные замечания
 

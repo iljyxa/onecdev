@@ -55,6 +55,8 @@ const GUIDE_KEYWORDS = [
   'временной файловой ИБ',
   'onecdev_list_database_extensions',
   'connectedToProject',
+  'onecdev_check_platform',
+  'временной файловой ИБ',
 ] as const;
 
 suite('MCP guide-ресурс onecdev://guide/mcp-tools (#352)', () => {

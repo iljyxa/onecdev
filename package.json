@@ -354,6 +354,18 @@
         "icon": "$(check)"
       },
       {
+        "command": "onecdev.platformCheck.syntax",
+        "title": "1С: Синтаксический контроль",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "onecdev.platformCheck.configuration",
+        "title": "1С: Проверка конфигурации",
+        "enablement": "!onecdev.isUpdatingConfigurations",
+        "icon": "$(verified)"
+      },
+      {
         "command": "onecdev.metadata.info",
         "title": "Метаданные: структура объекта",
         "icon": "$(info)"
