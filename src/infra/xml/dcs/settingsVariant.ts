@@ -1,7 +1,16 @@
 import { createHash } from 'crypto';
 import type { SkdSettingsVariantDefinition, SkdStructureItemDefinition, SkdVariantInfo } from '../DataCompositionSchemaService';
 import { escapeXmlText, findDirectElementEntries, findDirectElementRanges, findNestingAwareElementRange, unescapeXml } from '../XmlUtils';
-import { extractBlock, matchBlockRanges, readMlText, readText } from './dcsShared';
+import {
+  directChildText,
+  extractBlock,
+  innerOf,
+  matchBlockRanges,
+  readMlText,
+  readText,
+  removeWithLeadingBreak,
+  spliceText,
+} from './dcsShared';
 
 /**
  * Вариант настроек СКД в формате платформы (#131): `dcsset:name`/`dcsset:presentation`/
@@ -148,14 +157,33 @@ export function buildDataParameterItemXml(name: string, indent: string, userSett
   ].filter(Boolean).join('\n');
 }
 
-export function buildConditionalAppearanceItemXml(value: string, indent: string, userSettingSeed: string): string {
+export interface ConditionalAppearanceDefinition {
+  readonly parameter: string;
+  readonly value: string;
+  readonly condition?: string;
+  /** Поля выборки; `undefined`, если `for` в DSL не указан. */
+  readonly fields?: readonly string[];
+}
+
+export function parseConditionalAppearance(value: string): ConditionalAppearanceDefinition {
   const match = /^(.+?)\s*=\s*(.+?)(?:\s+when\s+(.+?))?(?:\s+for\s+(.+))?$/.exec(value.trim());
   if (!match) {
     throw new Error('add-conditionalAppearance ожидает формат: Параметр = значение [when условие] [for Поле1, Поле2].');
   }
   // Опциональные группы регулярки фактически могут быть undefined, тип RegExpExecArray этого не отражает.
   const when = match[3] as string | undefined;
-  const fields = ((match[4] as string | undefined) ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+  const rawFields = match[4] as string | undefined;
+  return {
+    parameter: match[1].trim(),
+    value: match[2].trim(),
+    ...(when === undefined ? {} : { condition: when.trim() }),
+    ...(rawFields === undefined ? {} : { fields: rawFields.split(',').map((item) => item.trim()).filter(Boolean) }),
+  };
+}
+
+export function buildConditionalAppearanceItemXml(value: string, indent: string, userSettingSeed: string): string {
+  const parsed = parseConditionalAppearance(value);
+  const fields = parsed.fields ?? [];
   const inner = `${indent}\t`;
   return [
     `${indent}<dcsset:item>`,
@@ -166,13 +194,13 @@ export function buildConditionalAppearanceItemXml(value: string, indent: string,
       ...fields.flatMap((field) => [`${inner}\t<dcsset:item>`, `${inner}\t\t<dcsset:field>${escapeXmlText(field)}</dcsset:field>`, `${inner}\t</dcsset:item>`]),
       `${inner}</dcsset:selection>`,
     ] : [`${inner}<dcsset:selection/>`]),
-    ...(when
-      ? [`${inner}<dcsset:filter>`, buildFilterItemXml(when, `${inner}\t`, userSettingSeed), `${inner}</dcsset:filter>`]
+    ...(parsed.condition
+      ? [`${inner}<dcsset:filter>`, buildFilterItemXml(parsed.condition, `${inner}\t`, userSettingSeed), `${inner}</dcsset:filter>`]
       : [`${inner}<dcsset:filter/>`]),
     `${inner}<dcsset:appearance>`,
     `${inner}\t<dcscor:item xsi:type="dcsset:SettingsParameterValue">`,
-    `${inner}\t\t<dcscor:parameter>${escapeXmlText(match[1].trim())}</dcscor:parameter>`,
-    buildSettingsValueXml('dcscor:value', match[2].trim(), `${inner}\t\t`, 'xs:string'),
+    `${inner}\t\t<dcscor:parameter>${escapeXmlText(parsed.parameter)}</dcscor:parameter>`,
+    buildSettingsValueXml('dcscor:value', parsed.value, `${inner}\t\t`, 'xs:string'),
     `${inner}\t</dcscor:item>`,
     `${inner}</dcsset:appearance>`,
     `${indent}</dcsset:item>`,
@@ -261,21 +289,63 @@ export function appendSectionItem(scope: VariantSettingsScope, section: DcsSetti
     return insertByRank(scope, `dcsset:${section}`, buildSectionXml(section, [itemXml], scope.indent));
   }
   if (located.selfClosing) {
-    return splice(scope.inner, located.start, located.end, buildSectionXml(section, [itemXml], scope.indent).trimStart());
+    return spliceText(scope.inner, located.start, located.end, buildSectionXml(section, [itemXml], scope.indent).trimStart());
   }
   const head = scope.inner.slice(0, located.closeStart).replace(/\s+$/, '');
   return `${head}\n${itemXml}\n${scope.indent}${scope.inner.slice(located.closeStart)}`;
-}
-
-export function replaceFirstSectionItem(scope: VariantSettingsScope, section: DcsSettingsSection, itemXml: string): string {
-  return upsertSectionItem(scope, section, () => true, itemXml);
 }
 
 export function upsertSectionItem(scope: VariantSettingsScope, section: DcsSettingsSection, predicate: (item: string) => boolean, itemXml: string): string {
   const located = findSection(scope.inner, section);
   const item = located?.items.find((range) => predicate(scope.inner.slice(range.start, range.end)));
   // Отступ перед элементом уже стоит в документе — у замены он срезается.
-  return item ? splice(scope.inner, item.start, item.end, itemXml.trimStart()) : appendSectionItem(scope, section, itemXml);
+  return item ? spliceText(scope.inner, item.start, item.end, itemXml.trimStart()) : appendSectionItem(scope, section, itemXml);
+}
+
+/** Индекс первого прямого элемента секции, подходящего под предикат, или -1. */
+export function findSectionItemIndex(scope: VariantSettingsScope, section: DcsSettingsSection, predicate: (item: string) => boolean): number {
+  const located = findSection(scope.inner, section);
+  if (!located) {
+    return -1;
+  }
+  return located.items.findIndex((range) => predicate(scope.inner.slice(range.start, range.end)));
+}
+
+export function sectionItemCount(scope: VariantSettingsScope, section: DcsSettingsSection): number {
+  return findSection(scope.inner, section)?.items.length ?? 0;
+}
+
+/** Удаляет прямой элемент секции по индексу; опустевшая секция удаляется целиком. */
+export function removeSectionItemAt(scope: VariantSettingsScope, section: DcsSettingsSection, index: number): string {
+  const located = findSection(scope.inner, section);
+  if (!located) {
+    return scope.inner;
+  }
+  const item = located.items[index] as { start: number; end: number } | undefined;
+  if (!item) {
+    return scope.inner;
+  }
+  if (located.items.length === 1) {
+    return removeSection(scope, section);
+  }
+  return removeWithLeadingBreak(scope.inner, item.start, item.end);
+}
+
+/** Точечно правит прямой элемент секции по индексу: редактор получает блок элемента. */
+export function editSectionItemAt(
+  scope: VariantSettingsScope,
+  section: DcsSettingsSection,
+  index: number,
+  editor: (item: string) => string
+): string {
+  const located = findSection(scope.inner, section);
+  const item = located?.items[index];
+  if (!item) {
+    return scope.inner;
+  }
+  const current = scope.inner.slice(item.start, item.end);
+  const next = editor(current);
+  return next === current ? scope.inner : spliceText(scope.inner, item.start, item.end, next);
 }
 
 /** Удаляет подходящие элементы секции; опустевшая секция удаляется целиком. */
@@ -308,13 +378,12 @@ export function replaceStructureItems(scope: VariantSettingsScope, itemsXml: str
     return insertByRank(scope, 'dcsset:item', itemsXml);
   }
   const rest = items.slice(1).reduceRight((inner, range) => removeWithLeadingBreak(inner, range.start, range.end), scope.inner);
-  return splice(rest, items[0].start, items[0].end, itemsXml.trimStart());
+  return spliceText(rest, items[0].start, items[0].end, itemsXml.trimStart());
 }
 
 /** Есть ли у варианта прямой `dcsset:settings` — без него платформа вариант не загрузит. */
 export function hasPlatformSettings(block: string): boolean {
-  const inner = block.slice(block.indexOf('>') + 1, block.lastIndexOf('<'));
-  return findDirectElementRanges(inner, 'dcsset:settings').length > 0;
+  return findDirectElementRanges(innerOf(block), 'dcsset:settings').length > 0;
 }
 
 /**
@@ -327,7 +396,7 @@ export function parseVariantInfo(block: string): SkdVariantInfo {
   const settings = findNestingAwareElementRange(block, 'dcsset:settings');
   const inner = settings ? block.slice(settings.openEnd, settings.closeStart) : '';
   const texts = (section: DcsSettingsSection, childTag: string): string[] =>
-    (findSection(inner, section)?.items ?? []).map((range) => readDirectChildText(inner.slice(range.start, range.end), childTag)).filter(Boolean);
+    (findSection(inner, section)?.items ?? []).map((range) => directChildText(inner.slice(range.start, range.end), childTag)).filter(Boolean);
   return {
     name: readText(block, 'dcsset:name'),
     // Заголовок бывает и xs:string (текстом), и LocalStringType (v8:item/v8:content).
@@ -338,16 +407,31 @@ export function parseVariantInfo(block: string): SkdVariantInfo {
   };
 }
 
-/**
- * Текст прямого ребёнка `childTag` элемента секции. Поиск по всему элементу находил бы
- * `dcsset:left` первого вложенного сравнения у FilterItemGroup: remove-filter удалял бы всю
- * группу И(…), а info показывал бы группу под чужим именем. Группы отбора не обходятся —
- * у них нет прямого `dcsset:left`, поэтому они не совпадают ни с одним полем.
- */
-export function readDirectChildText(item: string, childTag: string): string {
-  const inner = item.slice(item.indexOf('>') + 1, item.lastIndexOf('<'));
-  const child = findDirectElementRanges(inner, childTag)[0] as { start: number; end: number } | undefined;
-  return child ? readText(inner.slice(child.start, child.end), childTag) : '';
+/** Обновляет имя и заголовок варианта в его блоке, сохраняя остальной XML. */
+export function replaceVariantHeader(block: string, name: string, title: string): string {
+  const nameRange = findNestingAwareElementRange(block, 'dcsset:name');
+  if (!nameRange) {
+    return block;
+  }
+  let next = block.slice(nameRange.openEnd, nameRange.closeStart).trim() === name
+    ? block
+    : `${block.slice(0, nameRange.openEnd)}${escapeXmlText(name)}${block.slice(nameRange.closeStart)}`;
+  const presentationRange = findNestingAwareElementRange(next, 'dcsset:presentation');
+  if (!presentationRange) {
+    return next;
+  }
+  const presentationBlock = next.slice(presentationRange.start, presentationRange.end);
+  const currentTitle = presentationBlock.includes('<v8:content>')
+    ? readMlText(presentationBlock, 'dcsset:presentation')
+    : readText(presentationBlock, 'dcsset:presentation');
+  if (currentTitle === title) {
+    return next;
+  }
+  const before = next.slice(0, presentationRange.start);
+  const lineIndent = before.slice(before.replace(/[ \t]+$/, '').length);
+  const replacement = buildLocalString('dcsset:presentation', title, lineIndent).join('\n');
+  next = `${next.slice(0, presentationRange.start)}${replacement.trimStart()}${next.slice(presentationRange.end)}`;
+  return next;
 }
 
 interface SectionLocation {
@@ -390,16 +474,6 @@ function insertByRank(scope: VariantSettingsScope, tag: typeof DCS_SETTINGS_ELEM
   return `${before}${fragment.trimStart()}\n${indent}${scope.inner.slice(anchor.start)}`;
 }
 
-/** Удаляет диапазон вместе с предшествующим переводом строки и отступом — без пустых строк. */
-function removeWithLeadingBreak(text: string, start: number, end: number): string {
-  const head = text.slice(0, start).replace(/(?:\r?\n)?[ \t]*$/, '');
-  return `${head}${text.slice(end)}`;
-}
-
-function splice(text: string, start: number, end: number, replacement: string): string {
-  return `${text.slice(0, start)}${replacement}${text.slice(end)}`;
-}
-
 function buildLocalString(tag: string, value: string, indent: string): string[] {
   return [
     `${indent}<${tag} xsi:type="v8:LocalStringType">`,
@@ -428,7 +502,7 @@ function dataParameterName(value: string): string {
   return value.replace(/\s*=.*/, '').trim();
 }
 
-function parseFilter(value: string): { field: string; comparison: string; value: string; use: boolean; user: boolean } {
+export function parseFilter(value: string): { field: string; comparison: string; value: string; use: boolean; user: boolean } {
   const clean = value.replace(/\s*@\w+/g, '').trim();
   const match = /^(.+?)\s*(<>|>=|<=|=|>|<|filled|notFilled)\s*(.*)$/.exec(clean);
   const right = match ? match[3].trim() : '';

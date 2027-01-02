@@ -149,6 +149,7 @@ type SharedServiceKey =
   | 'formatStringViewProvider'
   | 'formEditorViewProvider'
   | 'queryBuilderViewProvider'
+  | 'skdEditorViewProvider'
   | 'repositoryHistoryViewProvider'
   | 'lspManager'
   | 'projectEnvironmentViewProvider'

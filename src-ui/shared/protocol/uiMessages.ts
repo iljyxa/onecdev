@@ -5,6 +5,7 @@ import type { StandaloneServerUiMessage } from '../types/standalone';
 import type { QueryBuilderUiMessage } from '../types/queryBuilder';
 import type { FormatStringUiMessage } from '../types/formatString';
 import type { FormEditorUiMessage } from '../types/formEditor';
+import type { SkdEditorUiMessage } from '../types/skdEditor';
 
 export type UiToHostMessage =
   | { readonly type: 'ready' }
@@ -16,6 +17,7 @@ export type UiToHostMessage =
   | QueryBuilderUiMessage
   | FormatStringUiMessage
   | FormEditorUiMessage
+  | SkdEditorUiMessage
   | {
       readonly type: 'command';
       readonly command: string;

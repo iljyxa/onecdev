@@ -7,6 +7,7 @@ import {
 } from '../XmlUtils';
 import {
   countTags,
+  directChildText,
   editFirstDataSet,
   insertBeforeClose,
   insertIntoSchemaRoot,
@@ -16,6 +17,7 @@ import {
   removeElementByChildText,
   replaceOrInsert,
 } from './dcsShared';
+import { updateFilterItemXml } from './variantItemEdits';
 import {
   buildCalculatedFieldXml,
   buildDataSetXml,
@@ -25,6 +27,7 @@ import {
   buildTotalFieldXml,
 } from './schemaBuilders';
 import { parseField, parseParameter, parseVariant } from './schemaParse';
+import { applyEditorOperation, type EditorOperation } from './editorOperations';
 import {
   appendSectionItem,
   buildConditionalAppearanceItemXml,
@@ -35,13 +38,14 @@ import {
   buildSelectionItemXml,
   buildStructureItemsXml,
   buildVariantXml,
+  editSectionItemAt,
   editVariantSettings,
   hasSectionItem,
-  readDirectChildText,
   removeSection,
+  removeSectionItemAt,
   removeSectionItems,
-  replaceFirstSectionItem,
   replaceStructureItems,
+  sectionItemCount,
   stableUserSettingId,
   upsertSectionItem,
 } from './settingsVariant';
@@ -58,8 +62,8 @@ type VariantOperation = Extract<SkdEditOperation,
 const VARIANT_OPERATIONS: Record<VariantOperation, (scope: VariantSettingsScope, value: string, warnings: string[]) => string> = {
   'add-selection': (scope, value) => appendSectionItem(scope, 'selection', buildSelectionItemXml(value, `${scope.indent}\t`)),
   'add-filter': (scope, value) => appendSectionItem(scope, 'filter', buildFilterItemXml(value, `${scope.indent}\t`, `${scope.variantName}/filter`)),
-  'modify-filter': (scope, value) => replaceFirstSectionItem(scope, 'filter', buildFilterItemXml(value, `${scope.indent}\t`, `${scope.variantName}/filter`)),
-  'remove-filter': (scope, value) => removeSectionItems(scope, 'filter', (item) => readDirectChildText(item, 'dcsset:left') === value.trim()),
+  'modify-filter': (scope, value) => modifyFilter(scope, value),
+  'remove-filter': (scope, value) => removeSectionItems(scope, 'filter', (item) => directChildText(item, 'dcsset:left') === value.trim()),
   'clear-selection': (scope) => removeSection(scope, 'selection'),
   'clear-filter': (scope) => removeSection(scope, 'filter'),
   'clear-order': (scope) => removeSection(scope, 'order'),
@@ -78,6 +82,17 @@ function isVariantOperation(operation: SkdEditOperation): operation is VariantOp
   return operation in VARIANT_OPERATIONS;
 }
 
+/** Правка элемента отбора на месте (без пересборки элемента); `index` — позиция в секции. */
+function modifyFilter(scope: VariantSettingsScope, value: string, index?: number): string {
+  const indent = `${scope.indent}\t`;
+  const seed = `${scope.variantName}/filter`;
+  const targetIndex = index ?? 0;
+  if (targetIndex < 0 || targetIndex >= sectionItemCount(scope, 'filter')) {
+    return appendSectionItem(scope, 'filter', buildFilterItemXml(value, indent, seed));
+  }
+  return editSectionItemAt(scope, 'filter', targetIndex, (item) => updateFilterItemXml(item, value, indent, seed));
+}
+
 /**
  * Значение параметра DSL отбрасывается (тип схемой не задан). Повторный параметр в варианте
  * платформа не примет, поэтому дубль — предупреждение без правки.
@@ -93,10 +108,20 @@ function addDataParameter(scope: VariantSettingsScope, value: string, warnings: 
 }
 
 export function applyEdit(xml: string, operation: SkdEditOperation, value: string, options: SkdEditOptions, warnings: string[]): string {
+  const editorResult = applyEditorOperation(xml, operation, value, options, warnings);
+  if (editorResult !== null) {
+    return editorResult;
+  }
+  const filterIndex = options.index;
+  if ((operation === 'modify-filter' || operation === 'remove-filter') && filterIndex !== undefined) {
+    return editVariantSettings(xml, options.variant, warnings, (scope) => operation === 'modify-filter'
+      ? modifyFilter(scope, value, filterIndex)
+      : removeSectionItemAt(scope, 'filter', filterIndex));
+  }
   if (isVariantOperation(operation)) {
     return editVariantSettings(xml, options.variant, warnings, (scope) => VARIANT_OPERATIONS[operation](scope, value, warnings));
   }
-  switch (operation) {
+  switch (operation as Exclude<SkdEditOperation, EditorOperation | VariantOperation>) {
     case 'add-field':
       return editFirstDataSet(xml, options.dataSet, (block) => insertBeforeClose(block, 'dataSet', buildFieldXml(value, '\t\t')));
     case 'add-total':

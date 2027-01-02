@@ -425,6 +425,11 @@
         "icon": "$(verified)"
       },
       {
+        "command": "onecdev.openSkdEditor",
+        "title": "СКД: открыть визуальный редактор",
+        "icon": "$(symbol-structure)"
+      },
+      {
         "command": "onecdev.help.add",
         "title": "Справка: добавить к объекту",
         "icon": "$(book)"
