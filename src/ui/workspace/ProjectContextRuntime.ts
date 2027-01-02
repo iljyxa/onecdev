@@ -148,6 +148,7 @@ type SharedServiceKey =
   | 'repositoryCommitViewProvider'
   | 'formatStringViewProvider'
   | 'queryBuilderViewProvider'
+  | 'skdEditorViewProvider'
   | 'repositoryHistoryViewProvider'
   | 'lspManager'
   | 'projectEnvironmentViewProvider'
@@ -155,7 +156,8 @@ type SharedServiceKey =
   | 'universalPanelViewProvider'
   | 'aiMcpViewProvider'
   | 'fileCompareController'
-  | 'revealTreeNode';
+  | 'revealTreeNode'
+  | 'platformDiagnosticsPublisher';
 export type ProjectSharedServices = Pick<CommandServices, SharedServiceKey>;
 export type ProjectCoreCommandServices = Omit<CommandServices, SharedServiceKey>;
 

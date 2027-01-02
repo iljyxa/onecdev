@@ -1,4 +1,5 @@
 import type { CliArgs } from '../core/types';
+import { checkConfigurationPlatform } from './checkConfigurationPlatform';
 import { dumpCfFile } from './dumpCfFile';
 import { dumpCfeAll } from './dumpCfeAll';
 import { exportConfiguration } from './exportConfiguration';
@@ -36,6 +37,7 @@ import { supportCreateDistribution } from './supportDistributionCommand';
 type CommandHandler = (args: CliArgs) => number | Promise<number>;
 
 export const CLI_COMMANDS: Partial<Record<string, CommandHandler>> = {
+  'check-configuration': checkConfigurationPlatform,
   'export-configuration': exportConfiguration,
   'import-configuration': importConfiguration,
   'import-git-changes': importGitChanges,

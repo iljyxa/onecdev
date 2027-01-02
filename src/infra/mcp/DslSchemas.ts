@@ -45,6 +45,34 @@ export const SKD_EDIT_OPERATIONS = [
 ] as const;
 export type SkdDslOperation = (typeof SKD_EDIT_OPERATIONS)[number];
 
+/**
+ * Операции визуального редактора СКД. Они не входят в enum MCP-инструмента
+ * `onecdev_edit_skd` (бюджет `tools/list`), но принимаются сервисом
+ * `DataCompositionSchemaService` и его схемой валидации операции.
+ */
+export const SKD_EDITOR_OPERATIONS = [
+  'update-field',
+  'update-calculated-field',
+  'update-total',
+  'update-parameter',
+  'modify-variant',
+  'remove-variant',
+  'modify-order',
+  'remove-order',
+  'remove-dataParameter',
+  'update-filter',
+  'remove-selection',
+  'remove-outputParameter',
+  'modify-conditionalAppearance',
+  'remove-conditionalAppearance',
+  'add-template',
+  'modify-template',
+  'remove-template',
+] as const;
+export type SkdEditorDslOperation = (typeof SKD_EDITOR_OPERATIONS)[number];
+type SkdAnyEditOperation = SkdDslOperation | SkdEditorDslOperation;
+const ALL_SKD_EDIT_OPERATIONS = [...SKD_EDIT_OPERATIONS, ...SKD_EDITOR_OPERATIONS] as const;
+
 export const FORM_ELEMENT_TYPE_KEYS = [...TYPE_KEYS, 'autoCmdBar'] as const;
 export const FORM_ELEMENT_TYPE_SYNONYMS = Object.keys(ELEMENT_TYPE_SYNONYMS);
 
@@ -222,7 +250,7 @@ export const mxlDefinitionSchema = z.object({
 
 // ─── СКД ────────────────────────────────────────────────────────────────────
 
-export const skdEditOperationSchema = z.enum(SKD_EDIT_OPERATIONS);
+export const skdEditOperationSchema = z.enum(ALL_SKD_EDIT_OPERATIONS);
 export const skdFieldSchema = z.object({
   field: nonEmptyText('Имя поля набора.').optional(),
   dataPath: nonEmptyText('Путь данных поля; обычно совпадает с field.').optional(),
@@ -522,7 +550,7 @@ export const SKD_EDIT_VALUE_DESCRIPTION =
   'Значение операции: onecdev_get_dsl_schema(kind="skd-edit").';
 
 export const skdEditArgsSchema = z.object({
-  operation: skdEditOperationSchema.describe('Операция точечной правки СКД.'),
+  operation: z.enum(SKD_EDIT_OPERATIONS).describe('Операция точечной правки СКД.'),
   value: z.string().meta({
     description: SKD_EDIT_VALUE_DESCRIPTION,
     examples: [SKD_EDIT_OPERATION_FORMATS[0].example, SKD_EDIT_OPERATION_FORMATS[12].example],
@@ -693,7 +721,7 @@ export function assertValidDsl(schema: z.ZodType, value: unknown, kind: DslKind,
   }
 }
 
-const SKD_VALUE_CHECK: Partial<Record<SkdDslOperation, { readonly test: (value: string) => boolean; readonly format: string }>> = {
+const SKD_VALUE_CHECK: Partial<Record<SkdAnyEditOperation, { readonly test: (value: string) => boolean; readonly format: string }>> = {
   'rename-parameter': {
     test: (value) => /^(.+?)\s*=>\s*(.+)$/.test(value.trim()),
     format: 'СтароеИмя => НовоеИмя',
@@ -706,11 +734,15 @@ const SKD_VALUE_CHECK: Partial<Record<SkdDslOperation, { readonly test: (value: 
     test: (value) => /^(.+?)\s*=\s*(.+?)(?:\s+when\s+(.+?))?(?:\s+for\s+(.+))?$/.test(value.trim()),
     format: 'Параметр = значение [when условие] [for Поле1, Поле2]',
   },
+  'modify-conditionalAppearance': {
+    test: (value) => /^(.+?)\s*=\s*(.+?)(?:\s+when\s+(.+?))?(?:\s+for\s+(.+))?$/.test(value.trim()),
+    format: 'Параметр = значение [when условие] [for Поле1, Поле2]',
+  },
 };
 
-const SKD_VALUE_OPTIONAL_OPERATIONS: readonly SkdDslOperation[] = ['clear-selection', 'clear-order', 'clear-filter'];
+const SKD_VALUE_OPTIONAL_OPERATIONS: readonly SkdAnyEditOperation[] = ['clear-selection', 'clear-order', 'clear-filter'];
 
-export function validateSkdEditValue(operation: SkdDslOperation, value: string): void {
+export function validateSkdEditValue(operation: SkdAnyEditOperation, value: string): void {
   const rule = SKD_VALUE_CHECK[operation];
   if (rule && !rule.test(value)) {
     throw new Error(`SKD edit DSL: поле "value" для операции "${operation}" — ожидается формат: ${rule.format}. Допустимые форматы и примеры: вызовите onecdev_get_dsl_schema с kind="skd-edit".`);

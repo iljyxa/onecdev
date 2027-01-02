@@ -5,10 +5,28 @@
  */
 import { buildLocalizedTag, validateName, type IdAllocator } from '../FormShared';
 import type { FormAttributeDefinition } from '../types';
-import { emitType, escapeXml, titleFromName, xmlStr } from './formBuilderShared';
+import { emitType, escapeXml, normalizeMainTableRef, titleFromName, xmlStr } from './formBuilderShared';
+
+function emitDynamicListSettings(lines: string[], settings: Record<string, unknown>, inner: string): void {
+  lines.push(`${inner}<Settings xsi:type="DynamicList">`);
+  const si = `${inner}\t`;
+  const mq = settings.manualQuery ? 'true' : 'false';
+  lines.push(`${si}<ManualQuery>${mq}</ManualQuery>`);
+  const ddr = settings.dynamicDataRead ? 'true' : 'false';
+  lines.push(`${si}<DynamicDataRead>${ddr}</DynamicDataRead>`);
+  if (settings.mainTable) {
+    const mainTable = normalizeMainTableRef(xmlStr(settings.mainTable));
+    lines.push(`${si}<MainTable>${escapeXml(mainTable)}</MainTable>`);
+  }
+  lines.push(`${si}<ListSettings/>`);
+  lines.push(`${inner}</Settings>`);
+}
 
 export function emitAttributes(lines: string[], attrs: readonly FormAttributeDefinition[] | undefined, indent: string, id: IdAllocator): void {
-  if (!attrs || attrs.length === 0) {return;}
+  if (!attrs || attrs.length === 0) {
+    lines.push(`${indent}<Attributes/>`);
+    return;
+  }
   lines.push(`${indent}<Attributes>`);
   for (const attr of attrs) {
     validateName(attr.name, 'Имя реквизита формы');
@@ -57,17 +75,7 @@ export function emitAttributes(lines: string[], attrs: readonly FormAttributeDef
       lines.push(`${inner}</Columns>`);
     }
     if (attr.settings) {
-      const s = attr.settings;
-      lines.push(`${inner}<Settings xsi:type="DynamicList">`);
-      const si = `${inner}\t`;
-      if (s.mainTable) {
-        lines.push(`${si}<MainTable>${escapeXml(xmlStr(s.mainTable))}</MainTable>`);
-      }
-      const mq = s.manualQuery ? 'true' : 'false';
-      lines.push(`${si}<ManualQuery>${mq}</ManualQuery>`);
-      const ddr = s.dynamicDataRead ? 'true' : 'false';
-      lines.push(`${si}<DynamicDataRead>${ddr}</DynamicDataRead>`);
-      lines.push(`${inner}</Settings>`);
+      emitDynamicListSettings(lines, attr.settings, inner);
     }
     lines.push(`${indent}\t</Attribute>`);
   }
@@ -103,15 +111,7 @@ export function buildAttributeXml(attr: FormAttributeDefinition, indent: string,
     lines.push(`${inner}</Columns>`);
   }
   if (attr.settings) {
-    const s = attr.settings;
-    lines.push(`${inner}<Settings xsi:type="DynamicList">`);
-    if (s.mainTable) {
-      lines.push(`${inner}\t<MainTable>${escapeXml(xmlStr(s.mainTable))}</MainTable>`);
-    }
-    if (s.dynamicDataRead === true) {
-      lines.push(`${inner}\t<DynamicDataRead>true</DynamicDataRead>`);
-    }
-    lines.push(`${inner}</Settings>`);
+    emitDynamicListSettings(lines, attr.settings, inner);
   }
   lines.push(`${indent}</Attribute>`);
   return lines.join('\n');

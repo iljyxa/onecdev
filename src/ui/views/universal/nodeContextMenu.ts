@@ -2,6 +2,7 @@ import { META_TYPES } from '../../../domain/MetaTypes';
 import type { ConfigEntry } from '../../../domain/Configuration';
 import { isPathInsideRoot } from '../../../infra/fs/PathKey';
 import { canShowRepositoryHistory } from '../../../infra/repository/history/RepositoryHistoryTarget';
+import { readTemplateTypeFromXml } from '../../../infra/xml/TemplateXml';
 import type { MetadataNode } from '../../tree/TreeNode';
 
 /**
@@ -195,6 +196,17 @@ function addOpenActions(node: MetadataNode, isRoot: boolean, add: AddAction): vo
   if (node.command?.command) {
     add('open', node.command.command, node.command.title, codicon('code'));
   }
+  if (isSkdTemplateNode(node) && node.command?.command !== 'onecdev.openSkdEditor') {
+    add('open', 'onecdev.openSkdEditor', 'Открыть редактор СКД', codicon('edit'));
+  }
+}
+
+function isSkdTemplateNode(node: MetadataNode): boolean {
+  return Boolean(
+    node.xmlPath
+    && (node.nodeKind === 'Template' || node.nodeKind === 'CommonTemplate')
+    && readTemplateTypeFromXml(node.xmlPath) === 'DataCompositionSchema'
+  );
 }
 
 function addPropertiesAction(node: MetadataNode, section: 'open' | 'check' | 'properties', add: AddAction): void {
@@ -293,6 +305,8 @@ function addCheckActions(node: MetadataNode, ctxValue: string, isRoot: boolean, 
   if (isRoot) {
     add('check', 'onecdev.configuration.info', 'Информация', codicon('info'));
     add('check', 'onecdev.configuration.validate', 'Валидировать', codicon('check'));
+    add('check', 'onecdev.platformCheck.syntax', 'Синтаксический контроль платформой', codicon('checklist'));
+    add('check', 'onecdev.platformCheck.configuration', 'Проверка конфигурации платформой', codicon('verified'));
   } else {
     add('check', 'onecdev.metadata.info', 'Структура объекта', codicon('info'));
     add('check', 'onecdev.metadata.validate', 'Валидировать объект', codicon('check'));

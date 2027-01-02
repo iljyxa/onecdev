@@ -32,8 +32,8 @@
   содержимому в объём не входят — новые инструменты не пишут файлы, не вызывают post-mutation и не
   показывают UI. Тесты: `metadataSourceFiles.test.ts` (infra + резолвер, фикстуры CF/CFE и временные
   каталоги), `mcpSourceFileTools.test.ts` (MCP через `InMemoryTransport`, отказы, read-only/без UI),
-  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 75 прямых), `mcpNoUiAudit.test.ts`
-  и `support/mcpNoUiScenarios.ts` (матрица 101 = 75 прямых + 12 add + 14 debug, `DIRECT_TOOL_NAMES`, success/error сценарии),
+  `mcpToolsCatalog.test.ts` (golden `title`/`description`/`schemaKeys`, 76 прямых), `mcpNoUiAudit.test.ts`
+  и `support/mcpNoUiScenarios.ts` (матрица 102 = 76 прямых + 12 add + 14 debug, `DIRECT_TOOL_NAMES`, success/error сценарии),
   `configurationOperationGuardCommands.test.ts` (литерал `deps` с `sourceFiles`). Документация:
   [mcp-paths.md](../mcp-paths.md#68-файлы-исходных-метаданных) (§6, §6.8 — матрица, области, лимиты,
   BOM/EOL, запреты), `docs/change-recipes.md`, `docs/architecture.md` (`McpSourceFileTools`,
@@ -93,13 +93,23 @@
   поведение. Ответ
   `{ extensions: [{ name, connectedToProject }], total, allConnected }`; ошибка — общее санитизированное
   сообщение без секретов/путей/логов, без UI. Проводка — `ui/mcp/V8McpServer.ts` (импорт + вызов),
-  `McpRegistrationDeps` не меняется. Паритет AI-каталога — запись в `EXTENSION_MCP_TOOLS` (82 записи). Тесты:
+  `McpRegistrationDeps` не меняется. Паритет AI-каталога — запись в `EXTENSION_MCP_TOOLS` (83 записи). Тесты:
   `mcpDatabaseExtensionTools.test.ts` (успех/пустой список/ошибки/дефолтный путь/интеграция с fake
   Конфигуратором, прерывание/отмена без UI и логов, обычный non-silent режим, `UiInteractionGuard`),
   `mcpToolsCatalog.test.ts`, `mcpToolsListBudget.test.ts`
-  (101/80 000/18 000/300), `mcpNoUiAudit.test.ts` + `support/mcpNoUiScenarios.ts` (101 = 75/12/14),
+  (102/80 000/18 000/300), `mcpNoUiAudit.test.ts` + `support/mcpNoUiScenarios.ts` (102 = 76/12/14),
   `mcpAddTools.test.ts`, `mcpGuideResource.test.ts`. Документация — [mcp-paths.md](../mcp-paths.md#611-расширения-базы),
   этот рецепт, [architecture.md](../architecture.md#паттерн-чтение-данных-из-базы-через-пакетный-конфигуратор-file-handoff).
+
+- **MCP-инструмент проверки платформой 1С** (`onecdev_check_platform`, #430): `ui/mcp/registration/McpPlatformCheckTools.ts`
+  (`registerPlatformCheckTools`; `mode: "syntax"` → `/CheckModules`, `"configuration"` → `/CheckConfig`;
+  `target: "cfe"` требует `extension`, для `cf` запрещён; `v8Path` иначе из `env.json`) →
+  `infra/platform/PlatformCheckRunner.ts` (временная файловая ИБ, `CreateInfobase` → `LoadConfigFromFiles` →
+  `CheckModules`/`CheckConfig`, очистка temp, отмена, guard `ConfigurationOperationGuard`, без UI и изменения
+  проекта/базы) → `PlatformCheckParser.ts`/`PlatformCheckPaths.ts`. Тесты `mcpPlatformCheckTools.test.ts`,
+  `mcpNoUiAudit.test.ts` + `support/mcpNoUiScenarios.ts`, `mcpToolsCatalog.test.ts`,
+  `mcpToolsListBudget.test.ts` (102/80 000/18 000/300), `mcpGuideResource.test.ts`, `platformCheck*.test.ts`.
+  Документация — [mcp-paths.md](../mcp-paths.md#612-проверка-платформой-1с), [platform-checks.md](../platform-checks.md).
 
 - **Изменение JSON DSL форм/MXL/СКД и его описания в MCP** (`compile_form`, `edit_form`, `compile_mxl`,
   `compile_skd`, `edit_skd`, `onecdev_get_dsl_schema`): единый каталог `infra/mcp/DslSchemas.ts` — Zod-схемы
@@ -119,30 +129,31 @@
     (фабрика `registerAddRootTool`/`rootAddKindOptions`/`resolveRootAddKindByLabel`) и 11 дочерних
     дескрипторов `CHILD_ADD_TOOLS` — `ui/mcp/McpAddToolsRegistration.ts`;
   - регистрация инструментов по доменам — `ui/mcp/registration/*` (`Mcp*Tools.ts`, включая
-    `McpEnvironmentTools.ts`, `McpSourceFileTools.ts` и `McpDatabaseExtensionTools.ts`; `McpMutationGate` не меняет контракт);
+    `McpEnvironmentTools.ts`, `McpSourceFileTools.ts`, `McpDatabaseExtensionTools.ts` и `McpPlatformCheckTools.ts`;
+    `McpMutationGate` не меняет контракт);
     общие правила (канон, порядок работы, `confirm`, неинтерактивность, краткие заметки source-file/
-    environment) — `infra/mcp/McpToolGuide.ts` (`MCP_GUIDE_RESOURCE_URI`/`MCP_GUIDE_MIME_TYPE`/
+    environment/проверки платформой) — `infra/mcp/McpToolGuide.ts` (`MCP_GUIDE_RESOURCE_URI`/`MCP_GUIDE_MIME_TYPE`/
     `MCP_GUIDE_TEXT`/`MCP_SERVER_INSTRUCTIONS`, без `vscode`), регистрация MCP-ресурса
     `onecdev://guide/mcp-tools` (`text/markdown`) — `ui/mcp/registration/McpGuideResource.ts`;
     подключение `instructions` и ресурса только в `V8McpServer.createSession()` (не в `registerTools()`,
     чтобы не менять мок-контракт тестов) — `ui/mcp/V8McpServer.ts`;
   - зеркало AI-каталога для webview — `infra/ai/AiMcpConfiguration.ts` (`EXTENSION_MCP_TOOLS`, сейчас
-    82 записи: одна `onecdev_add_metadata` вместо 45 корневых + дочерние и прямые, включая #351, #354, #355, #356 и #357;
+    83 записи: одна `onecdev_add_metadata` вместо 45 корневых + дочерние и прямые, включая #351, #354, #355, #356, #357 и #430;
     форма `AiMcpToolInfo` не меняется), тексты ролей — `infra/skills/AiSkillsInstaller.ts`
-    (`onecdev_add_metadata` + `kind`, без «отдельного инструмента на каждый тип»);
+    (`onecdev_add_metadata` + `kind`, `onecdev_check_platform`, без «отдельного инструмента на каждый тип»);
   - бюджет каталога — жёсткий, проверяется тестом `mcpToolsListBudget.test.ts` на реальном
-    `@modelcontextprotocol/sdk` (`Client` + `InMemoryTransport`): **101 инструмент** в `tools/list`
-    (75 прямых + 1 корневой add `onecdev_add_metadata` + 11 дочерних + 14 debug), сериализованный
+    `@modelcontextprotocol/sdk` (`Client` + `InMemoryTransport`): **102 инструмента** в `tools/list`
+    (76 прямых + 1 корневой add `onecdev_add_metadata` + 11 дочерних + 14 debug), сериализованный
     `JSON.stringify(listTools)` в UTF-8 ≤ **80 000 байт**, сумма длин `description` ≤ **18 000**
     символов, одно `description` ≤ **300** символов; старых 45 имён `onecdev_add_<root>` в каталоге
     нет, `kind` в JSON Schema содержит все 45 значений `ROOT_ADD_KINDS`, guide-ресурс и `instructions`
     не входят в `tools/list` и не увеличивают его размер. Описания инструментов краткие и не дублируют
     общие правила; при превышении бюджета сокращаются формулировки, а не лимиты;
   - тесты при любом изменении каталога/описаний: `mcpToolsCatalog.test.ts` (golden `title`/`description`/
-    `schemaKeys` 75 прямых tools, дословно), `mcpToolsListBudget.test.ts` (101/80 КБ/18 000/300, enum,
+    `schemaKeys` 76 прямых tools, дословно), `mcpToolsListBudget.test.ts` (102/80 КБ/18 000/300, enum,
     отсутствие старых root-имён, детерминизм), `mcpGuideResource.test.ts` (`listResources`/`readResource`/
     `instructions` через реальный SDK), `mcpNoUiAudit.test.ts` + `support/mcpNoUiScenarios.ts` (матрица
-    101 = 75/12/14, новый инструмент без сценария роняет тест), `mcpAddTools.test.ts` (1 root + 11 дочерних,
+    102 = 76/12/14, новый инструмент без сценария роняет тест), `mcpAddTools.test.ts` (1 root + 11 дочерних,
     паритет с `EXTENSION_MCP_TOOLS`), а при правке текстов — `mcpSourceFileTools.test.ts` (точные
     `description`), `aiMcpConfiguration.test.ts`, `aiSkillsInstaller.test.ts`;
   - документация: [mcp-paths.md](../mcp-paths.md) (§6, §6.3 — `kind`/миграция со старых

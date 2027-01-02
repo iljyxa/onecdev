@@ -42,11 +42,13 @@ import type { ProjectEnvironmentViewProvider } from '../views/environment/Projec
 import type { AiMcpViewProvider } from '../views/ai/AiMcpViewProvider';
 import type { StandaloneServerViewProvider } from '../views/standalone/StandaloneServerViewProvider';
 import type { QueryBuilderViewProvider } from '../views/queryBuilder/QueryBuilderViewProvider';
+import type { SkdEditorViewProvider } from '../views/skd/SkdEditorViewProvider';
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 import type { FormatStringViewProvider } from '../views/formatString/FormatStringViewProvider';
 import type { FileCompareController } from './fileCompare/FileCompareController';
 import type { DebugSessionController } from '../debug/DebugSessionController';
+import type { PlatformDiagnosticsPublisher } from '../diagnostics/PlatformDiagnosticsPublisher';
 
 export type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
 
@@ -90,6 +92,7 @@ export interface CommandServices {
   aiMcpViewProvider?: AiMcpViewProvider;
   universalPanelViewProvider?: UniversalPanelViewProvider;
   formatStringViewProvider?: FormatStringViewProvider;
+  skdEditorViewProvider?: SkdEditorViewProvider;
   fileCompareController?: FileCompareController;
   debugSessionController?: DebugSessionController;
   standaloneServerService: StandaloneServerService;
@@ -110,6 +113,8 @@ export interface CommandServices {
   setTreeProcessingState: (state: UniversalPanelProcessingState) => void;
   refreshActionsView: () => void;
   configurationOperationGuard: ConfigurationOperationGuard;
+  /** Оконная коллекция диагностик платформы 1С (отдельно от bsl-analyzer). */
+  platformDiagnosticsPublisher: PlatformDiagnosticsPublisher;
   /** Проверка владельца пути перед записью по актуальной топологии папок окна. */
   assertProjectWriteTarget?: (
     targetPath: string,
