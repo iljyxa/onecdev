@@ -97,6 +97,8 @@ export interface CommandServices {
   queryBuilderViewProvider: QueryBuilderViewProvider;
   aiSkillsInstaller: AiSkillsInstaller;
   refreshChangedConfigurationState: () => void;
+  /** Пересчитывает readonly открытых вкладок после изменения режимов поддержки/файлов. */
+  refreshReadonlyStates?: () => void;
   markChangedConfigurationByFiles: (filePaths: string[]) => void;
   /** Актуальная проверка выгрузок на диске по запросу команды. */
   getChangedConfigurations: () => ChangedConfiguration[];

@@ -55,6 +55,7 @@ suite('ProjectContextRuntime — изоляция двух папок-проек
       assert.ok(runtimeA.changesConfigRoots.length > 0);
       assert.strictEqual(runtimeA.treeProvider.getEntries().length, 2);
       assert.strictEqual(runtimeB.treeProvider.getEntries().length, 2);
+      runtimeA.services.refreshReadonlyStates?.();
       assert.ok(fs.existsSync(path.join(rootA, 'env.json')));
       assert.ok(fs.existsSync(path.join(rootB, 'env.json')));
       assert.ok(fs.existsSync(path.join(rootA, '.onecdev', 'cache')));

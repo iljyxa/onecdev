@@ -210,6 +210,7 @@ export class ProjectContextRuntime implements ProjectContext {
 
   private readonly changeState: ProjectChangeState;
   private readonly reloadQueue: ConfigurationReloadQueue;
+  private readonlyController!: EditorReadonlyController;
   private readonly configurationsChangeHandler: (uri: vscode.Uri) => void;
   private readonly sourcesChangeHandler: (uri: vscode.Uri) => void;
   private readonly hashCacheChangeHandler: (uri: vscode.Uri) => void;
@@ -659,6 +660,7 @@ export class ProjectContextRuntime implements ProjectContext {
       guard,
       this.deps.outputChannel
     );
+    this.readonlyController = controller;
     this.subscriptions.push(guard.register(), controller.register());
   }
 
@@ -693,6 +695,11 @@ export class ProjectContextRuntime implements ProjectContext {
       cfePatchMethodService: this.cfePatchMethodService,
       roleRightsService: this.roleRightsService,
       reloadEntries: (report) => this.reloadEntries(report),
+      refreshReadonlyStates: () => {
+        for (const entry of this.treeProvider.getEntries()) {
+          this.readonlyController.refreshRoot(entry.rootPath);
+        }
+      },
       outputChannel: this.deps.outputChannel,
       debugSessionController: this.debugSessionController,
       supportService: this.supportService,

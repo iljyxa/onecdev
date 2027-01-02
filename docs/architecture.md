@@ -837,6 +837,19 @@ uuid); `b` — смысл не установлен, парсер и `SupportInf
 режим. Ранг `None` формальный: из `.bin` это значение не получается (см. выше), в дубле участвовать
 не может. В лог пишется предупреждение при разрешении дубля, т.к. эталона для этого случая нет.
 
+Изменение режимов и обновление от поставщика (issue #432) вынесены в `infra/support/`:
+`SupportBinEditor` (точечная правка `.bin` с сохранением BOM/EOL/форматирования, пустой `.bin`),
+`SupportProjectState`/`SupportTarget` (состояние и копия поставщика по `configurationName`),
+`SupportMutationService` (смена кода объекта, флаг запрета, снятие с поддержки),
+`SupportTransaction` (бэкапы `.onecdev/support/backups`, атомарная запись, откат),
+`SupportPlatformService` (Конфигуратор: `.cf`/`.cfu`, временные базы, журналы),
+`SupportUpdateWorkflow`/`SupportMergePlanner`/`SupportMergeApplier`/`SupportTextMerge` (трёхсторонний
+план, конфликты и слияние), `ConfigurationIdentity` (uuid/версия/имя). UI-команды —
+`ui/commands/support/SupportCommands.ts` (+ `SupportConflictPrompt` с чистой логикой выбора и
+`SupportCommandRunner`), CLI — `cli/commands/support*.ts`, MCP-команды поддержки намеренно не
+регистрируются и не входят в allowlist `onecdev_execute_command`. Полное описание, проверенные факты
+платформы и ограничения — [support-update-delivery.md](./support-update-delivery.md).
+
 Фикстуры: `example/{2.20,2.21}/src/cf/Ext/ParentConfigurations.bin` (флаг `changesForbidden=0`, 228
 записей) и `example/support/changes-forbidden/ParentConfigurations.bin` (флаг `changesForbidden=1`) —
 обе собираются `example/tools/build-supported-cf.mjs` по файлам правил `support-rules.json`/

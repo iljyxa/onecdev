@@ -51,6 +51,7 @@ function printUsage(): void {
   console.log('Usage: node dist/cli/onec-tools.js <command>');
   console.log('Commands: export-configuration, import-configuration, sync-configuration-partial, sync-configuration-full, update-configuration, import-git-changes, list-db-extensions, dump-cf, load-cf, dump-cfe-all, load-cfe-all, refresh-hash-cache');
   console.log('Repository: repository-create, repository-bind, repository-unbind, repository-lock, repository-unlock, repository-commit, repository-update, repository-add-user, repository-copy-users, repository-dump, repository-report, repository-set-label');
+  console.log('Support: support-set-mode, support-disable-support, support-compare, support-prepare-update, support-apply-update, support-update, support-create-distribution');
   console.log('Aliases: db-dump-xml, db-load-xml, db-load-git, db-dump-cf, db-load-cf, db-dump-cfe-all, db-load-cfe-all, db-update, update-partial, update-full');
 }
 

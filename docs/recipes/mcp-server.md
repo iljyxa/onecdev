@@ -149,6 +149,19 @@
     `onecdev_add_<root>`, §6.4 — дочерние tools), этот рецепт, инвариант бюджета/ресурса в
     [project-rules.md](../project-rules.md#mcp-сервер-для-ии-агентов).
 
+- **Поддержка поставщика в MCP (issue #432)**: намеренный отказ — команды
+  `onecdev.support.changeMode`/`disable`/`compare`/`loadUpdate`/`createDistribution` и CLI
+  `support-*` не регистрируются MCP-инструментами и не входят в `ALLOWED_COMMANDS`
+  `onecdev_execute_command` (`src/ui/mcp/registration/McpConfigLifecycleTools.ts`, только
+  `refresh`/`importConfigurations`/`updateChangedConfigurations`): операции требуют модальных
+  подтверждений, бэкапа и интерактивного выбора по каждому конфликту, молчаливый выбор
+  недопустим. Сервисы поддержки — `src/infra/support/`, UI — `src/ui/commands/support/`,
+  CLI — `src/cli/commands/support*`. Для автоматизации вне MCP используйте CLI с явными
+  `-ConflictPolicy`/`-DecisionsFile`. Документация —
+  [support-update-delivery.md](../support-update-delivery.md), тесты —
+  `supportCommandsRegistration.test.ts`, `supportCliCommands.test.ts`,
+  `supportConflictPrompt.test.ts`.
+
 - **Изменение неинтерактивного контракта MCP (решения, конфликты, отказы без UI)**:
   - чистые типы решений — `src/domain/McpDecisions.ts` (`McpDecision`, `continueWith`, `isMcpDecision`)
     → контракт конфликтов — `src/infra/repository/RepositoryConflictContract.ts`

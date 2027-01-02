@@ -7,7 +7,7 @@ import type { RepositoryLocksChangedNotice, RepositoryService, RepositoryTarget 
 import type { SupportInfoService } from '../../infra/support/SupportInfoService';
 import type { BslReadonlyGuard } from './BslReadonlyGuard';
 import { isImmediatelyApplicable, selectReadonlyApplyRoute } from './readonlyTabSelection';
-import { planReadonlyTransitions, type ReadonlyTransition } from './readonlyTransitionPlan';
+import { planReadonlyTransitions, type ReadonlyTransition, type ReadonlyTransitionPlan } from './readonlyTransitionPlan';
 import {
   collectOpenTabs,
   describeActivationOutcome,
@@ -137,19 +137,67 @@ export class EditorReadonlyController {
     if (this.disposed) {
       return;
     }
-    let planned: { tabs: OpenTab[]; applyNow: ReadonlyTransition[] };
+    let planned: { tabs: OpenTab[]; plan: ReadonlyTransitionPlan };
     try {
       planned = this.planTransitions(event);
     } catch (error) {
       this.logError(error);
       return;
     }
-    if (planned.applyNow.length > 0) {
-      this.enqueue(() => this.applyToVisibleTabs(planned.tabs, planned.applyNow));
+    this.applyPreparedTransitions(planned.tabs, planned.plan);
+  }
+
+  /**
+   * Пересчитывает readonly всех открытых файлов корня после изменения режимов
+   * поддержки или массового обновления файлов поставщика. Затронуты все вкладки
+   * корня, поэтому владелец — широкий маркер.
+   */
+  refreshRoot(configRoot: string): void {
+    if (this.disposed) {
+      return;
+    }
+    try {
+      const tabs = collectOpenTabs().filter((tab) => !isInsideWorkspaceServiceDir(configRoot, tab.path));
+      const dirtyUris = new Set(
+        vscode.workspace.textDocuments.filter((document) => document.isDirty).map((document) => document.uri.toString())
+      );
+      const plan = planReadonlyTransitions({
+        openFiles: tabs.map((tab) => ({
+          path: tab.path,
+          visible: isImmediatelyApplicable(tab),
+          dirty: dirtyUris.has(tab.uri.toString()),
+        })),
+        changedOwnerFullNames: [TARGET_WIDE_OWNER],
+        allObjects: [],
+        configRoot,
+        ownerChainOf: () => [TARGET_WIDE_OWNER],
+        isRestricted: (filePath) => this.supportService.isLocked(filePath) || this.repositoryService.isEditRestricted(filePath),
+      });
+      this.applyPreparedTransitions(tabs, plan);
+    } catch (error) {
+      this.logError(error);
     }
   }
 
-  private planTransitions(event: RepositoryLocksChangedNotice): { tabs: OpenTab[]; applyNow: ReadonlyTransition[] } {
+  private applyPreparedTransitions(tabs: OpenTab[], plan: ReadonlyTransitionPlan): void {
+    for (const transition of [...plan.applyNow, ...plan.defer]) {
+      this.awaitingClean.delete(vscode.Uri.file(transition.path).toString());
+    }
+    for (const transition of plan.afterSave) {
+      this.awaitClean(vscode.Uri.file(transition.path).toString());
+    }
+    for (const transition of plan.defer) {
+      const route = selectReadonlyApplyRoute(tabs, transition.path);
+      if (route?.kind === 'defer') {
+        this.pending.set(route.tab.uri.toString(), transition.readonly);
+      }
+    }
+    if (plan.applyNow.length > 0) {
+      this.enqueue(() => this.applyToVisibleTabs(tabs, plan.applyNow));
+    }
+  }
+
+  private planTransitions(event: RepositoryLocksChangedNotice): { tabs: OpenTab[]; plan: ReadonlyTransitionPlan } {
     // Служебный `.onecdev/` попадает внутрь configRoot, когда тот совпадает с корнем
     // рабочей области; его файлы (бэкапы слияния в сравнениях) иначе сошли бы за
     // файлы корня и переключались бы вместе с ним.
@@ -181,19 +229,7 @@ export class EditorReadonlyController {
     });
     // Новое событие отменяет прежнее ожидание сохранения: например, после повторного
     // захвата файл должен стать редактируемым сразу, а не readonly после сохранения.
-    for (const transition of [...plan.applyNow, ...plan.defer]) {
-      this.awaitingClean.delete(vscode.Uri.file(transition.path).toString());
-    }
-    for (const transition of plan.afterSave) {
-      this.awaitClean(vscode.Uri.file(transition.path).toString());
-    }
-    for (const transition of plan.defer) {
-      const route = selectReadonlyApplyRoute(tabs, transition.path);
-      if (route?.kind === 'defer') {
-        this.pending.set(route.tab.uri.toString(), transition.readonly);
-      }
-    }
-    return { tabs, applyNow: plan.applyNow };
+    return { tabs, plan };
   }
 
   private awaitClean(key: string): void {
