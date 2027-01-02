@@ -105,6 +105,12 @@ function mapCommand(commandId: CommandId, node: MetadataNode): vscode.Command {
         title: 'Открыть MXL-макет',
         arguments: [node],
       };
+    case 'openSkdEditor':
+      return {
+        command: 'onecdev.openSkdEditor',
+        title: 'Открыть редактор СКД',
+        arguments: [node],
+      };
     default: {
       // Защита от несовпадений перечисления и реализации
       return {

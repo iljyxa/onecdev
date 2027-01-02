@@ -154,7 +154,7 @@ suite('MetadataCache', () => {
     assert.strictEqual(textTemplate?.singleClickAction, 'openTemplateContent');
     assert.strictEqual(commonTemplate?.singleClickAction, 'openTemplateContent');
     assert.strictEqual(spreadsheetTemplate?.singleClickAction, 'openMxlEditor');
-    assert.strictEqual(schemaTemplate?.singleClickAction, undefined);
+    assert.strictEqual(schemaTemplate?.singleClickAction, 'openSkdEditor');
   });
 
   test('Макеты справочника отображаются в дереве после табличных частей', () => {

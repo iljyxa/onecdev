@@ -19,6 +19,22 @@ export function registerTemplateToolsCommands(
     }),
     vscode.commands.registerCommand('onecdev.skd.validate', async (node: MetadataNode | undefined) => {
       await validateSkd(node, services);
+    }),
+    vscode.commands.registerCommand('onecdev.openSkdEditor', (node: MetadataNode | undefined) => {
+      if (!node?.xmlPath || (node.nodeKind !== 'Template' && node.nodeKind !== 'CommonTemplate')) {
+        void vscode.window.showWarningMessage('Выберите макет СКД.');
+        return;
+      }
+      if (!isSkdTemplateNode(node)) {
+        void vscode.window.showWarningMessage('Узел не является макетом схемы компоновки данных.');
+        return;
+      }
+      const provider = services.skdEditorViewProvider;
+      if (!provider) {
+        void vscode.window.showWarningMessage('Визуальный редактор СКД недоступен.');
+        return;
+      }
+      provider.show(node.textLabel, node.xmlPath);
     })
   );
 }

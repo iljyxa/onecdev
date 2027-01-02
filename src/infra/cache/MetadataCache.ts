@@ -16,7 +16,7 @@ import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 import { packNode, restoreNode, relativeCachePath, type CompactNode } from './MetadataCacheFormat';
 
-export type MetadataCacheSingleClickAction = 'openTemplateContent' | 'openMxlEditor';
+export type MetadataCacheSingleClickAction = 'openTemplateContent' | 'openMxlEditor' | 'openSkdEditor';
 
 export interface MetadataCacheNode {
   type: MetaKind;
@@ -510,12 +510,23 @@ function buildObjectChildNodes(
   return groups;
 }
 
+function resolveTemplateSingleClickAction(xmlPath: string): MetadataCacheSingleClickAction | undefined {
+  const type = readTemplateTypeFromXml(xmlPath);
+  if (type === 'TextDocument') {
+    return 'openTemplateContent';
+  }
+  if (type === 'SpreadsheetDocument') {
+    return 'openMxlEditor';
+  }
+  return type === 'DataCompositionSchema' ? 'openSkdEditor' : undefined;
+}
+
 function resolveObjectSingleClickAction(type: MetaKind, xmlPath: string): MetadataCacheSingleClickAction | undefined {
   if (type !== 'CommonTemplate') {
     return undefined;
   }
 
-  return templateSingleClickAction(xmlPath);
+  return resolveTemplateSingleClickAction(xmlPath);
 }
 
 function resolveLeafSingleClickAction(tag: ChildTag, xmlPath: string): MetadataCacheSingleClickAction | undefined {
@@ -523,15 +534,7 @@ function resolveLeafSingleClickAction(tag: ChildTag, xmlPath: string): MetadataC
     return undefined;
   }
 
-  return templateSingleClickAction(xmlPath);
-}
-
-function templateSingleClickAction(xmlPath: string): MetadataCacheSingleClickAction | undefined {
-  const templateType = readTemplateTypeFromXml(xmlPath);
-  if (templateType === 'TextDocument') {
-    return 'openTemplateContent';
-  }
-  return templateType === 'SpreadsheetDocument' ? 'openMxlEditor' : undefined;
+  return resolveTemplateSingleClickAction(xmlPath);
 }
 
 function buildSubsystemNodes(entry: ConfigEntry, info: ConfigInfo, names: string[]): CompactNode[] {
