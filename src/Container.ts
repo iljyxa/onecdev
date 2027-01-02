@@ -26,6 +26,7 @@ import { LspManager } from './lsp/LspManager';
 import { RepositoryCommitViewProvider } from './ui/views/RepositoryCommitViewProvider';
 import { FormatStringViewProvider } from './ui/views/formatString/FormatStringViewProvider';
 import { QueryBuilderViewProvider } from './ui/views/queryBuilder/QueryBuilderViewProvider';
+import { SkdEditorViewProvider } from './ui/views/skd/SkdEditorViewProvider';
 import { QueryMetadataService } from './infra/query/QueryMetadataService';
 import { RepositoryConnectionViewProvider } from './ui/views/RepositoryConnectionViewProvider';
 import { RepositoryHistoryViewProvider } from './ui/views/repositoryHistory/RepositoryHistoryViewProvider';
@@ -95,6 +96,7 @@ export class Container {
   private repositoryCommitViewProvider!: RepositoryCommitViewProvider;
   private formatStringViewProvider!: FormatStringViewProvider;
   private queryBuilderViewProvider!: QueryBuilderViewProvider;
+  private skdEditorViewProvider!: SkdEditorViewProvider;
   private repositoryHistoryViewProvider!: RepositoryHistoryViewProvider;
   private projectEnvironmentViewProvider!: ProjectEnvironmentViewProvider;
   private standaloneServerViewProvider!: StandaloneServerViewProvider;
@@ -633,6 +635,7 @@ export class Container {
       repositoryCommitViewProvider: this.repositoryCommitViewProvider,
       formatStringViewProvider: this.formatStringViewProvider,
       queryBuilderViewProvider: this.queryBuilderViewProvider,
+      skdEditorViewProvider: this.skdEditorViewProvider,
       repositoryHistoryViewProvider: this.repositoryHistoryViewProvider,
       lspManager: this.lspManagerValue,
       projectEnvironmentViewProvider: this.projectEnvironmentViewProvider,
@@ -754,6 +757,14 @@ export class Container {
       new QueryMetadataService()
     );
     this.context.subscriptions.push(this.queryBuilderViewProvider);
+    this.skdEditorViewProvider = new SkdEditorViewProvider(
+      runtime.dataCompositionSchemaService,
+      runtime.supportService,
+      runtime.repositoryService,
+      this.context.extensionUri,
+      (changedFiles) => this.afterSubsystemContentMutation(runtime, [...changedFiles], refreshProperties)
+    );
+    this.context.subscriptions.push(this.skdEditorViewProvider);
     this.repositoryHistoryViewProvider = new RepositoryHistoryViewProvider(
       this.context.extensionUri,
       runtime.repositoryHistoryService

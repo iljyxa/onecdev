@@ -7,36 +7,28 @@ import type {
   SkdSettingsVariantDefinition,
 } from '../DataCompositionSchemaService';
 import {
+  directChildBlocks,
   matchBlocks,
   readMlText,
   readText,
   readValueType,
   resolveType,
+  rootChildBlocks,
 } from './dcsShared';
 import { parseVariantInfo } from './settingsVariant';
-import { findDirectElementRanges, findNestingAwareElementRange } from '../XmlUtils';
 
 /**
- * Прямые дети `tag` первого элемента `parentTag`. Поиск по всему документу ловил вложенные
- * одноимённые элементы: `<parameter>` связи наборов считался параметром схемы (#133), поля
- * вложенных наборов объединения — полями самого объединения, и validate видел дубли (#134).
+ * Прямые дети `tag` корня схемы / блока (поиск по всему документу ловил вложенные
+ * одноимённые элементы: `<parameter>` связи наборов считался параметром схемы (#133),
+ * поля вложенных наборов объединения — полями самого объединения, и validate видел дубли (#134)).
  */
-function directChildBlocks(xml: string, parentTag: string, tag: string): string[] {
-  const range = findNestingAwareElementRange(xml, parentTag);
-  if (!range) {
-    return [];
-  }
-  const inner = xml.slice(range.openEnd, range.closeStart);
-  return findDirectElementRanges(inner, tag).map((item) => inner.slice(item.start, item.end));
-}
-
 export function parseSchema(xml: string): Omit<SkdInfoResult, 'templatePath' | 'lines'> {
   return {
-    dataSets: directChildBlocks(xml, 'DataCompositionSchema', 'dataSet').map((block) => ({
+    dataSets: rootChildBlocks(xml, 'dataSet').map((block) => ({
       name: readText(block, 'name'),
       type: block.includes('DataSetQuery') ? 'Query' : block.includes('DataSetObject') ? 'Object' : block.includes('DataSetUnion') ? 'Union' : 'Unknown',
       query: readText(block, 'query'),
-      fields: directChildBlocks(block, 'dataSet', 'field').map((field) => ({
+      fields: directChildBlocks(block, 'field').map((field) => ({
         dataPath: readText(field, 'dataPath'),
         field: readText(field, 'field'),
         title: readMlText(field, 'title'),
@@ -50,7 +42,7 @@ export function parseSchema(xml: string): Omit<SkdInfoResult, 'templatePath' | '
       type: readValueType(block),
     })),
     totalFields: matchBlocks(xml, 'totalField').map((block) => ({ dataPath: readText(block, 'dataPath'), expression: readText(block, 'expression') })),
-    parameters: directChildBlocks(xml, 'DataCompositionSchema', 'parameter').map((block) => ({
+    parameters: rootChildBlocks(xml, 'parameter').map((block) => ({
       name: readText(block, 'name'),
       title: readMlText(block, 'title'),
       type: readValueType(block),
@@ -102,6 +94,16 @@ export function buildInfoLines(info: Omit<SkdInfoResult, 'templatePath' | 'lines
   return lines;
 }
 
+/** Имя и тип до первого двоеточия: `xs:string` и `CatalogRef.X` не должны резаться по `:` дважды. */
+function splitNameAndType(text: string): { name: string; type: string } {
+  const separator = text.indexOf(':');
+  if (separator < 0) {
+    return { name: text.trim(), type: '' };
+  }
+  const rawType = text.slice(separator + 1).trim().replace(/^xs:/, '');
+  return { name: text.slice(0, separator).trim(), type: rawType.length > 0 ? resolveType(rawType) : '' };
+}
+
 export function parseField(value: string): Required<Pick<SkdFieldDefinition, 'dataPath' | 'field' | 'title' | 'type' | 'role' | 'restrict'>> {
   let text = value;
   const title = /\[([^\]]+)\]/.exec(text)?.[1] ?? '';
@@ -110,9 +112,9 @@ export function parseField(value: string): Required<Pick<SkdFieldDefinition, 'da
   text = text.replace(/\s*@\w+/g, '');
   const restrict = [...text.matchAll(/#(\w+)/g)].map((match) => match[1]);
   text = text.replace(/\s*#\w+/g, '');
-  const [name, type = ''] = text.split(':');
-  const dataPath = name.trim();
-  return { dataPath, field: dataPath, title, type: resolveType(type.trim()), role, restrict };
+  const { name, type } = splitNameAndType(text);
+  const dataPath = name;
+  return { dataPath, field: dataPath, title, type, role, restrict };
 }
 
 export function normalizeField(field: SkdFieldDefinition): ReturnType<typeof parseField> {
@@ -127,8 +129,8 @@ export function parseCalculated(value: string): Required<Pick<SkdCalculatedField
   const [left, expression = ''] = text.split(/=(.+)/);
   const title = /\[([^\]]+)\]/.exec(left)?.[1] ?? '';
   const cleanLeft = left.replace(/\s*\[[^\]]+\]/, '');
-  const [dataPath, type = ''] = cleanLeft.split(':');
-  return { dataPath: dataPath.trim(), expression: expression.trim(), title, type: resolveType(type.trim()), restrict };
+  const { name: dataPath, type } = splitNameAndType(cleanLeft);
+  return { dataPath, expression: expression.trim(), title, type, restrict };
 }
 
 export function normalizeCalculated(field: SkdCalculatedFieldDefinition): ReturnType<typeof parseCalculated> {
@@ -145,18 +147,34 @@ export function normalizeCalculated(field: SkdCalculatedFieldDefinition): Return
 export function parseParameter(value: string): SkdParameterDefinition {
   let text = value;
   const autoHidden = text.includes('@hidden');
+  const valueListAllowed = /@(?:list|valueListAllowed)\b/.test(text);
+  const denyIncompleteValues = /@denyIncomplete\b/.test(text);
+  const useMatch = /\s*@use\(([^)]+)\)/.exec(text);
+  const use = useMatch?.[1]?.trim();
+  if (useMatch) {
+    text = text.replace(useMatch[0], '');
+  }
+  text = text.replace(/\s*@(?:denyIncomplete|list|valueListAllowed)\b/g, '');
   text = text.replace(/\s*@\w+/g, '');
   const title = /\[([^\]]+)\]/.exec(text)?.[1] ?? '';
   text = text.replace(/\s*\[[^\]]+\]/, '');
-  // split возвращает string[], но второй элемент может быть undefined при отсутствии "=".
-  const parts = text.split(/=(.+)/);
-  const left = parts[0];
-  const rawValue = parts[1] as string | undefined;
-  const [name, type = ''] = left.split(':');
-  return { name: name.trim(), title, type: resolveType(type.trim()), value: rawValue?.trim(), hidden: autoHidden };
+  const equals = text.indexOf('=');
+  const left = equals < 0 ? text : text.slice(0, equals);
+  const rawValue = equals < 0 ? undefined : text.slice(equals + 1).trim();
+  const { name, type } = splitNameAndType(left);
+  return {
+    name,
+    title,
+    type,
+    value: rawValue,
+    hidden: autoHidden,
+    ...(valueListAllowed ? { valueListAllowed: true } : {}),
+    ...(use ? { use } : {}),
+    ...(denyIncompleteValues ? { denyIncompleteValues: true } : {}),
+  };
 }
 
-export function parseVariant(value: string): SkdSettingsVariantDefinition {
+export function parseVariant(value: string): SkdSettingsVariantDefinition & { readonly title: string } {
   const title = /\[([^\]]+)\]/.exec(value)?.[1];
   const name = value.replace(/\s*\[[^\]]+\]/, '').trim();
   return { name, title: title ?? name, selection: ['Auto'], structure: 'details' };

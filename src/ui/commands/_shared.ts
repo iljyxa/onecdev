@@ -42,6 +42,7 @@ import type { ProjectEnvironmentViewProvider } from '../views/environment/Projec
 import type { AiMcpViewProvider } from '../views/ai/AiMcpViewProvider';
 import type { StandaloneServerViewProvider } from '../views/standalone/StandaloneServerViewProvider';
 import type { QueryBuilderViewProvider } from '../views/queryBuilder/QueryBuilderViewProvider';
+import type { SkdEditorViewProvider } from '../views/skd/SkdEditorViewProvider';
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 import type { FormatStringViewProvider } from '../views/formatString/FormatStringViewProvider';
@@ -90,6 +91,7 @@ export interface CommandServices {
   aiMcpViewProvider?: AiMcpViewProvider;
   universalPanelViewProvider?: UniversalPanelViewProvider;
   formatStringViewProvider?: FormatStringViewProvider;
+  skdEditorViewProvider?: SkdEditorViewProvider;
   fileCompareController?: FileCompareController;
   debugSessionController?: DebugSessionController;
   standaloneServerService: StandaloneServerService;

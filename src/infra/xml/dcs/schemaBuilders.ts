@@ -7,7 +7,7 @@ import type {
 } from '../DataCompositionSchemaService';
 import { escapeXmlText } from '../XmlUtils';
 import { buildMlText, buildUseRestriction, emitValueType } from './dcsShared';
-import { normalizeCalculated, normalizeField, parseCalculated, parseField, parseParameter } from './schemaParse';
+import { normalizeCalculated, normalizeField, parseCalculated, parseField, parseParameter, parseVariant } from './schemaParse';
 import { buildVariantXml } from './settingsVariant';
 
 export function buildSchemaXml(definition: SkdDefinition): string {
@@ -103,6 +103,17 @@ export function buildParameterXmlWithAutoDates(parameter: string | SkdParameterD
     ];
   }
   return [own];
+}
+
+/** Макет СКД в корне схемы: имя и необязательный заголовок. */
+export function buildTemplateXml(value: string): string {
+  const parsed = parseVariant(value);
+  return [
+    '\t<template>',
+    `\t\t<name>${escapeXmlText(parsed.name)}</name>`,
+    parsed.title && parsed.title !== parsed.name ? buildMlText('title', parsed.title, '\t\t') : '',
+    '\t</template>',
+  ].filter(Boolean).join('\n');
 }
 
 export function buildParameterXml(parameter: SkdParameterDefinition): string {

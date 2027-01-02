@@ -16,7 +16,7 @@ import { isPathInsideRoot, pathKey } from '../fs/PathKey';
 import { mkdirInsideServiceDir } from '../fs/WorkspaceTempDir';
 import { packNode, restoreNode, relativeCachePath, type CompactNode } from './MetadataCacheFormat';
 
-export type MetadataCacheSingleClickAction = 'openTemplateContent';
+export type MetadataCacheSingleClickAction = 'openTemplateContent' | 'openSkdEditor';
 
 export interface MetadataCacheNode {
   type: MetaKind;
@@ -510,12 +510,20 @@ function buildObjectChildNodes(
   return groups;
 }
 
+function resolveTemplateSingleClickAction(xmlPath: string): MetadataCacheSingleClickAction | undefined {
+  const type = readTemplateTypeFromXml(xmlPath);
+  if (type === 'TextDocument') {
+    return 'openTemplateContent';
+  }
+  return type === 'DataCompositionSchema' ? 'openSkdEditor' : undefined;
+}
+
 function resolveObjectSingleClickAction(type: MetaKind, xmlPath: string): MetadataCacheSingleClickAction | undefined {
   if (type !== 'CommonTemplate') {
     return undefined;
   }
 
-  return readTemplateTypeFromXml(xmlPath) === 'TextDocument' ? 'openTemplateContent' : undefined;
+  return resolveTemplateSingleClickAction(xmlPath);
 }
 
 function resolveLeafSingleClickAction(tag: ChildTag, xmlPath: string): MetadataCacheSingleClickAction | undefined {
@@ -523,7 +531,7 @@ function resolveLeafSingleClickAction(tag: ChildTag, xmlPath: string): MetadataC
     return undefined;
   }
 
-  return readTemplateTypeFromXml(xmlPath) === 'TextDocument' ? 'openTemplateContent' : undefined;
+  return resolveTemplateSingleClickAction(xmlPath);
 }
 
 function buildSubsystemNodes(entry: ConfigEntry, info: ConfigInfo, names: string[]): CompactNode[] {
