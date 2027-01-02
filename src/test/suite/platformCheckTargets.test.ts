@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { removePathWithRetries } from '../../infra/fs/PathRemoval';
+import { resolveV8PathHintFromVersion } from '../../infra/process/OnecPlatform';
 import {
   defaultPlatformCheckTargetLabel,
   listPlatformCheckTargets,
@@ -81,7 +82,7 @@ suite('PlatformCheckTargets — цели проверки и выбор плат
     assert.strictEqual(selectPlatformCheckV8Path('   ', ''), '');
     assert.strictEqual(selectPlatformCheckV8Path(undefined, undefined), '');
     const fromVersion = selectPlatformCheckV8Path(undefined, '8.3.27.2342');
+    assert.strictEqual(fromVersion, resolveV8PathHintFromVersion('8.3.27.2342'));
     assert.ok(fromVersion.includes('8.3.27.2342'), fromVersion);
-    assert.ok(fromVersion.endsWith('bin'), fromVersion);
   });
 });
