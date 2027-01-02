@@ -887,7 +887,7 @@ suite('MCP-инструменты файлов исходных метаданн
     );
     assert.strictEqual(
       read.description,
-      'Читает сырой текст файла исходных метаданных по каноническому path. Укажи ровно одно: fileKind или relativePath (из onecdev_list_metadata_files). Пагинация offset/limit; возвращает размер, BOM, EOL, усечение. .bsl и бинарные файлы не читаются.',
+      'Читает текст файла метаданных по path: ровно одно из fileKind/relativePath (из onecdev_list_metadata_files), offset/limit; размер, BOM, EOL, усечение; .bsl и бинарные нельзя.',
     );
     assert.deepStrictEqual(schemaSignature(list), {
       path: false,

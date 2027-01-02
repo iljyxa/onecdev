@@ -12,6 +12,7 @@ import type { LspManager } from '../../lsp/LspManager';
 import type { CommandServices } from './_shared';
 import { registerAiMcpCommands } from './ai/AiMcpCommands';
 import { registerConfigurationReportCommands } from './configuration/ConfigurationReportCommands';
+import { registerPlatformCheckCommands } from './configuration/PlatformCheckCommands';
 import { registerDbCommands } from './db/DbCommands';
 import { registerExternalObjectCommands } from './external/ExternalObjectCommands';
 import { registerFileCompareCommands } from './fileCompare/FileCompareController';
@@ -84,6 +85,7 @@ function registerAllCommands(
 
   registerOpenXmlCommand(context, services);
   registerConfigurationReportCommands(context, services);
+  registerPlatformCheckCommands(context, services);
   registerOpenTemplateContentCommand(context, services);
   registerBorrowToExtensionCommand(context, services);
   registerCfeToolsCommands(context, services);

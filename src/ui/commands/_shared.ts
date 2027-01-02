@@ -47,6 +47,7 @@ import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '
 import type { FormatStringViewProvider } from '../views/formatString/FormatStringViewProvider';
 import type { FileCompareController } from './fileCompare/FileCompareController';
 import type { DebugSessionController } from '../debug/DebugSessionController';
+import type { PlatformDiagnosticsPublisher } from '../diagnostics/PlatformDiagnosticsPublisher';
 
 export type NodeArg = MetadataNode | { xmlPath?: string; nodeKind?: string; label?: string };
 
@@ -108,6 +109,8 @@ export interface CommandServices {
   setTreeProcessingState: (state: UniversalPanelProcessingState) => void;
   refreshActionsView: () => void;
   configurationOperationGuard: ConfigurationOperationGuard;
+  /** Оконная коллекция диагностик платформы 1С (отдельно от bsl-analyzer). */
+  platformDiagnosticsPublisher: PlatformDiagnosticsPublisher;
   /** Проверка владельца пути перед записью по актуальной топологии папок окна. */
   assertProjectWriteTarget?: (
     targetPath: string,

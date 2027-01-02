@@ -16,6 +16,8 @@ suite('Быстрые действия навигатора', () => {
     assert.equal(menus.more.length, 6);
     const ids = menus.more.flatMap(group => group.children?.map(item => item.id) ?? []);
     assert.ok(ids.includes('onecdev.configuration.validate'));
+    assert.ok(ids.includes('onecdev.platformCheck.syntax'));
+    assert.ok(ids.includes('onecdev.platformCheck.configuration'));
     assert.ok(ids.includes('onecdev.bslBaseline.configure'));
     assert.ok(ids.includes('onecdev.externalObject.import'));
     assert.equal(ids.includes('onecdev.debug.handoffToAgent'), false);
@@ -47,6 +49,8 @@ suite('Быстрые действия навигатора', () => {
         assert.equal(Boolean(item('debug.handoffToAgent')), handoff === 'available');
         assert.equal(Boolean(item('debug.revokeHandoff')), handoff === 'granted');
         assert.equal(item('bslTemplates.previewCatalog')?.enabled, true);
+        assert.equal(item('platformCheck.syntax')?.enabled, false);
+        assert.equal(item('platformCheck.configuration')?.enabled, false);
       }
     }
   });
