@@ -9,7 +9,7 @@ import * as vscode from 'vscode';
 import { ProjectSecretStorage } from '../../infra/environment/ProjectSecretStorage';
 import { RepositoryService } from '../../infra/repository/RepositoryService';
 import { ConfigurationScaffoldService, MetadataXmlCreator, MxlTemplateService } from '../../infra/xml';
-import type { MxlCompileResult, MxlDefinition, MxlInfoResult, MxlValidationResult } from '../../infra/xml';
+import type { MxlCanonicalDefinition, MxlCompileResult, MxlDefinition, MxlInfoResult, MxlValidationResult } from '../../infra/xml';
 import { McpMetadataPathService } from '../../ui/mcp/McpMetadataPathService';
 import { resolveTemplateXmlByCanonical } from '../../ui/mcp/McpPathResolvers';
 import { McpMutationGate } from '../../ui/mcp/registration/McpMutationGate';
@@ -179,7 +179,7 @@ suite('MCP-инструменты MXL (#285)', () => {
       });
 
       test('decompile возвращает DSL с данными тела макета', async () => {
-        const result = await read<MxlDefinition>('onecdev_decompile_mxl');
+        const result = await read<MxlCanonicalDefinition>('onecdev_decompile_mxl');
         assert.strictEqual(result.columns, 5);
         assert.strictEqual(result.areas[0].name, 'Шапка');
         assert.strictEqual((result.areas[0].rows[0].cells?.[0] as { param?: string }).param, 'Номер');

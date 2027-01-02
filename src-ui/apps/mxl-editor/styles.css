@@ -1,0 +1,213 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+.mxl-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+}
+
+.mxl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.mxl-toolbar .title {
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.mxl-toolbar button,
+.mxl-panel button {
+  border: 1px solid var(--vscode-button-border, transparent);
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.mxl-toolbar button:disabled,
+.mxl-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mxl-banner {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.mxl-banner.error {
+  background: var(--vscode-inputValidation-errorBackground);
+  color: var(--vscode-errorForeground);
+}
+
+.mxl-banner.warning {
+  background: var(--vscode-inputValidation-warningBackground);
+}
+
+.mxl-banner.info,
+.mxl-banner.success {
+  background: var(--vscode-editorWidget-background);
+}
+
+.mxl-main {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.mxl-grid-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mxl-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--vscode-editor-background);
+}
+
+.mxl-canvas {
+  position: relative;
+}
+
+.mxl-cell {
+  position: absolute;
+  box-sizing: border-box;
+  border-right: 1px solid var(--vscode-editorIndentGuide-background);
+  border-bottom: 1px solid var(--vscode-editorIndentGuide-background);
+  overflow: hidden;
+  white-space: pre-wrap;
+  padding: 2px 4px;
+  cursor: cell;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.mxl-cell.selected {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+  z-index: 2;
+}
+
+.mxl-cell-editor {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+
+.mxl-side {
+  width: 300px;
+  max-width: 42vw;
+  border-left: 1px solid var(--vscode-panel-border);
+  overflow: auto;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.mxl-panel {
+  margin-bottom: 12px;
+}
+
+.mxl-panel h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.mxl-control {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+
+.mxl-control input,
+.mxl-control select,
+.mxl-panel textarea,
+.mxl-panel input,
+.mxl-panel select {
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  padding: 2px 4px;
+  min-width: 0;
+}
+
+.mxl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.mxl-list li {
+  padding: 2px 4px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.mxl-list li.active {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.mxl-area-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.mxl-area-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  gap: 2px;
+}
+
+.mxl-area-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  grid-column: 1 / -1;
+}
+
+.mxl-status {
+  white-space: pre-wrap;
+}
+
+.mxl-issues {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  max-height: 120px;
+  overflow: auto;
+}

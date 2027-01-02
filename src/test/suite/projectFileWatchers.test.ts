@@ -77,6 +77,7 @@ suite('ProjectFileWatchers — обработчики событий, огран
     try {
       const notifications: string[] = [];
       const scheduledStates: string[] = [];
+      const sourceChanges: string[] = [];
       const treeCaches: string[] = [];
       let decorations = 0;
       let invalidated = 0;
@@ -95,6 +96,7 @@ suite('ProjectFileWatchers — обработчики событий, огран
         invalidateBasedOnXml: () => { invalidated += 1; },
         scheduleTreeCacheRefresh: (filePath) => { treeCaches.push(filePath); },
         scheduleDecorationRefresh: () => { decorations += 1; },
+        onSourceFileChanged: (filePath) => { sourceChanges.push(filePath); },
       });
 
       handler(vscode.Uri.file(path.join(root, '.onecdev', 'cache', 'a.bsl')));
@@ -118,6 +120,10 @@ suite('ProjectFileWatchers — обработчики событий, огран
       assert.strictEqual(notifications.length, 1);
       assert.strictEqual(invalidated, 2);
       assert.strictEqual(treeCaches.length, 1);
+      assert.deepStrictEqual(sourceChanges, [
+        vscode.Uri.file(path.join(root, 'src', 'cf', 'Catalogs', 'Товары.xml')).fsPath,
+        vscode.Uri.file(path.join(root, 'src', 'cf', 'Configuration.xml')).fsPath,
+      ]);
 
       suppressed = true;
       queueHandled = true;
@@ -169,6 +175,7 @@ suite('ProjectFileWatchers — обработчики событий, огран
       invalidateBasedOnXml: () => undefined,
       scheduleTreeCacheRefresh: () => undefined,
       scheduleDecorationRefresh: () => undefined,
+      onSourceFileChanged: () => undefined,
     });
     const folder: vscode.WorkspaceFolder = {
       uri: vscode.Uri.file(root),
@@ -226,6 +233,7 @@ suite('ProjectFileWatchers — обработчики событий, огран
         invalidateBasedOnXml: () => undefined,
         scheduleTreeCacheRefresh: () => undefined,
         scheduleDecorationRefresh: () => undefined,
+        onSourceFileChanged: () => undefined,
       });
       const hashHandler = createHashCacheChangeHandler(() => { rescans += 1; });
       configHandler(vscode.Uri.file(path.join(root, 'src', 'cf', 'Configuration.xml')));

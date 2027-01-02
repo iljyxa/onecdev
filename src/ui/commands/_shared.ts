@@ -45,6 +45,7 @@ import type { QueryBuilderViewProvider } from '../views/queryBuilder/QueryBuilde
 import type { SubsystemEditorViewProvider } from '../views/subsystem/SubsystemEditorViewProvider';
 import type { UniversalPanelProcessingState, UniversalPanelViewProvider } from '../views/universal/UniversalPanelViewProvider';
 import type { FormatStringViewProvider } from '../views/formatString/FormatStringViewProvider';
+import type { MxlEditorViewProvider } from '../views/mxl/MxlEditorViewProvider';
 import type { FileCompareController } from './fileCompare/FileCompareController';
 import type { DebugSessionController } from '../debug/DebugSessionController';
 import type { PlatformDiagnosticsPublisher } from '../diagnostics/PlatformDiagnosticsPublisher';
@@ -91,6 +92,7 @@ export interface CommandServices {
   aiMcpViewProvider?: AiMcpViewProvider;
   universalPanelViewProvider?: UniversalPanelViewProvider;
   formatStringViewProvider?: FormatStringViewProvider;
+  mxlEditorViewProvider?: MxlEditorViewProvider;
   fileCompareController?: FileCompareController;
   debugSessionController?: DebugSessionController;
   standaloneServerService: StandaloneServerService;

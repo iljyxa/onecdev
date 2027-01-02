@@ -1,6 +1,7 @@
 import type { HistoryGraphState } from '../types/history';
 import type { ChangesSectionDto } from '../types/changes';
 import type { QueryBuilderHostMessage } from '../types/queryBuilder';
+import type { MxlEditorHostMessage } from '../types/mxlEditor';
 
 export type HostStatusKind = 'idle' | 'loading' | 'success' | 'error';
 
@@ -8,6 +9,7 @@ export type HostToUiMessage<TState = unknown> =
   | { readonly type: 'init'; readonly state: TState }
   | { readonly type: 'state'; readonly state: TState }
   | QueryBuilderHostMessage
+  | MxlEditorHostMessage
   | { readonly type: 'history'; readonly state: HistoryGraphState }
   | { readonly type: 'commitChanges'; readonly hash: string; readonly section: ChangesSectionDto }
   | { readonly type: 'standaloneStatus'; readonly status: unknown }

@@ -92,6 +92,7 @@ export interface ProjectContextHooks {
   readonly onGitRootChanged: (gitRoot: string | null) => void;
   readonly onWorkingSetStatusChanged: () => void;
   readonly onProcessingStateChanged: (state: UniversalPanelProcessingState) => void;
+  readonly onSourceFileChanged: (filePath: string) => void;
 }
 
 /** Пустые оконные хуки для тестового/автономного контекста папки. */
@@ -107,6 +108,7 @@ export function createNoopProjectHooks(): ProjectContextHooks {
     onGitRootChanged: noop,
     onWorkingSetStatusChanged: noop,
     onProcessingStateChanged: noop,
+    onSourceFileChanged: noop,
   };
 }
 
@@ -147,6 +149,7 @@ type SharedServiceKey =
   | 'repositoryConnectionViewProvider'
   | 'repositoryCommitViewProvider'
   | 'formatStringViewProvider'
+  | 'mxlEditorViewProvider'
   | 'queryBuilderViewProvider'
   | 'repositoryHistoryViewProvider'
   | 'lspManager'
@@ -634,6 +637,7 @@ export class ProjectContextRuntime implements ProjectContext {
       invalidateBasedOnXml: () => this.basedOnXmlService.invalidate(),
       scheduleTreeCacheRefresh: (filePath) => this.changeState.scheduleTreeCacheRefresh(filePath),
       scheduleDecorationRefresh: () => this.changeState.scheduleDecorationRefresh(),
+      onSourceFileChanged: (filePath) => this.deps.hooks.onSourceFileChanged(filePath),
     });
   }
 

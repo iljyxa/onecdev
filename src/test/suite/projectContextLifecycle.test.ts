@@ -98,15 +98,20 @@ suite('ProjectContextRuntime — изоляция двух папок-проек
       await new Promise((resolve) => setTimeout(resolve, 650));
       const beforeA = hooksA.counts.metadataChangesRefresh;
       const beforeB = hooksB.counts.metadataChangesRefresh;
+      const beforeSourceA = hooksA.counts.sourceFileChanged;
+      const beforeSourceB = hooksB.counts.sourceFileChanged;
       runtimeA.handleSourceChange(vscode.Uri.file(
         path.join(rootA, 'src', 'cf', 'Catalogs', 'Контрагенты', 'Ext', 'ObjectModule.bsl')
       ));
       await waitUntil(() => hooksA.counts.metadataChangesRefresh > beforeA, 4000);
+      assert.strictEqual(hooksA.counts.sourceFileChanged, beforeSourceA + 1);
       assert.strictEqual(hooksB.counts.metadataChangesRefresh, beforeB);
+      assert.strictEqual(hooksB.counts.sourceFileChanged, beforeSourceB);
       runtimeB.handleSourceChange(vscode.Uri.file(
         path.join(rootB, 'src', 'cf', 'Catalogs', 'Контрагенты', 'Ext', 'ObjectModule.bsl')
       ));
       await waitUntil(() => hooksB.counts.metadataChangesRefresh > beforeB, 4000);
+      assert.strictEqual(hooksB.counts.sourceFileChanged, beforeSourceB + 1);
     } finally {
       await runtimeA.close();
       await runtimeB.close();

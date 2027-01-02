@@ -4,6 +4,7 @@ import type { RepositoryHistoryUiMessage } from '../types/repositoryHistory';
 import type { StandaloneServerUiMessage } from '../types/standalone';
 import type { QueryBuilderUiMessage } from '../types/queryBuilder';
 import type { FormatStringUiMessage } from '../types/formatString';
+import type { MxlEditorUiMessage } from '../types/mxlEditor';
 
 export type UiToHostMessage =
   | { readonly type: 'ready' }
@@ -14,6 +15,7 @@ export type UiToHostMessage =
   | RepositoryHistoryUiMessage
   | QueryBuilderUiMessage
   | FormatStringUiMessage
+  | MxlEditorUiMessage
   | {
       readonly type: 'command';
       readonly command: string;

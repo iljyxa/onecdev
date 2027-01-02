@@ -90,7 +90,12 @@ const stripSchemaDescriptions = (node: unknown): unknown => {
   if (node !== null && typeof node === 'object') {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-      if (key === 'description' || key === 'examples' || key === '$schema') {
+      // propertyNames для строковых ключей и strict-флаг проверяет сервис; в компактной
+      // схеме `tools/list` они лишь раздувают бюджет, полная схема остаётся в get_dsl_schema.
+      if (key === 'description' || key === 'examples' || key === '$schema' || key === 'propertyNames') {
+        continue;
+      }
+      if (key === 'additionalProperties' && value === false) {
         continue;
       }
       result[key] = stripSchemaDescriptions(value);
@@ -165,8 +170,9 @@ const numberLike = (description: string) => z.union([z.string(), z.number()]).de
 // ─── MXL ────────────────────────────────────────────────────────────────────
 
 export const MXL_STYLE_ALIGN = ['left', 'center', 'right'] as const;
-export const MXL_STYLE_VALIGN = ['top', 'center'] as const;
+export const MXL_STYLE_VALIGN = ['top', 'center', 'bottom'] as const;
 export const MXL_BORDER_WIDTH = ['thin', 'thick'] as const;
+export const MXL_AREA_TYPES = ['Rows', 'Columns', 'Rectangle'] as const;
 
 export const mxlFontSchema = z.object({
   face: text('Имя шрифта, например Arial.').optional(),
@@ -180,11 +186,13 @@ export const mxlFontSchema = z.object({
 export const mxlStyleSchema = z.object({
   font: text('Имя шрифта из fonts.').optional(),
   align: z.enum(MXL_STYLE_ALIGN).describe('Горизонтальное выравнивание: left | center | right.').optional(),
-  valign: z.enum(MXL_STYLE_VALIGN).describe('Вертикальное выравнивание: top | center.').optional(),
+  valign: z.enum(MXL_STYLE_VALIGN).describe('Вертикальное выравнивание: top | center | bottom.').optional(),
   border: text('Стороны рамки через запятую: all, left, top, right, bottom или none.').optional(),
   borderWidth: z.enum(MXL_BORDER_WIDTH).describe('Толщина рамки: thin | thick.').optional(),
   wrap: flag('Перенос текста по словам.').optional(),
   format: text('Строка формата значения ячейки.').optional(),
+  color: text('Цвет текста ячейки.').optional(),
+  backColor: text('Цвет фона ячейки.').optional(),
 }).strict().describe('Стиль ячейки, на который ссылается cell.style.');
 
 export const mxlCellSchema = z.object({
@@ -205,9 +213,21 @@ export const mxlRowSchema = z.object({
   cells: z.array(z.union([z.string(), mxlCellSchema])).describe('Ячейки строки: строка — текст ячейки; объект без col получает колонку по позиции в списке.').optional(),
 }).strict().describe('Строка табличного документа.');
 
+export const mxlSheetRowSchema = z.object({
+  index: z.number().int().min(0).describe('Абсолютный индекс строки с нуля.'),
+  height: z.number().positive().describe('Высота строки.').optional(),
+  rowStyle: text('Имя стиля строки.').optional(),
+  cells: z.array(mxlCellSchema).describe('Ячейки строки.'),
+}).strict().describe('Строка полного листа MXL.');
+
 export const mxlAreaSchema = z.object({
   name: nonEmptyText('Имя именованной области, например Шапка или Строка.'),
-  rows: z.array(mxlRowSchema).describe('Строки области сверху вниз.'),
+  type: z.enum(MXL_AREA_TYPES).describe('Тип области: Rows | Columns | Rectangle.').optional(),
+  beginRow: z.number().int().min(-1).describe('Начальная строка области (с нуля).').optional(),
+  endRow: z.number().int().min(-1).describe('Конечная строка области (с нуля, -1 — до конца).').optional(),
+  beginColumn: z.number().int().min(-1).describe('Начальная колонка области (с нуля).').optional(),
+  endColumn: z.number().int().min(-1).describe('Конечная колонка области (с нуля, -1 — до конца).').optional(),
+  rows: z.array(mxlRowSchema).describe('Строки области сверху вниз.').optional(),
 }).strict().describe('Именованная область MXL.');
 
 export const mxlDefinitionSchema = z.object({
@@ -217,8 +237,15 @@ export const mxlDefinitionSchema = z.object({
   columnWidths: z.record(z.string(), z.union([z.number().positive(), z.string().regex(/^\d+(?:\.\d+)?x?$/)])).describe('Ширины колонок: ключ — номер или диапазон (1, 2-4), значение — число или Nx.').optional(),
   fonts: z.record(z.string(), mxlFontSchema).describe('Палитра шрифтов по имени.').optional(),
   styles: z.record(z.string(), mxlStyleSchema).describe('Палитра стилей ячеек по имени.').optional(),
-  areas: z.array(mxlAreaSchema).min(1).describe('Именованные области макета. Обязательное поле, минимум одна область.'),
-}).strict().describe('MXL DSL: описание табличного документа (columns, areas, rows, cells, шрифты и стили).');
+  areas: z.array(mxlAreaSchema).describe('Именованные области макета. Обязательное поле без sheet, минимум одна область.'),
+  sheet: z.object({
+    rows: z.array(mxlSheetRowSchema).describe('Полный лист строк с абсолютными индексами.'),
+  }).strict().describe('Полный лист макета; задаёт строки вместо areas[].rows.').optional(),
+}).strict().superRefine((definition, ctx) => {
+  if (definition.sheet === undefined && definition.areas.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['areas'], message: 'список не может быть пустым' });
+  }
+}).describe('MXL DSL: описание табличного документа (columns, areas, rows, cells, шрифты и стили).');
 
 // ─── СКД ────────────────────────────────────────────────────────────────────
 
@@ -591,7 +618,7 @@ export const DSL_HELP: Record<DslKind, DslHelp> = {
   mxl: helpEntry(
     'mxl',
     mxlDefinitionSchema,
-    'Схема MXL DSL для onecdev_compile_mxl: обязательны columns ≥ 1 и areas; ячейка — строка (текст) или объект с необязательным col (по умолчанию позиция в строке) и text, param, detail или template.',
+    'Схема MXL DSL для onecdev_compile_mxl: обязательны columns ≥ 1 и либо areas (минимум одна область), либо полный лист sheet; область поддерживает type/координаты, стиль — color/backColor и valign bottom; ячейка — строка (текст) или объект с необязательным col (по умолчанию позиция в строке) и text, param, detail или template.',
     [{
       columns: 4,
       page: 'A4-landscape',

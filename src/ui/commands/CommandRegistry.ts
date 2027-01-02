@@ -43,6 +43,7 @@ import { registerStandaloneServerCommands } from './standalone/StandaloneServerC
 import { registerQueryBuilderCommands } from './query/QueryBuilderCommands';
 import { registerSubsystemToolsCommands } from './subsystem/SubsystemToolsCommands';
 import { registerTemplateToolsCommands } from './template/TemplateToolsCommands';
+import { registerMxlEditorCommands } from './template/MxlEditorCommands';
 
 /**
  * Тонкий реестр команд: только связывает команды с конкретными регистраторами.
@@ -97,6 +98,7 @@ function registerAllCommands(
   registerRoleRightsCommands(context, services);
   registerSubsystemToolsCommands(context, services);
   registerTemplateToolsCommands(context, services);
+  registerMxlEditorCommands(context, services);
   registerExternalObjectCommands(context, services);
   registerFormToolsCommands(context, services);
   registerFormatStringCommands(context, services);

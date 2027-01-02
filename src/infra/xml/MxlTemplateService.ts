@@ -2,175 +2,89 @@ import { writeNewExportFile } from '../fs/NewExportFile';
 import * as fs from 'fs';
 import * as path from 'path';
 import { assertValidDsl, mxlDefinitionSchema } from '../mcp/DslSchemas';
-import { escapeXmlAttribute, escapeXmlText, unescapeXml, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
+import { unescapeXml, writeTextFilePreservingBomAndEol, validateXml } from './XmlUtils';
 import { validateMxlXmlStructure } from './mxl/MxlXmlValidation';
+import { parseMxlDocument } from './mxl/MxlXmlParser';
+import { renderMxlXml } from './mxl/MxlXmlRenderer';
+import { prepareEditorDefinition } from '../../domain/mxl/MxlEditOperations';
+import { resolveMxlArea } from '../../domain/mxl/MxlModelQueries';
+import type {
+  MxlAreaInfo,
+  MxlCanonicalAreaDefinition,
+  MxlCanonicalDefinition,
+  MxlCellDefinition,
+  MxlCompileOptions,
+  MxlCompileResult,
+  MxlInfoOptions,
+  MxlInfoResult,
+  MxlRowDefinition,
+  MxlSheetCellDefinition,
+  MxlValidationIssue,
+  MxlValidationOptions,
+  MxlValidationResult,
+} from '../../domain/mxl/MxlModel';
+
+export * from '../../domain/mxl/MxlModel';
 
 const SPREADSHEET_NS = 'http://v8.1c.ru/8.2/data/spreadsheet';
-
-export interface MxlCompileOptions {
-  readonly outputPath: string;
-  readonly definition: MxlDefinition;
-}
-
-export interface MxlDefinition {
-  readonly columns: number;
-  readonly page?: number | string;
-  readonly defaultWidth?: number;
-  readonly columnWidths?: Record<string, string | number>;
-  readonly fonts?: Record<string, MxlFontDefinition>;
-  readonly styles?: Record<string, MxlStyleDefinition>;
-  readonly areas: readonly MxlAreaDefinition[];
-}
-
-export interface MxlFontDefinition {
-  readonly face?: string;
-  readonly size?: number;
-  readonly bold?: boolean;
-  readonly italic?: boolean;
-  readonly underline?: boolean;
-  readonly strikeout?: boolean;
-}
-
-export interface MxlStyleDefinition {
-  readonly font?: string;
-  readonly align?: 'left' | 'center' | 'right';
-  readonly valign?: 'top' | 'center';
-  readonly border?: string;
-  readonly borderWidth?: 'thin' | 'thick';
-  readonly wrap?: boolean;
-  readonly format?: string;
-}
-
-export interface MxlAreaDefinition {
-  readonly name: string;
-  readonly rows: readonly MxlRowDefinition[];
-}
-
-export type MxlCellInput = string | MxlCellDefinition;
-
-export interface MxlRowDefinition {
-  readonly height?: number;
-  readonly rowStyle?: string;
-  readonly empty?: number;
-  readonly cells?: readonly MxlCellInput[];
-}
-
-export interface MxlCellDefinition {
-  readonly col?: number;
-  readonly span?: number;
-  readonly rowspan?: number;
-  readonly style?: string;
-  readonly param?: string;
-  readonly detail?: string;
-  readonly text?: string;
-  readonly template?: string;
-}
-
-export interface MxlCompileResult {
-  readonly templatePath: string;
-  readonly changedFiles: readonly string[];
-  readonly rows: number;
-  readonly columns: number;
-  readonly areas: readonly string[];
-}
-
-export interface MxlInfoOptions {
-  readonly templatePath: string;
-  readonly withText?: boolean;
-  readonly maxParams?: number;
-  readonly limit?: number;
-  readonly offset?: number;
-}
-
-export interface MxlInfoResult {
-  readonly templatePath: string;
-  readonly name: string;
-  readonly rows: number;
-  readonly columns: number;
-  readonly areas: readonly MxlAreaInfo[];
-  readonly outsideParams: readonly string[];
-  readonly mergeCount: number;
-  readonly drawingCount: number;
-  readonly lines: readonly string[];
-}
-
-export interface MxlAreaInfo {
-  readonly name: string;
-  readonly type: string;
-  readonly beginRow: number;
-  readonly endRow: number;
-  readonly beginCol: number;
-  readonly endCol: number;
-  readonly params: readonly string[];
-  readonly details: readonly string[];
-  readonly texts: readonly string[];
-  readonly templates: readonly string[];
-}
-
-export interface MxlValidationOptions {
-  readonly templatePath: string;
-  readonly detailed?: boolean;
-  readonly maxErrors?: number;
-}
-
-export interface MxlValidationIssue {
-  readonly severity: 'error' | 'warning' | 'ok';
-  readonly message: string;
-}
-
-export interface MxlValidationResult {
-  readonly templatePath: string;
-  readonly errors: number;
-  readonly warnings: number;
-  readonly checks: number;
-  readonly issues: readonly MxlValidationIssue[];
-  readonly lines: readonly string[];
-}
 
 export class MxlTemplateService {
   compile(options: MxlCompileOptions): MxlCompileResult {
     assertValidDsl(mxlDefinitionSchema, options.definition, 'mxl');
-    const definition = normalizeDefinition(options.definition);
     const templatePath = path.resolve(options.outputPath);
-    const xml = buildSpreadsheetXml(definition);
-    fs.mkdirSync(path.dirname(templatePath), { recursive: true });
     const previous = fs.existsSync(templatePath) ? fs.readFileSync(templatePath, 'utf-8') : '';
-    if (previous) {
+    const xml = renderMxlXml(options.definition, previous.length > 0 ? previous : undefined);
+    fs.mkdirSync(path.dirname(templatePath), { recursive: true });
+    if (previous.length > 0) {
       writeTextFilePreservingBomAndEol(templatePath, previous, xml);
     } else {
       writeNewExportFile(templatePath, xml);
     }
+    const prepared = prepareEditorDefinition(options.definition);
     return {
       templatePath,
       changedFiles: [templatePath],
-      rows: definition.areas.reduce((sum, area) => sum + area.rows.reduce((rowSum, row) => rowSum + (row.empty ?? 1), 0), 0),
-      columns: definition.columns,
-      areas: definition.areas.map((area) => area.name),
+      rows: prepared.sheet.rows.length,
+      columns: prepared.columns,
+      areas: prepared.areas.map((area) => area.name),
     };
   }
 
-  decompile(options: { readonly templatePath: string }): MxlDefinition {
-    const info = this.info({ templatePath: options.templatePath, withText: true });
-    const rows = parseRows(fs.readFileSync(info.templatePath, 'utf-8'));
-    const areas = info.areas.map((area) => ({
-      name: area.name,
-      rows: rows
-        .filter((row) => row.index >= area.beginRow && row.index <= area.endRow)
-        .map((row) => ({
-          cells: row.cells.map((cell) => ({
-            col: cell.column + 1,
-            param: cell.parameter || undefined,
-            detail: cell.detail || undefined,
-            text: cell.fillType === 'Text' ? cell.text || undefined : undefined,
-            template: cell.fillType === 'Template' ? cell.text || undefined : undefined,
-          })),
-        })),
-    }));
-    return {
-      columns: info.columns,
-      defaultWidth: 10,
-      areas,
-    };
+  decompile(options: { readonly templatePath: string }): MxlCanonicalDefinition {
+    const templatePath = resolveTemplateContentPath(options.templatePath);
+    const xml = fs.readFileSync(templatePath, 'utf-8');
+    const parsed = parseMxlDocument(xml);
+    const model = parsed.model;
+    const rows = model.sheet.rows;
+    const areas: MxlCanonicalAreaDefinition[] = model.areas.map((area) => {
+      const resolved = resolveMxlArea(area, rows.length, model.columns);
+      const areaRows: MxlRowDefinition[] = [];
+      for (const row of rows) {
+        if (resolved.type !== 'Columns' && (row.index < resolved.beginRow || row.index > resolved.endRow)) {
+          continue;
+        }
+        const cells = row.cells.filter((cell) => {
+          if (resolved.type === 'Rows') { return true; }
+          const col = cell.col - 1;
+          return col >= resolved.beginColumn && col <= resolved.endColumn;
+        });
+        if (resolved.type === 'Columns' && cells.length === 0) { continue; }
+        areaRows.push({
+          ...(row.height !== undefined ? { height: row.height } : {}),
+          ...(cells.length === 0 ? { empty: 1 } : { cells: cells.map(toLegacyCell) }),
+        });
+      }
+      return {
+        name: area.name,
+        type: resolved.type,
+        beginRow: area.beginRow,
+        endRow: area.endRow,
+        beginColumn: area.beginColumn,
+        endColumn: area.endColumn,
+        rows: areaRows,
+      };
+    });
+    return { ...model, areas };
   }
 
   info(options: MxlInfoOptions): MxlInfoResult {
@@ -233,343 +147,43 @@ export class MxlTemplateService {
   }
 }
 
-function resolveTemplateContentPath(inputPath: string): string {
+function toLegacyCell(cell: MxlSheetCellDefinition): MxlCellDefinition {
+  return {
+    col: cell.col,
+    ...(cell.span !== undefined ? { span: cell.span } : {}),
+    ...(cell.rowspan !== undefined ? { rowspan: cell.rowspan } : {}),
+    ...(cell.style !== undefined ? { style: cell.style } : {}),
+    ...(cell.param !== undefined ? { param: cell.param } : {}),
+    ...(cell.detail !== undefined ? { detail: cell.detail } : {}),
+    ...(cell.text !== undefined ? { text: cell.text } : {}),
+    ...(cell.template !== undefined ? { template: cell.template } : {}),
+  };
+}
+
+export function resolveTemplateContentPath(inputPath: string): string {
   let target = path.resolve(inputPath);
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
     target = path.join(target, 'Ext', 'Template.xml');
   }
-  if (!fs.existsSync(target) && path.basename(target) === 'Template.xml') {
+  if (path.basename(target) === 'Template.xml') {
+    if (fs.existsSync(target)) {
+      return target;
+    }
     const ext = path.join(path.dirname(target), 'Ext', 'Template.xml');
     if (fs.existsSync(ext)) {
-      target = ext;
+      return ext;
     }
+    throw new Error(`Template.xml не найден: ${target}`);
   }
-  if (!fs.existsSync(target) && target.endsWith('.xml')) {
+  if (target.endsWith('.xml')) {
     const stem = path.basename(target, '.xml');
     const nested = path.join(path.dirname(target), stem, 'Ext', 'Template.xml');
     if (fs.existsSync(nested)) {
-      target = nested;
+      return nested;
     }
-  }
-  if (!fs.existsSync(target)) {
     throw new Error(`Template.xml не найден: ${target}`);
   }
-  return target;
-}
-
-interface NormalizedMxlCellDefinition extends Omit<MxlCellDefinition, 'col'> {
-  readonly col: number;
-}
-
-interface NormalizedMxlRowDefinition extends Omit<MxlRowDefinition, 'cells'> {
-  readonly cells?: readonly NormalizedMxlCellDefinition[];
-}
-
-interface NormalizedMxlAreaDefinition {
-  readonly name: string;
-  readonly rows: readonly NormalizedMxlRowDefinition[];
-}
-
-interface NormalizedMxlDefinition extends Omit<MxlDefinition, 'areas'> {
-  readonly areas: readonly NormalizedMxlAreaDefinition[];
-}
-
-function normalizeDefinition(definition: MxlDefinition): NormalizedMxlDefinition {
-  if (!definition.columns || definition.columns < 1) {
-    throw new Error('MXL DSL: поле columns обязательно и должно быть больше 0.');
-  }
-  if (definition.areas.length === 0) {
-    throw new Error('MXL DSL: поле areas обязательно.');
-  }
-  const defaultWidth = calculateDefaultWidth(definition);
-  return { ...definition, defaultWidth, areas: normalizeAreas(definition.areas) };
-}
-
-function normalizeAreas(areas: readonly MxlAreaDefinition[]): NormalizedMxlAreaDefinition[] {
-  return areas.map((area) => ({
-    name: area.name,
-    rows: area.rows.map((row) => normalizeRow(row)),
-  }));
-}
-
-function normalizeRow(row: MxlRowDefinition): NormalizedMxlRowDefinition {
-  const { cells, ...rest } = row;
-  if (!cells) {
-    return rest;
-  }
-  return { ...rest, cells: cells.map((cell, index) => normalizeCell(cell, index)) };
-}
-
-// Позиционная ячейка получает колонку по порядку в строке; явный col приоритетен,
-// а span/rowspan считаются уже от вычисленной колонки и не сдвигают следующие.
-function normalizeCell(cell: MxlCellInput, index: number): NormalizedMxlCellDefinition {
-  if (typeof cell === 'string') {
-    return { col: index + 1, text: cell };
-  }
-  return { ...cell, col: cell.col ?? index + 1 };
-}
-
-function calculateDefaultWidth(definition: MxlDefinition): number {
-  const explicit = definition.defaultWidth ?? 10;
-  const pageTargets: Record<string, number> = { 'A4-landscape': 780, 'A4-portrait': 540 };
-  const target = typeof definition.page === 'number'
-    ? definition.page
-    : definition.page ? pageTargets[definition.page] ?? Number(definition.page) : 0;
-  if (!target || !definition.columnWidths) {
-    return explicit;
-  }
-  let absolute = 0;
-  let units = 0;
-  const specified = new Set<number>();
-  for (const [spec, raw] of Object.entries(definition.columnWidths)) {
-    const cols = parseColumnSpec(spec);
-    const value = String(raw);
-    for (const col of cols) {
-      specified.add(col);
-      if (value.endsWith('x')) {
-        units += Number(value.slice(0, -1));
-      } else {
-        absolute += Number(value);
-      }
-    }
-  }
-  for (let col = 1; col <= definition.columns; col += 1) {
-    if (!specified.has(col)) {
-      units += 1;
-    }
-  }
-  return units > 0 ? Math.round((target - absolute) / units) : explicit;
-}
-
-function buildSpreadsheetXml(definition: NormalizedMxlDefinition): string {
-  const fonts = buildFontPalette(definition.fonts);
-  const formats = new FormatRegistry(definition.defaultWidth ?? 10);
-  const columnFormats = buildColumnFormats(definition, formats);
-  const rows: string[] = [];
-  const merges: string[] = [];
-  const namedItems: string[] = [];
-  let rowIndex = 0;
-
-  for (const area of definition.areas) {
-    const start = rowIndex;
-    for (const row of area.rows) {
-      const count = row.empty ?? 1;
-      for (let emptyIndex = 0; emptyIndex < count; emptyIndex += 1) {
-        const cells = emptyIndex === 0 ? row.cells ?? [] : [];
-        rows.push(buildRowXml(rowIndex, row, cells, formats, definition.styles ?? {}, merges));
-        rowIndex += 1;
-      }
-    }
-    namedItems.push(buildNamedRowsArea(area.name, start, rowIndex - 1));
-  }
-
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
-    '\t<languageSettings>',
-    '\t\t<currentLanguage>ru</currentLanguage>',
-    '\t\t<defaultLanguage>ru</defaultLanguage>',
-    '\t\t<languageInfo><id>ru</id><code>Русский</code><description>Русский</description></languageInfo>',
-    '\t</languageSettings>',
-    '\t<columns>',
-    `\t\t<size>${String(definition.columns)}</size>`,
-    ...columnFormats,
-    '\t</columns>',
-    ...rows,
-    '\t<templateMode>true</templateMode>',
-    `\t<defaultFormatIndex>${String(formats.defaultIndex)}</defaultFormatIndex>`,
-    `\t<height>${String(rowIndex)}</height>`,
-    `\t<vgRows>${String(rowIndex)}</vgRows>`,
-    ...merges,
-    ...namedItems,
-    ...formats.lineXml(),
-    ...fonts.map((font) => `\t<font faceName="${escapeXmlAttribute(font.face)}" height="${String(font.size)}" bold="${String(font.bold)}" italic="${String(font.italic)}" underline="${String(font.underline)}" strikeout="${String(font.strikeout)}" kind="Absolute" scale="100"/>`),
-    ...formats.formatXml(definition.styles ?? {}),
-    '</document>',
-    '',
-  ].join('\n');
-}
-
-function buildFontPalette(fonts: Record<string, MxlFontDefinition> | undefined): { name: string; face: string; size: number; bold: boolean; italic: boolean; underline: boolean; strikeout: boolean }[] {
-  const entries = Object.entries(fonts ?? {});
-  const defaultEntry: [string, MxlFontDefinition] = ['default', { face: 'Arial', size: 10 }];
-  const withDefault: [string, MxlFontDefinition][] = entries.some(([name]) => name === 'default')
-    ? entries
-    : [defaultEntry, ...entries];
-  return withDefault.map(([name, font]) => ({
-    name,
-    face: font.face ?? 'Arial',
-    size: font.size ?? 10,
-    bold: font.bold === true,
-    italic: font.italic === true,
-    underline: font.underline === true,
-    strikeout: font.strikeout === true,
-  }));
-}
-
-class FormatRegistry {
-  readonly defaultIndex: number;
-  private readonly formats: { readonly kind: 'width' | 'height' | 'cell'; readonly style?: string; readonly fillType?: string; readonly value?: number }[] = [];
-  private hasThinLine = false;
-  private hasThickLine = false;
-
-  constructor(defaultWidth: number) {
-    this.defaultIndex = this.add({ kind: 'width', value: defaultWidth });
-  }
-
-  width(width: number): number {
-    return this.add({ kind: 'width', value: width });
-  }
-
-  height(height: number): number {
-    return this.add({ kind: 'height', value: height });
-  }
-
-  cell(styleName: string, fillType: string, styles: Partial<Record<string, MxlStyleDefinition>>): number {
-    const style = styles[styleName];
-    if (style?.border && style.border !== 'none') {
-      if (style.borderWidth === 'thick') {
-        this.hasThickLine = true;
-      } else {
-        this.hasThinLine = true;
-      }
-    }
-    return this.add({ kind: 'cell', style: styleName, fillType });
-  }
-
-  lineXml(): string[] {
-    const lines: string[] = [];
-    if (this.hasThinLine) {
-      lines.push('\t<line width="1" gap="false"><v8ui:style xsi:type="v8ui:SpreadsheetDocumentCellLineType">Solid</v8ui:style></line>');
-    }
-    if (this.hasThickLine) {
-      lines.push('\t<line width="2" gap="false"><v8ui:style xsi:type="v8ui:SpreadsheetDocumentCellLineType">Solid</v8ui:style></line>');
-    }
-    return lines;
-  }
-
-  formatXml(styles: Partial<Record<string, MxlStyleDefinition>>): string[] {
-    return this.formats.map((format) => {
-      if (format.kind === 'width') {
-        return `\t<format><width>${String(format.value ?? 10)}</width></format>`;
-      }
-      if (format.kind === 'height') {
-        return `\t<format><height>${String(format.value ?? 10)}</height></format>`;
-      }
-      const style = styles[format.style ?? ''] ?? {};
-      const borderIndex = style.borderWidth === 'thick' ? (this.hasThinLine ? 1 : 0) : 0;
-      const parts = ['\t<format>', '\t\t<font>0</font>'];
-      if (style.border && style.border !== 'none') {
-        const sides = style.border.split(',').map((item) => item.trim());
-        for (const side of ['left', 'top', 'right', 'bottom'] as const) {
-          if (sides.includes('all') || sides.includes(side)) {
-            parts.push(`\t\t<${side}Border>${String(borderIndex)}</${side}Border>`);
-          }
-        }
-      }
-      if (style.align) {
-        parts.push(`\t\t<horizontalAlignment>${style.align === 'center' ? 'Center' : style.align === 'right' ? 'Right' : 'Left'}</horizontalAlignment>`);
-      }
-      if (style.valign) {
-        parts.push(`\t\t<verticalAlignment>${style.valign === 'center' ? 'Center' : 'Top'}</verticalAlignment>`);
-      }
-      if (style.wrap) {
-        parts.push('\t\t<textPlacement>Wrap</textPlacement>');
-      }
-      if (format.fillType) {
-        parts.push(`\t\t<fillType>${format.fillType}</fillType>`);
-      }
-      if (style.format) {
-        parts.push(`\t\t<format><v8:item><v8:lang>ru</v8:lang><v8:content>${escapeXmlText(style.format)}</v8:content></v8:item></format>`);
-      }
-      parts.push('\t</format>');
-      return parts.join('\n');
-    });
-  }
-
-  private add(format: { readonly kind: 'width' | 'height' | 'cell'; readonly style?: string; readonly fillType?: string; readonly value?: number }): number {
-    const key = JSON.stringify(format);
-    const index = this.formats.findIndex((item) => JSON.stringify(item) === key);
-    if (index >= 0) {
-      return index + 1;
-    }
-    this.formats.push(format);
-    return this.formats.length;
-  }
-}
-
-function buildColumnFormats(definition: MxlDefinition, formats: FormatRegistry): string[] {
-  const lines: string[] = [];
-  for (const [spec, raw] of Object.entries(definition.columnWidths ?? {})) {
-    const rawText = String(raw);
-    const width = rawText.endsWith('x')
-      ? Math.round(Number(rawText.slice(0, -1)) * (definition.defaultWidth ?? 10))
-      : Number(rawText);
-    const formatIndex = formats.width(width);
-    for (const col of parseColumnSpec(spec)) {
-      lines.push(`\t\t<columnsItem><index>${String(col - 1)}</index><column><formatIndex>${String(formatIndex)}</formatIndex></column></columnsItem>`);
-    }
-  }
-  return lines;
-}
-
-function buildRowXml(rowIndex: number, row: MxlRowDefinition, cells: readonly NormalizedMxlCellDefinition[], formats: FormatRegistry, styles: Partial<Record<string, MxlStyleDefinition>>, merges: string[]): string {
-  const parts = ['\t<rowsItem>', `\t\t<index>${String(rowIndex)}</index>`, '\t\t<row>'];
-  if (row.height) {
-    parts.push(`\t\t\t<formatIndex>${String(formats.height(row.height))}</formatIndex>`);
-  }
-  if (row.empty && cells.length === 0) {
-    parts.push('\t\t\t<empty>true</empty>');
-  } else if (cells.length === 0) {
-    parts.push('\t\t\t<empty>true</empty>');
-  } else {
-    for (const cell of cells) {
-      const fillType = cell.param ? 'Parameter' : cell.template ? 'Template' : cell.text ? 'Text' : '';
-      const formatIndex = formats.cell(cell.style ?? row.rowStyle ?? 'default', fillType, styles);
-      parts.push('\t\t\t<c>');
-      parts.push(`\t\t\t\t<i>${String(cell.col - 1)}</i>`);
-      parts.push('\t\t\t\t<c>');
-      parts.push(`\t\t\t\t\t<f>${String(formatIndex)}</f>`);
-      if (cell.param) {
-        parts.push(`\t\t\t\t\t<parameter>${escapeXmlText(cell.param)}</parameter>`);
-      }
-      if (cell.detail) {
-        parts.push(`\t\t\t\t\t<detailParameter>${escapeXmlText(cell.detail)}</detailParameter>`);
-      }
-      const text = cell.text ?? cell.template;
-      if (text) {
-        parts.push(`\t\t\t\t\t<tl><v8:item><v8:lang>ru</v8:lang><v8:content>${escapeXmlText(text)}</v8:content></v8:item></tl>`);
-      }
-      parts.push('\t\t\t\t</c>');
-      parts.push('\t\t\t</c>');
-      const span = cell.span ?? 1;
-      const rowspan = cell.rowspan ?? 1;
-      if (span > 1 || rowspan > 1) {
-        merges.push(buildMerge(rowIndex, cell.col - 1, span - 1, rowspan - 1));
-      }
-    }
-  }
-  parts.push('\t\t</row>', '\t</rowsItem>');
-  return parts.join('\n');
-}
-
-function buildMerge(row: number, col: number, width: number, height: number): string {
-  return ['\t<merge>', `\t\t<r>${String(row)}</r>`, `\t\t<c>${String(col)}</c>`, height > 0 ? `\t\t<h>${String(height)}</h>` : '', `\t\t<w>${String(width)}</w>`, '\t</merge>'].filter(Boolean).join('\n');
-}
-
-function buildNamedRowsArea(name: string, beginRow: number, endRow: number): string {
-  return [
-    '\t<namedItem xsi:type="NamedItemCells">',
-    `\t\t<name>${escapeXmlText(name)}</name>`,
-    '\t\t<area>',
-    '\t\t\t<type>Rows</type>',
-    `\t\t\t<beginRow>${String(beginRow)}</beginRow>`,
-    `\t\t\t<endRow>${String(endRow)}</endRow>`,
-    '\t\t\t<beginColumn>-1</beginColumn>',
-    '\t\t\t<endColumn>-1</endColumn>',
-    '\t\t</area>',
-    '\t</namedItem>',
-  ].join('\n');
+  throw new Error(`Template.xml не найден: ${target}`);
 }
 
 interface ParsedRow {
@@ -710,21 +324,6 @@ function buildValidationResult(templatePath: string, issues: readonly MxlValidat
   }
   lines.push('', `=== Result: ${String(errors)} errors, ${String(warnings)} warnings (${String(issues.length)} checks) ===`);
   return { templatePath, errors, warnings, checks: issues.length, issues: limited, lines };
-}
-
-function parseColumnSpec(spec: string): number[] {
-  return spec.split(',').flatMap((part) => {
-    const trimmed = part.trim();
-    const range = /^(\d+)-(\d+)$/.exec(trimmed);
-    if (!range) {
-      return [Number(trimmed)];
-    }
-    const values = [];
-    for (let value = Number(range[1]); value <= Number(range[2]); value += 1) {
-      values.push(value);
-    }
-    return values;
-  }).filter((value) => Number.isFinite(value) && value > 0);
 }
 
 function matchBlocks(xml: string, tagName: string): string[] {

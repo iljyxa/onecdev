@@ -45,6 +45,7 @@ export interface SourceChangeHandlerDeps {
   readonly invalidateBasedOnXml: () => void;
   readonly scheduleTreeCacheRefresh: (filePath: string) => void;
   readonly scheduleDecorationRefresh: () => void;
+  readonly onSourceFileChanged: (filePath: string) => void;
 }
 
 /** Реакция на изменения исходников выгрузки и XML/BSL-шаблонов. */
@@ -59,6 +60,7 @@ export function createSourceChangeHandler(deps: SourceChangeHandlerDeps): (uri: 
     if (!deps.isSuppressed(uri.fsPath) && deps.reloadQueueSourceChanged(uri.fsPath)) {
       return;
     }
+    deps.onSourceFileChanged(uri.fsPath);
     deps.scheduleChangedConfigurationStateRefresh(uri);
     // Пока открыто окно операции с базой, её записи учтёт полный пересчёт по его закрытии.
     if (!deps.isCleanWindowOpen(uri.fsPath)) {
